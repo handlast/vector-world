@@ -1,0 +1,667 @@
+{
+  "environment": {
+    "renderer": "WebKit WebGL",
+    "webglVersion": "WebGL 2.0 (OpenGL ES 3.0 Chromium)",
+    "hardwareGpu": "WAIT_SOFTWARE_SWIFTSHADER"
+  },
+  "closeups": {
+    "wood": {
+      "ab": {
+        "diffPixels": 107898,
+        "totalPixels": 268800,
+        "diffRatio": 0.40141,
+        "maxChannelDiff": 48,
+        "meanDiff": 3.071,
+        "shaA": "f0b7e93024c119f4",
+        "shaB": "2bdf3d8f58d0943a"
+      },
+      "a1_vs_a2_exact": true,
+      "metaA": {
+        "glError": 0,
+        "programs": 7,
+        "drawCalls": 17,
+        "triangles": 46341,
+        "vertexBytes": 10080,
+        "indexBytes": 1008,
+        "totalChildren": 7,
+        "errors": []
+      },
+      "metaB": {
+        "glError": 0,
+        "programs": 7,
+        "drawCalls": 17,
+        "triangles": 46341,
+        "vertexBytes": 10080,
+        "indexBytes": 1008,
+        "totalChildren": 7,
+        "errors": [],
+        "diag": {
+          "legacyManualUv": false,
+          "programs": 7,
+          "drawCalls": 17,
+          "triangles": 46341,
+          "geometries": 18,
+          "textures": 4,
+          "manualVertexBytes": 10080,
+          "manualIndexBytes": 1008,
+          "glassPaneCount": 0,
+          "glassTriangleCount": 0,
+          "glassVertexBytes": 0,
+          "glassIndexBytes": 0,
+          "glassMaterialCount": 1,
+          "glassIntersections": {
+            "supported": true,
+            "status": "SUPPORTED_NON_INTERSECTING",
+            "intersectingPairs": []
+          },
+          "totalChildren": 7
+        }
+      }
+    },
+    "brick": {
+      "ab": {
+        "diffPixels": 154282,
+        "totalPixels": 268800,
+        "diffRatio": 0.57397,
+        "maxChannelDiff": 72,
+        "meanDiff": 4.237,
+        "shaA": "fab83b0ebd15cc8c",
+        "shaB": "136a874eb7bbce43"
+      },
+      "a1_vs_a2_exact": true,
+      "metaA": {
+        "glError": 0,
+        "programs": 7,
+        "drawCalls": 17,
+        "triangles": 46653,
+        "vertexBytes": 47520,
+        "indexBytes": 4752,
+        "totalChildren": 33,
+        "errors": []
+      },
+      "metaB": {
+        "glError": 0,
+        "programs": 7,
+        "drawCalls": 17,
+        "triangles": 46653,
+        "vertexBytes": 47520,
+        "indexBytes": 4752,
+        "totalChildren": 33,
+        "errors": [],
+        "diag": {
+          "legacyManualUv": false,
+          "programs": 7,
+          "drawCalls": 17,
+          "triangles": 46653,
+          "geometries": 18,
+          "textures": 4,
+          "manualVertexBytes": 10080,
+          "manualIndexBytes": 1008,
+          "glassPaneCount": 0,
+          "glassTriangleCount": 0,
+          "glassVertexBytes": 0,
+          "glassIndexBytes": 0,
+          "glassMaterialCount": 1,
+          "glassIntersections": {
+            "supported": true,
+            "status": "SUPPORTED_NON_INTERSECTING",
+            "intersectingPairs": []
+          },
+          "totalChildren": 7
+        }
+      }
+    },
+    "concrete": {
+      "ab": {
+        "diffPixels": 115541,
+        "totalPixels": 268800,
+        "diffRatio": 0.42984,
+        "maxChannelDiff": 90,
+        "meanDiff": 3.766,
+        "shaA": "42518858ff107209",
+        "shaB": "577e9cbdc279e5ca"
+      },
+      "a1_vs_a2_exact": true,
+      "metaA": {
+        "glError": 0,
+        "programs": 7,
+        "drawCalls": 17,
+        "triangles": 46329,
+        "vertexBytes": 8640,
+        "indexBytes": 864,
+        "totalChildren": 6,
+        "errors": []
+      },
+      "metaB": {
+        "glError": 0,
+        "programs": 7,
+        "drawCalls": 17,
+        "triangles": 46329,
+        "vertexBytes": 8640,
+        "indexBytes": 864,
+        "totalChildren": 6,
+        "errors": [],
+        "diag": {
+          "legacyManualUv": false,
+          "programs": 7,
+          "drawCalls": 17,
+          "triangles": 46329,
+          "geometries": 18,
+          "textures": 4,
+          "manualVertexBytes": 10080,
+          "manualIndexBytes": 1008,
+          "glassPaneCount": 0,
+          "glassTriangleCount": 0,
+          "glassVertexBytes": 0,
+          "glassIndexBytes": 0,
+          "glassMaterialCount": 1,
+          "glassIntersections": {
+            "supported": true,
+            "status": "SUPPORTED_NON_INTERSECTING",
+            "intersectingPairs": []
+          },
+          "totalChildren": 7
+        }
+      }
+    },
+    "metal": {
+      "ab": {
+        "diffPixels": 122708,
+        "totalPixels": 268800,
+        "diffRatio": 0.4565,
+        "maxChannelDiff": 78,
+        "meanDiff": 11.164,
+        "shaA": "b42d0a032c99e0d3",
+        "shaB": "24fb5f5b46f58c56"
+      },
+      "a1_vs_a2_exact": true,
+      "metaA": {
+        "glError": 0,
+        "programs": 7,
+        "drawCalls": 17,
+        "triangles": 46305,
+        "vertexBytes": 5760,
+        "indexBytes": 576,
+        "totalChildren": 4,
+        "errors": []
+      },
+      "metaB": {
+        "glError": 0,
+        "programs": 7,
+        "drawCalls": 17,
+        "triangles": 46305,
+        "vertexBytes": 5760,
+        "indexBytes": 576,
+        "totalChildren": 4,
+        "errors": [],
+        "diag": {
+          "legacyManualUv": false,
+          "programs": 7,
+          "drawCalls": 17,
+          "triangles": 46305,
+          "geometries": 18,
+          "textures": 4,
+          "manualVertexBytes": 10080,
+          "manualIndexBytes": 1008,
+          "glassPaneCount": 0,
+          "glassTriangleCount": 0,
+          "glassVertexBytes": 0,
+          "glassIndexBytes": 0,
+          "glassMaterialCount": 1,
+          "glassIntersections": {
+            "supported": true,
+            "status": "SUPPORTED_NON_INTERSECTING",
+            "intersectingPairs": []
+          },
+          "totalChildren": 7
+        }
+      }
+    },
+    "glass": {
+      "ab": {
+        "diffPixels": 65764,
+        "totalPixels": 268800,
+        "diffRatio": 0.24466,
+        "maxChannelDiff": 109,
+        "meanDiff": 7.985,
+        "shaA": "0a916a796344b343",
+        "shaB": "b26bb9f3bf76e1e1"
+      },
+      "a1_vs_a2_exact": true,
+      "metaA": {
+        "glError": 0,
+        "programs": 8,
+        "drawCalls": 39,
+        "triangles": 39477,
+        "vertexBytes": 155520,
+        "indexBytes": 15552,
+        "totalChildren": 108,
+        "errors": []
+      },
+      "metaB": {
+        "glError": 0,
+        "programs": 8,
+        "drawCalls": 39,
+        "triangles": 39477,
+        "vertexBytes": 155520,
+        "indexBytes": 15552,
+        "totalChildren": 108,
+        "errors": [],
+        "diag": {
+          "legacyManualUv": false,
+          "programs": 8,
+          "drawCalls": 39,
+          "triangles": 39477,
+          "geometries": 30,
+          "textures": 4,
+          "manualVertexBytes": 10080,
+          "manualIndexBytes": 1008,
+          "glassPaneCount": 0,
+          "glassTriangleCount": 0,
+          "glassVertexBytes": 17280,
+          "glassIndexBytes": 1728,
+          "glassMaterialCount": 1,
+          "glassIntersections": {
+            "supported": true,
+            "status": "SUPPORTED_NON_INTERSECTING",
+            "intersectingPairs": []
+          },
+          "totalChildren": 7
+        }
+      }
+    }
+  },
+  "matrix_distance_lighting": {
+    "close_neutral_clear_day": {
+      "ab": {
+        "diffPixels": 102756,
+        "totalPixels": 174080,
+        "diffRatio": 0.59028,
+        "maxChannelDiff": 109,
+        "meanDiff": 10.238,
+        "shaA": "61432f5a44aa6338",
+        "shaB": "3831956e05e2d76a"
+      },
+      "a1_eq_a2": true,
+      "glErrorB": 0,
+      "errorsB": []
+    },
+    "close_warm_oblique_dusk": {
+      "ab": {
+        "diffPixels": 102783,
+        "totalPixels": 174080,
+        "diffRatio": 0.59044,
+        "maxChannelDiff": 77,
+        "meanDiff": 8.622,
+        "shaA": "56be5aa8f092f3af",
+        "shaB": "7fd0eeca4728b6b6"
+      },
+      "a1_eq_a2": true,
+      "glErrorB": 0,
+      "errorsB": []
+    },
+    "mid_neutral_clear_day": {
+      "ab": {
+        "diffPixels": 33350,
+        "totalPixels": 174080,
+        "diffRatio": 0.19158,
+        "maxChannelDiff": 109,
+        "meanDiff": 3.297,
+        "shaA": "9d8ce12c49f5391c",
+        "shaB": "ef65b46f231f3978"
+      },
+      "a1_eq_a2": true,
+      "glErrorB": 0,
+      "errorsB": []
+    },
+    "mid_warm_oblique_dusk": {
+      "ab": {
+        "diffPixels": 33350,
+        "totalPixels": 174080,
+        "diffRatio": 0.19158,
+        "maxChannelDiff": 76,
+        "meanDiff": 2.863,
+        "shaA": "7503b9f853df6708",
+        "shaB": "31f04a98f1b7532d"
+      },
+      "a1_eq_a2": true,
+      "glErrorB": 0,
+      "errorsB": []
+    },
+    "far_neutral_clear_day": {
+      "ab": {
+        "diffPixels": 7802,
+        "totalPixels": 174080,
+        "diffRatio": 0.04482,
+        "maxChannelDiff": 95,
+        "meanDiff": 0.644,
+        "shaA": "825174d8ec73731a",
+        "shaB": "5394a439c873c42f"
+      },
+      "a1_eq_a2": true,
+      "glErrorB": 0,
+      "errorsB": []
+    },
+    "far_warm_oblique_dusk": {
+      "ab": {
+        "diffPixels": 7801,
+        "totalPixels": 174080,
+        "diffRatio": 0.04481,
+        "maxChannelDiff": 69,
+        "meanDiff": 0.546,
+        "shaA": "fb56ded8811f0ccc",
+        "shaB": "ea4235a100e77e06"
+      },
+      "a1_eq_a2": true,
+      "glErrorB": 0,
+      "errorsB": []
+    }
+  },
+  "same_color_control": {
+    "neutral_clear_day": {
+      "ab": {
+        "diffPixels": 102399,
+        "totalPixels": 268800,
+        "diffRatio": 0.38095,
+        "maxChannelDiff": 63,
+        "meanDiff": 5.755,
+        "shaA": "7035acdeace8b99a",
+        "shaB": "5cb24fa25b1dcd6a"
+      },
+      "candidatePanelStats": {
+        "wood": {
+          "meanRGB": [
+            67.0,
+            76.7,
+            85.7
+          ],
+          "rgbVariance": 1940.7
+        },
+        "brick": {
+          "meanRGB": [
+            43.4,
+            54.5,
+            67.8
+          ],
+          "rgbVariance": 631.6
+        },
+        "concrete": {
+          "meanRGB": [
+            33.6,
+            43.2,
+            54.9
+          ],
+          "rgbVariance": 27.7
+        },
+        "metal": {
+          "meanRGB": [
+            88.9,
+            101.1,
+            113.3
+          ],
+          "rgbVariance": 422.1
+        }
+      },
+      "glErrorB": 0
+    },
+    "warm_oblique_dusk": {
+      "ab": {
+        "diffPixels": 103221,
+        "totalPixels": 268800,
+        "diffRatio": 0.38401,
+        "maxChannelDiff": 80,
+        "meanDiff": 4.92,
+        "shaA": "c3c7d0d11b4a30eb",
+        "shaB": "5681356c5d2b37e6"
+      },
+      "candidatePanelStats": {
+        "wood": {
+          "meanRGB": [
+            81.6,
+            70.5,
+            70.2
+          ],
+          "rgbVariance": 2079.8
+        },
+        "brick": {
+          "meanRGB": [
+            55.9,
+            49.1,
+            55.7
+          ],
+          "rgbVariance": 487.6
+        },
+        "concrete": {
+          "meanRGB": [
+            43.7,
+            39.1,
+            45.6
+          ],
+          "rgbVariance": 18.3
+        },
+        "metal": {
+          "meanRGB": [
+            110.3,
+            80.8,
+            74.4
+          ],
+          "rgbVariance": 357.7
+        }
+      },
+      "glErrorB": 0
+    }
+  },
+  "concrete_finishes": {},
+  "metal_finishes": {},
+  "glass_order": {
+    "baseline": {
+      "glError": 0,
+      "results": {
+        "plain_two_panes_front": {
+          "diffPixels": 40916,
+          "maxDiff": 5,
+          "drawsAB": 1,
+          "drawsBA": 1,
+          "centerRGB": [
+            94,
+            80,
+            76
+          ]
+        },
+        "plain_two_panes_back": {
+          "diffPixels": 40916,
+          "maxDiff": 3,
+          "drawsAB": 1,
+          "drawsBA": 1,
+          "centerRGB": [
+            86,
+            77,
+            72
+          ]
+        },
+        "framed_two_panes_front": {
+          "diffPixels": 19403,
+          "maxDiff": 8,
+          "drawsAB": 36,
+          "drawsBA": 36,
+          "centerRGB": [
+            94,
+            80,
+            76
+          ]
+        },
+        "framed_two_panes_back": {
+          "diffPixels": 19403,
+          "maxDiff": 6,
+          "drawsAB": 36,
+          "drawsBA": 36,
+          "centerRGB": [
+            86,
+            77,
+            72
+          ]
+        }
+      },
+      "errors": []
+    },
+    "candidate": {
+      "glError": 0,
+      "results": {
+        "plain_two_panes_front": {
+          "diffPixels": 0,
+          "maxDiff": 0,
+          "drawsAB": 2,
+          "drawsBA": 2,
+          "centerRGB": [
+            153,
+            154,
+            155
+          ]
+        },
+        "plain_two_panes_back": {
+          "diffPixels": 0,
+          "maxDiff": 0,
+          "drawsAB": 2,
+          "drawsBA": 2,
+          "centerRGB": [
+            149,
+            152,
+            151
+          ]
+        },
+        "framed_two_panes_front": {
+          "diffPixels": 0,
+          "maxDiff": 0,
+          "drawsAB": 36,
+          "drawsBA": 36,
+          "centerRGB": [
+            153,
+            154,
+            155
+          ]
+        },
+        "framed_two_panes_back": {
+          "diffPixels": 0,
+          "maxDiff": 0,
+          "drawsAB": 36,
+          "drawsBA": 36,
+          "centerRGB": [
+            149,
+            152,
+            151
+          ]
+        }
+      },
+      "errors": []
+    }
+  },
+  "e2e_tx": {
+    "moveUvMaxDiff": 0,
+    "rotUvMaxDiff": 0,
+    "hasCopyBeforeUndo": true,
+    "hasCopyAfterSingleUndo": false,
+    "restoredClean": true,
+    "glError": 0,
+    "errors": []
+  },
+  "streetscape_ab": {
+    "ab": {
+      "diffPixels": 97971,
+      "totalPixels": 400000,
+      "diffRatio": 0.24493,
+      "maxChannelDiff": 91,
+      "meanDiff": 3.691,
+      "shaA": "b1ad983c5c627d02",
+      "shaB": "f0dfd5c1564b954d"
+    },
+    "a1_eq_a2": true,
+    "costA": {
+      "programs": 8,
+      "drawCalls": 29,
+      "triangles": 47313,
+      "geometries": 19,
+      "textures": 4,
+      "vertexBytes": 126720,
+      "indexBytes": 12672,
+      "totalChildren": 88,
+      "glError": 0
+    },
+    "costB": {
+      "programs": 8,
+      "drawCalls": 29,
+      "triangles": 47313,
+      "geometries": 25,
+      "textures": 4,
+      "vertexBytes": 126720,
+      "indexBytes": 12672,
+      "totalChildren": 88,
+      "glError": 0,
+      "diag": {
+        "legacyManualUv": false,
+        "programs": 8,
+        "drawCalls": 29,
+        "triangles": 47313,
+        "geometries": 25,
+        "textures": 4,
+        "manualVertexBytes": 10080,
+        "manualIndexBytes": 1008,
+        "glassPaneCount": 0,
+        "glassTriangleCount": 0,
+        "glassVertexBytes": 8640,
+        "glassIndexBytes": 864,
+        "glassMaterialCount": 1,
+        "glassIntersections": {
+          "supported": true,
+          "status": "SUPPORTED_NON_INTERSECTING",
+          "intersectingPairs": []
+        },
+        "totalChildren": 7
+      }
+    }
+  },
+  "cost_comparison": {
+    "baseline": {
+      "programs": 8,
+      "drawCalls": 29,
+      "triangles": 47313,
+      "geometries": 19,
+      "textures": 4,
+      "vertexBytes": 126720,
+      "indexBytes": 12672,
+      "totalChildren": 88,
+      "glError": 0
+    },
+    "candidate": {
+      "programs": 8,
+      "drawCalls": 29,
+      "triangles": 47313,
+      "geometries": 25,
+      "textures": 4,
+      "vertexBytes": 126720,
+      "indexBytes": 12672,
+      "totalChildren": 88,
+      "glError": 0,
+      "diag": {
+        "legacyManualUv": false,
+        "programs": 8,
+        "drawCalls": 29,
+        "triangles": 47313,
+        "geometries": 25,
+        "textures": 4,
+        "manualVertexBytes": 10080,
+        "manualIndexBytes": 1008,
+        "glassPaneCount": 0,
+        "glassTriangleCount": 0,
+        "glassVertexBytes": 8640,
+        "glassIndexBytes": 864,
+        "glassMaterialCount": 1,
+        "glassIntersections": {
+          "supported": true,
+          "status": "SUPPORTED_NON_INTERSECTING",
+          "intersectingPairs": []
+        },
+        "totalChildren": 7
+      }
+    }
+  }
+}

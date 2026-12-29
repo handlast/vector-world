@@ -1,0 +1,4141 @@
+diff --git b/research/vw_636/manualPartTransaction.mjs a/research/vw_636/manualPartTransaction.mjs
+index 1774e00..ddfc231 100644
+--- b/research/vw_636/manualPartTransaction.mjs
++++ a/research/vw_636/manualPartTransaction.mjs
+@@ -16,7 +16,6 @@ export { createManualVectorPart, resizeManualMemberAxis, moveManualMember, valid
+ const CREATE_FIELDS = new Set([
+   'id', 'role', 'color', 'origin', 'widthM', 'height', 'depthM',
+   'yawRad', 'lod', 'baseY', 'seedVal', 'tiltRad', 'construction',
+-  'surfaceFinish', 'uvAnchorMode', 'grainAxis',
+ ]);
+ const DISPATCH_OPS = new Set(['add', 'move', 'resize', 'remove', 'copy', 'undo']);
+ const DISPATCH_FIELDS = {
+@@ -38,12 +37,9 @@ export function buildManualPartFromSpec(rawSpec) {
+   for (const key of Object.keys(rawSpec)) {
+     if (!CREATE_FIELDS.has(key)) throw new Error(`UNKNOWN_FIELD:${key}`);
+   }
+-  const { tiltRad = 0, construction, surfaceFinish, uvAnchorMode, grainAxis, ...spec } = rawSpec;
++  const { tiltRad = 0, construction, ...spec } = rawSpec;
+   // Optional declarative creative shape ID only; source remains one vector rectangle.
+   if(construction!==undefined && (typeof construction!=='string'||!/^[a-zA-Z][a-zA-Z0-9]{0,31}$/.test(construction)))throw Error('INVALID_CONSTRUCTION_ID');
+-  if(surfaceFinish!==undefined && (typeof surfaceFinish!=='string'||!/^[a-z][a-z0-9_]{0,31}$/.test(surfaceFinish)))throw Error('INVALID_SURFACE_FINISH_ID');
+-  if(uvAnchorMode!==undefined && uvAnchorMode!=='local' && uvAnchorMode!=='world')throw Error('INVALID_UV_ANCHOR_MODE');
+-  if(grainAxis!==undefined && grainAxis!=='x' && grainAxis!=='y')throw Error('INVALID_GRAIN_AXIS');
+   if (!Object.hasOwn(spec, 'id') || !spec.id) throw new Error('INVALID_ID');
+   if (typeof tiltRad !== 'number' || !Number.isFinite(tiltRad)) {
+     throw new Error(`NON_FINITE_INPUT:tiltRad=${String(tiltRad)}`);
+@@ -56,12 +52,7 @@ export function buildManualPartFromSpec(rawSpec) {
+       u + (x - u) * c - (y - v) * s, v + (x - u) * s + (y - v) * c,
+     ]);
+   }
+-  const extraMeta = {};
+-  if (construction !== undefined) extraMeta.construction = construction;
+-  if (surfaceFinish !== undefined) extraMeta.surfaceFinish = surfaceFinish;
+-  if (uvAnchorMode !== undefined) extraMeta.uvAnchorMode = uvAnchorMode;
+-  if (grainAxis !== undefined) extraMeta.grainAxis = grainAxis;
+-  if (Object.keys(extraMeta).length > 0) part.meta = { ...part.meta, ...extraMeta };
++  if(construction!==undefined)part.meta={...part.meta,construction};
+   return resizeManualMemberAxis(part);
+ }
+ 
+diff --git b/tools/creative_corner/app.mjs a/tools/creative_corner/app.mjs
+index 77e5662..3c206bb 100644
+--- b/tools/creative_corner/app.mjs
++++ a/tools/creative_corner/app.mjs
+@@ -4,10 +4,6 @@ import {bindButtonActions} from './button_action.mjs';
+ import {createPlacementSound} from './placement_sound.mjs';
+ import {OrbitControls} from '../../web/vendor/three/examples/jsm/controls/OrbitControls.js';
+ import {bakeCreativeParts,validateCreativeCandidate,constructionOf,defaultConstruction,CONSTRUCTION_LABELS,MAX_BOARD_CHILDREN} from './creative_material_consumer.mjs';
+-import {copyPartWithMaterialAnchor,restoreMaterialAnchorBatch} from './material_anchor.mjs';
+-import {listSurfaceFinishes,surfaceFinishOf,defaultSurfaceFinish,previewSurfaceFinishChange,previewCreativeMaterialChange} from './material_realism.mjs';
+-import {syncGlassPaneGroup} from './glass_sort.mjs';
+-import {CREATIVE_GLASS_VS,CREATIVE_GLASS_FS} from '../../web/tw-buildings/city/shaders.mjs';
+ import {previewPreset} from '../../web/tw-buildings/city/preview.mjs';
+ import {createPreviewCity} from '../../web/tw-buildings/city/render.mjs';
+ import {parseOff} from '../../web/tw-buildings/city/flags.mjs';
+@@ -105,8 +101,7 @@ function loadDistrict(value) {
+     next.dispose();
+     throw Error('City static surface unavailable');
+   }
+-  creativeGlass.uniforms = next.uniforms;
+-  manual.material = baked?.hasGlass?[surface,hiddenGlassSlot]:surface; // detach before old city disposal
++  manual.material = baked?.hasGlass?[surface,creativeGlass]:surface; // detach before old city disposal
+   if (city) { scene.remove(city.group); city.dispose(); }
+   city = next;
+   scene.add(city.group);
+@@ -136,18 +131,11 @@ add('台面',0,.56,3.46,.12,.84,.93,'wood',board.revision);
+ add('柜台',0,.56,2.84,.93,.52,0,'wood',board.revision);
+ const initialHead=board.historyHead;
+ let selected='corner/柜台', baked, revision, head, placing=false, pointer, closed=false;
+-let legacyManualUv=false, lastGlassStats={paneCount:0,triangleCount:0,intersections:{supported:true,status:'SUPPORTED_NON_INTERSECTING',intersectingPairs:[]}};
+ const manual = new T.Mesh(new T.BufferGeometry(),null); // bound by loadDistrict before first draw
+-// One shared Fresnel glass ShaderMaterial across ALL independent glass panes (0 per-pane full Material objects).
+-const creativeGlass=new T.ShaderMaterial({vertexShader:CREATIVE_GLASS_VS,fragmentShader:CREATIVE_GLASS_FS,uniforms:{},transparent:true,depthWrite:false,side:T.FrontSide});
+-creativeGlass.opacity=.30;
+-// Invisible slot keeps manual.geometry === baked.geometry for raycasting/move while glassGroup renders depth-sorted panes.
+-const hiddenGlassSlot=new T.MeshBasicMaterial({visible:false});
+-const glassGroup=new T.Group(); glassGroup.name='creative_glass_panes';
+-function materialFor(result){const cityMaterial=city.blockBatches[0].mesh.material;return result.hasGlass?[cityMaterial,hiddenGlassSlot]:cityMaterial;}
+-function materialForAppearance(result){const cityMaterial=city.blockBatches[0].mesh.material;return result.hasGlass?[cityMaterial,creativeGlass]:cityMaterial;}
+-function syncDisplayGlass(result){lastGlassStats=syncGlassPaneGroup(glassGroup,result,creativeGlass);}
+-function bakeCandidate(part,owner='corner'){const result=bakeCreativeParts([part],{owner,legacyManualUv});if(baked&&baked.totalChildren-(baked.counts.get(part.id)??0)+result.totalChildren>MAX_BOARD_CHILDREN){result.geometry.dispose();throw Error('CREATIVE_BOARD_CHILD_BUDGET');}return result;}
++// Creative-only alpha preview of actual glass pane geometry, independent of production shader.
++const creativeGlass=new T.MeshStandardMaterial({vertexColors:true,transparent:true,opacity:.30,depthWrite:false,roughness:.24,metalness:.02});
++function materialFor(result){const cityMaterial=city.blockBatches[0].mesh.material;return result.hasGlass?[cityMaterial,creativeGlass]:cityMaterial;}
++function bakeCandidate(part,owner='corner'){const result=bakeCreativeParts([part],{owner});if(baked&&baked.totalChildren-(baked.counts.get(part.id)??0)+result.totalChildren>MAX_BOARD_CHILDREN){result.geometry.dispose();throw Error('CREATIVE_BOARD_CHILD_BUDGET');}return result;}
+ function commitChecked(draft){try{validateCreativeCandidate(draft.part,baked);return draft.commit();}catch(err){draft.cancel();throw err;}}
+ manual.castShadow=manual.receiveShadow=true;
+ const outline = new T.Box3Helper(new T.Box3(),0xffdaad);
+@@ -157,7 +145,6 @@ let blueprint=catalog[0];
+ const dimsFrom=item=>({widthM:item.widthM,height:item.height,depthM:item.depthM});
+ let blueprintDims=dimsFrom(blueprint);
+ let blueprintConstruction=defaultConstruction(blueprint.id,blueprint.role),blueprintConstructionExplicit=false;
+-let blueprintSurfaceFinish=null,blueprintColor=null;
+ const previewGood=new T.MeshBasicMaterial({color:0xffffff,vertexColors:true,transparent:true,opacity:.65,depthWrite:false,depthTest:false});
+ const previewBad=new T.MeshBasicMaterial({color:0xe24c49,transparent:true,opacity:.56,depthWrite:false,depthTest:false});
+ const marker = new T.Mesh(new T.BufferGeometry(),previewGood);
+@@ -259,14 +246,14 @@ appearanceMesh.name='construction_appearance';appearanceMesh.visible=false;appea
+ function finishAppearance(){
+   if(!appearance)return;
+   cancelAnimationFrame(appearanceFrame);appearanceFrame=0;
+-  manual.geometry.dispose();manual.geometry=baked.geometry;manual.material=materialFor(baked);syncDisplayGlass(baked);
++  manual.geometry.dispose();manual.geometry=baked.geometry;manual.material=materialFor(baked);
+   appearanceMesh.geometry.dispose();appearanceMesh.geometry=new T.BufferGeometry();appearanceMesh.visible=false;appearanceMesh.material=null;
+   appearance=null;
+ }
+ function startAppearance(id){
+   const piece=board.get(id).part;
+-  const result=bakeCreativeParts([piece],{owner:'corner',legacyManualUv});
+-  appearanceMesh.geometry.dispose();appearanceMesh.geometry=result.geometry;appearanceMesh.material=materialForAppearance(result);appearanceMesh.visible=true;
++  const result=bakeCreativeParts([piece],{owner:'corner'});
++  appearanceMesh.geometry.dispose();appearanceMesh.geometry=result.geometry;appearanceMesh.material=materialFor(result);appearanceMesh.visible=true;
+   const attr=result.geometry.attributes.position;const original=attr.array.slice();attr.setUsage(T.DynamicDrawUsage);
+   appearance={id,original,base:manualTiltFrame(piece).lowestY,time:0,last:performance.now(),progress:0};
+   const tick=ts=>{if(!appearance||closed)return;const a=appearance;
+@@ -289,7 +276,7 @@ const ghostOutline=new T.Box3Helper(new T.Box3(),0xf8be59);
+ ghostOutline.visible=false; ghostOutline.material.depthTest=false; ghostOutline.renderOrder=11;
+ let resizing=null;
+ const handleEls=[...document.querySelectorAll('.handle')];
+-scene.add(manual,glassGroup,outline,marker,markerOutline,ghost,ghostOutline);
++scene.add(manual,outline,marker,markerOutline,ghost,ghostOutline);
+ const ray = new T.Raycaster();
+ const subscription = new AbortController();
+ function on(el,type,fn,capture=false) { el.addEventListener(type,fn,{signal:subscription.signal,capture}); }
+@@ -709,23 +696,11 @@ function updateToolUi(){
+   const p=board.get(selected).part;
+   const n=placing?blueprintDims:p.meta;
+   const role=placing?blueprintRole:p.role;
+-  const cons=placing?blueprintConstruction:constructionOf(p);
+   $('selection').textContent=(placing?blueprint.label+'预览 · '+finishes.get(role)[0]:selected.split('/')[1])+
+     ' · '+[n.widthM,n.height,n.depthM].map(v=>+v.toFixed(2)).join(' × ')+' m';
+   for(const el of $('finish').children)el.setAttribute('aria-pressed',String(el.dataset.role===role));
+   for(const el of $('catalog').children)el.setAttribute('aria-pressed',String(placing&&el.dataset.toolId===blueprint.id));
+-  $('construction-select').value=cons;
+-  const finishSel=$('surface-finish-select');
+-  if(finishSel){
+-    const opts=listSurfaceFinishes(role);
+-    const curFinish=placing?(blueprintSurfaceFinish??defaultSurfaceFinish(role,cons)):surfaceFinishOf(p);
+-    finishSel.replaceChildren(...opts.map(o=>new Option(o.label,o.id,false,o.id===curFinish)));
+-  }
+-  const colorEl=$('surface-color-input');
+-  if(colorEl){
+-    const hex=placing?(blueprintColor??finishes.get(role)[1]):p.color;
+-    colorEl.value='#'+hex.toString(16).padStart(6,'0');
+-  }
++  $('construction-select').value=placing?blueprintConstruction:constructionOf(p);
+   $('material-note').hidden=role!=='glass';
+   rotationUi();
+ }
+@@ -749,9 +724,9 @@ function sync() {
+ }
+ function refresh(animateId=null) {
+   finishAppearance();
+-  baked=bakeCreativeParts(board.list().map(r=>r.part),{legacyManualUv});
++  baked=bakeCreativeParts(board.list().map(r=>r.part));
+   if(animateId){startAppearance(animateId);}
+-  else{manual.geometry.dispose();manual.geometry=baked.geometry;manual.material=materialFor(baked);syncDisplayGlass(baked);}
++  else{manual.geometry.dispose();manual.geometry=baked.geometry;manual.material=materialFor(baked);}
+   revision=board.revision;
+   head=board.historyHead;
+   sync();
+@@ -782,7 +757,7 @@ for (const [role,[name,color]] of finishes) {
+   button.dataset.role=role;
+   on(button,'click',()=>{
+     if(placing){
+-      releaseSuggestion();blueprintRole=role;blueprintSurfaceFinish=null;blueprintColor=null;
++      releaseSuggestion();blueprintRole=role;
+       if(!blueprintConstructionExplicit)blueprintConstruction=defaultConstruction(blueprint.id,role);
+       updateToolUi();
+       const hadAnchor=!!lastPlacement;if(hadAnchor)restorePlacementAnchor();else refreshPlacement();
+@@ -792,7 +767,7 @@ for (const [role,[name,color]] of finishes) {
+     }
+     perform(({part},opts)=>{
+       if (part.role===role) return '已是该材质';
+-      commitChecked(previewCreativeMaterialChange(board,selected,{role,color},opts));
++      commitChecked(previewMaterialChange(board,selected,{role,color},opts));
+       return '已换为'+name+' · 尺寸保留';
+     });
+   });
+@@ -814,38 +789,6 @@ on($('construction-select'),'change',()=>{
+     commitChecked(draft);return '构法已更新 · 保留材质、尺寸和构件身份';
+   });
+ });
+-if($('surface-finish-select')){
+-  on($('surface-finish-select'),'change',()=>{
+-    const id=$('surface-finish-select').value;
+-    if(placing){
+-      releaseSuggestion();blueprintSurfaceFinish=id;
+-      updateToolUi();const hadAnchor=!!lastPlacement;if(hadAnchor)restorePlacementAnchor();else refreshPlacement();draw();
+-      return;
+-    }
+-    perform(({part},opts)=>{
+-      if(surfaceFinishOf(part)===id)return '工艺未变';
+-      commitChecked(previewSurfaceFinishChange(board,selected,id,opts));
+-      return '表面工艺已更新 · 实体尺寸未变';
+-    });
+-  });
+-}
+-if($('surface-color-input')){
+-  on($('surface-color-input'),'change',()=>{
+-    const raw=$('surface-color-input').value;
+-    if(!/^#[0-9a-fA-F]{6}$/.test(raw))return;
+-    const color=parseInt(raw.slice(1),16);
+-    if(placing){
+-      releaseSuggestion();blueprintColor=color;
+-      updateToolUi();const hadAnchor=!!lastPlacement;if(hadAnchor)restorePlacementAnchor();else refreshPlacement();draw();
+-      return;
+-    }
+-    perform(({part},opts)=>{
+-      if(part.color===color)return '颜色未变';
+-      commitChecked(previewMaterialChange(board,selected,{color},opts));
+-      return '基色已更新 · 实体尺寸与构法保留';
+-    });
+-  });
+-}
+ for (const [key,label,axis] of dimensions) {
+   const form=document.createElement('form');
+   form.innerHTML='<label for="'+key+'">'+label+'</label><input id="'+key+
+@@ -907,7 +850,7 @@ function chooseBlueprint(item){
+   blueprint=item;blueprintDims=dimsFrom(item);
+   placing=true; touchPlacement=matchMedia('(hover: none) and (pointer: coarse)').matches;
+   outline.visible=false;
+-  blueprintRole=item.role;blueprintConstruction=defaultConstruction(item.id,item.role);blueprintConstructionExplicit=false;blueprintSurfaceFinish=null;blueprintColor=null;blueprintAngle=0;blueprintTilt=0;lastPlacement=null;
++  blueprintRole=item.role;blueprintConstruction=defaultConstruction(item.id,item.role);blueprintConstructionExplicit=false;blueprintAngle=0;blueprintTilt=0;lastPlacement=null;
+   // Continuous placement: never show or snap to a grid by default.
+   grid.visible=false;
+   canvas.style.cursor='crosshair';
+@@ -960,10 +903,7 @@ function sameSurface(a,b){
+ }
+ function makePlacementSpec(x,z,baseY){
+   const spec={...partSpec(blueprint.label.replace('/','／')+' '+(board.revision+1),x,z,blueprintDims.widthM,blueprintDims.height,blueprintDims.depthM,0,blueprintRole,rad(blueprintAngle)),baseY};
+-  if(blueprintColor!==null)spec.color=blueprintColor;
+-  if(blueprintConstruction!=='solid')spec.construction=blueprintConstruction;
+-  if(blueprintSurfaceFinish!==null)spec.surfaceFinish=blueprintSurfaceFinish;
+-  return spec;
++  if(blueprintConstruction!=='solid')spec.construction=blueprintConstruction;return spec;
+ }
+ function blockedReason(h){
+   return h?.object===manual?'请瞄准构件的水平顶面（侧面不可放置）':'须瞄准平台或手建构件的真实水平顶面';
+@@ -1115,44 +1055,11 @@ function toggleCameraMode(){
+ }
+ const move=bindSelectedMove({
+   on,canvas,camera,controls,board,manual,platform,selectButton:$('select-mode'),button:$('move-selected'),
+-  draw,tell,outline,drawEdges,clearEdges,commitChecked,refresh,onPreviewDisplay:syncDisplayGlass,
++  draw,tell,outline,drawEdges,clearEdges,commitChecked,refresh,
+   read:()=>({selected,baked,city,ready:!closed&&!placing&&!rotationOpen&&!resizing&&!selectedGesture&&
+     !pointer&&board.has(selected)&&revision===board.revision&&head===board.historyHead})
+ });
+ export function getMovePreview(){return move.preview;}
+-export function setMaterialRealismLegacy(flag){
+-  const next=Boolean(flag);
+-  if(next===legacyManualUv)return false;
+-  legacyManualUv=next;
+-  refresh();
+-  return true;
+-}
+-export function getMaterialRealismDiagnostics(){
+-  const info=renderer.info;
+-  let glassVertexBytes=0,glassIndexBytes=0;
+-  for(const m of glassGroup.children){
+-    const g=m.geometry;
+-    for(const k of ['position','normal','aCol','aUv','aSem'])if(g.attributes[k])glassVertexBytes+=g.attributes[k].array.byteLength;
+-    if(g.index)glassIndexBytes+=g.index.array.byteLength;
+-  }
+-  return {
+-    legacyManualUv,
+-    programs:info.programs?.length??0,
+-    drawCalls:info.render.calls,
+-    triangles:info.render.triangles,
+-    geometries:info.memory.geometries,
+-    textures:info.memory.textures,
+-    manualVertexBytes:baked?.vertexBytes??0,
+-    manualIndexBytes:baked?.indexBytes??0,
+-    glassPaneCount:lastGlassStats.paneCount,
+-    glassTriangleCount:lastGlassStats.triangleCount,
+-    glassVertexBytes,
+-    glassIndexBytes,
+-    glassMaterialCount:1,
+-    glassIntersections:lastGlassStats.intersections,
+-    totalChildren:baked?.totalChildren??0,
+-  };
+-}
+ // Hiding the rotation panel exposes canvas under a stationary cursor. That
+ // DOM-induced pointerenter is not an intent to move the world anchor.
+ on(document,'pointermove',e=>{if(e.pointerType!=='touch')lastScreenPointer={x:e.clientX,y:e.clientY};},true);
+@@ -1267,13 +1174,12 @@ export function close() {
+     obj.geometry.dispose();
+     if (obj !== manual) obj.material.dispose(); // manual shares the city-owned static shader
+   }
+-  syncGlassPaneGroup(glassGroup,null,creativeGlass);
+-  marker.geometry.dispose(); previewGood.dispose(); previewBad.dispose();creativeGlass.dispose();hiddenGlassSlot.dispose();clearEdges();edgeGeometry.dispose();edgeDark.dispose();edgeBright.dispose();appearanceMesh.geometry.dispose();
++  marker.geometry.dispose(); previewGood.dispose(); previewBad.dispose();creativeGlass.dispose();clearEdges();edgeGeometry.dispose();edgeDark.dispose();edgeBright.dispose();appearanceMesh.geometry.dispose();
+   light.shadow.dispose();
+   renderer.dispose();
+ }
+ on(window,'pagehide',e=>{if (!e.persisted) close();});
+-export {board,baked,city,camera,manual,glassGroup,renderer,selected,platform,marker as placementGhost,creativeGlass,copyPartWithMaterialAnchor,restoreMaterialAnchorBatch};
++export {board,baked,city,camera,manual,renderer,selected,platform,marker as placementGhost,creativeGlass};
+ loadDistrict('11');
+ cancel();
+ size();
+diff --git b/tools/creative_corner/creative_material_consumer.mjs a/tools/creative_corner/creative_material_consumer.mjs
+index 898ff7a..332eea3 100644
+--- b/tools/creative_corner/creative_material_consumer.mjs
++++ a/tools/creative_corner/creative_material_consumer.mjs
+@@ -51,10 +51,10 @@ export function deriveCreativeParts(part){
+  * 1=creative-only glass alpha material. Only set groups if glass present, to
+  * keep old single-material meshes exact for existing solid geometry.
+  */
+-export function bakeCreativeParts(parts,{owner='corner',legacyManualUv=false}={}){
++export function bakeCreativeParts(parts,{owner='corner'}={}){
+   const children=[],counts=new Map();
+   for(const part of parts){const c=deriveCreativeParts(part);if(children.length+c.length>MAX_BOARD_CHILDREN)throw Error('CREATIVE_BOARD_CHILD_BUDGET');counts.set(part.id,c.length);children.push(...c);}
+-  const baked=bakeSector(children.map(c=>c.part),{owner,legacyManualUv}),lookup=new Map(children.map(c=>[c.childId,c]));
++  const baked=bakeSector(children.map(c=>c.part),{owner}),lookup=new Map(children.map(c=>[c.childId,c]));
+   const childAt=hit=>lookup.get(baked.memberAt(hit))??null;
+   const memberAt=hit=>childAt(hit)?.sourceId??null;
+   const hasGlass=children.some(c=>c.part.role==='glass');
+diff --git b/tools/creative_corner/creative_material_realism_joint.test.mjs a/tools/creative_corner/creative_material_realism_joint.test.mjs
+deleted file mode 100644
+index 1f5ebdb..0000000
+--- b/tools/creative_corner/creative_material_realism_joint.test.mjs
++++ /dev/null
+@@ -1,347 +0,0 @@
+-// Joint end-to-end tests for CREATIVE-MATERIAL-REALISM-1 (6+ positive, 8+ counterexamples).
+-// Exercises the real ManualPartTransactionPort -> deriveCreativeParts -> bakeCreativeParts ->
+-// material_anchor -> material_realism -> glass_sort joint pipeline without fake stubs.
+-import assert from 'node:assert/strict';
+-import { test } from 'node:test';
+-import { registerHooks } from 'node:module';
+-
+-const three = new URL('../../web/vendor/three/build/three.module.min.js', import.meta.url).href;
+-registerHooks({
+-  resolve(specifier, context, next) {
+-    if (specifier === 'three') return { url: three, shortCircuit: true };
+-    return next(specifier, context);
+-  },
+-});
+-
+-const T = await import('three');
+-const { ManualPartTransactionPort, buildManualPartFromSpec } = await import('../../research/vw_636/manualPartTransaction.mjs');
+-const { createPartWithOptionalDefaults, previewThicknessChange } = await import('../../research/vw_659/manualMaterialThicknessConsumer.mjs');
+-const { bakeCreativeParts, defaultConstruction, constructionOf, MAX_BOARD_CHILDREN } = await import('./creative_material_consumer.mjs');
+-const { copyPartWithMaterialAnchor, restoreMaterialAnchorBatch, previewAnchorPolicyChange, resolvePartLocalFrame } = await import('./material_anchor.mjs');
+-const { previewSurfaceFinishChange, previewCreativeMaterialChange, auditMaterialSubpartContract, decodeSurfaceMode } = await import('./material_realism.mjs');
+-const { extractGlassPaneDescriptors, sortGlassPanesBackToFront, classifyGlassPaneIntersections, compositeSortedOverCPU, syncGlassPaneGroup } = await import('./glass_sort.mjs');
+-const { prepareTiltPlacement, tiltExistingPart } = await import('./manual_tilt.mjs');
+-const { CREATIVE_GLASS_VS, CREATIVE_GLASS_FS, CITY_FS } = await import('../../web/tw-buildings/city/shaders.mjs');
+-
+-function sixBuffers(g) {
+-  return ['position', 'normal', 'aCol', 'aUv', 'aSem', 'index'].map(k =>
+-    Array.from(k === 'index' ? g.index.array : g.attributes[k].array)
+-  );
+-}
+-
+-function makeSpec(id, role, construction, extra = {}) {
+-  return {
+-    id: 'joint/' + id,
+-    role,
+-    color: 0x9c9890,
+-    origin: [0.5, -0.4],
+-    baseY: 0.18,
+-    widthM: 2.0,
+-    height: 1.6,
+-    depthM: 0.16,
+-    yawRad: 0.0,
+-    ...(construction === 'solid' ? {} : { construction }),
+-    ...extra,
+-  };
+-}
+-
+-// ============================================================================
+-// POSITIVE CASES (POS-1 .. POS-6)
+-// ============================================================================
+-
+-test('JOINT POS-1: full 5-material build -> move -> rotate -> tilt -> resize -> finish -> undo chain preserves identity, 6 buffers, and zero UV swim', () => {
+-  const board = new ManualPartTransactionPort('joint');
+-  const combos = [
+-    ['wood', 'slats', 'planed_varnish'],
+-    ['tile', 'runningBond', 'glazed_ceramic'],
+-    ['concrete', 'precast', 'paint_satin'],
+-    ['metal', 'openFrame', 'polished'],
+-    ['glass', 'glazedFrame', 'tinted_solar'],
+-  ];
+-  for (const [role, cons, finish] of combos) {
+-    const rec0 = createPartWithOptionalDefaults(board, makeSpec(role, role, cons), { expectedRevision: board.revision });
+-    const b0 = bakeCreativeParts([rec0.part]);
+-    const uv0 = Array.from(b0.geometry.attributes.aUv.array);
+-    const sem0 = Array.from(b0.geometry.attributes.aSem.array);
+-    assert.ok(auditMaterialSubpartContract(b0.children).ok);
+-
+-    // 1. Move
+-    const moved = board.move(rec0.id, { dxM: 0.173, dzM: 0.237, dyM: 0.15 }, { expectedRevision: board.revision, expectedVersion: rec0.version });
+-    const bMove = bakeCreativeParts([moved.part]);
+-    assert.deepEqual(Array.from(bMove.geometry.attributes.aUv.array), uv0, `${role} move must have 0 UV swim`);
+-    assert.deepEqual(Array.from(bMove.geometry.attributes.aSem.array), sem0, `${role} move must keep stable subpart seeds`);
+-
+-    // 2. Yaw rotate 37 deg
+-    const rotated = board.previewControlledEdit(rec0.id, {
+-      op: 'rotate', expectedRevision: board.revision, expectedVersion: moved.version,
+-      transform: p => ({ ...p, yaw: 0.65, meta: { ...p.meta, yawRad: 0.65 } }),
+-    }).commit();
+-    const bRot = bakeCreativeParts([rotated.part]);
+-    assert.deepEqual(Array.from(bRot.geometry.attributes.aUv.array), uv0, `${role} yaw rotate must have 0 UV swim`);
+-
+-    // 3. Resize height across 1.05x width threshold (2.09 -> 2.11)
+-    const r209 = board.previewResize(rec0.id, { axis: 'y', deltaM: 2.09 - rotated.part.meta.height, anchor: 'min' }, { expectedRevision: board.revision, expectedVersion: rotated.version }).commit();
+-    const r211 = board.previewResize(rec0.id, { axis: 'y', deltaM: 0.02, anchor: 'min' }, { expectedRevision: board.revision, expectedVersion: r209.version }).commit();
+-    assert.equal(constructionOf(r211.part), cons);
+-
+-    // 4. Thickness change independent of material
+-    const thick = previewThicknessChange(board, rec0.id, { depthM: 0.28, anchor: 'center' }, { expectedRevision: board.revision, expectedVersion: r211.version }).commit();
+-    assert.equal(thick.part.role, role);
+-
+-    // 5. Surface finish change preserves dimensions & thickness
+-    const fin = previewSurfaceFinishChange(board, rec0.id, finish, { expectedRevision: board.revision, expectedVersion: thick.version }).commit();
+-    assert.equal(fin.part.meta.depthM, thick.part.meta.depthM);
+-    assert.equal(fin.part.meta.widthM, thick.part.meta.widthM);
+-    assert.equal(fin.part.meta.height, thick.part.meta.height);
+-
+-    // 6. Undo 6 times back to exact initial rec0 state & 6 buffers
+-    for (let u = 0; u < 6; u++) {
+-      board.undo({ expectedRevision: board.revision, expectedHead: board.historyHead });
+-    }
+-    const restored = board.get(rec0.id);
+-    assert.deepEqual(restored.part, rec0.part);
+-    const bRest = bakeCreativeParts([restored.part]);
+-    assert.deepEqual(sixBuffers(bRest.geometry), sixBuffers(b0.geometry));
+-    for (const b of [b0, bMove, bRot, bRest]) b.geometry.dispose();
+-  }
+-});
+-
+-test('JOINT POS-2: same base color across wood/tile/concrete/metal produces distinct semantic & surfaceMode channels with zero fake seams on real sub-parts', () => {
+-  const sharedColor = 0x9b978e;
+-  const board = new ManualPartTransactionPort('joint');
+-  const ids = [];
+-  for (const [idx, [role, cons]] of [['wood', 'slats'], ['tile', 'runningBond'], ['concrete', 'precast'], ['metal', 'solid']].entries()) {
+-    const rec = board.create(makeSpec(`same_${role}`, role, cons, { color: sharedColor, origin: [idx * 2.5, 0] }), { expectedRevision: board.revision });
+-    ids.push(rec.id);
+-  }
+-  const baked = bakeCreativeParts(board.list().map(r => r.part));
+-  assert.ok(auditMaterialSubpartContract(baked.children).ok);
+-  const semPairs = new Set();
+-  for (const id of ids) {
+-    const child = baked.children.find(c => c.sourceId === id);
+-    const semArr = baked.geometry.attributes.aSem.array;
+-    const faceIdx = baked.ranges.find(r => r.id === child.childId).start;
+-    const vIdx = baked.geometry.index.getX(faceIdx);
+-    const semId = semArr[vIdx * 4];
+-    const code = semArr[vIdx * 4 + 3];
+-    semPairs.add(`${semId}:${code}`);
+-    const dec = decodeSurfaceMode(code);
+-    assert.ok(dec.active);
+-    if (child.childId.includes('/derived/')) {
+-      assert.equal(dec.isSubpart, true);
+-      assert.equal(dec.solidPattern, false);
+-    } else {
+-      assert.equal(dec.isSubpart, false);
+-      assert.equal(dec.solidPattern, true);
+-    }
+-  }
+-  assert.equal(semPairs.size, 4);
+-  baked.geometry.dispose();
+-});
+-
+-test('JOINT POS-3: independent glass panes sort identically regardless of insertion order and share ONE ShaderMaterial', () => {
+-  const mat = new T.ShaderMaterial({ vertexShader: CREATIVE_GLASS_VS, fragmentShader: CREATIVE_GLASS_FS, transparent: true, depthWrite: false });
+-  const makeBoard = (order) => {
+-    const b = new ManualPartTransactionPort('joint');
+-    for (const [name, z, color] of order) {
+-      b.create(makeSpec(name, 'glass', 'glazedFrame', { origin: [0, z], color, depthM: 0.08 }), { expectedRevision: b.revision });
+-    }
+-    return b;
+-  };
+-  const bA = makeBoard([['near', 0.8, 0x496fcf], ['far', -0.8, 0xc97b42]]);
+-  const bB = makeBoard([['far', -0.8, 0xc97b42], ['near', 0.8, 0x496fcf]]);
+-  const bakeA = bakeCreativeParts(bA.list().map(r => r.part));
+-  const bakeB = bakeCreativeParts(bB.list().map(r => r.part));
+-
+-  const panesA = extractGlassPaneDescriptors(bakeA);
+-  const panesB = extractGlassPaneDescriptors(bakeB);
+-  assert.equal(panesA.length, panesB.length);
+-  assert.ok(panesA.length > 0);
+-  assert.equal(classifyGlassPaneIntersections(panesA).supported, true);
+-
+-  const frontCam = [0, 1.0, 5.0];
+-  const backCam = [0, 1.0, -5.0];
+-  const sAFront = sortGlassPanesBackToFront(panesA, frontCam).map(s => s.pane.childId);
+-  const sBFront = sortGlassPanesBackToFront(panesB, frontCam).map(s => s.pane.childId);
+-  assert.deepEqual(sAFront, sBFront);
+-  assert.ok(sAFront[0].includes('far') && sAFront.at(-1).includes('near'));
+-
+-  const sABack = sortGlassPanesBackToFront(panesA, backCam).map(s => s.pane.childId);
+-  const sBBack = sortGlassPanesBackToFront(panesB, backCam).map(s => s.pane.childId);
+-  assert.deepEqual(sABack, sBBack);
+-  assert.ok(sABack[0].includes('near') && sABack.at(-1).includes('far'));
+-
+-  const group = new T.Group();
+-  const stats = syncGlassPaneGroup(group, bakeA, mat);
+-  assert.equal(stats.paneCount, panesA.length);
+-  assert.ok(group.children.every(m => m.material === mat));
+-  syncGlassPaneGroup(group, null, mat);
+-  assert.equal(group.children.length, 0);
+-  bakeA.geometry.dispose();
+-  bakeB.geometry.dispose();
+-  mat.dispose();
+-});
+-
+-test('JOINT POS-4: legacy copy + single undo leaves zero leftover copies, and batch restore is atomic', () => {
+-  const board = new ManualPartTransactionPort('joint');
+-  const orig = board.create(makeSpec('legacy_wood', 'wood', 'solid'), { expectedRevision: 0 });
+-  assert.equal(orig.part.meta.uvAnchorMode, undefined);
+-  const revBefore = board.revision;
+-  const depthBefore = board.historyDepth;
+-  const copied = copyPartWithMaterialAnchor(board, orig.id, 'joint/legacy_wood_copy', [2.5, 0.5], { expectedRevision: revBefore });
+-  assert.equal(board.revision, revBefore + 1);
+-  assert.equal(board.historyDepth, depthBefore + 1);
+-  assert.ok(board.has(copied.id));
+-
+-  // Single undo completely removes copy
+-  board.undo({ expectedRevision: board.revision, expectedHead: board.historyHead });
+-  assert.equal(board.has(copied.id), false);
+-  assert.equal(board.list().length, 1);
+-
+-  // Batch restore 3 parts atomically
+-  const batch = restoreMaterialAnchorBatch(board, [
+-    makeSpec('b1', 'concrete', 'solid', { surfaceFinish: 'paint_gloss', color: 0x3b6ea5, origin: [0, 2] }),
+-    makeSpec('b2', 'metal', 'solid', { surfaceFinish: 'brushed', origin: [2.5, 2] }),
+-    makeSpec('b3', 'tile', 'runningBond', { origin: [5, 2] }),
+-  ], { expectedRevision: board.revision });
+-  assert.equal(batch.length, 3);
+-  assert.equal(board.list().length, 4);
+-});
+-
+-test('JOINT POS-5: tilted wood slats and running-bond bricks preserve parent local frame, zero fake seams, and stable seeds', () => {
+-  const board = new ManualPartTransactionPort('joint');
+-  for (const [role, cons] of [['wood', 'slats'], ['tile', 'runningBond']]) {
+-    const tilted = prepareTiltPlacement(makeSpec(`tilt_${role}`, role, cons), Math.PI / 7, 0.18);
+-    const rec = board.create(tilted.spec, { expectedRevision: board.revision });
+-    const baked = bakeCreativeParts([rec.part]);
+-    assert.ok(baked.totalChildren > 1);
+-    assert.ok(auditMaterialSubpartContract(baked.children).ok);
+-    const childSeeds = new Set();
+-    for (const c of baked.children) {
+-      const range = baked.ranges.find(r => r.id === c.childId);
+-      const vi = baked.geometry.index.getX(range.start);
+-      childSeeds.add(baked.geometry.attributes.aSem.array[vi * 4 + 1]);
+-    }
+-    assert.equal(childSeeds.size, baked.children.length, 'each derived child has its own deterministic seed');
+-    const moved = board.move(rec.id, { dxM: 1.2, dzM: -0.9 }, { expectedRevision: board.revision, expectedVersion: rec.version });
+-    const bakedMoved = bakeCreativeParts([moved.part]);
+-    assert.deepEqual(
+-      Array.from(bakedMoved.geometry.attributes.aUv.array),
+-      Array.from(baked.geometry.attributes.aUv.array)
+-    );
+-    baked.geometry.dispose();
+-    bakedMoved.geometry.dispose();
+-  }
+-});
+-
+-test('JOINT POS-6: switching material role across incompatible finishes resets finish cleanly and preserves geometry & undo', () => {
+-  const board = new ManualPartTransactionPort('joint');
+-  const rec = board.create(makeSpec('swap', 'concrete', 'solid', { surfaceFinish: 'paint_gloss', color: 0xc24b3a }), { expectedRevision: 0 });
+-  const switched = previewCreativeMaterialChange(board, rec.id, { role: 'wood', color: 0xd28a49 }, { expectedRevision: board.revision, expectedVersion: rec.version }).commit();
+-  assert.equal(switched.part.role, 'wood');
+-  assert.equal(switched.part.meta.surfaceFinish, 'natural_grain');
+-  assert.deepEqual(switched.part.poly, rec.part.poly);
+-  assert.deepEqual(switched.part.z, rec.part.z);
+-  const baked = bakeCreativeParts([switched.part]);
+-  assert.equal(baked.totalChildren, 1);
+-  baked.geometry.dispose();
+-  board.undo({ expectedRevision: board.revision, expectedHead: board.historyHead });
+-  assert.equal(board.get(rec.id).part.role, 'concrete');
+-  assert.equal(board.get(rec.id).part.meta.surfaceFinish, 'paint_gloss');
+-});
+-
+-// ============================================================================
+-// COUNTEREXAMPLES (NEG-1 .. NEG-8)
+-// ============================================================================
+-
+-test('JOINT NEG-1: intersecting X-crossing glass panes are explicitly flagged WAIT_INTERSECTING_GLASS_OIT, never claimed supported', () => {
+-  const board = new ManualPartTransactionPort('joint');
+-  board.create(makeSpec('gx1', 'glass', 'solid', { origin: [0, 0], yawRad: 0.4, depthM: 0.04 }), { expectedRevision: 0 });
+-  board.create(makeSpec('gx2', 'glass', 'solid', { origin: [0, 0], yawRad: -0.4, depthM: 0.04 }), { expectedRevision: 1 });
+-  const baked = bakeCreativeParts(board.list().map(r => r.part));
+-  const panes = extractGlassPaneDescriptors(baked);
+-  const cls = classifyGlassPaneIntersections(panes);
+-  assert.equal(cls.supported, false);
+-  assert.equal(cls.status, 'WAIT_INTERSECTING_GLASS_OIT');
+-  assert.equal(cls.intersectingPairs.length, 1);
+-  baked.geometry.dispose();
+-});
+-
+-test('JOINT NEG-2: atomic batch restore rejects batch containing 1 invalid spec without leaving any partial parts on board', () => {
+-  const board = new ManualPartTransactionPort('joint');
+-  board.create(makeSpec('keep', 'wood', 'solid'), { expectedRevision: 0 });
+-  const rev0 = board.revision;
+-  assert.throws(() => restoreMaterialAnchorBatch(board, [
+-    makeSpec('ok1', 'concrete', 'solid'),
+-    makeSpec('bad2', 'wood', 'solid', { widthM: -1 }),
+-  ], { expectedRevision: rev0 }));
+-  assert.equal(board.revision, rev0);
+-  assert.equal(board.list().length, 1);
+-  assert.equal(board.has('joint/ok1'), false);
+-});
+-
+-test('JOINT NEG-3: rejecting fake/non-canonical material roles (brick, cement, road paint, 999) leaves board untouched', () => {
+-  const board = new ManualPartTransactionPort('joint');
+-  const rec = board.create(makeSpec('r1', 'tile', 'solid'), { expectedRevision: 0 });
+-  const rev0 = board.revision;
+-  for (const badRole of ['brick', 'cement', 'paint', 999, null]) {
+-    assert.throws(() => previewCreativeMaterialChange(board, rec.id, { role: badRole }, { expectedRevision: rev0, expectedVersion: rec.version }));
+-  }
+-  assert.equal(board.revision, rev0);
+-  assert.equal(board.get(rec.id).part.role, 'tile');
+-});
+-
+-test('JOINT NEG-4: rejecting invalid surfaceFinish or cross-role finish leaves geometry and revision untouched', () => {
+-  const board = new ManualPartTransactionPort('joint');
+-  const rec = board.create(makeSpec('f1', 'metal', 'solid'), { expectedRevision: 0 });
+-  const rev0 = board.revision;
+-  assert.throws(() => previewSurfaceFinishChange(board, rec.id, 'paint_gloss', { expectedRevision: rev0, expectedVersion: rec.version }), /UNKNOWN_SURFACE_FINISH/);
+-  assert.throws(() => previewSurfaceFinishChange(board, rec.id, 'chrome_fake', { expectedRevision: rev0, expectedVersion: rec.version }), /UNKNOWN_SURFACE_FINISH/);
+-  assert.equal(board.revision, rev0);
+-});
+-
+-test('JOINT NEG-5: legacy world-anchor mode negative control DOES shift UVs on move while local anchor keeps 0 shift', () => {
+-  const board = new ManualPartTransactionPort('joint');
+-  const wRec = board.create(makeSpec('world_ctrl', 'wood', 'solid', { uvAnchorMode: 'world' }), { expectedRevision: 0 });
+-  const lRec = board.create(makeSpec('local_ctrl', 'wood', 'solid', { uvAnchorMode: 'local' }), { expectedRevision: 1 });
+-  const bw0 = bakeCreativeParts([wRec.part]);
+-  const bl0 = bakeCreativeParts([lRec.part]);
+-  const wMoved = board.move(wRec.id, { dxM: 0.25, dzM: 0.17 }, { expectedRevision: board.revision, expectedVersion: wRec.version });
+-  const lMoved = board.move(lRec.id, { dxM: 0.25, dzM: 0.17 }, { expectedRevision: board.revision, expectedVersion: lRec.version });
+-  const bw1 = bakeCreativeParts([wMoved.part]);
+-  const bl1 = bakeCreativeParts([lMoved.part]);
+-  assert.notDeepEqual(Array.from(bw1.geometry.attributes.aUv.array), Array.from(bw0.geometry.attributes.aUv.array));
+-  assert.deepEqual(Array.from(bl1.geometry.attributes.aUv.array), Array.from(bl0.geometry.attributes.aUv.array));
+-  for (const b of [bw0, bl0, bw1, bl1]) b.geometry.dispose();
+-});
+-
+-test('JOINT NEG-6: stale revision/version edit & copy attempts fail without mutating board or history', () => {
+-  const board = new ManualPartTransactionPort('joint');
+-  const rec = board.create(makeSpec('s1', 'concrete', 'solid'), { expectedRevision: 0 });
+-  const staleRev = board.revision;
+-  board.move(rec.id, { dxM: 0.5, dzM: 0 }, { expectedRevision: staleRev, expectedVersion: rec.version });
+-  const curRev = board.revision;
+-  assert.throws(() => previewSurfaceFinishChange(board, rec.id, 'trowel_plaster', { expectedRevision: staleRev }), /STALE_REVISION/);
+-  assert.throws(() => copyPartWithMaterialAnchor(board, rec.id, 'joint/s1_copy', [1, 0], { expectedRevision: staleRev }), /STALE_REVISION/);
+-  assert.equal(board.revision, curRev);
+-});
+-
+-test('JOINT NEG-7: exceeding board child budget (1024) fails cleanly before baking giant running-bond wall', () => {
+-  const giant = buildManualPartFromSpec(makeSpec('huge', 'tile', 'runningBond', { widthM: 80, height: 80 }));
+-  assert.throws(() => bakeCreativeParts([giant]), /BUDGET/);
+-});
+-
+-test('JOINT NEG-8: CPU sorted-over reference rejects opaque occlusion leak and non-commutative reversed glass order differs', () => {
+-  const bg = [0.2, 0.2, 0.2];
+-  const blue = { id: 'blue', depth: 2.0, rgb: [0.1, 0.3, 0.9], alpha: 0.35 };
+-  const amber = { id: 'amber', depth: 4.0, rgb: [0.9, 0.5, 0.1], alpha: 0.35 };
+-  const front = compositeSortedOverCPU(bg, [blue, amber]);
+-  const back = compositeSortedOverCPU(bg, [{ ...blue, depth: 4.0 }, { ...amber, depth: 2.0 }]);
+-  assert.notDeepEqual(front.rgb, back.rgb, 'non-commutative glass order must differ front vs back');
+-  const occluded = compositeSortedOverCPU(bg, [blue, amber], { opaqueDepth: 1.5 });
+-  assert.deepEqual(occluded.rgb, bg, 'opaque occluder in front of both panes clips both');
+-  assert.equal(occluded.clippedCount, 2);
+-  // Also confirm shader strings never hardcode solid alpha 1.0 on glass
+-  assert.ok(!CREATIVE_GLASS_FS.includes('gl_FragColor=vec4(finishCol(col,wp),1.);'));
+-  assert.ok(CITY_FS.includes('gl_FragColor=vec4(finishCol(col,wp),1.);'));
+-});
+diff --git b/tools/creative_corner/framed_panel_family.mjs a/tools/creative_corner/framed_panel_family.mjs
+index cd041c4..f99608e 100644
+--- b/tools/creative_corner/framed_panel_family.mjs
++++ a/tools/creative_corner/framed_panel_family.mjs
+@@ -50,11 +50,9 @@ export function deriveFramedPanelFamily(source,recipe,{maxChildren=512}={}){
+     const [x0,x1,y0,y1]=bounds;
+     if(!(x1-x0>EPS&&y1-y0>EPS))throw Error('FRAME_COMPONENT_COLLAPSE');
+     const id=src.id+'/derived/framed/r'+cell.row+'c'+cell.col+'/'+fragment;
+-    const childMeta={...src.meta,widthM:x1-x0,height:y1-y0,depthM:surface.depthM,baseY:y0,yawRad:src.yaw,origin:[...src.origin]};
+-    if(surface.role!==src.role)delete childMeta.surfaceFinish;
+     const part={...src,id,role:surface.role,color:surface.color,poly:rectangle(x0,x1,y0,y1),
+       z:[zCenter-surface.depthM/2,zCenter+surface.depthM/2],
+-      meta:childMeta};
++      meta:{...src.meta,widthM:x1-x0,height:y1-y0,depthM:surface.depthM,baseY:y0,yawRad:src.yaw,origin:[...src.origin]}};
+     const validated=validateManualPartState(part,{owner:'material_framed_component'});
+     children.push({sourceId:src.id,childId:id,fragment,row:cell.row,col:cell.col,x0,x1,y0,y1,part:validated});
+   }
+diff --git b/tools/creative_corner/glass_sort.mjs a/tools/creative_corner/glass_sort.mjs
+deleted file mode 100644
+index bd76843..0000000
+--- b/tools/creative_corner/glass_sort.mjs
++++ /dev/null
+@@ -1,282 +0,0 @@
+-// Independent bounded non-intersecting glass sorting & CPU sorted-over reference (VW-340/341/347).
+-// Strictly separates real transparent glass panes from opaque frames and solid walls,
+-// ensures camera-depth back-to-front ordering independent of insertion order, shares ONE
+-// ShaderMaterial across all glass panes (zero per-pane full Material objects), and explicitly
+-// reports intersecting/crossing panes as WAIT rather than faking physical OIT/refraction.
+-
+-import * as THREE from 'three';
+-
+-const EPS = 1e-6;
+-
+-function finiteVec3(v, err) {
+-  if (!Array.isArray(v) || v.length !== 3 || !v.every(n => typeof n === 'number' && Number.isFinite(n))) {
+-    throw new Error(err);
+-  }
+-}
+-
+-/**
+- * Extract independent glass pane descriptors directly from a bakeCreativeParts result.
+- * Non-glass parts (frames, bricks, wood, concrete, metal) are strictly excluded.
+- */
+-export function extractGlassPaneDescriptors(baked) {
+-  if (!baked || !baked.geometry || !Array.isArray(baked.children)) {
+-    throw new Error('INVALID_BAKED_RESULT');
+-  }
+-  const g = baked.geometry;
+-  const posAttr = g.attributes.position;
+-  const idxAttr = g.index;
+-  if (!posAttr || !idxAttr) throw new Error('MISSING_GEOMETRY_BUFFERS');
+-
+-  const paneMap = new Map();
+-  const triCount = Math.floor(g.drawRange.count / 3);
+-  for (let t = 0; t < triCount; t++) {
+-    const child = baked.childAt({ faceIndex: t });
+-    if (!child || child.part.role !== 'glass') continue;
+-    let entry = paneMap.get(child.childId);
+-    if (!entry) {
+-      entry = {
+-        childId: child.childId,
+-        sourceId: child.sourceId,
+-        color: child.part.color,
+-        finish: child.part.meta?.surfaceFinish ?? 'clear_arch',
+-        triangles: [],
+-        lo: [Infinity, Infinity, Infinity],
+-        hi: [-Infinity, -Infinity, -Infinity],
+-      };
+-      paneMap.set(child.childId, entry);
+-    }
+-    const i0 = idxAttr.getX(t * 3);
+-    const i1 = idxAttr.getX(t * 3 + 1);
+-    const i2 = idxAttr.getX(t * 3 + 2);
+-    entry.triangles.push(i0, i1, i2);
+-    for (const vi of [i0, i1, i2]) {
+-      const x = posAttr.getX(vi), y = posAttr.getY(vi), z = posAttr.getZ(vi);
+-      if (x < entry.lo[0]) entry.lo[0] = x;
+-      if (y < entry.lo[1]) entry.lo[1] = y;
+-      if (z < entry.lo[2]) entry.lo[2] = z;
+-      if (x > entry.hi[0]) entry.hi[0] = x;
+-      if (y > entry.hi[1]) entry.hi[1] = y;
+-      if (z > entry.hi[2]) entry.hi[2] = z;
+-    }
+-  }
+-
+-  const panes = [];
+-  for (const entry of paneMap.values()) {
+-    const center = [
+-      (entry.lo[0] + entry.hi[0]) * 0.5,
+-      (entry.lo[1] + entry.hi[1]) * 0.5,
+-      (entry.lo[2] + entry.hi[2]) * 0.5,
+-    ];
+-    const radius = Math.hypot(
+-      (entry.hi[0] - entry.lo[0]) * 0.5,
+-      (entry.hi[1] - entry.lo[1]) * 0.5,
+-      (entry.hi[2] - entry.lo[2]) * 0.5
+-    );
+-    panes.push({
+-      childId: entry.childId,
+-      sourceId: entry.sourceId,
+-      color: entry.color,
+-      finish: entry.finish,
+-      center,
+-      radius,
+-      aabb: { lo: entry.lo, hi: entry.hi },
+-      triangleIndices: entry.triangles,
+-      triangleCount: entry.triangles.length / 3,
+-    });
+-  }
+-  return panes;
+-}
+-
+-/**
+- * Deterministic back-to-front depth sort for independent non-intersecting glass panes.
+- * Uses exact squared distance or projection along camera forward direction with stable
+- * childId tie-breaking, independent of board insertion order.
+- */
+-export function sortGlassPanesBackToFront(panes, cameraPos, viewDir = null) {
+-  if (!Array.isArray(panes)) throw new Error('INVALID_PANES_ARRAY');
+-  finiteVec3(cameraPos, 'INVALID_CAMERA_POS');
+-  let dir = null;
+-  if (viewDir !== null) {
+-    finiteVec3(viewDir, 'INVALID_VIEW_DIR');
+-    const len = Math.hypot(viewDir[0], viewDir[1], viewDir[2]);
+-    if (len < 1e-12) throw new Error('ZERO_VIEW_DIR');
+-    dir = [viewDir[0] / len, viewDir[1] / len, viewDir[2] / len];
+-  }
+-  const scored = panes.map((pane) => {
+-    finiteVec3(pane?.center, 'INVALID_PANE_CENTER');
+-    const dx = pane.center[0] - cameraPos[0];
+-    const dy = pane.center[1] - cameraPos[1];
+-    const dz = pane.center[2] - cameraPos[2];
+-    const depth = dir ? (dx * dir[0] + dy * dir[1] + dz * dir[2]) : Math.hypot(dx, dy, dz);
+-    return { pane, depth };
+-  });
+-  scored.sort((a, b) => {
+-    const diff = b.depth - a.depth;
+-    if (Math.abs(diff) > EPS) return diff;
+-    return String(a.pane.childId).localeCompare(String(b.pane.childId));
+-  });
+-  return scored;
+-}
+-
+-/**
+- * Honest intersection boundary check: detects AABB-penetrating glass pane pairs.
+- * Non-intersecting panes are supported for sorted-over alpha; intersecting panes
+- * are explicitly flagged as WAIT (requires per-fragment OIT / VW-342..346, not faked).
+- */
+-export function classifyGlassPaneIntersections(panes) {
+-  if (!Array.isArray(panes)) throw new Error('INVALID_PANES_ARRAY');
+-  const intersectingPairs = [];
+-  for (let i = 0; i < panes.length; i++) {
+-    for (let j = i + 1; j < panes.length; j++) {
+-      const a = panes[i].aabb, b = panes[j].aabb;
+-      const ox = Math.min(a.hi[0], b.hi[0]) - Math.max(a.lo[0], b.lo[0]);
+-      const oy = Math.min(a.hi[1], b.hi[1]) - Math.max(a.lo[1], b.lo[1]);
+-      const oz = Math.min(a.hi[2], b.hi[2]) - Math.max(a.lo[2], b.lo[2]);
+-      if (ox > 1e-4 && oy > 1e-4 && oz > 1e-4) {
+-        intersectingPairs.push({
+-          a: panes[i].childId,
+-          b: panes[j].childId,
+-          status: 'WAIT_INTERSECTING_GLASS_OIT',
+-        });
+-      }
+-    }
+-  }
+-  return {
+-    supported: intersectingPairs.length === 0,
+-    status: intersectingPairs.length === 0 ? 'SUPPORTED_NON_INTERSECTING' : 'WAIT_INTERSECTING_GLASS_OIT',
+-    intersectingPairs,
+-  };
+-}
+-
+-/**
+- * Pure CPU sorted-over reference compositor (VW-341 contract) in linear light space.
+- * Accepts background RGB [0..1] and layers [{ depth, rgb: [r,g,b], alpha, id, opaqueDepth? }].
+- * Layers occluded by opaqueDepth (depth >= opaqueDepth) are clipped before compositing.
+- */
+-export function compositeSortedOverCPU(backgroundRGB, layers, { opaqueDepth = Infinity } = {}) {
+-  finiteVec3(backgroundRGB, 'INVALID_BACKGROUND_RGB');
+-  if (!Array.isArray(layers)) throw new Error('INVALID_LAYERS');
+-  if (typeof opaqueDepth !== 'number' || Number.isNaN(opaqueDepth)) {
+-    throw new Error('INVALID_OPAQUE_DEPTH');
+-  }
+-  const visible = [];
+-  for (const layer of layers) {
+-    if (!layer || typeof layer !== 'object') throw new Error('INVALID_LAYER');
+-    finiteVec3(layer.rgb, 'INVALID_LAYER_RGB');
+-    if (typeof layer.alpha !== 'number' || !Number.isFinite(layer.alpha) || layer.alpha < 0 || layer.alpha > 1) {
+-      throw new Error('INVALID_LAYER_ALPHA');
+-    }
+-    if (typeof layer.depth !== 'number' || !Number.isFinite(layer.depth)) {
+-      throw new Error('INVALID_LAYER_DEPTH');
+-    }
+-    if (layer.depth < opaqueDepth - EPS) {
+-      visible.push(layer);
+-    }
+-  }
+-  visible.sort((a, b) => {
+-    const diff = b.depth - a.depth;
+-    if (Math.abs(diff) > EPS) return diff;
+-    return String(a.id ?? '').localeCompare(String(b.id ?? ''));
+-  });
+-  let r = backgroundRGB[0], g = backgroundRGB[1], b = backgroundRGB[2];
+-  for (const layer of visible) {
+-    const a = layer.alpha;
+-    const inv = 1 - a;
+-    r = layer.rgb[0] * a + r * inv;
+-    g = layer.rgb[1] * a + g * inv;
+-    b = layer.rgb[2] * a + b * inv;
+-  }
+-  return {
+-    rgb: [r, g, b],
+-    order: visible.map(l => l.id ?? null),
+-    clippedCount: layers.length - visible.length,
+-  };
+-}
+-
+-/**
+- * Build an opaque-only BufferGeometry sharing the exact 6-attribute buffers (zero vertex duplication)
+- * by indexing only non-glass triangles, so `manual` draws opaque geometry in 1 draw call while
+- * `glassGroup` draws each independent glass pane at its true world centroid for Three.js depth sort.
+- */
+-export function buildOpaqueGeometryView(baked) {
+-  const g = baked.geometry;
+-  if (!baked.hasGlass) return null;
+-  const idx = g.index;
+-  const triCount = Math.floor(g.drawRange.count / 3);
+-  const opaqueIdx = [];
+-  for (let t = 0; t < triCount; t++) {
+-    if (baked.childAt({ faceIndex: t })?.part.role !== 'glass') {
+-      opaqueIdx.push(idx.getX(t * 3), idx.getX(t * 3 + 1), idx.getX(t * 3 + 2));
+-    }
+-  }
+-  const view = new THREE.BufferGeometry();
+-  for (const name of ['position', 'normal', 'aCol', 'aUv', 'aSem', 'color']) {
+-    if (g.attributes[name]) view.setAttribute(name, g.attributes[name]);
+-  }
+-  view.setIndex(new THREE.BufferAttribute(new Uint32Array(opaqueIdx), 1));
+-  view.boundingBox = g.boundingBox ? g.boundingBox.clone() : null;
+-  view.boundingSphere = g.boundingSphere ? g.boundingSphere.clone() : null;
+-  return view;
+-}
+-
+-/**
+- * Synchronize a THREE.Group of centroid-positioned independent glass pane meshes,
+- * ALL sharing ONE single `sharedGlassMaterial` (0 per-pane full Material objects created).
+- * Disposes replaced pane geometries cleanly to guarantee zero GPU buffer leaks.
+- */
+-export function syncGlassPaneGroup(group, baked, sharedGlassMaterial) {
+-  if (!group || !sharedGlassMaterial) throw new Error('INVALID_GLASS_GROUP_ARGS');
+-  // Dispose previous pane geometries without touching sharedGlassMaterial.
+-  while (group.children.length > 0) {
+-    const old = group.children.pop();
+-    if (old.geometry) old.geometry.dispose();
+-  }
+-  if (!baked || !baked.hasGlass) return { paneCount: 0, triangleCount: 0, intersections: { supported: true, status: 'SUPPORTED_NON_INTERSECTING', intersectingPairs: [] } };
+-
+-  const panes = extractGlassPaneDescriptors(baked);
+-  const intersections = classifyGlassPaneIntersections(panes);
+-  const srcPos = baked.geometry.attributes.position;
+-  const srcNor = baked.geometry.attributes.normal;
+-  const srcCol = baked.geometry.attributes.aCol;
+-  const srcUv = baked.geometry.attributes.aUv;
+-  const srcSem = baked.geometry.attributes.aSem;
+-
+-  let totalTris = 0;
+-  for (const pane of panes) {
+-    const [cx, cy, cz] = pane.center;
+-    const remap = new Map();
+-    const pos = [], nor = [], col = [], uv = [], sem = [], idx = [];
+-    let nextV = 0;
+-    for (const srcI of pane.triangleIndices) {
+-      let localI = remap.get(srcI);
+-      if (localI === undefined) {
+-        localI = nextV++;
+-        remap.set(srcI, localI);
+-        pos.push(srcPos.getX(srcI) - cx, srcPos.getY(srcI) - cy, srcPos.getZ(srcI) - cz);
+-        nor.push(srcNor.getX(srcI), srcNor.getY(srcI), srcNor.getZ(srcI));
+-        col.push(srcCol.getX(srcI), srcCol.getY(srcI), srcCol.getZ(srcI));
+-        uv.push(srcUv.getX(srcI), srcUv.getY(srcI));
+-        sem.push(srcSem.getX(srcI), srcSem.getY(srcI), srcSem.getZ(srcI), srcSem.getW(srcI));
+-      }
+-      idx.push(localI);
+-    }
+-    const geo = new THREE.BufferGeometry();
+-    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+-    geo.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+-    geo.setAttribute('aCol', new THREE.Float32BufferAttribute(col, 3));
+-    geo.setAttribute('color', geo.attributes.aCol);
+-    geo.setAttribute('aUv', new THREE.Float32BufferAttribute(uv, 2));
+-    geo.setAttribute('aSem', new THREE.Float32BufferAttribute(sem, 4));
+-    geo.setIndex(new THREE.BufferAttribute(new Uint32Array(idx), 1));
+-    geo.computeBoundingBox();
+-    geo.computeBoundingSphere();
+-
+-    const mesh = new THREE.Mesh(geo, sharedGlassMaterial);
+-    mesh.name = `glass_pane:${pane.childId}`;
+-    mesh.position.set(cx, cy, cz);
+-    mesh.userData = { childId: pane.childId, sourceId: pane.sourceId, role: 'glass' };
+-    group.add(mesh);
+-    totalTris += pane.triangleCount;
+-  }
+-  return { paneCount: panes.length, triangleCount: totalTris, intersections };
+-}
+diff --git b/tools/creative_corner/glass_sort.test.mjs a/tools/creative_corner/glass_sort.test.mjs
+deleted file mode 100644
+index c179caf..0000000
+--- b/tools/creative_corner/glass_sort.test.mjs
++++ /dev/null
+@@ -1,612 +0,0 @@
+-import assert from 'node:assert/strict';
+-import { test } from 'node:test';
+-import { registerHooks } from 'node:module';
+-
+-const three = new URL('../../web/vendor/three/build/three.module.min.js', import.meta.url).href;
+-registerHooks({
+-  resolve(specifier, context, next) {
+-    if (specifier === 'three') return { url: three, shortCircuit: true };
+-    return next(specifier, context);
+-  },
+-});
+-
+-const T = await import('three');
+-const { buildManualPartFromSpec } = await import('../../research/vw_636/manualPartTransaction.mjs');
+-const { bakeCreativeParts } = await import('./creative_material_consumer.mjs');
+-const {
+-  extractGlassPaneDescriptors,
+-  sortGlassPanesBackToFront,
+-  classifyGlassPaneIntersections,
+-  compositeSortedOverCPU,
+-  buildOpaqueGeometryView,
+-  syncGlassPaneGroup,
+-} = await import('./glass_sort.mjs');
+-const { CREATIVE_GLASS_FS } = await import('../../web/tw-buildings/city/shaders.mjs');
+-
+-const spec = (id, role, construction, extra = {}) => ({
+-  id: 'test/' + id,
+-  origin: [0, 0],
+-  baseY: 0,
+-  widthM: 1.3,
+-  height: 1.5,
+-  depthM: 0.16,
+-  yawRad: 0,
+-  role,
+-  color: 0x90bfd2,
+-  ...(construction === 'solid' ? {} : { construction }),
+-  ...extra,
+-});
+-
+-function expectedWorldCenter(part) {
+-  const co = Math.cos(part.yaw);
+-  const si = Math.sin(part.yaw);
+-  const [ox, oz] = part.origin;
+-  const lo = [Infinity, Infinity, Infinity];
+-  const hi = [-Infinity, -Infinity, -Infinity];
+-  for (const [x, y] of part.poly) {
+-    for (const z of part.z) {
+-      const wx = ox + co * x + si * z;
+-      const wy = y;
+-      const wz = oz - si * x + co * z;
+-      if (wx < lo[0]) lo[0] = wx;
+-      if (wy < lo[1]) lo[1] = wy;
+-      if (wz < lo[2]) lo[2] = wz;
+-      if (wx > hi[0]) hi[0] = wx;
+-      if (wy > hi[1]) hi[1] = wy;
+-      if (wz > hi[2]) hi[2] = wz;
+-    }
+-  }
+-  return [(lo[0] + hi[0]) * 0.5, (lo[1] + hi[1]) * 0.5, (lo[2] + hi[2]) * 0.5];
+-}
+-
+-function near(a, b, eps = 1e-6) {
+-  assert.ok(Math.abs(a - b) <= eps, `expected ${a} ≈ ${b} (diff=${Math.abs(a - b)}, eps=${eps})`);
+-}
+-
+-function nearVec3(a, b, eps = 1e-6) {
+-  for (let i = 0; i < 3; i++) near(a[i], b[i], eps);
+-}
+-
+-// ---------------- POSITIVE TESTS (POS-1..8) ----------------
+-
+-test('POS-1: extractGlassPaneDescriptors extracts ONLY glass children from mixed board with exact metadata & centers', () => {
+-  const parts = [
+-    buildManualPartFromSpec(spec('w', 'wood', 'slats', { origin: [-4, 0], color: 0x8b6240 })),
+-    buildManualPartFromSpec(spec('t', 'tile', 'runningBond', { origin: [-2, 0], color: 0xb66045 })),
+-    buildManualPartFromSpec(spec('c', 'concrete', 'precast', { origin: [0, -2], color: 0x9aa0a6 })),
+-    buildManualPartFromSpec(spec('m', 'metal', 'openFrame', { origin: [2, 0], color: 0x5c646c })),
+-    buildManualPartFromSpec(spec('g', 'glass', 'glazedFrame', { origin: [0.4, 0.7], baseY: 0.2, yawRad: 0.35 })),
+-  ];
+-  const baked = bakeCreativeParts(parts);
+-  try {
+-    const panes = extractGlassPaneDescriptors(baked);
+-    const glassChildren = baked.children.filter((c) => c.part.role === 'glass');
+-    const nonGlassIds = new Set(baked.children.filter((c) => c.part.role !== 'glass').map((c) => c.childId));
+-
+-    assert.equal(panes.length, glassChildren.length);
+-    assert.ok(panes.length > 0);
+-
+-    const childById = new Map(glassChildren.map((c) => [c.childId, c]));
+-    for (const pane of panes) {
+-      assert.equal(pane.sourceId, 'test/g');
+-      assert.ok(childById.has(pane.childId), `unexpected childId ${pane.childId}`);
+-      assert.equal(nonGlassIds.has(pane.childId), false, 'non-glass member leaked into glass panes');
+-      assert.equal(pane.triangleCount, 12);
+-      assert.equal(pane.triangleIndices.length, 36);
+-      const expected = expectedWorldCenter(childById.get(pane.childId).part);
+-      nearVec3(pane.center, expected, 1e-6);
+-    }
+-  } finally {
+-    baked.geometry.dispose();
+-  }
+-});
+-
+-test('POS-2: sortGlassPanesBackToFront is insertion-order independent and reverses from back camera', () => {
+-  const nearPane = buildManualPartFromSpec(spec('near', 'glass', 'solid', {
+-    origin: [0, 1.5], widthM: 1.4, height: 1.5, depthM: 0.04,
+-  }));
+-  const farPane = buildManualPartFromSpec(spec('far', 'glass', 'solid', {
+-    origin: [0, -1.5], widthM: 1.4, height: 1.5, depthM: 0.04,
+-  }));
+-
+-  const bakedNF = bakeCreativeParts([nearPane, farPane]);
+-  const bakedFN = bakeCreativeParts([farPane, nearPane]);
+-  try {
+-    const panesNF = extractGlassPaneDescriptors(bakedNF);
+-    const panesFN = extractGlassPaneDescriptors(bakedFN);
+-
+-    const frontCam = [0, 1.5, 5];
+-    const backCam = [0, 1.5, -5];
+-
+-    const frontNF = sortGlassPanesBackToFront(panesNF, frontCam);
+-    const frontFN = sortGlassPanesBackToFront(panesFN, frontCam);
+-    assert.deepEqual(frontNF.map((s) => s.pane.childId), ['test/far', 'test/near']);
+-    assert.deepEqual(frontFN.map((s) => s.pane.childId), ['test/far', 'test/near']);
+-    assert.ok(frontNF[0].depth > frontNF[1].depth);
+-
+-    const backNF = sortGlassPanesBackToFront(panesNF, backCam);
+-    const backFN = sortGlassPanesBackToFront(panesFN, backCam);
+-    assert.deepEqual(backNF.map((s) => s.pane.childId), ['test/near', 'test/far']);
+-    assert.deepEqual(backFN.map((s) => s.pane.childId), ['test/near', 'test/far']);
+-    assert.ok(backNF[0].depth > backNF[1].depth);
+-  } finally {
+-    bakedNF.geometry.dispose();
+-    bakedFN.geometry.dispose();
+-  }
+-});
+-
+-test('POS-3: sortGlassPanesBackToFront supports explicit camera viewDir with oblique/rotated non-intersecting panes', () => {
+-  const pBack = buildManualPartFromSpec(spec('ob_back', 'glass', 'solid', {
+-    origin: [3.0, -3.0], widthM: 1.2, height: 1.4, depthM: 0.03, yawRad: 0.65, tiltRad: 0.25,
+-  }));
+-  const pMid = buildManualPartFromSpec(spec('ob_mid', 'glass', 'solid', {
+-    origin: [0.5, -0.5], widthM: 1.2, height: 1.4, depthM: 0.03, yawRad: -0.5, tiltRad: -0.2,
+-  }));
+-  const pFront = buildManualPartFromSpec(spec('ob_front', 'glass', 'solid', {
+-    origin: [-2.0, 2.0], widthM: 1.2, height: 1.4, depthM: 0.03, yawRad: 0.3,
+-  }));
+-
+-  const baked = bakeCreativeParts([pMid, pFront, pBack]);
+-  try {
+-    const panes = extractGlassPaneDescriptors(baked);
+-    assert.equal(classifyGlassPaneIntersections(panes).status, 'SUPPORTED_NON_INTERSECTING');
+-
+-    const cam = [-5, 1.0, 5];
+-    // Unnormalized oblique view direction pointing toward (+1, 0, -1)
+-    const forward = sortGlassPanesBackToFront(panes, cam, [2, 0, -2]);
+-    assert.deepEqual(forward.map((s) => s.pane.childId), ['test/ob_back', 'test/ob_mid', 'test/ob_front']);
+-    assert.ok(forward[0].depth > forward[1].depth && forward[1].depth > forward[2].depth);
+-
+-    const invForward = sortGlassPanesBackToFront(panes, cam, [-2, 0, 2]);
+-    assert.deepEqual(invForward.map((s) => s.pane.childId), ['test/ob_front', 'test/ob_mid', 'test/ob_back']);
+-  } finally {
+-    baked.geometry.dispose();
+-  }
+-});
+-
+-test('POS-4: classifyGlassPaneIntersections reports SUPPORTED_NON_INTERSECTING for parallel, staggered, and rotated panes', () => {
+-  // 1. Parallel spaced panes
+-  const parallel = bakeCreativeParts([
+-    buildManualPartFromSpec(spec('p1', 'glass', 'solid', { origin: [0, 0], depthM: 0.03 })),
+-    buildManualPartFromSpec(spec('p2', 'glass', 'solid', { origin: [0, 1.2], depthM: 0.03 })),
+-    buildManualPartFromSpec(spec('p3', 'glass', 'solid', { origin: [0, 2.4], depthM: 0.03 })),
+-  ]);
+-  // 2. Staggered side-by-side panes (overlapping Z bands, disjoint X bands)
+-  const staggered = bakeCreativeParts([
+-    buildManualPartFromSpec(spec('s1', 'glass', 'solid', { origin: [-2.0, 0.2], widthM: 1.0, depthM: 0.04 })),
+-    buildManualPartFromSpec(spec('s2', 'glass', 'solid', { origin: [0.0, 0.2], widthM: 1.0, depthM: 0.04 })),
+-    buildManualPartFromSpec(spec('s3', 'glass', 'solid', { origin: [2.0, 0.2], widthM: 1.0, depthM: 0.04 })),
+-  ]);
+-  // 3. Rotated non-intersecting panes
+-  const rotated = bakeCreativeParts([
+-    buildManualPartFromSpec(spec('r1', 'glass', 'solid', { origin: [-1.8, -1.0], widthM: 1.1, depthM: 0.03, yawRad: 0.55 })),
+-    buildManualPartFromSpec(spec('r2', 'glass', 'solid', { origin: [1.8, 1.0], widthM: 1.1, depthM: 0.03, yawRad: -0.65 })),
+-  ]);
+-  try {
+-    for (const baked of [parallel, staggered, rotated]) {
+-      const res = classifyGlassPaneIntersections(extractGlassPaneDescriptors(baked));
+-      assert.equal(res.supported, true);
+-      assert.equal(res.status, 'SUPPORTED_NON_INTERSECTING');
+-      assert.deepEqual(res.intersectingPairs, []);
+-    }
+-  } finally {
+-    parallel.geometry.dispose();
+-    staggered.geometry.dispose();
+-    rotated.geometry.dispose();
+-  }
+-});
+-
+-test('POS-5: compositeSortedOverCPU matches analytical linear over-blending, independent of input order, opposite from back', () => {
+-  const bg = [0.2, 0.3, 0.4];
+-  const far = { id: 'far', rgb: [0.9, 0.1, 0.2], alpha: 0.4, depth: 8.0 };
+-  const near = { id: 'near', rgb: [0.1, 0.8, 0.3], alpha: 0.6, depth: 3.0 };
+-
+-  const step1 = far.rgb.map((c, i) => c * far.alpha + bg[i] * (1 - far.alpha));
+-  const expectedFront = near.rgb.map((c, i) => c * near.alpha + step1[i] * (1 - near.alpha));
+-
+-  const resA = compositeSortedOverCPU(bg, [near, far]);
+-  const resB = compositeSortedOverCPU(bg, [far, near]);
+-  assert.deepEqual(resA.order, ['far', 'near']);
+-  assert.deepEqual(resB.order, ['far', 'near']);
+-  nearVec3(resA.rgb, expectedFront, 1e-12);
+-  nearVec3(resB.rgb, expectedFront, 1e-12);
+-
+-  // Back camera flips relative depths: near is now farther (depth 8), far is now closer (depth 3)
+-  const nearFromBack = { ...near, depth: 8.0 };
+-  const farFromBack = { ...far, depth: 3.0 };
+-  const backStep1 = near.rgb.map((c, i) => c * near.alpha + bg[i] * (1 - near.alpha));
+-  const expectedBack = far.rgb.map((c, i) => c * far.alpha + backStep1[i] * (1 - far.alpha));
+-
+-  const resBack = compositeSortedOverCPU(bg, [farFromBack, nearFromBack]);
+-  assert.deepEqual(resBack.order, ['near', 'far']);
+-  nearVec3(resBack.rgb, expectedBack, 1e-12);
+-  assert.ok(Math.abs(resBack.rgb[0] - resA.rgb[0]) > 0.1);
+-  assert.ok(Math.abs(resBack.rgb[1] - resA.rgb[1]) > 0.1);
+-});
+-
+-test('POS-6: compositeSortedOverCPU clips glass behind opaqueDepth and preserves background when occluded or alpha === 0', () => {
+-  const bg = [0.25, 0.5, 0.75];
+-  const lFront = { id: 'front', rgb: [0.8, 0.2, 0.1], alpha: 0.5, depth: 2.0 };
+-  const lMid = { id: 'mid', rgb: [0.1, 0.9, 0.4], alpha: 0.25, depth: 4.9 };
+-  const lAtOpaque = { id: 'atOpaque', rgb: [1, 1, 1], alpha: 0.9, depth: 5.0 };
+-  const lBehind = { id: 'behind', rgb: [0, 0, 0], alpha: 0.9, depth: 9.0 };
+-
+-  const res = compositeSortedOverCPU(bg, [lBehind, lFront, lAtOpaque, lMid], { opaqueDepth: 5.0 });
+-  assert.equal(res.clippedCount, 2);
+-  assert.deepEqual(res.order, ['mid', 'front']);
+-  const cMid = lMid.rgb.map((c, i) => c * 0.25 + bg[i] * 0.75);
+-  const cExpected = lFront.rgb.map((c, i) => c * 0.5 + cMid[i] * 0.5);
+-  nearVec3(res.rgb, cExpected, 1e-12);
+-
+-  // All occluded
+-  const allOccluded = compositeSortedOverCPU(bg, [lAtOpaque, lBehind], { opaqueDepth: 5.0 });
+-  assert.equal(allOccluded.clippedCount, 2);
+-  assert.deepEqual(allOccluded.order, []);
+-  assert.deepEqual(allOccluded.rgb, bg);
+-
+-  // Alpha === 0 preserves background exactly
+-  const zeroAlpha = compositeSortedOverCPU(bg, [
+-    { id: 'z1', rgb: [1, 0, 0], alpha: 0, depth: 4.0 },
+-    { id: 'z2', rgb: [0, 1, 0], alpha: 0, depth: 1.0 },
+-  ]);
+-  assert.equal(zeroAlpha.clippedCount, 0);
+-  assert.deepEqual(zeroAlpha.rgb, bg);
+-});
+-
+-test('POS-7: syncGlassPaneGroup creates centroid meshes sharing ONE material, exact local+pos === worldVert, and disposes old geometries', () => {
+-  const sharedMat = new T.ShaderMaterial();
+-  const group = new T.Group();
+-  const baked1 = bakeCreativeParts([
+-    buildManualPartFromSpec(spec('g1', 'glass', 'glazedFrame', { origin: [1.2, -0.4], baseY: 0.3, yawRad: 0.4 })),
+-    buildManualPartFromSpec(spec('w1', 'concrete', 'solid', { origin: [-2.0, 0] })),
+-  ]);
+-  const baked2 = bakeCreativeParts([
+-    buildManualPartFromSpec(spec('g2', 'glass', 'solid', { origin: [0, 1.0], depthM: 0.04 })),
+-  ]);
+-
+-  try {
+-    const panes1 = extractGlassPaneDescriptors(baked1);
+-    const stats1 = syncGlassPaneGroup(group, baked1, sharedMat);
+-    assert.equal(stats1.paneCount, panes1.length);
+-    assert.equal(group.children.length, panes1.length);
+-
+-    const srcPos = baked1.geometry.attributes.position;
+-    let disposedCount1 = 0;
+-    let matDisposeCalls = 0;
+-    const origMatDispose = sharedMat.dispose.bind(sharedMat);
+-    sharedMat.dispose = () => { matDisposeCalls++; origMatDispose(); };
+-
+-    for (let i = 0; i < group.children.length; i++) {
+-      const mesh = group.children[i];
+-      const pane = panes1[i];
+-      assert.ok(mesh instanceof T.Mesh);
+-      assert.equal(mesh.material, sharedMat);
+-      assert.equal(mesh.userData.role, 'glass');
+-      assert.equal(mesh.userData.childId, pane.childId);
+-      nearVec3([mesh.position.x, mesh.position.y, mesh.position.z], pane.center, 1e-6);
+-
+-      // Verify local vertices are centered around (0,0,0) and mesh.position + localVert === worldVert
+-      const posAttr = mesh.geometry.attributes.position;
+-      const worldSet = new Set(pane.triangleIndices);
+-      assert.equal(posAttr.count, worldSet.size);
+-      const localBox = new T.Box3().setFromBufferAttribute(posAttr);
+-      const localCenter = new T.Vector3();
+-      localBox.getCenter(localCenter);
+-      nearVec3([localCenter.x, localCenter.y, localCenter.z], [0, 0, 0], 1e-5);
+-
+-      const idxAttr = mesh.geometry.index;
+-      for (let k = 0; k < pane.triangleIndices.length; k++) {
+-        const srcVi = pane.triangleIndices[k];
+-        const locVi = idxAttr.getX(k);
+-        near(mesh.position.x + posAttr.getX(locVi), srcPos.getX(srcVi), 1e-5);
+-        near(mesh.position.y + posAttr.getY(locVi), srcPos.getY(srcVi), 1e-5);
+-        near(mesh.position.z + posAttr.getZ(locVi), srcPos.getZ(srcVi), 1e-5);
+-      }
+-
+-      const origDispose = mesh.geometry.dispose.bind(mesh.geometry);
+-      mesh.geometry.dispose = () => { disposedCount1++; origDispose(); };
+-    }
+-
+-    // Re-sync with baked2 disposes all baked1 pane geometries
+-    const stats2 = syncGlassPaneGroup(group, baked2, sharedMat);
+-    assert.equal(disposedCount1, panes1.length);
+-    assert.equal(matDisposeCalls, 0);
+-    assert.equal(stats2.paneCount, 1);
+-    assert.equal(group.children.length, 1);
+-    assert.equal(group.children[0].material, sharedMat);
+-
+-    // Clear with null disposes baked2 geometry too
+-    let disposedCount2 = 0;
+-    const g2 = group.children[0].geometry;
+-    const origDispose2 = g2.dispose.bind(g2);
+-    g2.dispose = () => { disposedCount2++; origDispose2(); };
+-    syncGlassPaneGroup(group, null, sharedMat);
+-    assert.equal(disposedCount2, 1);
+-    assert.equal(group.children.length, 0);
+-    assert.equal(matDisposeCalls, 0);
+-  } finally {
+-    baked1.geometry.dispose();
+-    baked2.geometry.dispose();
+-    sharedMat.dispose();
+-  }
+-});
+-
+-test('POS-8: buildOpaqueGeometryView excludes glass triangles, shares exact attribute buffers, and returns null when !hasGlass', () => {
+-  const bakedOpaque = bakeCreativeParts([
+-    buildManualPartFromSpec(spec('w', 'wood', 'slats', { origin: [0, 0] })),
+-    buildManualPartFromSpec(spec('c', 'concrete', 'precast', { origin: [2, 0] })),
+-  ]);
+-  const bakedMixed = bakeCreativeParts([
+-    buildManualPartFromSpec(spec('c2', 'concrete', 'precast', { origin: [-2, 0] })),
+-    buildManualPartFromSpec(spec('g2', 'glass', 'glazedFrame', { origin: [0, 0] })),
+-  ]);
+-  try {
+-    assert.equal(bakedOpaque.hasGlass, false);
+-    assert.equal(buildOpaqueGeometryView(bakedOpaque), null);
+-
+-    assert.equal(bakedMixed.hasGlass, true);
+-    const view = buildOpaqueGeometryView(bakedMixed);
+-    assert.ok(view !== null);
+-
+-    for (const name of ['position', 'normal', 'aCol', 'aUv', 'aSem', 'color']) {
+-      assert.equal(view.attributes[name], bakedMixed.geometry.attributes[name], `attribute ${name} was copied instead of shared`);
+-    }
+-
+-    const triCount = Math.floor(bakedMixed.geometry.drawRange.count / 3);
+-    const expectedOpaqueIndices = [];
+-    let glassTris = 0;
+-    const idx = bakedMixed.geometry.index;
+-    for (let t = 0; t < triCount; t++) {
+-      if (bakedMixed.childAt({ faceIndex: t })?.part.role === 'glass') {
+-        glassTris++;
+-      } else {
+-        expectedOpaqueIndices.push(idx.getX(t * 3), idx.getX(t * 3 + 1), idx.getX(t * 3 + 2));
+-      }
+-    }
+-    assert.ok(glassTris > 0);
+-    assert.equal(view.index.count, expectedOpaqueIndices.length);
+-    assert.deepEqual(Array.from(view.index.array), expectedOpaqueIndices);
+-    view.dispose();
+-  } finally {
+-    bakedOpaque.geometry.dispose();
+-    bakedMixed.geometry.dispose();
+-  }
+-});
+-
+-// ---------------- COUNTEREXAMPLES (NEG-1..12) ----------------
+-
+-test('NEG-1: classifyGlassPaneIntersections detects X-crossing intersecting panes and flags WAIT_INTERSECTING_GLASS_OIT', () => {
+-  const paneA = buildManualPartFromSpec(spec('crossA', 'glass', 'solid', {
+-    origin: [0, 0], widthM: 2.0, height: 1.5, depthM: 0.04, yawRad: Math.PI / 4,
+-  }));
+-  const paneB = buildManualPartFromSpec(spec('crossB', 'glass', 'solid', {
+-    origin: [0, 0], widthM: 2.0, height: 1.5, depthM: 0.04, yawRad: -Math.PI / 4,
+-  }));
+-  const baked = bakeCreativeParts([paneA, paneB]);
+-  const mat = new T.MeshBasicMaterial({ transparent: true });
+-  const group = new T.Group();
+-  try {
+-    const panes = extractGlassPaneDescriptors(baked);
+-    const res = classifyGlassPaneIntersections(panes);
+-    assert.equal(res.supported, false);
+-    assert.equal(res.status, 'WAIT_INTERSECTING_GLASS_OIT');
+-    assert.equal(res.intersectingPairs.length, 1);
+-    assert.equal(res.intersectingPairs[0].status, 'WAIT_INTERSECTING_GLASS_OIT');
+-
+-    const syncRes = syncGlassPaneGroup(group, baked, mat);
+-    assert.equal(syncRes.intersections.supported, false);
+-    assert.equal(syncRes.intersections.status, 'WAIT_INTERSECTING_GLASS_OIT');
+-  } finally {
+-    syncGlassPaneGroup(group, null, mat);
+-    mat.dispose();
+-    baked.geometry.dispose();
+-  }
+-});
+-
+-test('NEG-2: extractGlassPaneDescriptors returns empty [] on opaque-only board (zero leakage)', () => {
+-  const baked = bakeCreativeParts([
+-    buildManualPartFromSpec(spec('w', 'wood', 'slats', { origin: [-2, 0] })),
+-    buildManualPartFromSpec(spec('t', 'tile', 'runningBond', { origin: [0, 0] })),
+-    buildManualPartFromSpec(spec('c', 'concrete', 'precast', { origin: [2, 0] })),
+-    buildManualPartFromSpec(spec('m', 'metal', 'openFrame', { origin: [4, 0] })),
+-  ]);
+-  try {
+-    const panes = extractGlassPaneDescriptors(baked);
+-    assert.deepEqual(panes, []);
+-  } finally {
+-    baked.geometry.dispose();
+-  }
+-});
+-
+-test('NEG-3: extractGlassPaneDescriptors rejects null, missing geometry, and missing buffers', () => {
+-  assert.throws(() => extractGlassPaneDescriptors(null), /INVALID_BAKED_RESULT/);
+-  assert.throws(() => extractGlassPaneDescriptors(undefined), /INVALID_BAKED_RESULT/);
+-  assert.throws(() => extractGlassPaneDescriptors({ geometry: null, children: [] }), /INVALID_BAKED_RESULT/);
+-  assert.throws(() => extractGlassPaneDescriptors({ geometry: new T.BufferGeometry(), children: null }), /INVALID_BAKED_RESULT/);
+-
+-  const noIdx = new T.BufferGeometry();
+-  noIdx.setAttribute('position', new T.Float32BufferAttribute([0, 0, 0, 1, 0, 0, 0, 1, 0], 3));
+-  assert.throws(() => extractGlassPaneDescriptors({ geometry: noIdx, children: [] }), /MISSING_GEOMETRY_BUFFERS/);
+-  noIdx.dispose();
+-
+-  const noPos = new T.BufferGeometry();
+-  noPos.setIndex([0, 1, 2]);
+-  assert.throws(() => extractGlassPaneDescriptors({ geometry: noPos, children: [] }), /MISSING_GEOMETRY_BUFFERS/);
+-  noPos.dispose();
+-});
+-
+-test('NEG-4: sortGlassPanesBackToFront rejects non-array panes, invalid cameraPos, zero viewDir, and invalid pane center', () => {
+-  const validPane = [{ childId: 'p1', center: [0, 0, 0] }];
+-  assert.throws(() => sortGlassPanesBackToFront(null, [0, 0, 5]), /INVALID_PANES_ARRAY/);
+-  assert.throws(() => sortGlassPanesBackToFront({}, [0, 0, 5]), /INVALID_PANES_ARRAY/);
+-  assert.throws(() => sortGlassPanesBackToFront(validPane, [NaN, 0, 0]), /INVALID_CAMERA_POS/);
+-  assert.throws(() => sortGlassPanesBackToFront(validPane, [0, Infinity, 0]), /INVALID_CAMERA_POS/);
+-  assert.throws(() => sortGlassPanesBackToFront(validPane, [0, 1]), /INVALID_CAMERA_POS/);
+-  assert.throws(() => sortGlassPanesBackToFront(validPane, [0, 1, 2, 3]), /INVALID_CAMERA_POS/);
+-  assert.throws(() => sortGlassPanesBackToFront(validPane, [0, 0, 5], [0, 0, 0]), /ZERO_VIEW_DIR/);
+-  assert.throws(() => sortGlassPanesBackToFront(validPane, [0, 0, 5], [NaN, 0, 1]), /INVALID_VIEW_DIR/);
+-  assert.throws(() => sortGlassPanesBackToFront([{ childId: 'bad', center: [NaN, 0, 0] }], [0, 0, 5]), /INVALID_PANE_CENTER/);
+-  assert.throws(() => sortGlassPanesBackToFront([{ childId: 'missing' }], [0, 0, 5]), /INVALID_PANE_CENTER/);
+-});
+-
+-test('NEG-5: sortGlassPanesBackToFront tie-breaks equal-depth panes deterministically by childId', () => {
+-  const paneA = { childId: 'pane_a', center: [-2, 0, 0] };
+-  const paneB = { childId: 'pane_b', center: [2, 0, 0] };
+-  const paneC = { childId: 'pane_c', center: [0, 2, 0] };
+-
+-  const permutations = [
+-    [paneC, paneB, paneA],
+-    [paneB, paneC, paneA],
+-    [paneA, paneC, paneB],
+-    [paneB, paneA, paneC],
+-  ];
+-  for (const perm of permutations) {
+-    const byDist = sortGlassPanesBackToFront(perm, [0, 0, 5]);
+-    assert.deepEqual(byDist.map((s) => s.pane.childId), ['pane_a', 'pane_b', 'pane_c']);
+-
+-    const byViewDir = sortGlassPanesBackToFront(perm, [0, 0, 5], [0, 0, -1]);
+-    assert.deepEqual(byViewDir.map((s) => s.pane.childId), ['pane_a', 'pane_b', 'pane_c']);
+-  }
+-});
+-
+-test('NEG-6: compositeSortedOverCPU rejects invalid background RGB, non-array layers, NaN opaqueDepth, out-of-range alpha, and non-finite depth', () => {
+-  const validLayer = { id: 'ok', rgb: [0.5, 0.5, 0.5], alpha: 0.5, depth: 2 };
+-  assert.throws(() => compositeSortedOverCPU([NaN, 0, 0], [validLayer]), /INVALID_BACKGROUND_RGB/);
+-  assert.throws(() => compositeSortedOverCPU([0, 0], [validLayer]), /INVALID_BACKGROUND_RGB/);
+-  assert.throws(() => compositeSortedOverCPU([0, 0, 0], null), /INVALID_LAYERS/);
+-  assert.throws(() => compositeSortedOverCPU([0, 0, 0], {}), /INVALID_LAYERS/);
+-  assert.throws(() => compositeSortedOverCPU([0, 0, 0], [validLayer], { opaqueDepth: NaN }), /INVALID_OPAQUE_DEPTH/);
+-  assert.throws(() => compositeSortedOverCPU([0, 0, 0], [{ ...validLayer, alpha: -0.01 }]), /INVALID_LAYER_ALPHA/);
+-  assert.throws(() => compositeSortedOverCPU([0, 0, 0], [{ ...validLayer, alpha: 1.01 }]), /INVALID_LAYER_ALPHA/);
+-  assert.throws(() => compositeSortedOverCPU([0, 0, 0], [{ ...validLayer, alpha: NaN }]), /INVALID_LAYER_ALPHA/);
+-  assert.throws(() => compositeSortedOverCPU([0, 0, 0], [{ ...validLayer, depth: Infinity }]), /INVALID_LAYER_DEPTH/);
+-  assert.throws(() => compositeSortedOverCPU([0, 0, 0], [{ ...validLayer, depth: NaN }]), /INVALID_LAYER_DEPTH/);
+-});
+-
+-test('NEG-7: compositeSortedOverCPU proves non-commutative order sensitivity when swapping two pane depths', () => {
+-  const bg = [0.15, 0.15, 0.15];
+-  const warmAmber = { id: 'amber', rgb: [1.0, 0.4, 0.1], alpha: 0.55 };
+-  const coolCyan = { id: 'cyan', rgb: [0.1, 0.6, 0.9], alpha: 0.55 };
+-
+-  const amberFront = compositeSortedOverCPU(bg, [
+-    { ...warmAmber, depth: 2.0 },
+-    { ...coolCyan, depth: 6.0 },
+-  ]);
+-  const cyanFront = compositeSortedOverCPU(bg, [
+-    { ...warmAmber, depth: 6.0 },
+-    { ...coolCyan, depth: 2.0 },
+-  ]);
+-
+-  assert.deepEqual(amberFront.order, ['cyan', 'amber']);
+-  assert.deepEqual(cyanFront.order, ['amber', 'cyan']);
+-  const delta = Math.hypot(
+-    amberFront.rgb[0] - cyanFront.rgb[0],
+-    amberFront.rgb[1] - cyanFront.rgb[1],
+-    amberFront.rgb[2] - cyanFront.rgb[2],
+-  );
+-  assert.ok(delta > 0.25, `expected strong non-commutative color difference, got ${delta}`);
+-});
+-
+-test('NEG-8: syncGlassPaneGroup rejects missing group or missing sharedGlassMaterial', () => {
+-  const mat = new T.MeshBasicMaterial();
+-  const group = new T.Group();
+-  const baked = bakeCreativeParts([buildManualPartFromSpec(spec('g', 'glass', 'solid'))]);
+-  try {
+-    assert.throws(() => syncGlassPaneGroup(null, baked, mat), /INVALID_GLASS_GROUP_ARGS/);
+-    assert.throws(() => syncGlassPaneGroup(group, baked, null), /INVALID_GLASS_GROUP_ARGS/);
+-    assert.throws(() => syncGlassPaneGroup(undefined, null, undefined), /INVALID_GLASS_GROUP_ARGS/);
+-  } finally {
+-    baked.geometry.dispose();
+-    mat.dispose();
+-  }
+-});
+-
+-test('NEG-9: syncGlassPaneGroup(group, null, mat) disposes all pane geometries leaving 0 children without disposing sharedGlassMaterial', () => {
+-  const mat = new T.ShaderMaterial();
+-  const group = new T.Group();
+-  const baked = bakeCreativeParts([
+-    buildManualPartFromSpec(spec('g', 'glass', 'glazedFrame', { widthM: 1.3, height: 1.5 })),
+-  ]);
+-  let matDisposed = 0;
+-  const origMatDispose = mat.dispose.bind(mat);
+-  mat.dispose = () => { matDisposed++; origMatDispose(); };
+-
+-  try {
+-    syncGlassPaneGroup(group, baked, mat);
+-    assert.ok(group.children.length > 0);
+-    let geoDisposeCount = 0;
+-    const expectedDisposals = group.children.length;
+-    for (const child of group.children) {
+-      const origGeoDispose = child.geometry.dispose.bind(child.geometry);
+-      child.geometry.dispose = () => { geoDisposeCount++; origGeoDispose(); };
+-    }
+-
+-    const cleared = syncGlassPaneGroup(group, null, mat);
+-    assert.equal(cleared.paneCount, 0);
+-    assert.equal(cleared.triangleCount, 0);
+-    assert.equal(group.children.length, 0);
+-    assert.equal(geoDisposeCount, expectedDisposals);
+-    assert.equal(matDisposed, 0);
+-  } finally {
+-    baked.geometry.dispose();
+-    origMatDispose();
+-  }
+-});
+-
+-test('NEG-10: CREATIVE_GLASS_FS does NOT hardcode opaque alpha = 1.0 and outputs Fresnel-modulated transparent alpha < 1.0', () => {
+-  assert.doesNotMatch(CREATIVE_GLASS_FS, /gl_FragColor\s*=\s*vec4\s*\([^;]*,\s*1(?:\.0*)?\s*\)/);
+-  assert.match(CREATIVE_GLASS_FS, /gl_FragColor\s*=\s*vec4\s*\(\s*finishCol\s*\(\s*col\s*,\s*wp\s*\)\s*,\s*alpha\s*\)/);
+-  assert.match(CREATIVE_GLASS_FS, /pow\s*\(\s*1\.\s*-\s*ndv\s*,\s*5\.\s*\)/);
+-  assert.match(CREATIVE_GLASS_FS, /float alpha\s*=\s*clamp\s*\(\s*baseAlpha\s*\+\s*fres/);
+-
+-  // Verify the exact shader alpha formula remains strictly < 1.0 across all finishes and viewing angles
+-  for (const fi of [0, 1, 2]) {
+-    const f0 = fi === 1 ? 0.068 : (fi === 2 ? 0.042 : 0.048);
+-    const baseAlpha = fi === 1 ? 0.38 : (fi === 2 ? 0.18 : 0.24);
+-    for (const ndv of [0.0, 0.25, 0.5, 0.75, 1.0]) {
+-      for (const sunGlint of [0.0, 2.0]) {
+-        const fres = f0 + (1 - f0) * Math.pow(1 - ndv, 5);
+-        const raw = baseAlpha + fres * 0.56 + Math.min(sunGlint * 0.25, 0.22);
+-        const alpha = Math.min(0.88, Math.max(0.16, raw));
+-        assert.ok(alpha < 1.0 && alpha <= 0.88, `glass alpha must be < 1.0, got ${alpha}`);
+-      }
+-    }
+-    // Straight-on view without sun glint must clearly be transparent (< 0.5)
+-    const normalAlpha = baseAlpha + f0 * 0.56;
+-    assert.ok(normalAlpha < 0.5, `normal-incidence glass alpha must be translucent (<0.5), got ${normalAlpha}`);
+-  }
+-});
+-
+-test('NEG-11: classifyGlassPaneIntersections rejects non-array input', () => {
+-  for (const bad of [null, undefined, {}, 'panes', 42]) {
+-    assert.throws(() => classifyGlassPaneIntersections(bad), /INVALID_PANES_ARRAY/);
+-  }
+-});
+-
+-test('NEG-12: glazedFrame 4x2 has 8 glass panes (96 tris) and 32 metal frames; extractGlassPaneDescriptors returns ONLY the 8 panes', () => {
+-  // widthM=2.6 -> round(2.6/0.65)=4 cols; height=1.5 -> round(1.5/0.75)=2 rows => 8 cells (8 glass + 32 metal)
+-  const framed = buildManualPartFromSpec(spec('framed4x2', 'glass', 'glazedFrame', {
+-    widthM: 2.6, height: 1.5, depthM: 0.18,
+-  }));
+-  const baked = bakeCreativeParts([framed]);
+-  try {
+-    const metalChildren = baked.children.filter((c) => c.part.role === 'metal');
+-    const glassChildren = baked.children.filter((c) => c.part.role === 'glass');
+-    assert.equal(metalChildren.length, 32);
+-    assert.equal(glassChildren.length, 8);
+-
+-    const panes = extractGlassPaneDescriptors(baked);
+-    assert.equal(panes.length, 8);
+-    const totalTris = panes.reduce((n, p) => n + p.triangleCount, 0);
+-    assert.equal(totalTris, 96);
+-
+-    const metalIds = new Set(metalChildren.map((c) => c.childId));
+-    for (const pane of panes) {
+-      assert.ok(pane.childId.endsWith('/infill'), `expected /infill glass pane, got ${pane.childId}`);
+-      assert.equal(metalIds.has(pane.childId), false, `metal frame ${pane.childId} leaked into glass panes`);
+-      assert.equal(pane.triangleCount, 12);
+-    }
+-  } finally {
+-    baked.geometry.dispose();
+-  }
+-});
+diff --git b/tools/creative_corner/index.html a/tools/creative_corner/index.html
+index 023c446..a97709a 100644
+--- b/tools/creative_corner/index.html
++++ a/tools/creative_corner/index.html
+@@ -130,8 +130,6 @@ body:has(#material-note:not([hidden])) #selection{bottom:181px}body:has(#materia
+ </div></details>
+ <details id="advanced"><summary>精确尺寸</summary><div class="surface">
+ <label for="parts">选中构件 <span id="count"></span></label><select id="parts" aria-label="选中构件"></select>
+-<label for="surface-finish-select">表面工艺</label><select id="surface-finish-select" aria-label="表面工艺"></select>
+-<label for="surface-color-input">基色／漆色 <input id="surface-color-input" type="color" aria-label="基础颜色" value="#d28a49" style="width:48px;height:30px;padding:2px;vertical-align:middle"></label>
+ <div id="sizes"></div></div></details>
+ <div id="handles" aria-label="直接建造尺寸工具"><svg id="selected-leaders" aria-hidden="true"><g id="leader-x"><line/><circle r="3"/></g><g id="leader-y"><line/><circle r="3"/></g><g id="leader-z"><line/><circle r="3"/></g><g id="leader-rotation"><line/><circle r="3"/></g></svg><div id="selected-rotation-tools" hidden aria-label="选中构件直接旋转"><button id="selected-rotate" aria-label="左右拖转已放置构件" title="左右拖动预览水平旋转；轻点精确角度"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 11a7 7 0 1 1 2 6M3 6v5h5"/></svg><span>水平拖转</span><output>0°</output></button><button id="selected-tilt" aria-label="上下倾斜已放置构件" title="上下拖动局部纵面倾斜；另一轴暂不支持"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20 20 8M6 16 3 19 6 22M18 12l3-3-3-3M12 3v6"/></svg><span>倾斜</span><output>0°</output></button></div>
+ <button class="handle" id="handle-x" data-axis="x" title="拖动改变宽度" aria-label="拖动改变宽度"><svg viewBox="0 0 24 24"><path d="M3 12h18m-18 0 4-4m-4 4 4 4m14-4-4-4m4 4-4 4"/></svg><small>宽</small></button>
+diff --git b/tools/creative_corner/material_anchor.mjs a/tools/creative_corner/material_anchor.mjs
+deleted file mode 100644
+index 6f2bf86..0000000
+--- b/tools/creative_corner/material_anchor.mjs
++++ /dev/null
+@@ -1,138 +0,0 @@
+-// Independent creative material anchor & transaction consistency module (VW-187/393/430 consumer).
+-// Separates member-local metric UV anchors from world coordinates, enforces deterministic
+-// per-subpart seeds, fixes single-commit copy/undo for legacy parts without uvAnchor,
+-// and provides atomic preflight-validated batch restoration.
+-
+-import {
+-  isCanonicalManualPart,
+-  isTrueSubpartChild,
+-  resolveAnchorMode,
+-  resolvePartLocalFrame,
+-  localFaceBasis,
+-  defaultGrainAxis,
+-  stableSubpartSeed,
+-  safeNormalize3,
+-} from '../../web/tw-buildings/city/material_local.mjs';
+-import { buildManualPartFromSpec } from '../../research/vw_636/manualPartTransaction.mjs';
+-
+-export {
+-  isCanonicalManualPart,
+-  isTrueSubpartChild,
+-  resolveAnchorMode,
+-  resolvePartLocalFrame,
+-  localFaceBasis,
+-  defaultGrainAxis,
+-  stableSubpartSeed,
+-  safeNormalize3,
+-};
+-
+-function assertBoard(board) {
+-  if (!board || typeof board.copy !== 'function' || typeof board.create !== 'function' || typeof board.get !== 'function') {
+-    throw new Error('INVALID_TRANSACTION_BOARD');
+-  }
+-}
+-
+-/**
+- * Copy an existing part (including legacy parts without explicit uvAnchorMode) in ONE
+- * atomic board transaction so a single board.undo() completely removes the copy with
+- * zero leftover duplicates and zero double-commit history pollution.
+- */
+-export function copyPartWithMaterialAnchor(board, id, newId, offset = [0, 0], opts = {}) {
+-  assertBoard(board);
+-  if (typeof newId !== 'string' || !newId.trim() || newId === id) {
+-    throw new Error('INVALID_COPY_TARGET_ID');
+-  }
+-  if (!Array.isArray(offset) || offset.length !== 2 || !offset.every(v => typeof v === 'number' && Number.isFinite(v))) {
+-    throw new Error('INVALID_COPY_OFFSET');
+-  }
+-  const before = board.get(id);
+-  // Verify the source part has a finite, valid local anchor frame before copying.
+-  const anchorMode = resolveAnchorMode(before.part);
+-  if (anchorMode === 'local') {
+-    resolvePartLocalFrame(before.part);
+-  }
+-  // Single atomic copy transaction: revision increments by exactly 1, historyDepth by exactly 1.
+-  return board.copy(id, newId, offset, opts);
+-}
+-
+-/**
+- * Toggle or explicitly set a part's UV anchor mode ('local' | 'world') or grain axis ('x' | 'y')
+- * without modifying authoritative geometry, dimensions, or ID.
+- */
+-export function previewAnchorPolicyChange(board, id, change = {}, opts = {}) {
+-  assertBoard(board);
+-  if (!change || typeof change !== 'object' || Array.isArray(change)) {
+-    throw new Error('INVALID_ANCHOR_CHANGE');
+-  }
+-  const allowed = new Set(['uvAnchorMode', 'grainAxis']);
+-  const keys = Object.keys(change);
+-  if (!keys.length) throw new Error('EMPTY_ANCHOR_CHANGE');
+-  for (const k of keys) {
+-    if (!allowed.has(k)) throw new Error(`UNKNOWN_ANCHOR_FIELD:${k}`);
+-  }
+-  if (change.uvAnchorMode !== undefined && change.uvAnchorMode !== 'local' && change.uvAnchorMode !== 'world') {
+-    throw new Error(`UNKNOWN_UV_ANCHOR_MODE:${String(change.uvAnchorMode)}`);
+-  }
+-  if (change.grainAxis !== undefined && change.grainAxis !== 'x' && change.grainAxis !== 'y') {
+-    throw new Error(`UNKNOWN_GRAIN_AXIS:${String(change.grainAxis)}`);
+-  }
+-  return board.previewControlledEdit(id, {
+-    ...opts,
+-    op: 'anchor_policy',
+-    transform: (part) => {
+-      const nextMeta = { ...part.meta };
+-      if (change.uvAnchorMode !== undefined) nextMeta.uvAnchorMode = change.uvAnchorMode;
+-      if (change.grainAxis !== undefined) nextMeta.grainAxis = change.grainAxis;
+-      return { ...part, meta: nextMeta };
+-    },
+-  });
+-}
+-
+-/**
+- * Atomic all-or-nothing batch restore of manual part specs with material anchors.
+- * Preflight validates every spec (including duplicate IDs, retired IDs, existing IDs,
+- * and local-frame finiteness) BEFORE writing anything to the board.
+- */
+-export function restoreMaterialAnchorBatch(board, specs, { expectedRevision } = {}) {
+-  assertBoard(board);
+-  if (!Array.isArray(specs) || specs.length === 0) {
+-    throw new Error('EMPTY_RESTORE_BATCH');
+-  }
+-  if (expectedRevision !== undefined && expectedRevision !== board.revision) {
+-    throw new Error('STALE_REVISION');
+-  }
+-  const seen = new Set();
+-  const validatedSpecs = [];
+-  for (let i = 0; i < specs.length; i++) {
+-    const raw = specs[i];
+-    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+-      throw new Error(`INVALID_RESTORE_ITEM:${i}`);
+-    }
+-    const built = buildManualPartFromSpec(raw);
+-    if (seen.has(built.id)) throw new Error(`DUPLICATE_RESTORE_ID:${built.id}`);
+-    if (board.has(built.id)) throw new Error(`EXISTING_INSTANCE_ID:${built.id}`);
+-    if (typeof board.isRetired === 'function' && board.isRetired(built.id)) {
+-      throw new Error(`RETIRED_INSTANCE_ID:${built.id}`);
+-    }
+-    const mode = resolveAnchorMode(built);
+-    if (mode === 'local') resolvePartLocalFrame(built);
+-    seen.add(built.id);
+-    validatedSpecs.push(raw);
+-  }
+-  const records = [];
+-  const rollbackCount = () => {
+-    while (records.length > 0) {
+-      records.pop();
+-      board.undo({ expectedRevision: board.revision, expectedHead: board.historyHead });
+-    }
+-  };
+-  try {
+-    for (const raw of validatedSpecs) {
+-      records.push(board.create(raw, { expectedRevision: board.revision }));
+-    }
+-  } catch (err) {
+-    rollbackCount();
+-    throw err;
+-  }
+-  return records;
+-}
+diff --git b/tools/creative_corner/material_anchor.test.mjs a/tools/creative_corner/material_anchor.test.mjs
+deleted file mode 100644
+index d30a91b..0000000
+--- b/tools/creative_corner/material_anchor.test.mjs
++++ /dev/null
+@@ -1,671 +0,0 @@
+-import assert from 'node:assert/strict';
+-import { test } from 'node:test';
+-import { registerHooks } from 'node:module';
+-
+-const three = new URL('../../web/vendor/three/build/three.module.min.js', import.meta.url).href;
+-registerHooks({
+-  resolve(specifier, context, next) {
+-    if (specifier === 'three') return { url: three, shortCircuit: true };
+-    return next(specifier, context);
+-  },
+-});
+-
+-await import('three');
+-const {
+-  ManualPartTransactionPort,
+-  buildManualPartFromSpec,
+-} = await import('../../research/vw_636/manualPartTransaction.mjs');
+-const { prepareTiltPlacement, tiltExistingPart } = await import('./manual_tilt.mjs');
+-const { bakeCreativeParts, defaultConstruction } = await import('./creative_material_consumer.mjs');
+-const { bakeSector } = await import('../../web/tw-buildings/city/bake.mjs');
+-const {
+-  CREATIVE_ROLES,
+-  decodeSurfaceMode,
+-} = await import('../../web/tw-buildings/city/material_local.mjs');
+-const {
+-  copyPartWithMaterialAnchor,
+-  previewAnchorPolicyChange,
+-  restoreMaterialAnchorBatch,
+-  isCanonicalManualPart,
+-  resolveAnchorMode,
+-  resolvePartLocalFrame,
+-  localFaceBasis,
+-  defaultGrainAxis,
+-  stableSubpartSeed,
+-  safeNormalize3,
+-} = await import('./material_anchor.mjs');
+-
+-const spec = (id, role, extra = {}) => ({
+-  id: `test/${id}`,
+-  role,
+-  color: 0xa09c90,
+-  origin: [1.2, -0.8],
+-  baseY: 0.18,
+-  widthM: 2.3,
+-  height: 1.7,
+-  depthM: 0.19,
+-  yawRad: 0.43,
+-  ...extra,
+-});
+-
+-function buf(g) {
+-  return ['position', 'normal', 'aCol', 'aUv', 'aSem', 'index'].map(k =>
+-    Array.from(k === 'index' ? g.index.array : g.attributes[k].array)
+-  );
+-}
+-
+-function near(a, b, tol = 1e-6) {
+-  assert.ok(Math.abs(a - b) <= tol, `expected ${a} ≈ ${b} (diff=${Math.abs(a - b)}, tol=${tol})`);
+-}
+-
+-function dot3(a, b) {
+-  return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+-}
+-
+-function maxArrayDiff(a, b) {
+-  assert.equal(a.length, b.length);
+-  let m = 0;
+-  for (let i = 0; i < a.length; i++) {
+-    const d = Math.abs(a[i] - b[i]);
+-    if (d > m) m = d;
+-  }
+-  return m;
+-}
+-
+-// ============================================================================
+-// POSITIVE TESTS (POS-1..8)
+-// ============================================================================
+-
+-test('POS-1: local UV invariance under arbitrary world translation (+0.173, 0, +0.237) across all 5 roles with 6-buffer semantics preserved', () => {
+-  for (const role of CREATIVE_ROLES) {
+-    for (const construction of ['solid', defaultConstruction('wall', role)]) {
+-      const board = new ManualPartTransactionPort('test');
+-      const rec = board.create(spec(`t_${role}_${construction}`, role, {
+-        ...(construction === 'solid' ? {} : { construction }),
+-      }), { expectedRevision: board.revision });
+-
+-      const beforeSector = bakeSector([rec.part]);
+-      const beforeCreative = bakeCreativeParts([rec.part]);
+-
+-      const moved = board.move(rec.id, { dxM: 0.173, dzM: 0.237, dyM: 0 }, {
+-        expectedRevision: board.revision,
+-        expectedVersion: rec.version,
+-      });
+-
+-      const afterSector = bakeSector([moved.part]);
+-      const afterCreative = bakeCreativeParts([moved.part]);
+-
+-      // Verify 6-buffer semantics and exact UV invariance on both bakeSector and bakeCreativeParts
+-      for (const [b, a] of [[beforeSector, afterSector], [beforeCreative, afterCreative]]) {
+-        const bg = b.geometry;
+-        const ag = a.geometry;
+-        assert.ok(bg.attributes.position && bg.attributes.normal && bg.attributes.aCol && bg.attributes.aUv && bg.attributes.aSem && bg.index);
+-        assert.ok(ag.attributes.position && ag.attributes.normal && ag.attributes.aCol && ag.attributes.aUv && ag.attributes.aSem && ag.index);
+-
+-        const uvDrift = maxArrayDiff(bg.attributes.aUv.array, ag.attributes.aUv.array);
+-        assert.ok(uvDrift <= 1e-6, `${role}/${construction} UV drift too large: ${uvDrift}`);
+-
+-        assert.deepEqual(Array.from(bg.attributes.normal.array), Array.from(ag.attributes.normal.array));
+-        assert.deepEqual(Array.from(bg.attributes.aCol.array), Array.from(ag.attributes.aCol.array));
+-        assert.deepEqual(Array.from(bg.attributes.aSem.array), Array.from(ag.attributes.aSem.array));
+-        assert.deepEqual(Array.from(bg.index.array), Array.from(ag.index.array));
+-
+-        const p0 = bg.attributes.position.array;
+-        const p1 = ag.attributes.position.array;
+-        assert.equal(p0.length, p1.length);
+-        for (let i = 0; i < p0.length; i += 3) {
+-          near(p1[i] - p0[i], 0.173, 1e-5);
+-          near(p1[i + 1] - p0[i + 1], 0, 1e-5);
+-          near(p1[i + 2] - p0[i + 2], 0.237, 1e-5);
+-        }
+-
+-        const sem = ag.attributes.aSem.array;
+-        for (let i = 3; i < sem.length; i += 4) {
+-          const decoded = decodeSurfaceMode(sem[i]);
+-          assert.equal(decoded.active, true);
+-          assert.equal(decoded.worldAnchor, false);
+-        }
+-      }
+-
+-      beforeSector.geometry.dispose();
+-      afterSector.geometry.dispose();
+-      beforeCreative.geometry.dispose();
+-      afterCreative.geometry.dispose();
+-    }
+-  }
+-});
+-
+-test('POS-2: local UV invariance under arbitrary supported yaw rotations (0°, 30°, 45°, 90°, 137°, -65°)', () => {
+-  const anglesDeg = [0, 30, 45, 90, 137, -65];
+-  for (const role of CREATIVE_ROLES) {
+-    const construction = defaultConstruction('wall', role);
+-    const refPart = buildManualPartFromSpec(spec(`yaw_${role}_0`, role, { yawRad: 0, construction }));
+-    const refSector = bakeSector([refPart]);
+-    const refCreative = bakeCreativeParts([refPart]);
+-
+-    for (const deg of anglesDeg) {
+-      const yawRad = (deg * Math.PI) / 180;
+-      const rotPart = buildManualPartFromSpec(spec(`yaw_${role}_${deg}`, role, { yawRad, construction }));
+-      const frame = resolvePartLocalFrame(rotPart);
+-      near(Math.hypot(...frame.Lx), 1, 1e-12);
+-      near(Math.hypot(...frame.Ly), 1, 1e-12);
+-      near(Math.hypot(...frame.Lz), 1, 1e-12);
+-      near(dot3(frame.Lx, frame.Ly), 0, 1e-12);
+-      near(dot3(frame.Lx, frame.Lz), 0, 1e-12);
+-      near(dot3(frame.Ly, frame.Lz), 0, 1e-12);
+-
+-      const rotSector = bakeSector([rotPart]);
+-      const rotCreative = bakeCreativeParts([rotPart]);
+-
+-      assert.ok(maxArrayDiff(refSector.geometry.attributes.aUv.array, rotSector.geometry.attributes.aUv.array) <= 1e-5);
+-      assert.ok(maxArrayDiff(refCreative.geometry.attributes.aUv.array, rotCreative.geometry.attributes.aUv.array) <= 1e-5);
+-      assert.deepEqual(Array.from(refSector.geometry.index.array), Array.from(rotSector.geometry.index.array));
+-      assert.deepEqual(Array.from(refCreative.geometry.index.array), Array.from(rotCreative.geometry.index.array));
+-
+-      rotSector.geometry.dispose();
+-      rotCreative.geometry.dispose();
+-    }
+-
+-    refSector.geometry.dispose();
+-    refCreative.geometry.dispose();
+-  }
+-});
+-
+-test('POS-3: local UV invariance under local-plane tilt (+30°, -45°)', () => {
+-  const tiltsDeg = [30, -45];
+-  for (const role of CREATIVE_ROLES) {
+-    const construction = defaultConstruction('wall', role);
+-    const refPart = buildManualPartFromSpec(spec(`tilt_${role}_0`, role, { tiltRad: 0, construction }));
+-    const refSector = bakeSector([refPart]);
+-    const refCreative = bakeCreativeParts([refPart]);
+-
+-    for (const deg of tiltsDeg) {
+-      const tiltRad = (deg * Math.PI) / 180;
+-      const tiltedViaSpec = buildManualPartFromSpec(spec(`tilt_${role}_${deg}`, role, { tiltRad, construction }));
+-      const tiltedPlacement = prepareTiltPlacement(spec(`tiltp_${role}_${deg}`, role, { construction }), tiltRad, 0.18).part;
+-      const tiltedExisting = tiltExistingPart(refPart, tiltRad);
+-
+-      for (const candidate of [tiltedViaSpec, tiltedPlacement, tiltedExisting]) {
+-        const s = bakeSector([candidate]);
+-        const c = bakeCreativeParts([candidate]);
+-        assert.ok(maxArrayDiff(refSector.geometry.attributes.aUv.array, s.geometry.attributes.aUv.array) <= 1e-5);
+-        assert.ok(maxArrayDiff(refCreative.geometry.attributes.aUv.array, c.geometry.attributes.aUv.array) <= 1e-5);
+-        s.geometry.dispose();
+-        c.geometry.dispose();
+-      }
+-    }
+-
+-    refSector.geometry.dispose();
+-    refCreative.geometry.dispose();
+-  }
+-});
+-
+-test('POS-4: aspect-ratio resize 2.09 -> 2.11 -> 2.09m across wood, metal, tile — zero 90° basis flip (duAlongX === 1, dvAlongY === 1)', () => {
+-  for (const role of ['wood', 'metal', 'tile']) {
+-    for (const axis of ['y', 'x']) {
+-      const board = new ManualPartTransactionPort('test');
+-      const initDims = axis === 'y'
+-        ? { widthM: 2.0, height: 2.09 }
+-        : { widthM: 2.09, height: 2.0 };
+-      const rec0 = board.create(spec(`ar_${role}_${axis}`, role, initDims), { expectedRevision: board.revision });
+-      const recUp = board.resize(rec0.id, { axis, deltaM: 0.02, anchor: 'min' }, {
+-        expectedRevision: board.revision,
+-        expectedVersion: rec0.version,
+-      });
+-      const recBack = board.resize(recUp.id, { axis, deltaM: -0.02, anchor: 'min' }, {
+-        expectedRevision: board.revision,
+-        expectedVersion: recUp.version,
+-      });
+-
+-      const checkBasisAndBakedUv = (part) => {
+-        const frame = resolvePartLocalFrame(part);
+-        const [U, V] = localFaceBasis(frame.Lz, frame);
+-        const duAlongX = dot3(U, frame.Lx);
+-        const dvAlongY = dot3(V, frame.Ly);
+-        near(duAlongX, 1, 1e-12);
+-        near(dvAlongY, 1, 1e-12);
+-
+-        const baked = bakeSector([part]);
+-        // In bakeSector: face 0 is A (4 verts), face 1 is B (front face, 4 verts at indices 4..7).
+-        const uv = baked.geometry.attributes.aUv.array;
+-        const u0 = uv[4 * 2], v0 = uv[4 * 2 + 1];
+-        const u1 = uv[5 * 2], v1 = uv[5 * 2 + 1];
+-        const u3 = uv[7 * 2], v3 = uv[7 * 2 + 1];
+-        near((u1 - u0) / part.meta.widthM, 1, 1e-5);
+-        near((v1 - v0) / part.meta.widthM, 0, 1e-5);
+-        near((u3 - u0) / part.meta.height, 0, 1e-5);
+-        near((v3 - v0) / part.meta.height, 1, 1e-5);
+-        return baked;
+-      };
+-
+-      const b0 = checkBasisAndBakedUv(rec0.part);
+-      const bUp = checkBasisAndBakedUv(recUp.part);
+-      const bBack = checkBasisAndBakedUv(recBack.part);
+-      assert.deepEqual(buf(b0.geometry), buf(bBack.geometry));
+-
+-      b0.geometry.dispose();
+-      bUp.geometry.dispose();
+-      bBack.geometry.dispose();
+-    }
+-  }
+-});
+-
+-test('POS-5: deterministic stableSubpartSeed across moves/rotations/undo, distinct adjacent bricks/slats (r0c0 vs r0c1), and no separator collision', () => {
+-  // No separator collision: length-prefixed FNV-1a
+-  const s1 = stableSubpartSeed('a', 'b|c', 'wood');
+-  const s2 = stableSubpartSeed('a|b', 'c', 'wood');
+-  assert.notEqual(s1, s2);
+-  assert.ok(s1 > 0 && s1 < 1);
+-  assert.ok(s2 > 0 && s2 < 1);
+-  assert.notEqual(stableSubpartSeed('a', 'b', 'c|d'), stableSubpartSeed('a', 'b|c', 'd'));
+-
+-  // Distinct adjacent bricks/slats (r0c0 vs r0c1)
+-  assert.notEqual(
+-    stableSubpartSeed('test/wall', 'test/wall/derived/panel/r0c0/whole', 'tile'),
+-    stableSubpartSeed('test/wall', 'test/wall/derived/panel/r0c1/whole', 'tile'),
+-  );
+-  assert.notEqual(
+-    stableSubpartSeed('test/wall', 'test/wall/derived/panel/r0c0/whole', 'wood'),
+-    stableSubpartSeed('test/wall', 'test/wall/derived/panel/r0c1/whole', 'wood'),
+-  );
+-
+-  // Deterministic across moves, rotations, and undo
+-  for (const [role, construction] of [['tile', 'runningBond'], ['wood', 'slats']]) {
+-    const board = new ManualPartTransactionPort('test');
+-    const rec = board.create(spec(`seed_${role}`, role, { construction }), { expectedRevision: board.revision });
+-    const baked0 = bakeCreativeParts([rec.part]);
+-    const seeds0 = new Map(
+-      baked0.children.map((c, idx) => {
+-        const range = baked0.ranges[idx];
+-        const firstVert = baked0.lists[range.tier][range.start];
+-        const seedInSem = baked0.geometry.attributes.aSem.array[firstVert * 4 + 1];
+-        return [c.childId, seedInSem];
+-      })
+-    );
+-    assert.ok(seeds0.size >= 2);
+-    const seedValues = [...seeds0.values()];
+-    assert.equal(new Set(seedValues).size, seedValues.length, 'all derived children should have distinct seeds');
+-
+-    const moved = board.move(rec.id, { dxM: 5.5, dzM: -3.25, dyM: 1.1 }, {
+-      expectedRevision: board.revision,
+-      expectedVersion: rec.version,
+-    });
+-    const bakedMoved = bakeCreativeParts([moved.part]);
+-    bakedMoved.children.forEach((c, idx) => {
+-      const range = bakedMoved.ranges[idx];
+-      const firstVert = bakedMoved.lists[range.tier][range.start];
+-      const seedInSem = bakedMoved.geometry.attributes.aSem.array[firstVert * 4 + 1];
+-      assert.equal(seedInSem, seeds0.get(c.childId));
+-    });
+-
+-    const rotPart = buildManualPartFromSpec(spec(`seed_${role}`, role, { construction, yawRad: 1.23 }));
+-    const bakedRot = bakeCreativeParts([rotPart]);
+-    bakedRot.children.forEach((c, idx) => {
+-      const range = bakedRot.ranges[idx];
+-      const firstVert = bakedRot.lists[range.tier][range.start];
+-      const seedInSem = bakedRot.geometry.attributes.aSem.array[firstVert * 4 + 1];
+-      assert.equal(seedInSem, seeds0.get(c.childId));
+-    });
+-
+-    board.undo({ expectedRevision: board.revision, expectedHead: board.historyHead });
+-    const bakedUndone = bakeCreativeParts([board.get(rec.id).part]);
+-    assert.deepEqual(buf(baked0.geometry), buf(bakedUndone.geometry));
+-
+-    baked0.geometry.dispose();
+-    bakedMoved.geometry.dispose();
+-    bakedRot.geometry.dispose();
+-    bakedUndone.geometry.dispose();
+-  }
+-});
+-
+-test('POS-6: copyPartWithMaterialAnchor on legacy part without uvAnchorMode: +1 revision, +1 historyDepth, single undo removes copy cleanly', () => {
+-  const board = new ManualPartTransactionPort('test');
+-  const rec = board.create(spec('legacy_src', 'wood', { construction: 'slats' }), {
+-    expectedRevision: board.revision,
+-  });
+-  assert.equal(Object.hasOwn(rec.part.meta, 'uvAnchorMode'), false);
+-  assert.equal(resolveAnchorMode(rec.part), 'local');
+-
+-  const revBefore = board.revision;
+-  const depthBefore = board.historyDepth;
+-  const copyRec = copyPartWithMaterialAnchor(board, rec.id, 'test/legacy_copy', [3.2, -1.7], {
+-    expectedRevision: board.revision,
+-    expectedVersion: rec.version,
+-  });
+-
+-  assert.equal(board.revision, revBefore + 1);
+-  assert.equal(board.historyDepth, depthBefore + 1);
+-  assert.equal(board.list().length, 2);
+-  assert.equal(board.has('test/legacy_copy'), true);
+-
+-  // Copy preserves local UVs identically
+-  const srcBaked = bakeCreativeParts([rec.part]);
+-  const copyBaked = bakeCreativeParts([copyRec.part]);
+-  assert.ok(maxArrayDiff(srcBaked.geometry.attributes.aUv.array, copyBaked.geometry.attributes.aUv.array) <= 1e-6);
+-
+-  // Single undo completely removes copy with 0 leftover duplicates
+-  board.undo({ expectedRevision: board.revision, expectedHead: board.historyHead });
+-  assert.equal(board.has('test/legacy_copy'), false);
+-  assert.equal(board.list().length, 1);
+-  assert.equal(board.historyDepth, depthBefore);
+-  assert.deepEqual(board.get(rec.id).part, rec.part);
+-
+-  srcBaked.geometry.dispose();
+-  copyBaked.geometry.dispose();
+-});
+-
+-test('POS-7: restoreMaterialAnchorBatch atomic multi-part restore + exact local frames + previewAnchorPolicyChange local<->world & grainAxis x<->y with undo', () => {
+-  const board = new ManualPartTransactionPort('test');
+-  const specs = [
+-    spec('b1', 'wood', { origin: [0, 0], yawRad: 0.2 }),
+-    spec('b2', 'metal', { origin: [3, 1], yawRad: 0.9, uvAnchorMode: 'local', grainAxis: 'x' }),
+-    spec('b3', 'tile', { origin: [-2, 4], yawRad: -0.5, surfaceFinish: 'glazed_ceramic' }),
+-  ];
+-
+-  const records = restoreMaterialAnchorBatch(board, specs, { expectedRevision: board.revision });
+-  assert.equal(records.length, 3);
+-  assert.equal(board.list().length, 3);
+-  assert.equal(board.revision, 3);
+-  assert.equal(board.historyDepth, 3);
+-
+-  for (const r of records) {
+-    assert.equal(resolveAnchorMode(r.part), 'local');
+-    const frame = resolvePartLocalFrame(r.part);
+-    near(Math.hypot(...frame.Lx), 1, 1e-12);
+-    near(Math.hypot(...frame.Ly), 1, 1e-12);
+-    near(Math.hypot(...frame.Lz), 1, 1e-12);
+-  }
+-
+-  const targetId = 'test/b2';
+-  const origPart = board.get(targetId).part;
+-  const origBake = bakeSector([origPart]);
+-
+-  // Switch local -> world
+-  const dWorld = previewAnchorPolicyChange(board, targetId, { uvAnchorMode: 'world' }, {
+-    expectedRevision: board.revision,
+-    expectedVersion: board.get(targetId).version,
+-  });
+-  const worldRec = dWorld.commit();
+-  assert.equal(resolveAnchorMode(worldRec.part), 'world');
+-  assert.deepEqual(worldRec.part.poly, origPart.poly);
+-  assert.deepEqual(worldRec.part.z, origPart.z);
+-  const worldBake = bakeSector([worldRec.part]);
+-  assert.equal(decodeSurfaceMode(worldBake.geometry.attributes.aSem.array[3]).worldAnchor, true);
+-  assert.ok(maxArrayDiff(origBake.geometry.attributes.aUv.array, worldBake.geometry.attributes.aUv.array) > 0.1);
+-
+-  // Switch world -> local AND grainAxis x -> y
+-  const dLocalY = previewAnchorPolicyChange(board, targetId, { uvAnchorMode: 'local', grainAxis: 'y' }, {
+-    expectedRevision: board.revision,
+-    expectedVersion: worldRec.version,
+-  });
+-  const localYRec = dLocalY.commit();
+-  assert.equal(resolveAnchorMode(localYRec.part), 'local');
+-  assert.equal(defaultGrainAxis(localYRec.part), 'y');
+-  const localYBake = bakeSector([localYRec.part]);
+-  assert.equal(decodeSurfaceMode(localYBake.geometry.attributes.aSem.array[3]).worldAnchor, false);
+-  // Positions and normals untouched; UVs rotated 90 deg: (U, V) -> (V, -U)
+-  assert.deepEqual(Array.from(origBake.geometry.attributes.position.array), Array.from(localYBake.geometry.attributes.position.array));
+-  const uv0 = origBake.geometry.attributes.aUv.array;
+-  const uvY = localYBake.geometry.attributes.aUv.array;
+-  for (let i = 0; i < uv0.length; i += 2) {
+-    near(uvY[i], uv0[i + 1], 1e-5);
+-    near(uvY[i + 1], -uv0[i], 1e-5);
+-  }
+-
+-  // Undo twice restores exact original buffers
+-  board.undo({ expectedRevision: board.revision, expectedHead: board.historyHead });
+-  board.undo({ expectedRevision: board.revision, expectedHead: board.historyHead });
+-  const restoredBake = bakeSector([board.get(targetId).part]);
+-  assert.deepEqual(buf(origBake.geometry), buf(restoredBake.geometry));
+-
+-  origBake.geometry.dispose();
+-  worldBake.geometry.dispose();
+-  localYBake.geometry.dispose();
+-  restoredBake.geometry.dispose();
+-});
+-
+-test('POS-8: explicit uvAnchorMode: "world" preserves world-space UV projection cleanly; legacy city parts (no part.meta) keep bit-exact bakeSector output (aSem.w === 0)', () => {
+-  const worldPart = buildManualPartFromSpec(spec('explicit_world', 'concrete', {
+-    origin: [4.7, -2.3],
+-    yawRad: 0.65,
+-    uvAnchorMode: 'world',
+-  }));
+-  assert.equal(resolveAnchorMode(worldPart), 'world');
+-  const bakedWorld = bakeSector([worldPart]);
+-  const bakedLegacyUv = bakeSector([worldPart], { legacyManualUv: true });
+-  assert.deepEqual(
+-    Array.from(bakedWorld.geometry.attributes.aUv.array),
+-    Array.from(bakedLegacyUv.geometry.attributes.aUv.array),
+-  );
+-  const decoded = decodeSurfaceMode(bakedWorld.geometry.attributes.aSem.array[3]);
+-  assert.equal(decoded.active, true);
+-  assert.equal(decoded.worldAnchor, true);
+-  bakedWorld.geometry.dispose();
+-  bakedLegacyUv.geometry.dispose();
+-
+-  // Legacy city part without part.meta
+-  const legacyCityPart = {
+-    id: 'city/facade/panel_42',
+-    role: 'concrete',
+-    color: 0x8a8d91,
+-    origin: [12.5, -34.0],
+-    yaw: 0.35,
+-    poly: [[0, 0], [3.2, 0], [3.2, 2.8], [0, 2.8]],
+-    z: [0, 0.25],
+-    lod: 'macro',
+-  };
+-  assert.equal(isCanonicalManualPart(legacyCityPart), false);
+-  assert.equal(resolveAnchorMode(legacyCityPart), 'world');
+-  const cityCurrent = bakeSector([legacyCityPart]);
+-  const cityLegacy = bakeSector([legacyCityPart], { legacyManualUv: true });
+-  assert.deepEqual(buf(cityCurrent.geometry), buf(cityLegacy.geometry));
+-  const sem = cityCurrent.geometry.attributes.aSem.array;
+-  for (let i = 3; i < sem.length; i += 4) {
+-    assert.equal(sem[i], 0);
+-  }
+-  cityCurrent.geometry.dispose();
+-  cityLegacy.geometry.dispose();
+-});
+-
+-// ============================================================================
+-// COUNTEREXAMPLE TESTS (NEG-1..12)
+-// ============================================================================
+-
+-test('NEG-1: safeNormalize3([1.7e308, 1.7e308, 1.7e308]) does NOT overflow to [0,0,0] or NaN', () => {
+-  const res = safeNormalize3([1.7e308, 1.7e308, 1.7e308]);
+-  assert.equal(res.length, 3);
+-  assert.ok(res.every(v => typeof v === 'number' && Number.isFinite(v) && v > 0));
+-  const expected = 1 / Math.sqrt(3);
+-  for (const v of res) near(v, expected, 1e-12);
+-  near(Math.hypot(...res), 1, 1e-12);
+-});
+-
+-test('NEG-2: safeNormalize3([0, 0, 0]) throws ZERO_VECTOR3', () => {
+-  assert.throws(() => safeNormalize3([0, 0, 0]), /ZERO_VECTOR3/);
+-  assert.throws(() => safeNormalize3([-0, 0, -0]), /ZERO_VECTOR3/);
+-});
+-
+-test('NEG-3: safeNormalize3([NaN, 1, 0]) and [Infinity, 0, 0] throw NON_FINITE_VECTOR3', () => {
+-  assert.throws(() => safeNormalize3([NaN, 1, 0]), /NON_FINITE_VECTOR3/);
+-  assert.throws(() => safeNormalize3([Infinity, 0, 0]), /NON_FINITE_VECTOR3/);
+-  assert.throws(() => safeNormalize3([0, -Infinity, 0]), /NON_FINITE_VECTOR3/);
+-  assert.throws(() => safeNormalize3([1, 2]), /INVALID_VECTOR3/);
+-});
+-
+-test('NEG-4: stableSubpartSeed("", "c", "wood") and ("s", "", "wood") throw', () => {
+-  assert.throws(() => stableSubpartSeed('', 'c', 'wood'), /INVALID_SEED_SOURCE_ID/);
+-  assert.throws(() => stableSubpartSeed('s', '', 'wood'), /INVALID_SEED_CHILD_ID/);
+-  assert.throws(() => stableSubpartSeed(null, 'c', 'wood'), /INVALID_SEED_SOURCE_ID/);
+-});
+-
+-test('NEG-5: resolveAnchorMode rejects unknown anchor mode ("planar")', () => {
+-  const base = buildManualPartFromSpec(spec('anchor_err', 'wood'));
+-  const bad = { ...base, meta: { ...base.meta, uvAnchorMode: 'planar' } };
+-  assert.throws(() => resolveAnchorMode(bad), /UNKNOWN_UV_ANCHOR_MODE:planar/);
+-});
+-
+-test('NEG-6: defaultGrainAxis rejects invalid axis ("z")', () => {
+-  const base = buildManualPartFromSpec(spec('grain_err', 'wood'));
+-  const bad = { ...base, meta: { ...base.meta, grainAxis: 'z' } };
+-  assert.throws(() => defaultGrainAxis(bad), /UNKNOWN_GRAIN_AXIS:z/);
+-});
+-
+-test('NEG-7: resolvePartLocalFrame rejects degenerate poly, zero-depth z: [0, 0], and NaN yaw', () => {
+-  const base = buildManualPartFromSpec(spec('frame_err', 'concrete'));
+-  assert.throws(
+-    () => resolvePartLocalFrame({ ...base, poly: [[0, 0], [0, 0], [1, 1], [0, 1]] }),
+-    /DEGENERATE_LOCAL_U_AXIS/,
+-  );
+-  assert.throws(
+-    () => resolvePartLocalFrame({ ...base, poly: [[0, 0], [1, 0]] }),
+-    /INVALID_LOCAL_ANCHOR_PART/,
+-  );
+-  assert.throws(
+-    () => resolvePartLocalFrame({ ...base, z: [0, 0] }),
+-    /INVALID_PART_TRANSFORM/,
+-  );
+-  assert.throws(
+-    () => resolvePartLocalFrame({ ...base, yaw: NaN }),
+-    /INVALID_PART_TRANSFORM/,
+-  );
+-});
+-
+-test('NEG-8: copyPartWithMaterialAnchor rejects same ID, empty newId, non-finite offset, unknown source ID, and stale expectedRevision without mutating board', () => {
+-  const board = new ManualPartTransactionPort('test');
+-  const rec = board.create(spec('src', 'wood'), { expectedRevision: board.revision });
+-  const rev0 = board.revision;
+-  const depth0 = board.historyDepth;
+-
+-  assert.throws(() => copyPartWithMaterialAnchor(board, rec.id, rec.id, [1, 0]), /INVALID_COPY_TARGET_ID/);
+-  assert.throws(() => copyPartWithMaterialAnchor(board, rec.id, '   ', [1, 0]), /INVALID_COPY_TARGET_ID/);
+-  assert.throws(() => copyPartWithMaterialAnchor(board, rec.id, 'test/c1', [NaN, 0]), /INVALID_COPY_OFFSET/);
+-  assert.throws(() => copyPartWithMaterialAnchor(board, 'test/missing', 'test/c2', [1, 0]), /UNKNOWN_INSTANCE/);
+-  assert.throws(
+-    () => copyPartWithMaterialAnchor(board, rec.id, 'test/c3', [1, 0], { expectedRevision: rev0 - 1 }),
+-    /STALE_REVISION/,
+-  );
+-
+-  assert.equal(board.revision, rev0);
+-  assert.equal(board.historyDepth, depth0);
+-  assert.equal(board.list().length, 1);
+-  assert.deepEqual(board.get(rec.id).part, rec.part);
+-});
+-
+-test('NEG-9: previewAnchorPolicyChange rejects empty change {}, unknown field { foo: 1 }, invalid uvAnchorMode, and invalid grainAxis without mutating board', () => {
+-  const board = new ManualPartTransactionPort('test');
+-  const rec = board.create(spec('policy_src', 'metal'), { expectedRevision: board.revision });
+-  const rev0 = board.revision;
+-  const depth0 = board.historyDepth;
+-
+-  assert.throws(() => previewAnchorPolicyChange(board, rec.id, {}), /EMPTY_ANCHOR_CHANGE/);
+-  assert.throws(() => previewAnchorPolicyChange(board, rec.id, { foo: 1 }), /UNKNOWN_ANCHOR_FIELD:foo/);
+-  assert.throws(() => previewAnchorPolicyChange(board, rec.id, { uvAnchorMode: 'planar' }), /UNKNOWN_UV_ANCHOR_MODE:planar/);
+-  assert.throws(() => previewAnchorPolicyChange(board, rec.id, { grainAxis: 'z' }), /UNKNOWN_GRAIN_AXIS:z/);
+-
+-  assert.equal(board.revision, rev0);
+-  assert.equal(board.historyDepth, depth0);
+-  assert.deepEqual(board.get(rec.id).part, rec.part);
+-});
+-
+-test('NEG-10: restoreMaterialAnchorBatch rejects empty batch, duplicate IDs, existing ID, retired ID, and single invalid item in multi-item batch with ZERO partial writes', () => {
+-  const board = new ManualPartTransactionPort('test');
+-  const existing = board.create(spec('existing', 'wood'), { expectedRevision: board.revision });
+-  const toRetire = board.create(spec('retired', 'tile'), { expectedRevision: board.revision });
+-  board.remove(toRetire.id, { expectedRevision: board.revision });
+-
+-  const rev0 = board.revision;
+-  const depth0 = board.historyDepth;
+-
+-  // Empty batch
+-  assert.throws(() => restoreMaterialAnchorBatch(board, []), /EMPTY_RESTORE_BATCH/);
+-
+-  // Duplicate IDs inside batch
+-  assert.throws(
+-    () => restoreMaterialAnchorBatch(board, [spec('dup', 'wood'), spec('dup', 'metal')]),
+-    /DUPLICATE_RESTORE_ID:test\/dup/,
+-  );
+-
+-  // Existing ID on board (second item in batch fails -> first item must NOT be written)
+-  assert.throws(
+-    () => restoreMaterialAnchorBatch(board, [spec('new_a', 'wood'), spec('existing', 'wood')]),
+-    /EXISTING_INSTANCE_ID:test\/existing/,
+-  );
+-  assert.equal(board.has('test/new_a'), false);
+-
+-  // Retired ID on board (second item in batch fails -> first item must NOT be written)
+-  assert.throws(
+-    () => restoreMaterialAnchorBatch(board, [spec('new_b', 'concrete'), spec('retired', 'tile')]),
+-    /RETIRED_INSTANCE_ID:test\/retired/,
+-  );
+-  assert.equal(board.has('test/new_b'), false);
+-
+-  // Single invalid item in multi-item batch
+-  assert.throws(
+-    () => restoreMaterialAnchorBatch(board, [
+-      spec('new_c', 'glass'),
+-      spec('bad_item', 'wood', { uvAnchorMode: 'planar' }),
+-    ]),
+-    /INVALID_UV_ANCHOR_MODE/,
+-  );
+-  assert.equal(board.has('test/new_c'), false);
+-
+-  assert.equal(board.revision, rev0);
+-  assert.equal(board.historyDepth, depth0);
+-  assert.equal(board.list().length, 1);
+-  assert.deepEqual(board.get(existing.id).part, existing.part);
+-});
+-
+-test('NEG-11: buildManualPartFromSpec rejects invalid uvAnchorMode, grainAxis, and surfaceFinish', () => {
+-  assert.throws(
+-    () => buildManualPartFromSpec(spec('bad_mode', 'wood', { uvAnchorMode: 'planar' })),
+-    /INVALID_UV_ANCHOR_MODE/,
+-  );
+-  assert.throws(
+-    () => buildManualPartFromSpec(spec('bad_axis', 'wood', { grainAxis: 'z' })),
+-    /INVALID_GRAIN_AXIS/,
+-  );
+-  assert.throws(
+-    () => buildManualPartFromSpec(spec('bad_finish_fmt', 'wood', { surfaceFinish: 'Invalid-Finish!' })),
+-    /INVALID_SURFACE_FINISH_ID/,
+-  );
+-  assert.throws(
+-    () => buildManualPartFromSpec(spec('bad_finish_val', 'wood', { surfaceFinish: 'nonexistent_finish' })),
+-    /UNKNOWN_SURFACE_FINISH:wood:nonexistent_finish/,
+-  );
+-});
+-
+-test('NEG-12: old-anchor world-mode vs local-mode negative control: world mode DOES shift UVs on move whereas local mode has 0 shift', () => {
+-  const board = new ManualPartTransactionPort('test');
+-  const localRec = board.create(spec('ctrl_local', 'wood', { uvAnchorMode: 'local', yawRad: 0.35 }), {
+-    expectedRevision: board.revision,
+-  });
+-  const worldRec = board.create(spec('ctrl_world', 'wood', { uvAnchorMode: 'world', yawRad: 0.35 }), {
+-    expectedRevision: board.revision,
+-  });
+-
+-  const localBefore = bakeSector([localRec.part]);
+-  const worldBefore = bakeSector([worldRec.part]);
+-
+-  const localMoved = board.move(localRec.id, { dxM: 0.173, dzM: 0.237, dyM: 0 }, {
+-    expectedRevision: board.revision,
+-    expectedVersion: localRec.version,
+-  });
+-  const worldMoved = board.move(worldRec.id, { dxM: 0.173, dzM: 0.237, dyM: 0 }, {
+-    expectedRevision: board.revision,
+-    expectedVersion: worldRec.version,
+-  });
+-
+-  const localAfter = bakeSector([localMoved.part]);
+-  const worldAfter = bakeSector([worldMoved.part]);
+-
+-  const localDrift = maxArrayDiff(localBefore.geometry.attributes.aUv.array, localAfter.geometry.attributes.aUv.array);
+-  const worldDrift = maxArrayDiff(worldBefore.geometry.attributes.aUv.array, worldAfter.geometry.attributes.aUv.array);
+-
+-  assert.ok(localDrift <= 1e-6, `expected local mode UV drift <= 1e-6, got ${localDrift}`);
+-  assert.ok(worldDrift > 0.1, `expected world mode UV drift > 0.1 on move, got ${worldDrift}`);
+-
+-  localBefore.geometry.dispose();
+-  localAfter.geometry.dispose();
+-  worldBefore.geometry.dispose();
+-  worldAfter.geometry.dispose();
+-});
+diff --git b/tools/creative_corner/material_realism.mjs a/tools/creative_corner/material_realism.mjs
+deleted file mode 100644
+index f86e59d..0000000
+--- b/tools/creative_corner/material_realism.mjs
++++ /dev/null
+@@ -1,160 +0,0 @@
+-// Independent 5-material surface realism contract & edit consumer (VW-431/434/671/659).
+-// Strictly enforces real source roles (wood, tile, concrete, metal, glass), validates
+-// construction vs surface finish separation, forbids panel fake seams on real sub-parts,
+-// and guarantees material/finish/color edits never mutate authoritative dimensions or IDs.
+-
+-import {
+-  CREATIVE_ROLES,
+-  CREATIVE_ROLE_SET,
+-  SURFACE_FINISH_CATALOG,
+-  defaultSurfaceFinish,
+-  surfaceFinishOf,
+-  encodeSurfaceMode,
+-  decodeSurfaceMode,
+-  isTrueSubpartChild,
+-} from '../../web/tw-buildings/city/material_local.mjs';
+-import { previewMaterialChange } from '../../research/vw_659/manualMaterialThicknessConsumer.mjs';
+-
+-export {
+-  CREATIVE_ROLES,
+-  CREATIVE_ROLE_SET,
+-  SURFACE_FINISH_CATALOG,
+-  defaultSurfaceFinish,
+-  surfaceFinishOf,
+-  encodeSurfaceMode,
+-  decodeSurfaceMode,
+-  isTrueSubpartChild,
+-};
+-
+-export function assertCreativeRole(role) {
+-  if (typeof role !== 'string' || !CREATIVE_ROLE_SET.has(role)) {
+-    throw new Error(`UNSUPPORTED_CREATIVE_ROLE:${String(role)}`);
+-  }
+-}
+-
+-export function listSurfaceFinishes(role) {
+-  assertCreativeRole(role);
+-  return Object.entries(SURFACE_FINISH_CATALOG[role]).map(([id, entry]) => ({
+-    id,
+-    idx: entry.idx,
+-    label: entry.label,
+-  }));
+-}
+-
+-export function assertSurfaceFinishForRole(role, finish) {
+-  assertCreativeRole(role);
+-  const table = SURFACE_FINISH_CATALOG[role];
+-  if (typeof finish !== 'string' || !Object.hasOwn(table, finish)) {
+-    throw new Error(`UNKNOWN_SURFACE_FINISH:${role}:${String(finish)}`);
+-  }
+-  return table[finish];
+-}
+-
+-/**
+- * Preview a surface finish change (e.g., brushed vs polished metal, raw vs trowel vs satin paint concrete)
+- * without altering physical dimensions, thickness, poly, origin, yaw, or parent ID.
+- */
+-export function previewSurfaceFinishChange(board, id, finish, opts = {}) {
+-  if (!board || typeof board.previewControlledEdit !== 'function') {
+-    throw new Error('INVALID_TRANSACTION_BOARD');
+-  }
+-  const before = board.get(id);
+-  assertSurfaceFinishForRole(before.part.role, finish);
+-  return board.previewControlledEdit(id, {
+-    ...opts,
+-    op: 'surface_finish',
+-    transform: (part) => {
+-      assertSurfaceFinishForRole(part.role, finish);
+-      return { ...part, meta: { ...part.meta, surfaceFinish: finish } };
+-    },
+-  });
+-}
+-
+-/**
+- * Preview a material role and/or color change while cleanly aligning surfaceFinish so
+- * incompatible old finishes (e.g., concrete paint_gloss -> wood) never leak across roles.
+- * Geometry, dimensions, thickness, and ID remain bit-for-bit identical.
+- */
+-export function previewCreativeMaterialChange(board, id, change = {}, opts = {}) {
+-  if (!board || typeof board.previewControlledEdit !== 'function') {
+-    throw new Error('INVALID_TRANSACTION_BOARD');
+-  }
+-  if (!change || typeof change !== 'object' || Array.isArray(change)) {
+-    throw new Error('INVALID_MATERIAL_CHANGE');
+-  }
+-  const allowed = new Set(['role', 'color', 'surfaceFinish']);
+-  const keys = Object.keys(change);
+-  if (!keys.length) throw new Error('EMPTY_MATERIAL_CHANGE');
+-  for (const k of keys) {
+-    if (!allowed.has(k)) throw new Error(`UNKNOWN_MATERIAL_FIELD:${k}`);
+-  }
+-  const before = board.get(id);
+-  const hasRole = Object.hasOwn(change, 'role');
+-  const targetRole = hasRole ? change.role : before.part.role;
+-  assertCreativeRole(targetRole);
+-  if (Object.hasOwn(change, 'color')) {
+-    if (typeof change.color !== 'number' || !Number.isInteger(change.color) || change.color < 0 || change.color > 0xffffff) {
+-      throw new Error(`INVALID_COLOR:${String(change.color)}`);
+-    }
+-  }
+-  let targetFinish = Object.hasOwn(change, 'surfaceFinish') ? change.surfaceFinish : undefined;
+-  if (Object.hasOwn(change, 'surfaceFinish')) {
+-    assertSurfaceFinishForRole(targetRole, targetFinish);
+-  } else if (hasRole && targetRole !== before.part.role) {
+-    // Role switched without explicit finish: reset to canonical default for the new role.
+-    targetFinish = defaultSurfaceFinish(targetRole, before.part.meta?.construction ?? 'solid');
+-  }
+-  // If only color changed (same role and no finish override), delegate directly to verified VW-659 port.
+-  if (!hasRole && targetFinish === undefined) {
+-    return previewMaterialChange(board, id, { color: change.color }, opts);
+-  }
+-  return board.previewControlledEdit(id, {
+-    ...opts,
+-    op: 'set_creative_material',
+-    transform: (part) => {
+-      const nextMeta = { ...part.meta };
+-      if (targetFinish !== undefined) nextMeta.surfaceFinish = targetFinish;
+-      return {
+-        ...part,
+-        role: targetRole,
+-        color: change.color !== undefined ? change.color : part.color,
+-        meta: nextMeta,
+-      };
+-    },
+-  });
+-}
+-
+-/**
+- * Inspect material surface contract on a baked child list (diagnostic / acceptance helper).
+- * Verifies every real derived sub-part encodes isSubpart=true and solidPattern=false
+- * so solid-panel fake seams can never overlay real bricks, slats, or precast panels.
+- */
+-export function auditMaterialSubpartContract(children) {
+-  if (!Array.isArray(children)) throw new Error('INVALID_CHILDREN_LIST');
+-  const violations = [];
+-  let subpartCount = 0;
+-  let solidCount = 0;
+-  for (const entry of children) {
+-    const part = entry?.part ?? entry;
+-    if (!part || !CREATIVE_ROLE_SET.has(part.role)) continue;
+-    const isSub = isTrueSubpartChild(part);
+-    const finish = surfaceFinishOf(part);
+-    const code = encodeSurfaceMode({
+-      role: part.role,
+-      finish,
+-      isSubpart: isSub,
+-      worldAnchor: part.meta?.uvAnchorMode === 'world',
+-      construction: part.meta?.construction ?? 'solid',
+-    });
+-    const decoded = decodeSurfaceMode(code);
+-    if (isSub) {
+-      subpartCount++;
+-      if (!decoded.isSubpart || decoded.solidPattern) {
+-        violations.push({ id: part.id, reason: 'SUBPART_SOLID_PATTERN_LEAK', code });
+-      }
+-    } else {
+-      solidCount++;
+-    }
+-  }
+-  return { ok: violations.length === 0, subpartCount, solidCount, violations };
+-}
+diff --git b/tools/creative_corner/material_realism.test.mjs a/tools/creative_corner/material_realism.test.mjs
+deleted file mode 100644
+index 82af552..0000000
+--- b/tools/creative_corner/material_realism.test.mjs
++++ /dev/null
+@@ -1,731 +0,0 @@
+-import assert from 'node:assert/strict';
+-import { test } from 'node:test';
+-import { registerHooks } from 'node:module';
+-
+-const three = new URL('../../web/vendor/three/build/three.module.min.js', import.meta.url).href;
+-registerHooks({
+-  resolve(specifier, context, next) {
+-    if (specifier === 'three') return { url: three, shortCircuit: true };
+-    return next(specifier, context);
+-  },
+-});
+-
+-const {
+-  CREATIVE_ROLES,
+-  CREATIVE_ROLE_SET,
+-  SURFACE_FINISH_CATALOG,
+-  defaultSurfaceFinish,
+-  surfaceFinishOf,
+-  encodeSurfaceMode,
+-  decodeSurfaceMode,
+-  isTrueSubpartChild,
+-  assertCreativeRole,
+-  listSurfaceFinishes,
+-  assertSurfaceFinishForRole,
+-  previewSurfaceFinishChange,
+-  previewCreativeMaterialChange,
+-  auditMaterialSubpartContract,
+-} = await import('./material_realism.mjs');
+-
+-const { ManualPartTransactionPort, buildManualPartFromSpec } = await import('../../research/vw_636/manualPartTransaction.mjs');
+-const { deriveCreativeParts, bakeCreativeParts } = await import('./creative_material_consumer.mjs');
+-const { CITY_SEM, CITY_ROLE_SEM } = await import('../../web/tw-buildings/city/palette.mjs');
+-const { CITY_FS, CREATIVE_GLASS_VS, CREATIVE_GLASS_FS } = await import('../../web/tw-buildings/city/shaders.mjs');
+-
+-const makeSpec = (id, role, construction = 'solid', extra = {}) => ({
+-  id: `test/${id}`,
+-  origin: [1.5, -2.25],
+-  baseY: 0.25,
+-  widthM: 2.4,
+-  height: 1.8,
+-  depthM: 0.2,
+-  yawRad: 0.37,
+-  role,
+-  color: 0x9e9a92,
+-  ...(construction === 'solid' ? {} : { construction }),
+-  ...extra,
+-});
+-
+-function readVertexASemList(geometry) {
+-  const arr = geometry.attributes.aSem.array;
+-  const out = [];
+-  for (let i = 0; i < arr.length; i += 4) {
+-    out.push([arr[i], arr[i + 1], arr[i + 2], arr[i + 3]]);
+-  }
+-  return out;
+-}
+-
+-// ============================================================================
+-// POSITIVE TESTS (POS-1 .. POS-8)
+-// ============================================================================
+-
+-test('POS-1: all 5 canonical roles accepted with full finish catalogs and distinct surfaceMode ints in [1, 511]', () => {
+-  assert.deepEqual(CREATIVE_ROLES, ['wood', 'tile', 'concrete', 'metal', 'glass']);
+-  assert.equal(CREATIVE_ROLE_SET.size, 5);
+-
+-  const expectedCounts = { wood: 2, tile: 2, concrete: 6, metal: 4, glass: 3 };
+-  for (const role of CREATIVE_ROLES) {
+-    assert.doesNotThrow(() => assertCreativeRole(role));
+-    const finishes = listSurfaceFinishes(role);
+-    assert.equal(finishes.length, expectedCounts[role]);
+-    assert.deepEqual(
+-      finishes.map((f) => f.id),
+-      Object.keys(SURFACE_FINISH_CATALOG[role]),
+-    );
+-
+-    const solidCodes = new Set();
+-    const subpartCodes = new Set();
+-    for (let i = 0; i < finishes.length; i++) {
+-      const f = finishes[i];
+-      assert.equal(f.idx, i);
+-      assert.equal(typeof f.label, 'string');
+-      assert.ok(f.label.length > 0);
+-      assert.equal(assertSurfaceFinishForRole(role, f.id).idx, f.idx);
+-
+-      const solidCode = encodeSurfaceMode({
+-        role,
+-        finish: f.id,
+-        isSubpart: false,
+-        worldAnchor: false,
+-        construction: 'solid',
+-      });
+-      const subCode = encodeSurfaceMode({
+-        role,
+-        finish: f.id,
+-        isSubpart: true,
+-        worldAnchor: false,
+-        construction: 'slats',
+-      });
+-      for (const code of [solidCode, subCode]) {
+-        assert.equal(Number.isInteger(code), true);
+-        assert.ok(code >= 1 && code <= 511, `expected code in [1, 511], got ${code}`);
+-      }
+-      solidCodes.add(solidCode);
+-      subpartCodes.add(subCode);
+-    }
+-    assert.equal(solidCodes.size, finishes.length);
+-    assert.equal(subpartCodes.size, finishes.length);
+-  }
+-});
+-
+-test('POS-2: lossless encodeSurfaceMode / decodeSurfaceMode roundtrip across role x finish x subpart/solid x local/world', () => {
+-  for (const role of CREATIVE_ROLES) {
+-    for (const f of listSurfaceFinishes(role)) {
+-      for (const isSubpart of [false, true]) {
+-        for (const worldAnchor of [false, true]) {
+-          const constructions = isSubpart ? ['slats', 'runningBond', 'precast'] : ['solid', 'precast'];
+-          for (const construction of constructions) {
+-            const code = encodeSurfaceMode({
+-              role,
+-              finish: f.id,
+-              isSubpart,
+-              worldAnchor,
+-              construction,
+-            });
+-            assert.equal(Number.isInteger(code), true);
+-            assert.ok(code >= 1 && code <= 511);
+-            // Must survive Float32 attribute storage without rounding drift
+-            assert.equal(Math.fround(code), code);
+-
+-            const decoded = decodeSurfaceMode(Math.fround(code));
+-            assert.deepEqual(decoded, {
+-              active: true,
+-              finishIdx: f.idx,
+-              worldAnchor,
+-              isSubpart,
+-              solidPattern: !isSubpart && construction === 'solid',
+-            });
+-          }
+-        }
+-      }
+-    }
+-  }
+-});
+-
+-test('POS-3: real derived sub-parts pass auditMaterialSubpartContract with isSubpart=true and solidPattern=false', () => {
+-  const cases = [
+-    ['tile', 'runningBond'],
+-    ['wood', 'slats'],
+-    ['concrete', 'precast'],
+-    ['metal', 'openFrame'],
+-    ['glass', 'glazedFrame'],
+-  ];
+-  for (const [role, construction] of cases) {
+-    const parent = buildManualPartFromSpec(makeSpec(`sub_${role}`, role, construction));
+-    const derived = deriveCreativeParts(parent);
+-    assert.ok(derived.length > 1, `${role}/${construction} should derive multiple real children`);
+-
+-    const audit = auditMaterialSubpartContract(derived);
+-    assert.equal(audit.ok, true, `${role}/${construction} failed contract audit: ${JSON.stringify(audit)}`);
+-    assert.equal(audit.violations.length, 0);
+-    assert.equal(audit.subpartCount, derived.length);
+-    assert.equal(audit.solidCount, 0);
+-
+-    for (const child of derived) {
+-      assert.equal(isTrueSubpartChild(child.part), true);
+-    }
+-
+-    const baked = bakeCreativeParts([parent]);
+-    try {
+-      const sems = readVertexASemList(baked.geometry);
+-      assert.ok(sems.length > 0);
+-      for (const [, , , w] of sems) {
+-        const d = decodeSurfaceMode(w);
+-        assert.equal(d.active, true);
+-        assert.equal(d.isSubpart, true, `${role}/${construction} must encode isSubpart=true`);
+-        assert.equal(d.solidPattern, false, `${role}/${construction} must forbid solidPattern fake seams`);
+-      }
+-    } finally {
+-      baked.geometry.dispose();
+-    }
+-  }
+-});
+-
+-test('POS-4: solid panels (tile/solid, wood/solid, concrete/solid) encode isSubpart=false and solidPattern=true', () => {
+-  for (const role of ['tile', 'wood', 'concrete']) {
+-    const solidPart = buildManualPartFromSpec(makeSpec(`solid_${role}`, role, 'solid'));
+-    const derived = deriveCreativeParts(solidPart);
+-    assert.equal(derived.length, 1);
+-    assert.equal(isTrueSubpartChild(derived[0].part), false);
+-
+-    const audit = auditMaterialSubpartContract(derived);
+-    assert.equal(audit.ok, true);
+-    assert.equal(audit.solidCount, 1);
+-    assert.equal(audit.subpartCount, 0);
+-
+-    const baked = bakeCreativeParts([solidPart]);
+-    try {
+-      const sems = readVertexASemList(baked.geometry);
+-      assert.equal(baked.tris(), 12);
+-      const solidCodes = new Set(sems.map((v) => v[3]));
+-      assert.equal(solidCodes.size, 1);
+-      const solidCode = [...solidCodes][0];
+-      const decoded = decodeSurfaceMode(solidCode);
+-      assert.equal(decoded.active, true);
+-      assert.equal(decoded.isSubpart, false);
+-      assert.equal(decoded.solidPattern, true);
+-
+-      // Must be strictly distinct from derived subpart code for the same role + finish
+-      const subpartCode = encodeSurfaceMode({
+-        role,
+-        finish: surfaceFinishOf(solidPart),
+-        isSubpart: true,
+-        worldAnchor: false,
+-        construction: role === 'tile' ? 'runningBond' : (role === 'wood' ? 'slats' : 'precast'),
+-      });
+-      assert.notEqual(solidCode, subpartCode);
+-    } finally {
+-      baked.geometry.dispose();
+-    }
+-  }
+-});
+-
+-test('POS-5: concrete 6 finishes + independent base color edits keep geometry/IDs bit-for-bit identical and undo cleanly', () => {
+-  const board = new ManualPartTransactionPort('test');
+-  const initialRec = board.create(makeSpec('conc_panel', 'concrete', 'solid'));
+-  const initialPart = initialRec.part;
+-  const id = initialRec.id;
+-
+-  const snapshotImmutable = (part) => ({
+-    id: part.id,
+-    poly: part.poly,
+-    z: part.z,
+-    origin: part.origin,
+-    yaw: part.yaw,
+-    widthM: part.meta.widthM,
+-    height: part.meta.height,
+-    depthM: part.meta.depthM,
+-  });
+-  const baseGeo = snapshotImmutable(initialPart);
+-
+-  const concreteFinishes = [
+-    'raw_sand_pores',
+-    'precast_formwork',
+-    'trowel_plaster',
+-    'paint_matte',
+-    'paint_satin',
+-    'paint_gloss',
+-  ];
+-  const encodedModes = new Set();
+-
+-  for (const finish of concreteFinishes) {
+-    const cur = board.get(id);
+-    const draft = previewSurfaceFinishChange(board, id, finish, {
+-      expectedRevision: board.revision,
+-      expectedVersion: cur.version,
+-    });
+-    assert.deepEqual(snapshotImmutable(draft.part), baseGeo);
+-    const committed = draft.commit();
+-    assert.equal(committed.part.meta.surfaceFinish, finish);
+-    assert.deepEqual(snapshotImmutable(committed.part), baseGeo);
+-
+-    const baked = bakeCreativeParts([committed.part]);
+-    try {
+-      const code = baked.geometry.attributes.aSem.array[3];
+-      encodedModes.add(code);
+-      assert.equal(decodeSurfaceMode(code).finishIdx, SURFACE_FINISH_CATALOG.concrete[finish].idx);
+-    } finally {
+-      baked.geometry.dispose();
+-    }
+-  }
+-  assert.equal(encodedModes.size, 6);
+-
+-  // Independent base color edits via previewCreativeMaterialChange
+-  const colorDraft = previewCreativeMaterialChange(
+-    board,
+-    id,
+-    { color: 0xd46a4e },
+-    { expectedRevision: board.revision, expectedVersion: board.get(id).version },
+-  );
+-  assert.deepEqual(snapshotImmutable(colorDraft.part), baseGeo);
+-  const colorCommitted = colorDraft.commit();
+-  assert.equal(colorCommitted.part.color, 0xd46a4e);
+-  assert.equal(colorCommitted.part.meta.surfaceFinish, 'paint_gloss');
+-  assert.deepEqual(snapshotImmutable(colorCommitted.part), baseGeo);
+-
+-  const colorFinishDraft = previewCreativeMaterialChange(
+-    board,
+-    id,
+-    { color: 0x3b7a57, surfaceFinish: 'paint_satin' },
+-    { expectedRevision: board.revision, expectedVersion: board.get(id).version },
+-  );
+-  const colorFinishCommitted = colorFinishDraft.commit();
+-  assert.equal(colorFinishCommitted.part.color, 0x3b7a57);
+-  assert.equal(colorFinishCommitted.part.meta.surfaceFinish, 'paint_satin');
+-  assert.deepEqual(snapshotImmutable(colorFinishCommitted.part), baseGeo);
+-
+-  // Undo all 8 edits cleanly back to initial created part
+-  for (let step = 0; step < concreteFinishes.length + 2; step++) {
+-    board.undo({ expectedRevision: board.revision, expectedHead: board.historyHead });
+-  }
+-  assert.deepEqual(board.get(id).part, initialPart);
+-});
+-
+-test('POS-6: metal 4 machining finishes encode distinct aSem.w with constant 12-triangle solid geometry', () => {
+-  const finishes = ['brushed', 'bead_blasted', 'polished', 'mill_rolled'];
+-  const modes = new Set();
+-
+-  for (let idx = 0; idx < finishes.length; idx++) {
+-    const finish = finishes[idx];
+-    const part = buildManualPartFromSpec(makeSpec(`metal_${finish}`, 'metal', 'solid', { surfaceFinish: finish }));
+-    const baked = bakeCreativeParts([part]);
+-    try {
+-      assert.equal(baked.tris(), 12);
+-      assert.equal(baked.geometry.index.count, 36);
+-      const sems = readVertexASemList(baked.geometry);
+-      const uniqueW = new Set(sems.map((v) => v[3]));
+-      assert.equal(uniqueW.size, 1);
+-      const w = [...uniqueW][0];
+-      modes.add(w);
+-      const decoded = decodeSurfaceMode(w);
+-      assert.equal(decoded.active, true);
+-      assert.equal(decoded.finishIdx, idx);
+-      assert.equal(decoded.isSubpart, false);
+-      assert.equal(decoded.solidPattern, true);
+-    } finally {
+-      baked.geometry.dispose();
+-    }
+-  }
+-  assert.equal(modes.size, 4);
+-});
+-
+-test('POS-7: same base color (0x9e9a92) across wood/tile/concrete/metal gives distinct aSem.x & aSem.w; glazedFrame isolates metal frame (sem=2) from glass infill (sem=3)', () => {
+-  const sharedColor = 0x9e9a92;
+-  const roles = ['wood', 'tile', 'concrete', 'metal'];
+-  const distinctFinishes = {
+-    wood: 'planed_varnish',
+-    tile: 'kiln_clay',
+-    concrete: 'trowel_plaster',
+-    metal: 'mill_rolled',
+-  };
+-
+-  const defaultSemIds = new Set();
+-  const customSemIds = new Set();
+-  const customModes = new Set();
+-
+-  for (const role of roles) {
+-    const defPart = buildManualPartFromSpec(makeSpec(`same_col_def_${role}`, role, 'solid', { color: sharedColor }));
+-    assert.equal(defPart.color, sharedColor);
+-    const defBaked = bakeCreativeParts([defPart]);
+-    try {
+-      const [semId, , , mode] = readVertexASemList(defBaked.geometry)[0];
+-      assert.equal(semId, CITY_ROLE_SEM[role]);
+-      assert.ok(mode >= 1 && mode <= 511);
+-      defaultSemIds.add(semId);
+-    } finally {
+-      defBaked.geometry.dispose();
+-    }
+-
+-    const finPart = buildManualPartFromSpec(
+-      makeSpec(`same_col_fin_${role}`, role, 'solid', {
+-        color: sharedColor,
+-        surfaceFinish: distinctFinishes[role],
+-      }),
+-    );
+-    assert.equal(finPart.color, sharedColor);
+-    const finBaked = bakeCreativeParts([finPart]);
+-    try {
+-      const [semId, , , mode] = readVertexASemList(finBaked.geometry)[0];
+-      customSemIds.add(semId);
+-      customModes.add(mode);
+-    } finally {
+-      finBaked.geometry.dispose();
+-    }
+-  }
+-  assert.equal(defaultSemIds.size, 4);
+-  assert.equal(customSemIds.size, 4);
+-  assert.equal(customModes.size, 4);
+-
+-  // Framed glass: glazedFrame with glass finish 'tinted_solar' (idx 1) must NOT leak onto metal frame children
+-  const glazedParent = buildManualPartFromSpec(
+-    makeSpec('glazed_panel', 'glass', 'glazedFrame', { surfaceFinish: 'tinted_solar' }),
+-  );
+-  const baked = bakeCreativeParts([glazedParent]);
+-  try {
+-    assert.equal(baked.hasGlass, true);
+-    const frameChildren = baked.children.filter((c) => c.fragment !== 'infill');
+-    const infillChildren = baked.children.filter((c) => c.fragment === 'infill');
+-    assert.ok(frameChildren.length >= 4);
+-    assert.ok(infillChildren.length >= 1);
+-
+-    for (const fc of frameChildren) {
+-      assert.equal(fc.part.role, 'metal');
+-      assert.equal(fc.part.meta.surfaceFinish, undefined);
+-      assert.equal(surfaceFinishOf(fc.part), 'brushed');
+-    }
+-    for (const ic of infillChildren) {
+-      assert.equal(ic.part.role, 'glass');
+-      assert.equal(ic.part.meta.surfaceFinish, 'tinted_solar');
+-      assert.equal(surfaceFinishOf(ic.part), 'tinted_solar');
+-    }
+-
+-    // Verify triangle-level attributes and material groups
+-    const posIdx = baked.geometry.index.array;
+-    const aSem = baked.geometry.attributes.aSem.array;
+-    const triCount = baked.geometry.drawRange.count / 3;
+-    let seenMetal = 0;
+-    let seenGlass = 0;
+-    for (let t = 0; t < triCount; t++) {
+-      const child = baked.childAt({ faceIndex: t });
+-      const v0 = posIdx[t * 3];
+-      const semId = aSem[v0 * 4];
+-      const mode = aSem[v0 * 4 + 3];
+-      const decoded = decodeSurfaceMode(mode);
+-      assert.equal(decoded.active, true);
+-      assert.equal(decoded.isSubpart, true);
+-      assert.equal(decoded.solidPattern, false);
+-
+-      if (child.fragment === 'infill') {
+-        seenGlass++;
+-        assert.equal(semId, CITY_SEM.GLASS);
+-        assert.equal(semId, 3);
+-        assert.equal(decoded.finishIdx, SURFACE_FINISH_CATALOG.glass.tinted_solar.idx);
+-      } else {
+-        seenMetal++;
+-        assert.equal(semId, CITY_SEM.METAL);
+-        assert.equal(semId, 2);
+-        assert.equal(decoded.finishIdx, SURFACE_FINISH_CATALOG.metal.brushed.idx);
+-      }
+-    }
+-    assert.ok(seenMetal > 0 && seenGlass > 0);
+-    assert.ok(baked.geometry.groups.some((g) => g.materialIndex === 0));
+-    assert.ok(baked.geometry.groups.some((g) => g.materialIndex === 1));
+-  } finally {
+-    baked.geometry.dispose();
+-  }
+-});
+-
+-test('POS-8: shader source contract preserves legacy 0550/0850 lines, gates creative on vSem.w >= 0.5, and CREATIVE_GLASS uses modelMatrix + Schlick Fresnel + alpha < 1.0', () => {
+-  // Legacy 0550 pattern calls preserved in CITY_FS else-branches
+-  assert.ok(CITY_FS.includes('concreteMat(s,wp,uv,fp);'));
+-  assert.ok(CITY_FS.includes('claddingMat(s,wp,uv,fp);'));
+-  assert.ok(CITY_FS.includes('metalMat(s,wp,uv,fp);'));
+-  assert.ok(CITY_FS.includes('woodAccentMat(s,wp,uv,fp,seed);'));
+-  assert.ok(CITY_FS.includes('glassMat(s,wp,uv,Ng,fp,seed,emis,room);'));
+-
+-  // 0850 terminal line preserved in CITY_FS
+-  assert.ok(CITY_FS.includes('gl_FragColor=vec4(finishCol(col,wp),1.);'));
+-
+-  // Creative dispatch strictly gated on vSem.w >= 0.5 (room >= .5) and excludes glass/vehicle
+-  assert.ok(CITY_FS.includes('float room=vSem.w;'));
+-  assert.ok(CITY_FS.includes('bool isCreative=room>=.5&&sem!=3.&&sem!=15.;'));
+-  assert.ok(CITY_FS.includes('if(isCreative)creativeConcreteMat('));
+-  assert.ok(CITY_FS.includes('if(isCreative)creativeTileMat('));
+-  assert.ok(CITY_FS.includes('if(isCreative)creativeMetalMat('));
+-  assert.ok(CITY_FS.includes('if(isCreative)creativeWoodMat('));
+-
+-  // Creative glass VS/FS contract: modelMatrix transform, Schlick Fresnel, alpha < 1.0
+-  assert.ok(CREATIVE_GLASS_VS.includes('modelMatrix*vec4(position,1.)'));
+-  assert.ok(CREATIVE_GLASS_VS.includes('mat3(modelMatrix)*normal'));
+-  assert.ok(CREATIVE_GLASS_FS.includes('f0+(1.-f0)*pow(1.-ndv,5.)'));
+-  const alphaClampMatch = CREATIVE_GLASS_FS.match(/clamp\([^;]+,\.16,\.88\)/);
+-  assert.ok(alphaClampMatch, 'CREATIVE_GLASS_FS must clamp alpha strictly below 1.0');
+-  assert.ok(CREATIVE_GLASS_FS.includes('gl_FragColor=vec4(finishCol(col,wp),alpha);'));
+-});
+-
+-// ============================================================================
+-// COUNTEREXAMPLE TESTS (NEG-1 .. NEG-12)
+-// ============================================================================
+-
+-test('NEG-1: rejects non-canonical alias role "brick"', () => {
+-  const board = new ManualPartTransactionPort('test');
+-  const rec = board.create(makeSpec('p1', 'tile'));
+-  assert.throws(() => assertCreativeRole('brick'), /UNSUPPORTED_CREATIVE_ROLE:brick/);
+-  assert.throws(() => listSurfaceFinishes('brick'), /UNSUPPORTED_CREATIVE_ROLE:brick/);
+-  assert.throws(() => assertSurfaceFinishForRole('brick', 'kiln_clay'), /UNSUPPORTED_CREATIVE_ROLE:brick/);
+-  assert.throws(
+-    () => previewCreativeMaterialChange(board, rec.id, { role: 'brick' }),
+-    /UNSUPPORTED_CREATIVE_ROLE:brick/,
+-  );
+-  assert.equal(board.revision, 1);
+-  assert.equal(board.get(rec.id).part.role, 'tile');
+-});
+-
+-test('NEG-2: rejects non-canonical alias role "cement"', () => {
+-  const board = new ManualPartTransactionPort('test');
+-  const rec = board.create(makeSpec('p1', 'concrete'));
+-  assert.throws(() => assertCreativeRole('cement'), /UNSUPPORTED_CREATIVE_ROLE:cement/);
+-  assert.throws(
+-    () => previewCreativeMaterialChange(board, rec.id, { role: 'cement' }),
+-    /UNSUPPORTED_CREATIVE_ROLE:cement/,
+-  );
+-  assert.equal(board.revision, 1);
+-  assert.equal(board.get(rec.id).part.role, 'concrete');
+-});
+-
+-test('NEG-3: rejects numeric/invalid roles 999, null, ""', () => {
+-  const board = new ManualPartTransactionPort('test');
+-  const rec = board.create(makeSpec('p1', 'wood'));
+-  for (const badRole of [999, null, '', undefined, {}]) {
+-    assert.throws(() => assertCreativeRole(badRole), /UNSUPPORTED_CREATIVE_ROLE/);
+-    assert.throws(() => listSurfaceFinishes(badRole), /UNSUPPORTED_CREATIVE_ROLE/);
+-    assert.throws(() => assertSurfaceFinishForRole(badRole, 'natural_grain'), /UNSUPPORTED_CREATIVE_ROLE/);
+-  }
+-  for (const nonNullBadRole of [999, '', {}]) {
+-    assert.throws(() => buildManualPartFromSpec(makeSpec('bad_role', nonNullBadRole)));
+-    assert.throws(
+-      () => previewCreativeMaterialChange(board, rec.id, { role: nonNullBadRole }),
+-      /UNSUPPORTED_CREATIVE_ROLE/,
+-    );
+-  }
+-  assert.throws(() => buildManualPartFromSpec(makeSpec('bad_role_null', null)));
+-  assert.throws(
+-    () => previewCreativeMaterialChange(board, rec.id, { role: null }),
+-    /UNSUPPORTED_CREATIVE_ROLE:null/,
+-  );
+-  assert.throws(
+-    () => previewCreativeMaterialChange(board, rec.id, { role: undefined }),
+-    /UNSUPPORTED_CREATIVE_ROLE:undefined/,
+-  );
+-  assert.equal(board.revision, 1);
+-  assert.equal(board.get(rec.id).part.role, 'wood');
+-});
+-
+-test('NEG-4: rejects road "paint" role from creative role catalog', () => {
+-  const board = new ManualPartTransactionPort('test');
+-  const rec = board.create(makeSpec('p1', 'concrete'));
+-  assert.throws(() => assertCreativeRole('paint'), /UNSUPPORTED_CREATIVE_ROLE:paint/);
+-  assert.throws(
+-    () => previewCreativeMaterialChange(board, rec.id, { role: 'paint' }),
+-    /UNSUPPORTED_CREATIVE_ROLE:paint/,
+-  );
+-  assert.equal(encodeSurfaceMode({ role: 'paint' }), 0);
+-  assert.equal(board.revision, 1);
+-});
+-
+-test('NEG-5: rejects cross-role finish mismatches (wood+paint_gloss, metal+kiln_clay, glass+brushed)', () => {
+-  const board = new ManualPartTransactionPort('test');
+-  const w = board.create(makeSpec('w', 'wood'));
+-  const m = board.create(makeSpec('m', 'metal'));
+-  const g = board.create(makeSpec('g', 'glass'));
+-
+-  const mismatches = [
+-    [w.id, 'wood', 'paint_gloss'],
+-    [m.id, 'metal', 'kiln_clay'],
+-    [g.id, 'glass', 'brushed'],
+-  ];
+-  for (const [id, role, finish] of mismatches) {
+-    assert.throws(
+-      () => assertSurfaceFinishForRole(role, finish),
+-      new RegExp(`UNKNOWN_SURFACE_FINISH:${role}:${finish}`),
+-    );
+-    assert.throws(
+-      () => encodeSurfaceMode({ role, finish }),
+-      new RegExp(`UNKNOWN_SURFACE_FINISH:${role}:${finish}`),
+-    );
+-    assert.throws(
+-      () => previewCreativeMaterialChange(board, id, { role, surfaceFinish: finish }),
+-      new RegExp(`UNKNOWN_SURFACE_FINISH:${role}:${finish}`),
+-    );
+-  }
+-  assert.equal(board.revision, 3);
+-});
+-
+-test('NEG-6: rejects unknown/crafted finish strings ("gold_plated", "", 123)', () => {
+-  for (const badFinish of ['gold_plated', '', 123, null]) {
+-    assert.throws(
+-      () => assertSurfaceFinishForRole('metal', badFinish),
+-      /UNKNOWN_SURFACE_FINISH:metal/,
+-    );
+-    assert.throws(
+-      () => encodeSurfaceMode({ role: 'concrete', finish: badFinish === null ? 'bogus' : badFinish }),
+-      /UNKNOWN_SURFACE_FINISH:concrete/,
+-    );
+-  }
+-  assert.throws(
+-    () => buildManualPartFromSpec(makeSpec('bad_fin', 'metal', 'solid', { surfaceFinish: 'gold_plated' })),
+-    /UNKNOWN_SURFACE_FINISH:metal:gold_plated/,
+-  );
+-  const validMetal = buildManualPartFromSpec(makeSpec('ok_fin', 'metal', 'solid'));
+-  const tainted = { ...validMetal, meta: { ...validMetal.meta, surfaceFinish: 'gold_plated' } };
+-  assert.throws(() => surfaceFinishOf(tainted), /UNKNOWN_SURFACE_FINISH:metal:gold_plated/);
+-  assert.throws(() => bakeCreativeParts([tainted]), /UNKNOWN_SURFACE_FINISH:metal:gold_plated/);
+-});
+-
+-test('NEG-7: previewSurfaceFinishChange rejects invalid finish without mutating board revision or part', () => {
+-  const board = new ManualPartTransactionPort('test');
+-  const rec = board.create(makeSpec('w1', 'wood', 'solid', { surfaceFinish: 'natural_grain' }));
+-  const revBefore = board.revision;
+-  const partBefore = structuredClone(board.get(rec.id).part);
+-
+-  assert.throws(
+-    () => previewSurfaceFinishChange(board, rec.id, 'paint_gloss'),
+-    /UNKNOWN_SURFACE_FINISH:wood:paint_gloss/,
+-  );
+-  assert.throws(
+-    () => previewSurfaceFinishChange(board, rec.id, 'nonexistent_finish'),
+-    /UNKNOWN_SURFACE_FINISH:wood:nonexistent_finish/,
+-  );
+-  assert.equal(board.revision, revBefore);
+-  assert.deepEqual(board.get(rec.id).part, partBefore);
+-});
+-
+-test('NEG-8: previewCreativeMaterialChange rejects empty {} or unknown fields (albedoOverride, thicknessM)', () => {
+-  const board = new ManualPartTransactionPort('test');
+-  const rec = board.create(makeSpec('c1', 'concrete'));
+-  const revBefore = board.revision;
+-  const partBefore = structuredClone(board.get(rec.id).part);
+-
+-  assert.throws(() => previewCreativeMaterialChange(board, rec.id, {}), /EMPTY_MATERIAL_CHANGE/);
+-  assert.throws(() => previewCreativeMaterialChange(board, rec.id, { albedoOverride: 1 }), /UNKNOWN_MATERIAL_FIELD:albedoOverride/);
+-  assert.throws(() => previewCreativeMaterialChange(board, rec.id, { thicknessM: 0.5 }), /UNKNOWN_MATERIAL_FIELD:thicknessM/);
+-  assert.throws(() => previewCreativeMaterialChange(board, rec.id, null), /INVALID_MATERIAL_CHANGE/);
+-  assert.throws(() => previewCreativeMaterialChange(board, rec.id, []), /INVALID_MATERIAL_CHANGE/);
+-
+-  assert.equal(board.revision, revBefore);
+-  assert.deepEqual(board.get(rec.id).part, partBefore);
+-});
+-
+-test('NEG-9: previewCreativeMaterialChange rejects invalid colors (-1, 0x1000000, 1.5, "#fff", NaN)', () => {
+-  const board = new ManualPartTransactionPort('test');
+-  const rec = board.create(makeSpec('t1', 'tile'));
+-  const revBefore = board.revision;
+-  const partBefore = structuredClone(board.get(rec.id).part);
+-
+-  for (const badColor of [-1, 0x1000000, 1.5, '#fff', Number.NaN, Number.POSITIVE_INFINITY]) {
+-    assert.throws(
+-      () => previewCreativeMaterialChange(board, rec.id, { color: badColor }),
+-      /INVALID_COLOR/,
+-    );
+-  }
+-  assert.equal(board.revision, revBefore);
+-  assert.deepEqual(board.get(rec.id).part, partBefore);
+-});
+-
+-test('NEG-10: previewCreativeMaterialChange rejects stale expectedRevision/expectedVersion and unknown/retired instance ID', () => {
+-  const board = new ManualPartTransactionPort('test');
+-  const rec = board.create(makeSpec('m1', 'metal'));
+-  const v1 = rec.version;
+-  const r1 = board.revision;
+-
+-  // Advance state once
+-  previewSurfaceFinishChange(board, rec.id, 'polished', {
+-    expectedRevision: r1,
+-    expectedVersion: v1,
+-  }).commit();
+-
+-  // Stale expectedRevision
+-  assert.throws(
+-    () => previewCreativeMaterialChange(board, rec.id, { color: 0x112233 }, {
+-      expectedRevision: r1,
+-      expectedVersion: board.get(rec.id).version,
+-    }),
+-    /STALE_REVISION/,
+-  );
+-
+-  // Stale expectedVersion
+-  assert.throws(
+-    () => previewCreativeMaterialChange(board, rec.id, { color: 0x112233 }, {
+-      expectedRevision: board.revision,
+-      expectedVersion: v1,
+-    }),
+-    /STALE_VERSION/,
+-  );
+-
+-  // Unknown instance ID
+-  assert.throws(
+-    () => previewCreativeMaterialChange(board, 'test/missing_id', { color: 0x112233 }),
+-    /UNKNOWN_INSTANCE/,
+-  );
+-
+-  // Retired instance ID
+-  board.remove(rec.id, { expectedRevision: board.revision, expectedVersion: board.get(rec.id).version });
+-  assert.throws(
+-    () => previewCreativeMaterialChange(board, rec.id, { color: 0x112233 }),
+-    /RETIRED_INSTANCE_ID/,
+-  );
+-});
+-
+-test('NEG-11: switching concrete (paint_gloss) -> wood cleans stale concrete finish so bakeCreativeParts never crashes with UNKNOWN_SURFACE_FINISH', () => {
+-  // First prove that an uncleaned stale concrete finish on wood WOULD crash bakeCreativeParts
+-  const validWood = buildManualPartFromSpec(makeSpec('leaky_wood', 'wood', 'solid'));
+-  const uncleaned = { ...validWood, meta: { ...validWood.meta, surfaceFinish: 'paint_gloss' } };
+-  assert.throws(() => bakeCreativeParts([uncleaned]), /UNKNOWN_SURFACE_FINISH:wood:paint_gloss/);
+-
+-  // Now perform the switch through previewCreativeMaterialChange
+-  const board = new ManualPartTransactionPort('test');
+-  const rec = board.create(makeSpec('wall_1', 'concrete', 'solid', { surfaceFinish: 'paint_gloss' }));
+-
+-  // Explicitly passing incompatible concrete finish during switch to wood must be rejected
+-  assert.throws(
+-    () => previewCreativeMaterialChange(board, rec.id, { role: 'wood', surfaceFinish: 'paint_gloss' }),
+-    /UNKNOWN_SURFACE_FINISH:wood:paint_gloss/,
+-  );
+-
+-  // Switching role without explicit finish resets stale concrete finish to canonical wood default
+-  const committed = previewCreativeMaterialChange(
+-    board,
+-    rec.id,
+-    { role: 'wood' },
+-    { expectedRevision: board.revision, expectedVersion: rec.version },
+-  ).commit();
+-
+-  assert.equal(committed.part.role, 'wood');
+-  assert.equal(committed.part.meta.surfaceFinish, defaultSurfaceFinish('wood', 'solid'));
+-  assert.equal(committed.part.meta.surfaceFinish, 'natural_grain');
+-
+-  const baked = bakeCreativeParts([committed.part]);
+-  try {
+-    const [semId, , , mode] = readVertexASemList(baked.geometry)[0];
+-    assert.equal(semId, CITY_SEM.WOOD_ACCENT);
+-    assert.equal(decodeSurfaceMode(mode).finishIdx, SURFACE_FINISH_CATALOG.wood.natural_grain.idx);
+-  } finally {
+-    baked.geometry.dispose();
+-  }
+-});
+-
+-test('NEG-12: auditMaterialSubpartContract rejects invalid input (null, non-array) AND decodeSurfaceMode(0/NaN) returns active=false', () => {
+-  for (const badList of [null, undefined, {}, 'bad', 42]) {
+-    assert.throws(() => auditMaterialSubpartContract(badList), /INVALID_CHILDREN_LIST/);
+-  }
+-  for (const inactiveCode of [0, Number.NaN, Number.POSITIVE_INFINITY, -5, 0.4, null, '257']) {
+-    const decoded = decodeSurfaceMode(inactiveCode);
+-    assert.deepEqual(decoded, {
+-      active: false,
+-      finishIdx: 0,
+-      worldAnchor: false,
+-      isSubpart: false,
+-      solidPattern: false,
+-    });
+-  }
+-});
+diff --git b/tools/creative_corner/selected_move.mjs a/tools/creative_corner/selected_move.mjs
+index 73a708d..2454fa8 100644
+--- b/tools/creative_corner/selected_move.mjs
++++ a/tools/creative_corner/selected_move.mjs
+@@ -21,7 +21,7 @@ function horizontalDraft(board,record,rev,dxM,dzM){
+ }
+ 
+ export function bindSelectedMove({on,canvas,camera,controls,board,manual,platform,selectButton,button,
+-  read,draw,tell,outline,drawEdges,clearEdges,commitChecked,refresh,onPreviewDisplay}){
++  read,draw,tell,outline,drawEdges,clearEdges,commitChecked,refresh}){
+   let enabled=false,drag=null;
+   const orbit=createOrbitEditArbitrator({orbitControls:controls,camera,isEditHit:()=>!!drag});
+   function mode(value){
+@@ -48,7 +48,7 @@ export function bindSelectedMove({on,canvas,camera,controls,board,manual,platfor
+   }
+   function restore(g){
+     if(g.preview){
+-      if(manual.geometry===g.preview.geometry){manual.geometry=g.baked.geometry;onPreviewDisplay?.(g.baked);}
++      if(manual.geometry===g.preview.geometry)manual.geometry=g.baked.geometry;
+       g.preview.geometry.dispose();g.preview=null;
+     }
+     clearEdges();outline.visible=true;
+@@ -105,7 +105,6 @@ export function bindSelectedMove({on,canvas,camera,controls,board,manual,platfor
+     // Only the displayed geometry changes. The committed bake remains owned by the app.
+     g.preview=bakeCreativeParts(board.list().map(r=>r===g.record?part:r.part));
+     manual.geometry=g.preview.geometry;
+-    onPreviewDisplay?.(g.preview);
+     outline.visible=false;drawEdges(part,true);
+     tell('水平移动 '+Math.hypot(dx,dz).toFixed(2)+' m · 松开应用，拖回原处取消');
+     draw();
+diff --git b/web/tw-buildings/city/bake.mjs a/web/tw-buildings/city/bake.mjs
+index a9de58e..88c72db 100644
+--- b/web/tw-buildings/city/bake.mjs
++++ a/web/tw-buildings/city/bake.mjs
+@@ -4,17 +4,6 @@
+ import * as THREE from 'three';
+ import { unit } from '../finish/rng.mjs';
+ import { CITY_ROLE_SEM, CITY_SEM, urbanAlbedoFor, buildingKey } from './palette.mjs';
+-import {
+-  isCanonicalManualPart,
+-  isTrueSubpartChild,
+-  resolveAnchorMode,
+-  resolvePartLocalFrame,
+-  localVertexUV,
+-  defaultGrainAxis,
+-  stableSubpartSeed,
+-  surfaceFinishOf,
+-  encodeSurfaceMode,
+-} from './material_local.mjs';
+ 
+ const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+ const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+@@ -42,7 +31,7 @@ function faceBasis(n, sem, pts) {
+ 
+ // Bake an array of real 3D vector parts (e.g., one spatial city block or the streetscape) into ONE indexed
+ // THREE.BufferGeometry with two LOD index tiers ('macro' and 'detail').
+-export function bakeSector(parts, { keyColors = null, owner = 'sector', legacyManualUv = false } = {}) {
++export function bakeSector(parts, { keyColors = null, owner = 'sector' } = {}) {
+   const key = keyColors ? buildingKey(keyColors) : [1, 1, 1];
+   const pos = [], nor = [], col = [], uv = [], sem = [];
+   const lists = { macro: [], detail: [] };
+@@ -60,52 +49,26 @@ export function bakeSector(parts, { keyColors = null, owner = 'sector', legacyMa
+     const n = p.poly.length;
+     const A = p.poly.map(u => v(u, p.z[0]));
+     const B = p.poly.map(u => v(u, p.z[1]));
+-    const LA = p.poly.map(u => [u[0], u[1], p.z[0]]);
+-    const LB = p.poly.map(u => [u[0], u[1], p.z[1]]);
+     const alb = urbanAlbedoFor(p.role, p.color, key);
+-    const manual = !legacyManualUv && isCanonicalManualPart(p);
+-    const isSubpart = manual && isTrueSubpartChild(p);
+-    const anchorMode = manual ? resolveAnchorMode(p) : 'world';
+-    const localFrame = manual && anchorMode === 'local' ? resolvePartLocalFrame(p) : null;
+-    const grainAxis = manual ? defaultGrainAxis(p, isSubpart) : 'x';
+-    const seed01 = isSubpart
+-      ? stableSubpartSeed(p.meta?.sourceId ?? p.id.split('/derived/')[0], p.id, p.role)
+-      : (p.seedVal !== null && p.seedVal !== undefined ? p.seedVal : unit(p.id));
++    const seed01 = p.seedVal !== null && p.seedVal !== undefined ? p.seedVal : unit(p.id);
+     const emis = p.emis ?? 0;
+-    const room = (p.room !== undefined && p.room !== 0)
+-      ? p.room
+-      : (manual
+-          ? encodeSurfaceMode({
+-              role: p.role,
+-              finish: surfaceFinishOf(p),
+-              isSubpart,
+-              worldAnchor: anchorMode === 'world',
+-              construction: p.meta?.construction ?? 'solid',
+-            })
+-          : 0);
++    const room = p.room ?? 0;
+     const start = list.length;
+ 
+-    const face = (pts, localPts, faceKind) => {
++    const face = (pts) => {
+       const [a, b, c] = pts;
+       const e = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+       const f = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+       const nn = cross(e, f), len = Math.hypot(nn[0], nn[1], nn[2]);
+       if (len < 1e-8) return;
+       const nv = [nn[0] / len, nn[1] / len, nn[2] / len];
+-      const [U, V] = localFrame ? [null, null] : faceBasis(nv, s, pts);
++      const [U, V] = faceBasis(nv, s, pts);
+       const base = vcount;
+-      for (let pi = 0; pi < pts.length; pi++) {
+-        const pt = pts[pi];
++      for (const pt of pts) {
+         pos.push(pt[0], pt[1], pt[2]);
+         nor.push(nv[0], nv[1], nv[2]);
+         col.push(alb[0], alb[1], alb[2]);
+-        if (localFrame) {
+-          const lp = localPts[pi];
+-          const [lu, lv] = localVertexUV(lp[0], lp[1], lp[2], faceKind, localFrame, { grainAxis });
+-          uv.push(lu, lv);
+-        } else {
+-          uv.push(dot(pt, U), dot(pt, V));
+-        }
++        uv.push(dot(pt, U), dot(pt, V));
+         sem.push(s, seed01, emis, room);
+         for (let i = 0; i < 3; i++) {
+           if (pt[i] < aabb.lo[i]) aabb.lo[i] = pt[i];
+@@ -118,18 +81,11 @@ export function bakeSector(parts, { keyColors = null, owner = 'sector', legacyMa
+       }
+     };
+ 
+-    face([...A].reverse(), [...LA].reverse(), 'cap');
+-    face(B, LB, 'cap');
++    face([...A].reverse());
++    face(B);
+     for (let i = 0; i < n; i++) {
+       const k = (i + 1) % n;
+-      let sideKind = 'vert';
+-      if (localFrame) {
+-        const ex = p.poly[k][0] - p.poly[i][0], ey = p.poly[k][1] - p.poly[i][1];
+-        const deu = Math.abs(ex * localFrame.u2[0] + ey * localFrame.u2[1]);
+-        const dev = Math.abs(ex * localFrame.v2[0] + ey * localFrame.v2[1]);
+-        sideKind = deu >= dev ? 'horiz' : 'vert';
+-      }
+-      face([A[i], A[k], B[k], B[i]], [LA[i], LA[k], LB[k], LB[i]], sideKind);
++      face([A[i], A[k], B[k], B[i]]);
+     }
+     ranges.push({ id: p.id, tier, start, end: list.length, sem: s });
+   }
+diff --git b/web/tw-buildings/city/material_local.mjs a/web/tw-buildings/city/material_local.mjs
+deleted file mode 100644
+index ee051e9..0000000
+--- b/web/tw-buildings/city/material_local.mjs
++++ /dev/null
+@@ -1,279 +0,0 @@
+-// Shared pure local-anchor UV basis, deterministic sub-part identity hashing,
+-// and 5-material surface-finish code packing for Vector World creative materials.
+-// Zero DOM / WebGL dependencies; legacy city parts without part.meta are untouched.
+-
+-export const CREATIVE_ROLES = Object.freeze(['wood', 'tile', 'concrete', 'metal', 'glass']);
+-export const CREATIVE_ROLE_SET = new Set(CREATIVE_ROLES);
+-
+-export const SURFACE_FINISH_CATALOG = Object.freeze({
+-  wood: Object.freeze({
+-    natural_grain: Object.freeze({ idx: 0, label: '自然顺纹' }),
+-    planed_varnish: Object.freeze({ idx: 1, label: '刨光清漆' }),
+-  }),
+-  tile: Object.freeze({
+-    kiln_clay: Object.freeze({ idx: 0, label: '窑变粗陶' }),
+-    glazed_ceramic: Object.freeze({ idx: 1, label: '细釉陶面' }),
+-  }),
+-  concrete: Object.freeze({
+-    raw_sand_pores: Object.freeze({ idx: 0, label: '砂粒微孔' }),
+-    precast_formwork: Object.freeze({ idx: 1, label: '预制清水' }),
+-    trowel_plaster: Object.freeze({ idx: 2, label: '平整抹面' }),
+-    paint_matte: Object.freeze({ idx: 3, label: '哑光漆面' }),
+-    paint_satin: Object.freeze({ idx: 4, label: '缎光漆面' }),
+-    paint_gloss: Object.freeze({ idx: 5, label: '半光漆面' }),
+-  }),
+-  metal: Object.freeze({
+-    brushed: Object.freeze({ idx: 0, label: '顺向拉丝' }),
+-    bead_blasted: Object.freeze({ idx: 1, label: '喷砂哑光' }),
+-    polished: Object.freeze({ idx: 2, label: '抛光镜面' }),
+-    mill_rolled: Object.freeze({ idx: 3, label: '轧制工业' }),
+-  }),
+-  glass: Object.freeze({
+-    clear_arch: Object.freeze({ idx: 0, label: '清透建筑玻璃' }),
+-    tinted_solar: Object.freeze({ idx: 1, label: '茶灰隔热玻璃' }),
+-    low_iron: Object.freeze({ idx: 2, label: '低铁超白玻璃' }),
+-  }),
+-});
+-
+-export function defaultSurfaceFinish(role, construction = 'solid') {
+-  if (role === 'concrete') return construction === 'precast' ? 'precast_formwork' : 'raw_sand_pores';
+-  if (role === 'wood') return 'natural_grain';
+-  if (role === 'tile') return 'kiln_clay';
+-  if (role === 'metal') return 'brushed';
+-  if (role === 'glass') return 'clear_arch';
+-  return null;
+-}
+-
+-export function isTrueSubpartChild(part) {
+-  if (!part || typeof part !== 'object') return false;
+-  if (part.meta?.isSubpart === true) return true;
+-  return typeof part.id === 'string' && part.id.includes('/derived/');
+-}
+-
+-export function surfaceFinishOf(part) {
+-  const role = part?.role;
+-  const table = SURFACE_FINISH_CATALOG[role];
+-  if (!table) return null;
+-  const raw = part.meta?.surfaceFinish;
+-  if (raw === undefined || raw === null) {
+-    return defaultSurfaceFinish(role, part.meta?.construction ?? 'solid');
+-  }
+-  if (typeof raw !== 'string' || !Object.hasOwn(table, raw)) {
+-    throw new Error(`UNKNOWN_SURFACE_FINISH:${role}:${String(raw)}`);
+-  }
+-  return raw;
+-}
+-
+-// Length-prefixed FNV-1a 32-bit hash prevents separator collisions such as
+-// ("a","b|c") vs ("a|b","c"). Deterministic across moves, rotations, and undo.
+-export function stableSubpartSeed(sourceId, childId, role = '') {
+-  if (typeof sourceId !== 'string' || !sourceId) throw new Error('INVALID_SEED_SOURCE_ID');
+-  if (typeof childId !== 'string' || !childId) throw new Error('INVALID_SEED_CHILD_ID');
+-  const fields = [sourceId, childId, String(role)];
+-  let h = 0x811c9dc5;
+-  for (const field of fields) {
+-    const token = `${field.length}:${field};`;
+-    for (let i = 0; i < token.length; i++) {
+-      h ^= token.charCodeAt(i);
+-      h = Math.imul(h, 0x01000193) >>> 0;
+-    }
+-  }
+-  // Final avalanche mix so adjacent child IDs (r0c0 vs r0c1) spread evenly in (0, 1).
+-  h ^= h >>> 16;
+-  h = Math.imul(h, 0x85ebca6b) >>> 0;
+-  h ^= h >>> 13;
+-  h = Math.imul(h, 0xc2b2ae35) >>> 0;
+-  h ^= h >>> 16;
+-  return ((h >>> 0) + 0.5) / 4294967296;
+-}
+-
+-// Exact integer packing stored in aSem.w (flat varying float32; 0 = legacy city default).
+-// Bit layout (all exact integers in [1, 511]):
+-//   bit 0:     1 (creative local-anchored material active)
+-//   bits 1..4: finishIdx (0..15)
+-//   bit 5:     worldAnchor (1 when explicit uvAnchorMode === 'world')
+-//   bit 7:     isSubpart (1 = true independent sub-part; FORBIDS solid-panel fake seams)
+-//   bit 8:     solidPattern (1 = legal panel-level texture on solid panel)
+-export function encodeSurfaceMode({ role, finish = null, isSubpart = false, worldAnchor = false, construction = 'solid' }) {
+-  const table = SURFACE_FINISH_CATALOG[role];
+-  if (!table) return 0;
+-  const fName = finish ?? defaultSurfaceFinish(role, construction);
+-  if (!Object.hasOwn(table, fName)) {
+-    throw new Error(`UNKNOWN_SURFACE_FINISH:${role}:${String(fName)}`);
+-  }
+-  const finishIdx = table[fName].idx;
+-  const subBit = isSubpart ? 128 : 0;
+-  const worldBit = worldAnchor ? 32 : 0;
+-  const solidPatternBit = !isSubpart && construction === 'solid' ? 256 : 0;
+-  return 1 + (finishIdx << 1) + worldBit + subBit + solidPatternBit;
+-}
+-
+-export function decodeSurfaceMode(code) {
+-  if (typeof code !== 'number' || !Number.isFinite(code) || code < 0.5) {
+-    return { active: false, finishIdx: 0, worldAnchor: false, isSubpart: false, solidPattern: false };
+-  }
+-  const c = Math.round(code);
+-  return {
+-    active: (c & 1) === 1,
+-    finishIdx: (c >> 1) & 15,
+-    worldAnchor: ((c >> 5) & 1) === 1,
+-    isSubpart: ((c >> 7) & 1) === 1,
+-    solidPattern: ((c >> 8) & 1) === 1,
+-  };
+-}
+-
+-export function isCanonicalManualPart(part) {
+-  return Boolean(
+-    part &&
+-    typeof part === 'object' &&
+-    part.meta &&
+-    typeof part.meta === 'object' &&
+-    typeof part.meta.widthM === 'number' &&
+-    Number.isFinite(part.meta.widthM) &&
+-    Array.isArray(part.poly) &&
+-    part.poly.length >= 3 &&
+-    Array.isArray(part.z) &&
+-    part.z.length === 2 &&
+-    Array.isArray(part.origin) &&
+-    part.origin.length === 2
+-  );
+-}
+-
+-export function resolveAnchorMode(part) {
+-  if (!isCanonicalManualPart(part)) return 'world';
+-  const mode = part.meta?.uvAnchorMode;
+-  if (mode === undefined || mode === 'local') return 'local';
+-  if (mode === 'world') return 'world';
+-  throw new Error(`UNKNOWN_UV_ANCHOR_MODE:${String(mode)}`);
+-}
+-
+-export function defaultGrainAxis(part, isSubpart = false) {
+-  const explicit = part?.meta?.grainAxis;
+-  if (explicit !== undefined) {
+-    if (explicit !== 'x' && explicit !== 'y') {
+-      throw new Error(`UNKNOWN_GRAIN_AXIS:${String(explicit)}`);
+-    }
+-    return explicit;
+-  }
+-  // Vertical independent wood slats / thin ribs run along their local height (y) axis
+-  // by construction grammar, NEVER by an unstable 1.05 aspect-ratio flip.
+-  const cons = part?.meta?.construction;
+-  if (isSubpart && (cons === 'slats' || cons === 'thinRibs')) return 'y';
+-  if (isSubpart && typeof part?.id === 'string' && /\/framed\/.*\/(left|right)$/.test(part.id)) return 'y';
+-  return 'x';
+-}
+-
+-// Max-abs safe normalization avoids float64 overflow on extreme inputs (e.g. 1.7e308).
+-export function safeNormalize3(v) {
+-  if (!Array.isArray(v) || v.length !== 3) throw new Error('INVALID_VECTOR3');
+-  const [x, y, z] = v;
+-  if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) {
+-    throw new Error('NON_FINITE_VECTOR3');
+-  }
+-  const m = Math.max(Math.abs(x), Math.abs(y), Math.abs(z));
+-  if (m === 0) throw new Error('ZERO_VECTOR3');
+-  const sx = x / m, sy = y / m, sz = z / m;
+-  const len = Math.hypot(sx, sy, sz);
+-  if (!Number.isFinite(len) || len === 0) throw new Error('ZERO_VECTOR3');
+-  return [sx / len, sy / len, sz / len];
+-}
+-
+-const dot3 = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+-const cross3 = (a, b) => [
+-  a[1] * b[2] - a[2] * b[1],
+-  a[2] * b[0] - a[0] * b[2],
+-  a[0] * b[1] - a[1] * b[0],
+-];
+-
+-// Extract the canonical right-handed local frame of a manual extruded polygon part
+-// in world coordinates. Invariant under world translation, yaw, and local-plane tilt.
+-export function resolvePartLocalFrame(part) {
+-  if (!isCanonicalManualPart(part)) throw new Error('INVALID_LOCAL_ANCHOR_PART');
+-  const { poly, z, origin, yaw } = part;
+-  if (!Number.isFinite(yaw) || !Number.isFinite(origin[0]) || !Number.isFinite(origin[1]) ||
+-      !Number.isFinite(z[0]) || !Number.isFinite(z[1]) || z[1] <= z[0]) {
+-    throw new Error('INVALID_PART_TRANSFORM');
+-  }
+-  const p0 = poly[0], p1 = poly[1], pLast = poly[poly.length - 1];
+-  if (!p0 || !p1 || !pLast) throw new Error('DEGENERATE_POLY');
+-  const ex = p1[0] - p0[0], ey = p1[1] - p0[1];
+-  const eMax = Math.max(Math.abs(ex), Math.abs(ey));
+-  if (!Number.isFinite(eMax) || eMax < 1e-12) throw new Error('DEGENERATE_LOCAL_U_AXIS');
+-  const ux2 = ex / eMax, uy2 = ey / eMax;
+-  const uLen2 = Math.hypot(ux2, uy2);
+-  const u2 = [ux2 / uLen2, uy2 / uLen2];
+-  // Orthogonal 2D v-axis (CCW 90 deg from u2, oriented toward pLast - p0)
+-  let v2 = [-u2[1], u2[0]];
+-  const vx = pLast[0] - p0[0], vy = pLast[1] - p0[1];
+-  if (vx * v2[0] + vy * v2[1] < 0) v2 = [-v2[0], -v2[1]];
+-
+-  const co = Math.cos(yaw), si = Math.sin(yaw);
+-  const Lx = safeNormalize3([co * u2[0], u2[1], -si * u2[0]]);
+-  const Ly = safeNormalize3([co * v2[0], v2[1], -si * v2[0]]);
+-  const Lz = safeNormalize3([si, 0, co]);
+-  const originW = [
+-    origin[0] + co * p0[0] + si * z[0],
+-    p0[1],
+-    origin[1] - si * p0[0] + co * z[0],
+-  ];
+-  if (!originW.every(Number.isFinite)) throw new Error('NON_FINITE_LOCAL_ORIGIN');
+-  return Object.freeze({ originW, Lx, Ly, Lz, u2, v2, p0: [p0[0], p0[1]], z0: z[0] });
+-}
+-
+-// Snap sub-picometer numerical noise and -0.0 to +0.0 for deterministic Float32 buffers.
+-const cleanZero = (x) => (Math.abs(x) < 1e-12 ? 0 : x);
+-
+-// Project a local-space prism vertex (lx, ly, lz) onto exact local metric UV coordinates
+-// without touching world origin or yaw (zero float cancellation even at large coordinates).
+-export function localVertexUV(lx, ly, lz, faceKind, frame, { grainAxis = 'x' } = {}) {
+-  const dx = lx - frame.p0[0];
+-  const dy = ly - frame.p0[1];
+-  const dz = lz - frame.z0;
+-  const lu = dx * frame.u2[0] + dy * frame.u2[1];
+-  const lv = dx * frame.v2[0] + dy * frame.v2[1];
+-  const lw = dz;
+-  let u, v;
+-  if (faceKind === 'cap') {
+-    u = lu;
+-    v = lv;
+-  } else if (faceKind === 'horiz') {
+-    u = lu;
+-    v = lw;
+-  } else {
+-    u = lw;
+-    v = lv;
+-  }
+-  if (grainAxis === 'y') {
+-    return [cleanZero(v), cleanZero(-u)];
+-  }
+-  return [cleanZero(u), cleanZero(v)];
+-}
+-
+-// Compute local metric (U, V) tangent basis for a face with outward unit normal nv.
+-// NEVER swaps U/V based on face aspect ratio (eliminates the 0850 silent 90-deg flip).
+-export function localFaceBasis(nv, frame, { grainAxis = 'x' } = {}) {
+-  const n = safeNormalize3(nv);
+-  const az = Math.abs(dot3(n, frame.Lz));
+-  const ay = Math.abs(dot3(n, frame.Ly));
+-  let U, V;
+-  if (az >= 0.85) {
+-    // Front or back face: U along member width (Lx), V along member height (Ly).
+-    U = frame.Lx;
+-    V = frame.Ly;
+-  } else if (ay >= 0.85) {
+-    // Top or bottom face: U along member width (Lx), V along extrusion thickness (Lz).
+-    U = frame.Lx;
+-    V = frame.Lz;
+-  } else {
+-    // Left, right, or oblique side edge face: U along thickness (Lz), V along edge height.
+-    U = frame.Lz;
+-    const edgeV = cross3(n, U);
+-    const m = Math.max(Math.abs(edgeV[0]), Math.abs(edgeV[1]), Math.abs(edgeV[2]));
+-    V = m > 1e-8 ? safeNormalize3(edgeV) : frame.Ly;
+-    if (dot3(V, frame.Ly) < 0) V = [-V[0], -V[1], -V[2]];
+-  }
+-  if (grainAxis === 'y') {
+-    return [V, [-U[0], -U[1], -U[2]]];
+-  }
+-  return [U, V];
+-}
+diff --git b/web/tw-buildings/city/shaders.mjs a/web/tw-buildings/city/shaders.mjs
+index 28fdf90..c237b81 100644
+--- b/web/tw-buildings/city/shaders.mjs
++++ a/web/tw-buildings/city/shaders.mjs
+@@ -29,7 +29,7 @@ vec3 skyBase(float y){
+ 
+ const CITY_LIGHTING = /* glsl */`
+ ${SKY_BASE}
+-struct S{vec3 alb;float rough;float spec;float h;float ao;vec3 emis;float metal;float aniso;vec3 F0;};
++struct S{vec3 alb;float rough;float spec;float h;float ao;vec3 emis;float metal;};
+ float fbmL(vec2 p,float f0,float fp,int octs){
+  float s=0.,a=.5,f=f0;
+  for(int i=0;i<4;i++){ if(i>=octs)break;
+@@ -104,7 +104,7 @@ vec3 localLights(vec3 wp,vec3 N,vec3 V,float rough,float spec){
+   acc+=col*sp*spec*1.25;
+  }
+  return acc;}
+-vec3 shadeUrban(S s,vec3 Ng,vec3 N,vec3 wp,vec2 uv){
++vec3 shadeUrban(S s,vec3 Ng,vec3 N,vec3 wp){
+  vec3 V=normalize(uCam-wp);
+  float ndl=dot(N,uSunDir),ndg=dot(Ng,uSunDir);
+  float sh=1.;
+@@ -117,9 +117,13 @@ vec3 shadeUrban(S s,vec3 Ng,vec3 N,vec3 wp,vec2 uv){
+  vec3 lf=urbanLightField(wp,N);
+  vec3 loc=localLights(wp,N,V,s.rough,s.spec);
+  vec3 diff=uSunCol*sunT*mix(.66,1.,aov)+(hemi+canyonFill)*aov+lf;
++ vec3 col=s.alb*diff*s.ao*(1.-s.metal*.82)+s.alb*loc*(1.-s.metal*.65);
+  vec3 H=normalize(uSunDir+V);
+  float nh=max(dot(N,H),0.);
++ float sp=pow(nh,mix(8.,200.,1.-s.rough))*(1.-s.rough);
++ col+=uSunCol*sp*s.spec*sunT*mix(1.,s.alb.r*2.8+.25,s.metal);
+  vec3 R=reflect(-V,N);
++ float fr=s.spec+(1.-s.spec)*pow(1.-max(dot(N,V),0.),5.);
+  vec3 envR=skyEnv(R);
+  // Ground & wet road reflections pick up nearby urban light field softly
+  if(uFb.z>.5&&uLampOn>.01&&Ng.y>.7&&uWetness>.05){
+@@ -128,40 +132,6 @@ vec3 shadeUrban(S s,vec3 Ng,vec3 N,vec3 wp,vec2 uv){
+    envR+=texture(uLightField,ruv).rgb*uLampOn*uWetness*1.15;
+   }
+  }
+- if(s.F0.x>=0.){
+-  // Physically grounded creative material path: energy-conserving diffuse, colored metallic Fresnel,
+-  // and derivative-derived anisotropic tangent highlight for directional brushed/rolled metal.
+-  vec3 col=s.alb*diff*s.ao*(1.-s.metal*.88)+s.alb*loc*(1.-s.metal*.72);
+-  float ndv=max(dot(N,V),0.);
+-  vec3 F=s.F0+(vec3(1.)-s.F0)*pow(1.-ndv,5.);
+-  float sp=pow(nh,mix(10.,240.,1.-s.rough))*(1.-s.rough);
+-  if(s.aniso>.01){
+-   vec3 dp1=dFdx(wp),dp2=dFdy(wp);
+-   vec2 duv1=dFdx(uv),duv2=dFdy(uv);
+-   float detUV=duv1.x*duv2.y-duv1.y*duv2.x;
+-   vec3 fallbackT=abs(N.y)<.9?cross(vec3(0.,1.,0.),N):vec3(1.,0.,0.);
+-   vec3 rawT=abs(detUV)>1e-8?(dp1*duv2.y-dp2*duv1.y)/detUV:fallbackT;
+-   vec3 T=rawT-N*dot(rawT,N);
+-   float tLen=length(T);
+-   T=tLen>1e-5?T/tLen:normalize(fallbackT);
+-   vec3 B=normalize(cross(N,T));
+-   float ax=max(.055,s.rough*(1.+s.aniso*1.65));
+-   float ay=max(.032,s.rough*(1.-s.aniso*.65));
+-   float ht=dot(H,T),hb=dot(H,B),hn=max(nh,.001);
+-   float denom=(ht*ht)/(ax*ax)+(hb*hb)/(ay*ay)+hn*hn;
+-   float anisoD=(1./(3.14159*ax*ay*denom*denom+.001))*.15;
+-   sp=mix(sp,anisoD,clamp(s.aniso*1.15,0.,1.));
+-   vec3 envSmear=.5*(skyEnv(reflect(-V,normalize(N+T*.11*s.aniso)))+skyEnv(reflect(-V,normalize(N-T*.11*s.aniso))));
+-   envR=mix(envR,envSmear,s.aniso*.55);
+-  }
+-  col+=uSunCol*sp*F*sunT*mix(1.15,2.25,s.metal);
+-  col+=envR*F*pow(clamp(1.-s.rough,0.,1.),1.25)*aov*s.ao*mix(1.0,1.45,s.metal);
+-  return col+s.emis;
+- }
+- vec3 col=s.alb*diff*s.ao*(1.-s.metal*.82)+s.alb*loc*(1.-s.metal*.65);
+- float sp=pow(nh,mix(8.,200.,1.-s.rough))*(1.-s.rough);
+- col+=uSunCol*sp*s.spec*sunT*mix(1.,s.alb.r*2.8+.25,s.metal);
+- float fr=s.spec+(1.-s.spec)*pow(1.-max(dot(N,V),0.),5.);
+  col+=envR*fr*(1.-s.rough)*aov*mix(vec3(1.),s.alb*1.75,s.metal);
+  return col+s.emis;}
+ vec3 finishCol(vec3 col,vec3 wp){
+@@ -338,198 +308,6 @@ void vehicleBodyMat(inout S s,vec3 wp,vec2 uv,float fp){
+  s.rough=.22;s.spec=.26;s.metal=.35;
+  float g=fbmL(uv,6.,fp,2);
+  s.alb*=1.+.04*g;}
+-
+-// ---- CREATIVE LOCAL-ANCHORED REALISM MATERIALS (vSem.w >= 0.5) ----
+-// Purely driven by local metric uv, deterministic per-child seed, and packed surfaceMode.
+-// Never reads world wp for intrinsic pattern; never draws panel-level fake seams on real sub-parts.
+-
+-void creativeWoodMat(inout S s,vec2 uv,float fp,float seed,float finishIdx,bool isSubpart,bool solidPattern){
+- float h1=h11(seed*53.1+1.7),h2=h11(seed*91.7+3.1),h3=h11(seed*137.3+7.9);
+- float pSeed=seed;
+- float boardSeam=1.;
+- float visSeam=0.;
+- if(solidPattern&&!isSubpart){
+-  // Solid timber board: distinct horizontal edge-glued planks (different from real vertical slats)
+-  float pw=.22;
+-  float pi=floor(uv.y/pw),fy=fract(uv.y/pw);
+-  float dEdge=min(fy*pw,(1.-fy)*pw);
+-  float lw=.0055;
+-  visSeam=uFa.z>.5?clamp(lw/(fp*1.7),0.,1.):1.;
+-  boardSeam=smoothstep(0.,lw,dEdge);
+-  pSeed=fract(seed+h11(pi*19.3+seed*41.7)*.73);
+-  float pTone=.91+.18*h11(pi*31.1+seed*23.9);
+-  s.alb*=pTone*mix(.76,1.,mix(1.,boardSeam,visSeam));
+- }else{
+-  // True wood bar/slat: stable per-member color/warmth shift, ZERO fake internal slat lines
+-  vec3 tint=vec3(1.+(h1-.5)*.13,1.+(h2-.5)*.09,1.-(h1-.5)*.14);
+-  s.alb*=tint*(.89+.22*h3);
+- }
+- // Longitudinal grain along uv.x, growth rings across uv.y
+- float u=uv.x,v=uv.y;
+- float warp=fbmL(vec2(u*.9+pSeed*17.,v*2.6+pSeed*7.),1.,fp,3);
+- float ringPhase=(v*24.+warp*2.8+pSeed*6.283)*6.2832;
+- float ring=pow(.5+.5*sin(ringPhase),1.6);
+- float fibers=fbmL(vec2(u*3.2+pSeed*11.,v*56.+pSeed*29.),1.,fp,3);
+- // Subtle deterministic machining micro-imperfection: tight pin-knot + faint planer ripple
+- vec2 knotPos=vec2(.22+fract(pSeed*7.3)*1.15,.04+fract(pSeed*13.7)*.18);
+- vec2 kd=vec2((mod(u,1.6)-knotPos.x)*.28,mod(v,.32)-knotPos.y);
+- float knot=exp(-dot(kd,kd)*420.)*step(.42,h11(pSeed*71.3));
+- float chatter=sin(u*58.+pSeed*19.)*.014*(uFa.z>.5?clamp(.018/(fp*2.2),0.,1.):1.);
+- vec3 earlyWood=s.alb*1.09;
+- vec3 lateWood=s.alb*vec3(.74,.69,.63);
+- s.alb=mix(earlyWood,lateWood,ring*.78)*(1.+.07*fibers+chatter);
+- s.alb=mix(s.alb,s.alb*vec3(.52,.44,.38),knot*.65);
+- bool varnished=finishIdx>.5;
+- s.rough=varnished?mix(.22,.36,ring):mix(.52,.76,ring);
+- s.spec=varnished?.075:.045;
+- s.F0=vec3(s.spec);
+- s.metal=0.;
+- s.ao*=1.-knot*.18;
+- if(uFa.y>.5){
+-  float hPlank=(solidPattern&&!isSubpart)?(boardSeam-1.)*.0024*visSeam:0.;
+-  s.h=hPlank+(ring-.5)*.0010+fibers*.0009-knot*.0014;
+- }
+-}
+-
+-void creativeTileMat(inout S s,vec2 uv,float fp,float seed,float finishIdx,bool isSubpart,bool solidPattern){
+- float bSeed=seed;
+- float joint=1.,vis=0.;
+- bool glazed=finishIdx>.5;
+- if(solidPattern&&!isSubpart){
+-  // Solid panel legal running-bond terracotta brick texture (local-anchored)
+-  float tw=.45,th=.22,lw=.015;
+-  float row=floor(uv.y/th),fy=fract(uv.y/th);
+-  float off=mod(row,2.)*.5*tw;
+-  float col=floor((uv.x+off)/tw),fx=fract((uv.x+off)/tw);
+-  float dj=min(min(fx*tw,(1.-fx)*tw),min(fy*th,(1.-fy)*th));
+-  vis=uFa.z>.5?clamp(lw/(fp*1.7),0.,1.):1.;
+-  joint=smoothstep(0.,lw,dj);
+-  bSeed=h21(vec2(col,row)+vec2(seed*37.1,seed*19.7));
+- }
+- // Per-brick deterministic kiln firing color & value variation
+- float h1=h11(bSeed*47.3+2.1),h2=h11(bSeed*89.1+5.7),h3=h11(bSeed*131.7+9.3);
+- vec3 kilnTint=vec3(1.+(h1-.5)*.18,1.+(h2-.5)*.11,1.+(h3-.5)*.13);
+- float flash=(vn(uv*2.4+bSeed*17.)-.5)*.12;
+- float grit=fbmL(uv+bSeed*13.,42.,fp,3);
+- float pores=smoothstep(.74,.92,vn(uv*68.+bSeed*41.))*smoothstep(.40,.85,vn(uv*16.+bSeed*19.));
+- float wireCut=fbmL(vec2(uv.x*5.5+bSeed*7.,uv.y*48.),1.,fp,2);
+- vec3 brickCol=s.alb*kilnTint*(.86+.26*h1)*(1.+flash+.085*grit+.035*wireCut-pores*.22);
+- if(solidPattern&&!isSubpart){
+-  vec3 mortarCol=mix(vec3(.62,.60,.56),s.alb*.46,.20)*(1.+.07*grit);
+-  float mMix=mix(1.,joint,vis*(uFa.y>.5?1.:.45));
+-  s.alb=mix(mortarCol,brickCol,mMix);
+-  s.rough=mix(.94,glazed?.20:mix(.76,.92,clamp(.5+.5*grit+pores*.4,0.,1.)),mMix);
+-  s.spec=mix(.025,glazed?.08:.042,mMix);
+-  s.ao*=mix(.86,1.-pores*.16,mMix);
+-  if(uFa.y>.5)s.h=(joint-.85)*.0048*vis+(glazed?wireCut*.0005:(grit*.0018-pores*.0022+wireCut*.0007))*mMix;
+- }else{
+-  // Real independent brick unit: ZERO fake internal mortar seams!
+-  s.alb=brickCol;
+-  s.rough=glazed?.20:mix(.76,.92,clamp(.5+.5*grit+pores*.4,0.,1.));
+-  s.spec=glazed?.08:.042;
+-  s.ao*=1.-pores*.16;
+-  if(uFa.y>.5)s.h=glazed?wireCut*.0005:(grit*.0018-pores*.0022+wireCut*.0007);
+- }
+- s.F0=vec3(s.spec);
+- s.metal=0.;
+-}
+-
+-void creativeConcreteMat(inout S s,vec2 uv,float fp,float seed,float finishIdx,bool isSubpart,bool solidPattern){
+- float h1=h11(seed*43.7+1.3),h2=h11(seed*83.9+4.9);
+- float sand=fbmL(uv+seed*7.,46.,fp,3);
+- float fineSand=fbmL(uv+seed*23.,110.,fp,2);
+- float agg=fbmL(uv+seed*3.,5.2,fp,3);
+- // Fine architectural concrete pinholes / air-bubble bug-holes (scaled to real mm-cm range)
+- float pores=smoothstep(.78,.93,vn(uv*72.+seed*19.))*smoothstep(.48,.86,vn(uv*15.+seed*11.));
+- int fi=int(floor(finishIdx+.5));
+- if(fi==0){
+-  // Raw sand-aggregate & micro-pore concrete
+-  s.alb*=(.94+.12*h1)*(1.+.085*agg+.075*sand+.04*fineSand-pores*.24);
+-  s.rough=clamp(.88+.06*sand+pores*.05,.78,.96);
+-  s.spec=.032;
+-  s.ao*=1.-pores*.20;
+-  if(uFa.y>.5)s.h=agg*.0014+sand*.0013+fineSand*.0006-pores*.0024;
+- }else if(fi==1){
+-  // Architectural precast formwork concrete: batch tone + tie-rod dimples; ZERO fake grid on real precast sub-parts
+-  float seam=1.,vis=0.;
+-  if(solidPattern&&!isSubpart){
+-   float pw=1.1,ph=.8,lw=.016;
+-   vec2 f=fract(uv/vec2(pw,ph));
+-   float dj=min(min(f.x*pw,(1.-f.x)*pw),min(f.y*ph,(1.-f.y)*ph));
+-   vis=uFa.z>.5?clamp(lw/(fp*1.7),0.,1.):1.;
+-   seam=smoothstep(0.,lw,dj);
+-  }
+-  vec2 tc=fract((uv+vec2(.25,.20))/vec2(.55,.40))-.5;
+-  float tieR=length(tc*vec2(.55,.40));
+-  float tieHole=1.-smoothstep(.010,.018,tieR);
+-  float tieVis=uFa.z>.5?clamp(.015/(fp*1.8),0.,1.):1.;
+-  float th=tieHole*tieVis;
+-  s.alb*=(.93+.14*h1)*(1.+.06*agg+.04*sand-pores*.10-th*.30);
+-  s.alb*=mix(.78,1.,mix(1.,seam,vis));
+-  s.rough=clamp(.76+.05*sand,.68,.88);
+-  s.spec=.046;
+-  s.ao*=1.-th*.26-pores*.08;
+-  if(uFa.y>.5)s.h=(seam-1.)*.0038*vis+agg*.0010+sand*.0007-th*.0032-pores*.0012;
+- }else if(fi==2){
+-  // Smooth steel-trowel plaster / skim coat
+-  float arc=fbmL(vec2(uv.x*2.6+seed*5.,uv.y*1.8+vn(uv*1.5+seed*3.)*.75),1.,fp,3);
+-  float dust=fbmL(uv+seed*11.,56.,fp,2);
+-  s.alb*=(.96+.08*h2)*(1.+.065*arc+.024*dust);
+-  s.rough=clamp(.65+.08*arc,.55,.76);
+-  s.spec=.054;
+-  if(uFa.y>.5)s.h=arc*.0010+dust*.00035;
+- }else{
+-  // Independently colored architectural paint: 3=matte, 4=satin, 5=semi-gloss
+-  float stipple=fbmL(uv+seed*13.,74.,fp,2);
+-  float wave=fbmL(uv+seed*5.,3.4,fp,2);
+-  s.alb*=(.98+.04*h1)*(1.+.018*wave+.020*stipple);
+-  if(fi==3){s.rough=.76;s.spec=.042;}
+-  else if(fi==4){s.rough=.38;s.spec=.072;}
+-  else{s.rough=.16;s.spec=.11;}
+-  if(uFa.y>.5)s.h=wave*.00045+stipple*.00048;
+- }
+- s.F0=vec3(s.spec);
+- s.metal=0.;
+-}
+-
+-void creativeMetalMat(inout S s,vec2 uv,float fp,float seed,float finishIdx,bool isSubpart){
+- float h1=h11(seed*59.3+2.7),h2=h11(seed*101.9+6.1);
+- vec3 lotTint=vec3(1.+(h1-.5)*.05,1.+(h2-.5)*.04,1.-(h1-.5)*.05);
+- s.alb*=lotTint;
+- int fi=int(floor(finishIdx+.5));
+- if(fi==0){
+-  // Fine directional brushed architectural metal
+-  float streak=fbmL(vec2(uv.x*2.4+seed*9.,uv.y*138.+seed*17.),1.,fp,3);
+-  float micro=fbmL(vec2(uv.x*7.+seed*3.,uv.y*220.+seed*23.),1.,fp,2);
+-  s.alb*=.96+.075*streak+.03*micro;
+-  s.rough=clamp(.25+.065*streak,.17,.36);
+-  s.metal=.88;s.aniso=.82;s.spec=.50;
+-  if(uFa.y>.5)s.h=streak*.00075+micro*.00035;
+- }else if(fi==1){
+-  // Bead-blasted satin matte metal
+-  float peen=fbmL(uv+seed*11.,72.,fp,3);
+-  s.alb*=.96+.07*peen;
+-  s.rough=clamp(.45+.05*peen,.38,.54);
+-  s.metal=.80;s.aniso=.04;s.spec=.30;
+-  if(uFa.y>.5)s.h=peen*.00075;
+- }else if(fi==2){
+-  // Polished mirror-crisp architectural metal
+-  float swirl=fbmL(uv+seed*5.,14.,fp,2);
+-  s.alb*=.98+.035*swirl;
+-  s.rough=clamp(.09+.025*swirl,.06,.14);
+-  s.metal=.95;s.aniso=0.;s.spec=.80;
+-  if(uFa.y>.5)s.h=swirl*.0002;
+- }else{
+-  // Industrial mill-rolled metal
+-  float roll=fbmL(vec2(uv.x*1.8+seed*7.,uv.y*22.+seed*13.),1.,fp,3);
+-  float scale=fbmL(uv+seed*19.,32.,fp,3);
+-  s.alb*=.92+.12*roll+.05*scale;
+-  s.rough=clamp(.36+.09*roll,.24,.50);
+-  s.metal=.82;s.aniso=.46;s.spec=.38;
+-  if(uFa.y>.5)s.h=roll*.0011+scale*.00055;
+- }
+- s.F0=mix(vec3(.04),clamp(s.alb*1.18+vec3(.16),vec3(.18),vec3(.98)),s.metal);
+-}
+ `;
+ 
+ export const CITY_VS = /* glsl */`
+@@ -575,17 +353,12 @@ void main(){
+  float room=vSem.w;
+  vec3 wp=vW;vec2 uv=vUV;
+  float fp=max(length(dFdx(uv)),length(dFdy(uv)));
+- S s;s.alb=vC;s.rough=.82;s.spec=.04;s.h=0.;s.ao=1.;s.emis=vec3(0.);s.metal=0.;s.aniso=0.;s.F0=vec3(-1.);
++ S s;s.alb=vC;s.rough=.82;s.spec=.04;s.h=0.;s.ao=1.;s.emis=vec3(0.);s.metal=0.;
+  vec3 N=Ng;
+- bool isCreative=room>=.5&&sem!=3.&&sem!=15.;
+- float cCode=floor(room+.5);
+- float cFinish=floor(mod(floor(cCode/2.),16.));
+- bool cSubpart=mod(floor(cCode/128.),2.)>.5;
+- bool cSolidPat=mod(floor(cCode/256.),2.)>.5;
+  if(uFa.x>.5){
+-  if(sem<.5){if(isCreative)creativeConcreteMat(s,uv,fp,seed,cFinish,cSubpart,cSolidPat);else concreteMat(s,wp,uv,fp);}
+-  else if(sem<1.5){if(isCreative)creativeTileMat(s,uv,fp,seed,cFinish,cSubpart,cSolidPat);else claddingMat(s,wp,uv,fp);}
+-  else if(sem<2.5){if(isCreative)creativeMetalMat(s,uv,fp,seed,cFinish,cSubpart);else metalMat(s,wp,uv,fp);}
++  if(sem<.5)concreteMat(s,wp,uv,fp);
++  else if(sem<1.5)claddingMat(s,wp,uv,fp);
++  else if(sem<2.5)metalMat(s,wp,uv,fp);
+   else if(sem<3.5)glassMat(s,wp,uv,Ng,fp,seed,emis,room);
+   else if(sem<4.5)spandrelMat(s,wp,uv,fp);
+   else if(sem<5.5)asphaltMat(s,wp,uv,fp);
+@@ -598,7 +371,7 @@ void main(){
+   }else if(sem<10.5)signEmisMat(s,wp,uv,fp,seed,emis);
+   else if(sem<11.5)lampEmisMat(s,wp,seed,emis);
+   else if(sem<12.5)roofMembraneMat(s,wp,uv,fp);
+-  else if(sem<13.5){if(isCreative)creativeWoodMat(s,uv,fp,seed,cFinish,cSubpart,cSolidPat);else woodAccentMat(s,wp,uv,fp,seed);}
++  else if(sem<13.5)woodAccentMat(s,wp,uv,fp,seed);
+   else if(sem<14.5){ s.rough=.92;s.spec=.02; } // bark
+   else vehicleBodyMat(s,wp,uv,fp);
+  }else{
+@@ -608,64 +381,11 @@ void main(){
+  }
+  float bf=uFa.z>.5?1.-smoothstep(.008,.045,fp):1.;
+  if(uFa.y>.5&&abs(s.h)>1e-6)N=bumpN(Ng,wp,s.h*bf);
+- vec3 col=shadeUrban(s,Ng,N,wp,uv);
++ vec3 col=shadeUrban(s,Ng,N,wp);
+  gl_FragColor=vec4(finishCol(col,wp),1.);
+ }
+ `;
+ 
+-// Real transparent architectural glass shader for creative panes (one shared ShaderMaterial).
+-// Supports centroid-positioned per-pane meshes for true back-to-front sorting in WebGL2.
+-// Honest boundary: non-intersecting panes with Schlick Fresnel sky/sun reflection; no physical refraction.
+-export const CREATIVE_GLASS_VS = /* glsl */`
+-attribute vec3 aCol;attribute vec2 aUv;attribute vec4 aSem;
+-varying vec3 vW;varying vec3 vN;varying vec3 vC;varying vec2 vUV;flat varying vec4 vSem;
+-void main(){
+- vec4 wp=modelMatrix*vec4(position,1.);
+- vW=wp.xyz;
+- vN=normalize(mat3(modelMatrix)*normal);
+- vC=aCol;vUV=aUv;vSem=aSem;
+- gl_Position=projectionMatrix*viewMatrix*wp;
+-}
+-`;
+-
+-export const CREATIVE_GLASS_FS = /* glsl */`
+-precision highp float;
+-varying vec3 vW;varying vec3 vN;varying vec3 vC;varying vec2 vUV;flat varying vec4 vSem;
+-${CITY_UNIFORMS}${NOISE}${CITY_LIGHTING}
+-void main(){
+- vec3 Ng=normalize(vN);
+- vec3 wp=vW;vec2 uv=vUV;
+- float seed=vSem.y;
+- float cCode=floor(vSem.w+.5);
+- int fi=vSem.w>=.5?int(floor(mod(floor(cCode/2.),16.))):0;
+- vec3 N=Ng;
+- if(uFa.y>.5){
+-  float wave=(vn(uv*.85+seed*13.)-.5)*.00065;
+-  N=bumpN(Ng,wp,wave);
+- }
+- vec3 V=normalize(uCam-wp);
+- float ndv=max(dot(N,V),0.);
+- // Architectural float-glass Schlick Fresnel (clean glass, zero smudges)
+- float f0=fi==1?.068:(fi==2?.042:.048);
+- float fres=f0+(1.-f0)*pow(1.-ndv,5.);
+- vec3 R=reflect(-V,N);
+- vec3 envR=skyEnv(R);
+- vec3 H=normalize(uSunDir+V);
+- float nh=max(dot(N,H),0.);
+- float ndl=max(dot(N,uSunDir),0.);
+- float sunGlint=pow(nh,180.)*1.85*uFa.w*step(.01,ndl);
+- // Distinct glass tint/transmission profiles without mimicking opaque solid blue
+- float baseAlpha=fi==1?.38:(fi==2?.18:.24);
+- vec3 tint=fi==1?mix(vC,vec3(.22,.20,.18),.35):(fi==2?mix(vC,vec3(.78,.88,.90),.45):vC);
+- vec3 hemi=mix(uGndCol,uSkyCol,N.y*.5+.5)*uAmbI;
+- vec3 body=tint*(hemi*.55+uSunCol*ndl*.28*uFa.w);
+- vec3 refl=envR*1.15+uSunCol*sunGlint;
+- float alpha=clamp(baseAlpha+fres*.56+min(sunGlint*.25,.22),.16,.88);
+- vec3 col=mix(body,refl,clamp(fres*1.35+.24,0.,1.));
+- gl_FragColor=vec4(finishCol(col,wp),alpha);
+-}
+-`;
+-
+ // Urban street-tree canopy instanced shader (reuses finish BLOB pattern + urban night streetlight bounce)
+ export const CANOPY_VS = /* glsl */`
+ attribute vec4 iA; // x, y, z, radius
+@@ -698,8 +418,8 @@ void main(){
+  float sp=vn3(vW*9.)*.55+vn3(vW*20.)*.45;
+  S s;
+  s.alb=vCol*(.62+.58*sp);
+- s.rough=.84;s.spec=.025;s.h=0.;s.ao=mix(.42,1.,smoothstep(-1.,.6,vLy));s.emis=vec3(0.);s.metal=0.;s.aniso=0.;s.F0=vec3(-1.);
+- vec3 col=shadeUrban(s,Ng,N,vW,vec2(0.));
++ s.rough=.84;s.spec=.025;s.h=0.;s.ao=mix(.42,1.,smoothstep(-1.,.6,vLy));s.emis=vec3(0.);s.metal=0.;
++ vec3 col=shadeUrban(s,Ng,N,vW);
+  gl_FragColor=vec4(finishCol(col,vW),1.);
+ }
+ `;

@@ -1,0 +1,264 @@
+{
+  "w": 512,
+  "h": 384,
+  "rows": [
+    {
+      "role": "wood",
+      "c": "solid",
+      "pre": true,
+      "noMutationHead": true,
+      "identityRestored": true,
+      "childIdsSame": true,
+      "children": 1,
+      "previewCommitSix": true,
+      "abaSix": true,
+      "actualABA": true,
+      "albedoABA": true,
+      "uvChanged": 0,
+      "uvTotal": 48,
+      "uvMax": 0,
+      "constantColorControl": {
+        "n": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": 72480
+      },
+      "actual": {
+        "n": 29777,
+        "max": 49,
+        "mean": 1.9973923841059602,
+        "samples": 72480
+      },
+      "albedo": {
+        "n": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": 72480
+      },
+      "gl": 0
+    },
+    {
+      "role": "wood",
+      "c": "slats",
+      "pre": true,
+      "noMutationHead": true,
+      "identityRestored": true,
+      "childIdsSame": true,
+      "children": 7,
+      "previewCommitSix": true,
+      "abaSix": true,
+      "actualABA": true,
+      "albedoABA": true,
+      "uvChanged": 0,
+      "uvTotal": 336,
+      "uvMax": 0,
+      "constantColorControl": {
+        "n": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": 72480
+      },
+      "actual": {
+        "n": 1377,
+        "max": 1,
+        "mean": 0.018998344370860926,
+        "samples": 72480
+      },
+      "albedo": {
+        "n": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": 72480
+      },
+      "gl": 0
+    },
+    {
+      "role": "tile",
+      "c": "runningBond",
+      "pre": true,
+      "noMutationHead": true,
+      "identityRestored": true,
+      "childIdsSame": true,
+      "children": 35,
+      "previewCommitSix": true,
+      "abaSix": true,
+      "actualABA": true,
+      "albedoABA": true,
+      "uvChanged": 0,
+      "uvTotal": 1680,
+      "uvMax": 0,
+      "constantColorControl": {
+        "n": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": 72480
+      },
+      "actual": {
+        "n": 940,
+        "max": 1,
+        "mean": 0.012969094922737307,
+        "samples": 72480
+      },
+      "albedo": {
+        "n": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": 72480
+      },
+      "gl": 0
+    },
+    {
+      "role": "metal",
+      "c": "solid",
+      "pre": true,
+      "noMutationHead": true,
+      "identityRestored": true,
+      "childIdsSame": true,
+      "children": 1,
+      "previewCommitSix": true,
+      "abaSix": true,
+      "actualABA": true,
+      "albedoABA": true,
+      "uvChanged": 0,
+      "uvTotal": 48,
+      "uvMax": 0,
+      "constantColorControl": {
+        "n": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": 72480
+      },
+      "actual": {
+        "n": 17880,
+        "max": 3,
+        "mean": 0.3083609271523179,
+        "samples": 72480
+      },
+      "albedo": {
+        "n": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": 72480
+      },
+      "gl": 0
+    },
+    {
+      "role": "concrete",
+      "c": "precast",
+      "pre": true,
+      "noMutationHead": true,
+      "identityRestored": true,
+      "childIdsSame": true,
+      "children": 4,
+      "previewCommitSix": true,
+      "abaSix": true,
+      "actualABA": true,
+      "albedoABA": true,
+      "uvChanged": 0,
+      "uvTotal": 192,
+      "uvMax": 0,
+      "constantColorControl": {
+        "n": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": 72480
+      },
+      "actual": {
+        "n": 1442,
+        "max": 1,
+        "mean": 0.01989514348785872,
+        "samples": 72480
+      },
+      "albedo": {
+        "n": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": 72480
+      },
+      "gl": 0
+    }
+  ],
+  "axis": [
+    {
+      "role": "wood",
+      "res": [
+        {
+          "height": 2.09,
+          "duAlongX": 1,
+          "dvAlongX": 0,
+          "duAlongY": 0,
+          "dvAlongY": 1
+        },
+        {
+          "height": 2.11,
+          "duAlongX": 1,
+          "dvAlongX": 0,
+          "duAlongY": 0,
+          "dvAlongY": 1
+        },
+        {
+          "height": 2.09,
+          "duAlongX": 1,
+          "dvAlongX": 0,
+          "duAlongY": 0,
+          "dvAlongY": 1
+        }
+      ]
+    },
+    {
+      "role": "metal",
+      "res": [
+        {
+          "height": 2.09,
+          "duAlongX": 1,
+          "dvAlongX": 0,
+          "duAlongY": 0,
+          "dvAlongY": 1
+        },
+        {
+          "height": 2.11,
+          "duAlongX": 1,
+          "dvAlongX": 0,
+          "duAlongY": 0,
+          "dvAlongY": 1
+        },
+        {
+          "height": 2.09,
+          "duAlongX": 1,
+          "dvAlongX": 0,
+          "duAlongY": 0,
+          "dvAlongY": 1
+        }
+      ]
+    },
+    {
+      "role": "tile",
+      "res": [
+        {
+          "height": 2.09,
+          "duAlongX": 1,
+          "dvAlongX": 0,
+          "duAlongY": 0,
+          "dvAlongY": 1
+        },
+        {
+          "height": 2.11,
+          "duAlongX": 1,
+          "dvAlongX": 0,
+          "duAlongY": 0,
+          "dvAlongY": 1
+        },
+        {
+          "height": 2.09,
+          "duAlongX": 1,
+          "dvAlongX": 0,
+          "duAlongY": 0,
+          "dvAlongY": 1
+        }
+      ]
+    }
+  ],
+  "appUnchanged": true,
+  "errors": [],
+  "external": []
+}
