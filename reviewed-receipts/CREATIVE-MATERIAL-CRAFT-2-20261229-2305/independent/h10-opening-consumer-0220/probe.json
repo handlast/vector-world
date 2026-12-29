@@ -1,0 +1,153 @@
+{
+  "base": "754fd43538a82a850921c900cc053cf67258cbfd",
+  "scope": "old VW657 adapter called directly against current creative board, not connected to app",
+  "results": [
+    {
+      "id": "probe/wood",
+      "childrenBefore": 8,
+      "trisBefore": 96,
+      "trisAfter": 12,
+      "gaps": 345,
+      "filled": 345,
+      "solidBefore": 368,
+      "solidAfter": 368
+    },
+    {
+      "id": "probe/tile",
+      "childrenBefore": 44,
+      "trisBefore": 528,
+      "trisAfter": 12,
+      "gaps": 104,
+      "filled": 104,
+      "solidBefore": 609,
+      "solidAfter": 609
+    },
+    {
+      "id": "probe/concrete",
+      "childrenBefore": 9,
+      "trisBefore": 108,
+      "trisAfter": 12,
+      "gaps": 23,
+      "filled": 23,
+      "solidBefore": 690,
+      "solidAfter": 690
+    },
+    {
+      "id": "probe/metal",
+      "childrenBefore": 32,
+      "trisBefore": 384,
+      "trisAfter": 12,
+      "gaps": 500,
+      "filled": 500,
+      "solidBefore": 213,
+      "solidAfter": 213
+    },
+    {
+      "id": "probe/glass",
+      "childrenBefore": 40,
+      "trisBefore": 480,
+      "trisAfter": 12,
+      "gaps": 20,
+      "filled": 20,
+      "solidBefore": 693,
+      "solidAfter": 693
+    }
+  ],
+  "before": {
+    "triangles": 1608,
+    "groups": [
+      {
+        "start": 0,
+        "count": 3528,
+        "materialIndex": 0
+      },
+      {
+        "start": 3528,
+        "count": 36,
+        "materialIndex": 1
+      },
+      {
+        "start": 3564,
+        "count": 144,
+        "materialIndex": 0
+      },
+      {
+        "start": 3708,
+        "count": 36,
+        "materialIndex": 1
+      },
+      {
+        "start": 3744,
+        "count": 144,
+        "materialIndex": 0
+      },
+      {
+        "start": 3888,
+        "count": 36,
+        "materialIndex": 1
+      },
+      {
+        "start": 3924,
+        "count": 144,
+        "materialIndex": 0
+      },
+      {
+        "start": 4068,
+        "count": 36,
+        "materialIndex": 1
+      },
+      {
+        "start": 4104,
+        "count": 144,
+        "materialIndex": 0
+      },
+      {
+        "start": 4248,
+        "count": 36,
+        "materialIndex": 1
+      },
+      {
+        "start": 4284,
+        "count": 144,
+        "materialIndex": 0
+      },
+      {
+        "start": 4428,
+        "count": 36,
+        "materialIndex": 1
+      },
+      {
+        "start": 4464,
+        "count": 144,
+        "materialIndex": 0
+      },
+      {
+        "start": 4608,
+        "count": 36,
+        "materialIndex": 1
+      },
+      {
+        "start": 4644,
+        "count": 144,
+        "materialIndex": 0
+      },
+      {
+        "start": 4788,
+        "count": 36,
+        "materialIndex": 1
+      }
+    ],
+    "hasGlass": true
+  },
+  "after": {
+    "triangles": 168,
+    "groups": [],
+    "hasGlassAttribute": false
+  },
+  "host": {
+    "doorBefore": 2,
+    "doorAfter": 0,
+    "solidAfter": 6
+  },
+  "stateUnchanged": true
+}
