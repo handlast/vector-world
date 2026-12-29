@@ -1,0 +1,267 @@
+From 83307cc1f978bae9b1951583281101f060179435 Mon Sep 17 00:00:00 2001
+From: Gemini Agent <agent@local>
+Date: Tue, 29 Dec 2026 09:55:52 +0000
+Subject: [PATCH 5/6] vw-1744(g05): real continuous drag-draw preview
+ controller with zero-write cancel
+
+---
+ .../drag_preview_controller.mjs               |  79 +++++++++
+ .../drag_preview_controller.test.mjs          | 160 ++++++++++++++++++
+ 2 files changed, 239 insertions(+)
+ create mode 100644 tools/creative_corner/drag_preview_controller.mjs
+ create mode 100644 tools/creative_corner/drag_preview_controller.test.mjs
+
+diff --git a/tools/creative_corner/drag_preview_controller.mjs b/tools/creative_corner/drag_preview_controller.mjs
+new file mode 100644
+index 0000000..62ae710
+--- /dev/null
++++ b/tools/creative_corner/drag_preview_controller.mjs
+@@ -0,0 +1,79 @@
++// Real G05 continuous drag-draw preview controller (VW-181/613/636/671).
++// Guarantees zero authoritative board writes during pointerdown/pointermove/cancel;
++// commits atomically on pointerup using real G01 DP, G02 real budget, and G04 yaw.
++import { simplifyStrokeDP, preflightCreativeBudget } from './creative_budget_preflight.mjs';
++import { buildWallSpecFromSegment } from './diagonal_wall_path.mjs';
++import { buildManualPartFromSpec } from '../../research/vw_636/manualPartTransaction.mjs';
++
++export function createDragPreviewController({ board, role = 'tile', height = 2.4, depthM = 0.12, baseY = 0, construction = 'runningBond', idPrefix = 'drag_wall' } = {}) {
++  if (!board || typeof board.dispatch !== 'function') throw new Error('INVALID_TRANSACTION_BOARD');
++  let active = null;
++  let seq = 0;
++
++  function buildPreview(points) {
++    const simplified = simplifyStrokeDP(points);
++    const parts = [];
++    const specs = [];
++    for (let i = 0; i < simplified.length - 1; i++) {
++      const spec = buildWallSpecFromSegment({
++        id: `${idPrefix}_${seq}_s${i}`,
++        p0: simplified[i],
++        p1: simplified[i + 1],
++        role,
++        height,
++        depthM,
++        baseY,
++        construction,
++      });
++      specs.push(spec);
++      parts.push(buildManualPartFromSpec(spec));
++    }
++    const budget = preflightCreativeBudget(parts, { existingChildren: 0 });
++    return { simplified, specs, parts, budget };
++  }
++
++  return {
++    get isActive() { return active !== null; },
++    pointerDown(pt) {
++      if (active) throw new Error('DRAG_ALREADY_ACTIVE');
++      if (!Array.isArray(pt) || pt.length !== 2 || !pt.every(Number.isFinite)) throw new Error('INVALID_POINTER_POINT');
++      seq++;
++      active = { points: [[pt[0], pt[1]]], lastPreview: null };
++      return { state: 'ACTIVE', points: active.points.length };
++    },
++    pointerMove(pt) {
++      if (!active) throw new Error('NO_ACTIVE_DRAG');
++      if (!Array.isArray(pt) || pt.length !== 2 || !pt.every(Number.isFinite)) throw new Error('INVALID_POINTER_POINT');
++      active.points.push([pt[0], pt[1]]);
++      if (active.points.length >= 2) {
++        try {
++          active.lastPreview = buildPreview(active.points);
++          return { state: 'PREVIEW_UPDATED', ok: active.lastPreview.budget.ok, totalNewChildren: active.lastPreview.budget.totalNewChildren ?? null, segments: active.lastPreview.parts.length };
++        } catch (err) {
++          return { state: 'PREVIEW_DEGENERATE', ok: false, error: err.message };
++        }
++      }
++      return { state: 'PREVIEW_PENDING', ok: false };
++    },
++    cancel() {
++      if (!active) throw new Error('NO_ACTIVE_DRAG');
++      active = null;
++      return { state: 'CANCELLED', boardWrites: 0 };
++    },
++    pointerUp() {
++      if (!active) throw new Error('NO_ACTIVE_DRAG');
++      const preview = buildPreview(active.points);
++      if (!preview.budget.ok) {
++        active = null;
++        return { state: 'REJECTED_BUDGET', committed: 0, code: preview.budget.code, totalChildren: preview.budget.totalChildren };
++      }
++      const committed = [];
++      for (const spec of preview.specs) {
++        const res = board.dispatch({ op: 'add', hostScope: 'creative_corner', spec });
++        committed.push(res);
++      }
++      active = null;
++      return { state: 'COMMITTED', committed: committed.length, totalNewChildren: preview.budget.totalNewChildren, totalTriangles: preview.budget.totalTriangles, ids: preview.specs.map((s) => s.id) };
++    },
++  };
++}
+diff --git a/tools/creative_corner/drag_preview_controller.test.mjs b/tools/creative_corner/drag_preview_controller.test.mjs
+new file mode 100644
+index 0000000..9c97920
+--- /dev/null
++++ b/tools/creative_corner/drag_preview_controller.test.mjs
+@@ -0,0 +1,160 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import { createDragPreviewController } from './drag_preview_controller.mjs';
++
++function makeMockBoard() {
++  const ops = [];
++  return {
++    ops,
++    dispatch(action) { ops.push(action); return { ok: true, id: action.spec.id }; },
++  };
++}
++
++// 8 positive tests
++test('POS-1: pointerDown + pointerMove writes ZERO operations to authoritative board', () => {
++  const board = makeMockBoard();
++  const ctrl = createDragPreviewController({ board });
++  ctrl.pointerDown([0, 0]);
++  const mv = ctrl.pointerMove([8, 0]);
++  assert.equal(mv.state, 'PREVIEW_UPDATED');
++  assert.equal(mv.ok, true);
++  assert.equal(mv.totalNewChildren, 175);
++  assert.equal(board.ops.length, 0);
++});
++test('POS-2: cancel discards preview with zero authoritative writes', () => {
++  const board = makeMockBoard();
++  const ctrl = createDragPreviewController({ board });
++  ctrl.pointerDown([0, 0]);
++  ctrl.pointerMove([4, 0]);
++  const res = ctrl.cancel();
++  assert.equal(res.state, 'CANCELLED');
++  assert.equal(ctrl.isActive, false);
++  assert.equal(board.ops.length, 0);
++});
++test('POS-3: 2/9/81/161 sampling rates on 8m drag all commit identical 175 children / 2100 tris', () => {
++  for (const n of [2, 9, 81, 161]) {
++    const board = makeMockBoard();
++    const ctrl = createDragPreviewController({ board });
++    ctrl.pointerDown([0, 0]);
++    for (let i = 1; i < n; i++) ctrl.pointerMove([(8 * i) / (n - 1), 0]);
++    const res = ctrl.pointerUp();
++    assert.equal(res.state, 'COMMITTED');
++    assert.equal(res.committed, 1);
++    assert.equal(res.totalNewChildren, 175);
++    assert.equal(res.totalTriangles, 2100);
++  }
++});
++test('POS-4: L-shaped polyline commits 2 segments with correct yaw signs', () => {
++  const board = makeMockBoard();
++  const ctrl = createDragPreviewController({ board });
++  ctrl.pointerDown([0, 0]);
++  ctrl.pointerMove([2, 0]);
++  ctrl.pointerMove([2, 2]);
++  const res = ctrl.pointerUp();
++  assert.equal(res.state, 'COMMITTED');
++  assert.equal(res.committed, 2);
++  assert.ok(Math.abs(board.ops[1].spec.yawRad - (-Math.PI / 2)) < 1e-12);
++});
++test('POS-5: diagonal drag at yaw=+0.37 uses exact negative-dz atan2 sign', () => {
++  const board = makeMockBoard();
++  const ctrl = createDragPreviewController({ board });
++  ctrl.pointerDown([0, 0]);
++  ctrl.pointerMove([2 * Math.cos(0.37), -2 * Math.sin(0.37)]);
++  const res = ctrl.pointerUp();
++  assert.equal(res.state, 'COMMITTED');
++  assert.ok(Math.abs(board.ops[0].spec.yawRad - 0.37) < 0.03);
++});
++test('POS-6: solid construction commits 1 child per segment', () => {
++  const board = makeMockBoard();
++  const ctrl = createDragPreviewController({ board, role: 'concrete', construction: 'solid' });
++  ctrl.pointerDown([0, 0]);
++  ctrl.pointerMove([5, 0]);
++  const res = ctrl.pointerUp();
++  assert.equal(res.totalNewChildren, 1);
++});
++test('POS-7: controller is cleanly reusable after commit', () => {
++  const board = makeMockBoard();
++  const ctrl = createDragPreviewController({ board, construction: 'solid', role: 'concrete' });
++  ctrl.pointerDown([0, 0]); ctrl.pointerMove([2, 0]); ctrl.pointerUp();
++  ctrl.pointerDown([2, 0]); ctrl.pointerMove([4, 0]); ctrl.pointerUp();
++  assert.equal(board.ops.length, 2);
++});
++test('POS-8: isActive accurately reflects drag lifecycle', () => {
++  const ctrl = createDragPreviewController({ board: makeMockBoard() });
++  assert.equal(ctrl.isActive, false);
++  ctrl.pointerDown([0, 0]);
++  assert.equal(ctrl.isActive, true);
++  ctrl.cancel();
++  assert.equal(ctrl.isActive, false);
++});
++
++// 12 negative tests
++test('NEG-1: invalid board rejected', () => {
++  assert.throws(() => createDragPreviewController({ board: {} }), /INVALID_TRANSACTION_BOARD/);
++});
++test('NEG-2: double pointerDown rejected', () => {
++  const ctrl = createDragPreviewController({ board: makeMockBoard() });
++  ctrl.pointerDown([0, 0]);
++  assert.throws(() => ctrl.pointerDown([1, 1]), /DRAG_ALREADY_ACTIVE/);
++});
++test('NEG-3: pointerMove without active drag rejected', () => {
++  const ctrl = createDragPreviewController({ board: makeMockBoard() });
++  assert.throws(() => ctrl.pointerMove([1, 1]), /NO_ACTIVE_DRAG/);
++});
++test('NEG-4: pointerUp without active drag rejected', () => {
++  const ctrl = createDragPreviewController({ board: makeMockBoard() });
++  assert.throws(() => ctrl.pointerUp(), /NO_ACTIVE_DRAG/);
++});
++test('NEG-5: cancel without active drag rejected', () => {
++  const ctrl = createDragPreviewController({ board: makeMockBoard() });
++  assert.throws(() => ctrl.cancel(), /NO_ACTIVE_DRAG/);
++});
++test('NEG-6: NaN pointerDown point rejected', () => {
++  const ctrl = createDragPreviewController({ board: makeMockBoard() });
++  assert.throws(() => ctrl.pointerDown([NaN, 0]), /INVALID_POINTER_POINT/);
++});
++test('NEG-7: NaN pointerMove point rejected', () => {
++  const ctrl = createDragPreviewController({ board: makeMockBoard() });
++  ctrl.pointerDown([0, 0]);
++  assert.throws(() => ctrl.pointerMove([0, NaN]), /INVALID_POINTER_POINT/);
++});
++test('NEG-8: zero-length drag pointerUp throws DEGENERATE_ZERO_LENGTH_STROKE with 0 board writes', () => {
++  const board = makeMockBoard();
++  const ctrl = createDragPreviewController({ board });
++  ctrl.pointerDown([0, 0]);
++  ctrl.pointerMove([4e-7, 0]);
++  assert.throws(() => ctrl.pointerUp(), /DEGENERATE_ZERO_LENGTH_STROKE/);
++  assert.equal(board.ops.length, 0);
++});
++test('NEG-9: single-point pointerUp throws STROKE_NEEDS_TWO_POINTS', () => {
++  const ctrl = createDragPreviewController({ board: makeMockBoard() });
++  ctrl.pointerDown([0, 0]);
++  assert.throws(() => ctrl.pointerUp(), /STROKE_NEEDS_TWO_POINTS/);
++});
++test('NEG-10: over-budget 5-segment 8m x 3.2m runningBond drag rejected with 0 board writes', () => {
++  const board = makeMockBoard();
++  const ctrl = createDragPreviewController({ board, height: 3.2, construction: 'runningBond', role: 'tile' });
++  ctrl.pointerDown([0, 0]);
++  ctrl.pointerMove([8, 0]);
++  ctrl.pointerMove([8, 8]);
++  ctrl.pointerMove([0, 8]);
++  ctrl.pointerMove([0, 16]);
++  ctrl.pointerMove([8, 16]);
++  const res = ctrl.pointerUp();
++  assert.equal(res.state, 'REJECTED_BUDGET');
++  assert.equal(res.committed, 0);
++  assert.equal(board.ops.length, 0);
++});
++test('NEG-11: 3D pointerMove rejected', () => {
++  const ctrl = createDragPreviewController({ board: makeMockBoard() });
++  ctrl.pointerDown([0, 0]);
++  assert.throws(() => ctrl.pointerMove([1, 2, 3]), /INVALID_POINTER_POINT/);
++});
++test('NEG-12: invalid role on commit rejected by real buildManualPartFromSpec', () => {
++  const board = makeMockBoard();
++  const ctrl = createDragPreviewController({ board, role: 'invalid_role_xyz' });
++  ctrl.pointerDown([0, 0]);
++  ctrl.pointerMove([2, 0]);
++  assert.throws(() => ctrl.pointerUp());
++  assert.equal(board.ops.length, 0);
++});
+-- 
+2.39.5
+

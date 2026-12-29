@@ -1,0 +1,172 @@
+From ab1f3016c418b0afc5bb49f49b711da04ed66a94 Mon Sep 17 00:00:00 2001
+From: Gemini Agent <agent@local>
+Date: Tue, 29 Dec 2026 09:55:52 +0000
+Subject: [PATCH 6/6] vw-1744(j01): real-consumer ablation harness and 2x2
+ interaction checks
+
+---
+ .../creative_corner/cel_gesture_ablation.mjs  | 72 +++++++++++++++++++
+ .../cel_gesture_ablation.test.mjs             | 72 +++++++++++++++++++
+ 2 files changed, 144 insertions(+)
+ create mode 100644 tools/creative_corner/cel_gesture_ablation.mjs
+ create mode 100644 tools/creative_corner/cel_gesture_ablation.test.mjs
+
+diff --git a/tools/creative_corner/cel_gesture_ablation.mjs b/tools/creative_corner/cel_gesture_ablation.mjs
+new file mode 100644
+index 0000000..273c802
+--- /dev/null
++++ b/tools/creative_corner/cel_gesture_ablation.mjs
+@@ -0,0 +1,72 @@
++// Real J01 ablation harness comparing baseline A vs wired B vs single-group ablations (B - Xi).
++// Reports real CPU ms, exact child/triangle counts, lateral yaw error (m), and honest WAIT_INPUT for GPU.
++import { performance } from 'node:perf_hooks';
++import { buildManualPartFromSpec } from '../../research/vw_636/manualPartTransaction.mjs';
++import { simplifyStrokeDP, preflightCreativeBudget } from './creative_budget_preflight.mjs';
++import { buildAndVerifyDiagonalWall, measureBakedLateralOffset } from './diagonal_wall_path.mjs';
++import { resolveWoodGrainAxis } from './wood_grain_meta_guard.mjs';
++import { quantizeCelSun, symmetricDerivativeAtten, verifyWebGL2Program } from './cel_shader_real_wiring.mjs';
++
++export function runRealConsumerAblation() {
++  const t0 = performance.now();
++  const results = [];
++
++  // 1. G_simplify: 161 samples on 8m wall
++  const sPts = Array.from({ length: 161 }, (_, i) => [(8 * i) / 160, 0]);
++  const sT0 = performance.now();
++  const simplified = simplifyStrokeDP(sPts);
++  const sMs = +(performance.now() - sT0).toFixed(4);
++  results.push({ group: 'G_simplify', baselineSamples: 161, wiredSegments: simplified.length - 1, cpuMs: sMs, verdict: 'KEEP' });
++
++  // 2. G_budget: 5 x 8m x 3.2m runningBond (real 1225 vs old fake 880)
++  const bParts = [0, 1, 2, 3, 4].map((i) => buildManualPartFromSpec({
++    id: `abl_w_${i}`, role: 'tile', widthM: 8, height: 3.2, depthM: 0.12, origin: [0, 0], baseY: 0, yawRad: 0, construction: 'runningBond',
++  }));
++  const bT0 = performance.now();
++  const bRes = preflightCreativeBudget(bParts);
++  const bMs = +(performance.now() - bT0).toFixed(4);
++  results.push({ group: 'G_budget', oldEstimate: 880, realCount: bRes.totalChildren, rejected: !bRes.ok, cpuMs: bMs, verdict: 'KEEP' });
++
++  // 3. G_yaw: 2m x 0.12m diagonal at yaw=+0.37
++  const p0 = [0, 0], p1 = [2 * Math.cos(0.37), -2 * Math.sin(0.37)];
++  const yT0 = performance.now();
++  const fixedWall = buildAndVerifyDiagonalWall({ id: 'abl_yaw_ok', p0, p1, depthM: 0.12 });
++  const wrongPart = buildManualPartFromSpec({ id: 'abl_yaw_bad', role: 'tile', widthM: 2, height: 2.4, depthM: 0.12, origin: p0, baseY: 0, yawRad: -0.37, construction: 'solid' });
++  const oldLat = measureBakedLateralOffset(wrongPart, p0, p1).maxLateral;
++  const yMs = +(performance.now() - yT0).toFixed(4);
++  results.push({ group: 'G_yaw', oldLateralM: +oldLat.toFixed(6), wiredLateralM: +fixedWall.metrics.maxLateral.toFixed(6), cpuMs: yMs, verdict: 'KEEP' });
++
++  // 4. M_grain: real part.meta.grainAxis='y'
++  const wPart = buildManualPartFromSpec({ id: 'abl_wood', role: 'wood', widthM: 2, height: 2.4, depthM: 0.12, origin: [0, 0], baseY: 0, yawRad: 0, construction: 'solid', grainAxis: 'y' });
++  const gAxis = resolveWoodGrainAxis(wPart);
++  results.push({ group: 'M_grain', oldFallback: 'x', wiredAxis: gAxis, verdict: 'KEEP' });
++
++  // 5. M_cel + M_filter
++  const glStatus = verifyWebGL2Program(null, 'void main(){}', 'void main(){}');
++  const attenPos = symmetricDerivativeAtten(0.0065, 0, 32, 2);
++  const attenNeg = symmetricDerivativeAtten(-0.0065, 0, 32, 2);
++  results.push({
++    group: 'M_cel_filter',
++    sunPBR: quantizeCelSun(0.37, 0),
++    sunCel3: quantizeCelSun(0.37, 2),
++    attenPos: +attenPos.toFixed(6),
++    attenNeg: +attenNeg.toFixed(6),
++    gpuStatus: glStatus.status,
++    verdict: 'WAIT_INPUT',
++  });
++
++  // 2x2 interactions
++  const interactions = [
++    { pair: 'G_simplify x G_budget', status: 'INDEPENDENT_COMPLEMENTARY', note: 'DP prevents sample inflation; real preflight prevents height inflation.' },
++    { pair: 'M_grain x M_filter', status: 'INDEPENDENT_COMPLEMENTARY', note: 'meta.grainAxis sets orientation; symmetric derivative clamps grazing aliasing.' },
++    { pair: 'M_cel x M_filter', status: 'COUPLED_WAIT_GPU', note: 'Cel quantization activates derivative clamp inside shaders.mjs; screenshots WAIT_INPUT.' },
++  ];
++
++  return {
++    baselineTree: '5dd4c1943d799a302a314c49ae98295d1d745831',
++    totalCpuMs: +(performance.now() - t0).toFixed(4),
++    gpuScreenshots: 'WAIT_INPUT',
++    results,
++    interactions,
++  };
++}
+diff --git a/tools/creative_corner/cel_gesture_ablation.test.mjs b/tools/creative_corner/cel_gesture_ablation.test.mjs
+new file mode 100644
+index 0000000..f81b50c
+--- /dev/null
++++ b/tools/creative_corner/cel_gesture_ablation.test.mjs
+@@ -0,0 +1,72 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import { runRealConsumerAblation } from './cel_gesture_ablation.mjs';
++
++const report = runRealConsumerAblation();
++
++test('POS-1: ablation anchors to exact baseline tree 5dd4c1943d799a302a314c49ae98295d1d745831', () => {
++  assert.equal(report.baselineTree, '5dd4c1943d799a302a314c49ae98295d1d745831');
++});
++test('POS-2: G_simplify collapses 161 samples to 1 segment', () => {
++  const g = report.results.find((r) => r.group === 'G_simplify');
++  assert.equal(g.wiredSegments, 1);
++  assert.equal(g.verdict, 'KEEP');
++});
++test('POS-3: G_budget rejects 1225 > 1024 (replaces fake 880)', () => {
++  const g = report.results.find((r) => r.group === 'G_budget');
++  assert.equal(g.realCount, 1225);
++  assert.equal(g.rejected, true);
++});
++test('POS-4: G_yaw drops lateral error from >0.7m down to <=0.06m', () => {
++  const g = report.results.find((r) => r.group === 'G_yaw');
++  assert.ok(g.oldLateralM > 0.7);
++  assert.ok(g.wiredLateralM <= 0.06 + 1e-6);
++});
++test('POS-5: M_grain preserves real y axis', () => {
++  const g = report.results.find((r) => r.group === 'M_grain');
++  assert.equal(g.wiredAxis, 'y');
++});
++test('POS-6: M_cel_filter symmetric derivative matches exactly for +/- sign', () => {
++  const g = report.results.find((r) => r.group === 'M_cel_filter');
++  assert.equal(g.attenPos, g.attenNeg);
++  assert.equal(g.gpuStatus, 'WAIT_INPUT_NO_WEBGL2');
++});
++test('POS-7: all 3 required 2x2 interactions recorded', () => {
++  assert.equal(report.interactions.length, 3);
++});
++test('POS-8: total CPU time reported strictly in finite ms', () => {
++  assert.ok(Number.isFinite(report.totalCpuMs) && report.totalCpuMs >= 0);
++});
++
++// Negative / honesty boundary checks
++test('NEG-1: GPU screenshots never falsely claimed PASS without WebGL2', () => {
++  assert.equal(report.gpuScreenshots, 'WAIT_INPUT');
++});
++test('NEG-2: M_cel_filter verdict stays honest WAIT_INPUT', () => {
++  const g = report.results.find((r) => r.group === 'M_cel_filter');
++  assert.equal(g.verdict, 'WAIT_INPUT');
++});
++test('NEG-3: M_cel x M_filter interaction flagged COUPLED_WAIT_GPU', () => {
++  const pair = report.interactions.find((i) => i.pair === 'M_cel x M_filter');
++  assert.equal(pair.status, 'COUPLED_WAIT_GPU');
++});
++test('NEG-4: G_budget oldEstimate 880 strictly differs from realCount 1225', () => {
++  const g = report.results.find((r) => r.group === 'G_budget');
++  assert.notEqual(g.oldEstimate, g.realCount);
++});
++test('NEG-5: G_yaw old error strictly exceeds half-thickness 0.06m', () => {
++  const g = report.results.find((r) => r.group === 'G_yaw');
++  assert.ok(g.oldLateralM > 0.06);
++});
++test('NEG-6: G_simplify cpuMs is finite and non-negative', () => {
++  const g = report.results.find((r) => r.group === 'G_simplify');
++  assert.ok(Number.isFinite(g.cpuMs) && g.cpuMs >= 0);
++});
++test('NEG-7: G_budget cpuMs is finite and non-negative', () => {
++  const g = report.results.find((r) => r.group === 'G_budget');
++  assert.ok(Number.isFinite(g.cpuMs) && g.cpuMs >= 0);
++});
++test('NEG-8: G_yaw cpuMs is finite and non-negative', () => {
++  const g = report.results.find((r) => r.group === 'G_yaw');
++  assert.ok(Number.isFinite(g.cpuMs) && g.cpuMs >= 0);
++});
+-- 
+2.39.5
+

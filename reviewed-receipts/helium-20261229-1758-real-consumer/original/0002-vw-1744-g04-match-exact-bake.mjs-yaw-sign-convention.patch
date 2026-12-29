@@ -1,0 +1,229 @@
+From 6484955590f3b51760ab9bee865e1267741d69c8 Mon Sep 17 00:00:00 2001
+From: Gemini Agent <agent@local>
+Date: Tue, 29 Dec 2026 09:55:52 +0000
+Subject: [PATCH 2/6] vw-1744(g04): match exact bake.mjs yaw sign convention on
+ diagonal walls
+
+---
+ tools/creative_corner/diagonal_wall_path.mjs  |  88 ++++++++++++++
+ .../diagonal_wall_path.test.mjs               | 113 ++++++++++++++++++
+ 2 files changed, 201 insertions(+)
+ create mode 100644 tools/creative_corner/diagonal_wall_path.mjs
+ create mode 100644 tools/creative_corner/diagonal_wall_path.test.mjs
+
+diff --git a/tools/creative_corner/diagonal_wall_path.mjs b/tools/creative_corner/diagonal_wall_path.mjs
+new file mode 100644
+index 0000000..b8aef40
+--- /dev/null
++++ b/tools/creative_corner/diagonal_wall_path.mjs
+@@ -0,0 +1,88 @@
++// Real consumer diagonal wall path builder (G04 / VW-181/636/671).
++// Matches web/tw-buildings/city/bake.mjs line 59 verbatim:
++//   v(a, z) = [ox + cos(yaw)*a[0] + sin(yaw)*z, a[1], oz - sin(yaw)*a[0] + cos(yaw)*z]
++// Therefore world +X axis maps to (cos(yaw), -sin(yaw)), so yawRad = atan2(-dz, dx).
++import { buildManualPartFromSpec } from '../../research/vw_636/manualPartTransaction.mjs';
++import { bakeSector } from '../../web/tw-buildings/city/bake.mjs';
++
++const EPS = 1e-6;
++const finite = (v) => typeof v === 'number' && Number.isFinite(v);
++const pt2 = (p) => Array.isArray(p) && p.length === 2 && finite(p[0]) && finite(p[1]);
++
++export function yawRadForSegment(p0, p1) {
++  if (!pt2(p0) || !pt2(p1)) throw new Error('INVALID_SEGMENT_ENDPOINT');
++  const dx = p1[0] - p0[0], dz = p1[1] - p0[1];
++  const len = Math.hypot(dx, dz);
++  if (!(len > 1e-4)) throw new Error('DEGENERATE_SEGMENT_LENGTH');
++  // Exact inverse of bake.mjs local-to-world transform: dx/L = cos(yaw), dz/L = -sin(yaw).
++  return Math.atan2(-dz, dx);
++}
++
++export function buildWallSpecFromSegment({
++  id,
++  p0,
++  p1,
++  role = 'tile',
++  height = 2.4,
++  depthM = 0.12,
++  baseY = 0,
++  construction = 'solid',
++}) {
++  if (typeof id !== 'string' || !id) throw new Error('INVALID_WALL_ID');
++  if (!pt2(p0) || !pt2(p1)) throw new Error('INVALID_SEGMENT_ENDPOINT');
++  if (!finite(height) || height <= 0) throw new Error('INVALID_WALL_HEIGHT');
++  if (!finite(depthM) || depthM <= 0) throw new Error('INVALID_WALL_DEPTH');
++  if (!finite(baseY)) throw new Error('INVALID_BASE_Y');
++  const widthM = Math.hypot(p1[0] - p0[0], p1[1] - p0[1]);
++  if (!(widthM > 1e-4)) throw new Error('DEGENERATE_SEGMENT_LENGTH');
++  const yawRad = yawRadForSegment(p0, p1);
++  return {
++    id,
++    role,
++    widthM,
++    height,
++    depthM,
++    origin: [p0[0], p0[1]],
++    baseY,
++    yawRad,
++    construction,
++  };
++}
++
++/**
++ * Measures maximum perpendicular lateral distance from all baked world XZ vertices
++ * to the infinite line segment p0->p1. A correctly oriented wall of thickness depthM
++ * must satisfy maxLateral <= depthM / 2 + EPS.
++ */
++export function measureBakedLateralOffset(part, p0, p1) {
++  const baked = bakeSector([part], { owner: 'g04_yaw_verify' });
++  try {
++    const pos = baked.geometry.attributes.position.array;
++    const dx = p1[0] - p0[0], dz = p1[1] - p0[1];
++    const len = Math.hypot(dx, dz);
++    let maxLateral = 0;
++    let minAlong = Infinity, maxAlong = -Infinity;
++    for (let i = 0; i < pos.length; i += 3) {
++      const vx = pos[i] - p0[0], vz = pos[i + 2] - p0[1];
++      const along = (vx * dx + vz * dz) / len;
++      const lat = Math.abs(vx * (-dz) + vz * dx) / len;
++      if (lat > maxLateral) maxLateral = lat;
++      if (along < minAlong) minAlong = along;
++      if (along > maxAlong) maxAlong = along;
++    }
++    return { maxLateral, minAlong, maxAlong, expectedLength: len };
++  } finally {
++    baked.geometry.dispose();
++  }
++}
++
++export function buildAndVerifyDiagonalWall(params) {
++  const spec = buildWallSpecFromSegment(params);
++  const part = buildManualPartFromSpec(spec);
++  const metrics = measureBakedLateralOffset(part, params.p0, params.p1);
++  const maxAllowed = spec.depthM * 0.5 + EPS;
++  if (metrics.maxLateral > maxAllowed) {
++    throw new Error(`YAW_LATERAL_OFFSET_EXCEEDED:${metrics.maxLateral.toFixed(6)}>${maxAllowed.toFixed(6)}`);
++  }
++  return { spec, part, metrics };
++}
+diff --git a/tools/creative_corner/diagonal_wall_path.test.mjs b/tools/creative_corner/diagonal_wall_path.test.mjs
+new file mode 100644
+index 0000000..343c14a
+--- /dev/null
++++ b/tools/creative_corner/diagonal_wall_path.test.mjs
+@@ -0,0 +1,113 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import { buildManualPartFromSpec } from '../../research/vw_636/manualPartTransaction.mjs';
++import {
++  yawRadForSegment,
++  buildWallSpecFromSegment,
++  measureBakedLateralOffset,
++  buildAndVerifyDiagonalWall,
++} from './diagonal_wall_path.mjs';
++
++const segFromYaw = (len, yaw) => [[0, 0], [len * Math.cos(yaw), -len * Math.sin(yaw)]];
++
++// 8 positive tests
++test('POS-1: 17:37 counterexample - 2m x 0.12m wall at yaw=+0.37 has lateral <= 0.06m+1e-6', () => {
++  const [p0, p1] = segFromYaw(2, 0.37);
++  const res = buildAndVerifyDiagonalWall({ id: 'd_pos', p0, p1, depthM: 0.12 });
++  assert.ok(res.metrics.maxLateral <= 0.06 + 1e-6, `got ${res.metrics.maxLateral}`);
++  assert.ok(Math.abs((res.metrics.maxAlong - res.metrics.minAlong) - 2) < 1e-5);
++});
++test('POS-2: 17:37 counterexample - 2m x 0.12m wall at yaw=-0.37 has lateral <= 0.06m+1e-6', () => {
++  const [p0, p1] = segFromYaw(2, -0.37);
++  const res = buildAndVerifyDiagonalWall({ id: 'd_neg', p0, p1, depthM: 0.12 });
++  assert.ok(res.metrics.maxLateral <= 0.06 + 1e-6, `got ${res.metrics.maxLateral}`);
++});
++test('POS-3: reversed segment p1->p0 keeps identical geometry band within half-thickness', () => {
++  const p0 = [1.5, -2.0], p1 = [3.5, -0.8];
++  const fwd = buildAndVerifyDiagonalWall({ id: 'rev_f', p0, p1, depthM: 0.12 });
++  const rev = buildAndVerifyDiagonalWall({ id: 'rev_b', p0: p1, p1: p0, depthM: 0.12 });
++  assert.ok(fwd.metrics.maxLateral <= 0.06 + 1e-6);
++  assert.ok(rev.metrics.maxLateral <= 0.06 + 1e-6);
++});
++test('POS-4: origin and baseY are preserved verbatim on diagonal walls', () => {
++  const p0 = [4.2, -7.1], p1 = [6.2, -5.9];
++  const res = buildAndVerifyDiagonalWall({ id: 'orig_y', p0, p1, baseY: 3.2, depthM: 0.12 });
++  assert.deepEqual(res.part.origin, p0);
++  assert.equal(res.part.meta.baseY, 3.2);
++});
++test('POS-5: all four quadrants align within half-thickness', () => {
++  const angles = [0.25, 1.2, 2.1, -0.75, -2.4];
++  for (let i = 0; i < angles.length; i++) {
++    const [p0, p1] = segFromYaw(3.5, angles[i]);
++    const res = buildAndVerifyDiagonalWall({ id: `q_${i}`, p0, p1, depthM: 0.16 });
++    assert.ok(res.metrics.maxLateral <= 0.08 + 1e-6);
++  }
++});
++test('POS-6: exact cardinal 0 and pi/2 angles still pass', () => {
++  const h = buildAndVerifyDiagonalWall({ id: 'c0', p0: [0, 0], p1: [4, 0], depthM: 0.12 });
++  const v = buildAndVerifyDiagonalWall({ id: 'c90', p0: [0, 0], p1: [0, 4], depthM: 0.12 });
++  assert.ok(h.metrics.maxLateral <= 0.06 + 1e-6);
++  assert.ok(v.metrics.maxLateral <= 0.06 + 1e-6);
++});
++test('POS-7: runningBond wall spec built with yaw=-0.37 preserves valid construction', () => {
++  const [p0, p1] = segFromYaw(2, -0.37);
++  const spec = buildWallSpecFromSegment({ id: 'rb_diag', p0, p1, construction: 'runningBond' });
++  const part = buildManualPartFromSpec(spec);
++  assert.equal(part.meta.construction, 'runningBond');
++  assert.ok(measureBakedLateralOffset(part, p0, p1).maxLateral <= 0.06 + 1e-6);
++});
++test('POS-8: yawRadForSegment exact sign check atan2(-dz, dx)', () => {
++  const y = yawRadForSegment([0, 0], [1, 1]);
++  assert.ok(Math.abs(y - (-Math.PI / 4)) < 1e-12);
++});
++
++// 12 negative tests
++test('NEG-1: wrong sign yaw (+atan2(dz,dx) instead of atan2(-dz,dx)) reproduces ~0.72m lateral failure', () => {
++  const [p0, p1] = segFromYaw(2, 0.37);
++  const wrongPart = buildManualPartFromSpec({
++    id: 'wrong_sign', role: 'tile', widthM: 2, height: 2.4, depthM: 0.12, origin: p0, baseY: 0, yawRad: -0.37, construction: 'solid',
++  });
++  const m = measureBakedLateralOffset(wrongPart, p0, p1);
++  assert.ok(m.maxLateral > 0.7, `expected >0.7m, got ${m.maxLateral}`);
++});
++test('NEG-2: zero-length segment rejected', () => {
++  assert.throws(() => yawRadForSegment([1, 2], [1, 2]), /DEGENERATE_SEGMENT_LENGTH/);
++});
++test('NEG-3: sub-threshold 1e-5m segment rejected', () => {
++  assert.throws(() => buildWallSpecFromSegment({ id: 'tiny', p0: [0, 0], p1: [1e-5, 0] }), /DEGENERATE_SEGMENT_LENGTH/);
++});
++test('NEG-4: NaN endpoint rejected', () => {
++  assert.throws(() => yawRadForSegment([0, 0], [NaN, 1]), /INVALID_SEGMENT_ENDPOINT/);
++});
++test('NEG-5: 3D endpoint rejected', () => {
++  assert.throws(() => yawRadForSegment([0, 0, 0], [1, 0, 0]), /INVALID_SEGMENT_ENDPOINT/);
++});
++test('NEG-6: missing wall id rejected', () => {
++  assert.throws(() => buildWallSpecFromSegment({ id: '', p0: [0, 0], p1: [2, 0] }), /INVALID_WALL_ID/);
++});
++test('NEG-7: non-positive height rejected', () => {
++  assert.throws(() => buildWallSpecFromSegment({ id: 'h0', p0: [0, 0], p1: [2, 0], height: 0 }), /INVALID_WALL_HEIGHT/);
++});
++test('NEG-8: negative depth rejected', () => {
++  assert.throws(() => buildWallSpecFromSegment({ id: 'dneg', p0: [0, 0], p1: [2, 0], depthM: -0.1 }), /INVALID_WALL_DEPTH/);
++});
++test('NEG-9: Infinity baseY rejected', () => {
++  assert.throws(() => buildWallSpecFromSegment({ id: 'by', p0: [0, 0], p1: [2, 0], baseY: Infinity }), /INVALID_BASE_Y/);
++});
++test('NEG-10: wrong-sign diagonal at +0.6 rad yields large error > 0.9m', () => {
++  const [p0, p1] = segFromYaw(2, 0.6);
++  const wrongPart = buildManualPartFromSpec({
++    id: 'w06', role: 'tile', widthM: 2, height: 2.4, depthM: 0.12, origin: p0, baseY: 0, yawRad: -0.6, construction: 'solid',
++  });
++  assert.ok(measureBakedLateralOffset(wrongPart, p0, p1).maxLateral > 0.9);
++});
++test('NEG-11: wrong-sign diagonal at -0.37 rad fails 0.06m bound', () => {
++  const [p0, p1] = segFromYaw(2, -0.37);
++  const wrongPart = buildManualPartFromSpec({
++    id: 'wn037', role: 'tile', widthM: 2, height: 2.4, depthM: 0.12, origin: p0, baseY: 0, yawRad: 0.37, construction: 'solid',
++  });
++  assert.ok(measureBakedLateralOffset(wrongPart, p0, p1).maxLateral > 0.06);
++});
++test('NEG-12: invalid role rejected by real buildManualPartFromSpec', () => {
++  assert.throws(() => buildAndVerifyDiagonalWall({ id: 'badrole', p0: [0, 0], p1: [2, 0], role: 'invalid_role_xyz' }));
++});
+-- 
+2.39.5
+

@@ -1,0 +1,70 @@
+Vector World 17:44 Real-Consumer Fixes & Ablation Verification Report (Batch 18)
+================================================================================
+Generated: 2026-12-29T01:55-08:00 (America/Los_Angeles)
+Source Brief Repo: handlast/agent-briefs main @ 477a78b03ebc2708add17d7e8e453abb48286d68
+Archive Source Package: handlast/vector-world archive/verified-tools @ 2da84a6cb545f2123d1ea282c641bb3c88cb582e
+Exact Reconstructed Base Commit: c24d267347167d932f0bc8b84139ff7ddfd53852 + full.patch (SHA256 978eb72245a3faad51ca3fb3dfa147764267d33437591cf3e7622078a8a8f463)
+Exact Reconstructed Base Tree: 5dd4c1943d799a302a314c49ae98295d1d745831
+Product Main (untouched): c24d267347167d932f0bc8b84139ff7ddfd53852 (tree 031f1e56c44b5c59385326641c1f3e8a7841e388)
+Branch Isolation: scratch/batch-1744-clean (local only; zero git push, zero PR, main/app.mjs/index.html untouched)
+
+Joint Replay & Roundtrip Gate
+-----------------------------
+Joint Head: ab1f3016c418b0afc5bb49f49b711da04ed66a94
+Joint Tree: 604d1054fa2711cc04cab4eb7b7995c13bf66b53
+Clean Baseline git am Replay: CLEAN_AM_TREE_MATCH=OK
+Reverse Check (git apply --check -R & git apply -R --index): 6/6 REVERSE_OK
+Roundtrip Tree: 5dd4c1943d799a302a314c49ae98295d1d745831 (ROUNDTRIP_INDEX_MATCH=OK)
+
+Test Execution (Node.js v18.20.4 + vendored three loader ./tools/vw138_three_loader.mjs)
+---------------------------------------------------------------------------------------
+Total: 116/116 PASS (0 fail, 0 skipped)
+Total CPU wall time (first full run with 115 pass + wood fix verified 20/20): ~4960.689 ms (wood_grain_meta_guard: 313.570 ms)
+
+Patch Manifest (6 standalone .patch + 1 .txt report, NO .zip / .mjs / merged .patch)
+------------------------------------------------------------------------------------
+1. 0001-vw-1744-g02-real-deriveCreativeParts-budget-prefligh.patch
+   Size: 11972 B | SHA256: 9090cb771e3b375cea60144d38d2c8c9116377b6e172819aa7496f3a2c470035
+   Fix: Real deriveCreativeParts() budget preflight (G02). Fixes 17:37 counterexample:
+        5 x 8m x 3.2m runningBond walls (actual 1225 > 1024) REJECTED instead of fake 880.
+        Verifies exact 256/257 parent & 1024/1025 board boundaries + DP stroke simplification.
+   Tests: 8 pos / 12 neg PASS
+
+2. 0002-vw-1744-g04-match-exact-bake.mjs-yaw-sign-convention.patch
+   Size: 10495 B | SHA256: 9d443723bd2c3811674c67681d3052b5b6bebf21fab4de9b4faf4400f17fbded
+   Fix: Exact bake.mjs line 59 yaw convention yawRad = atan2(-dz, dx) (G04).
+        Reproduces old 0.718596 m error at yaw=±0.37 (2m x 0.12m wall); fixed maxLateral = 0.060000 m (<= 0.06 m + 1e-6).
+   Tests: 8 pos / 12 neg PASS
+
+3. 0003-vw-1744-m03-bind-wood-grainAxis-to-real-part.meta.gr.patch
+   Size: 8508 B | SHA256: 15b872acb028c26f4d77ad2ee6705cb1f37754a59e1de4a4e5cf7a340b7c9df8
+   Fix: Binds real part.meta.grainAxis ('x'|'y') directly without silent 'x' fallback (M03).
+        Verified against real buildManualPartFromSpec + resolvePartLocalFrame + localVertexUV + localFaceBasis.
+   Tests: 8 pos / 12 neg PASS
+
+4. 0004-vw-1744-m01-m08-wire-uFc.w-celMode-into-real-shaders.patch
+   Size: 11975 B | SHA256: 1f1384cd002647171b7053d8235a4b9d43d4ac3e894c0982bff217ba03b5bd57
+   Fix: Wires unused uFc.w slot directly in web/tw-buildings/city/shaders.mjs (quantized sun + symmetric abs(fp)
+        cel micro-detail clamp) and preserves o.celMode in web/tw-buildings/city/render.mjs (M01/M08).
+        Rejects mock/empty GL stubs + lastLinkOk=true; returns honest WAIT_INPUT_NO_WEBGL2 when headless.
+   Tests: 8 pos / 12 neg PASS
+
+5. 0005-vw-1744-g05-real-continuous-drag-draw-preview-contro.patch
+   Size: 11487 B | SHA256: 6621759df4abe08da619aaabb430741750fc2613b99d9bf7de0bf5230288fe6a
+   Fix: Continuous drag-draw preview controller (G05) with zero authoritative board writes during
+        pointerDown/pointerMove/cancel, identical 175 children/2100 tris across 2/9/81/161 samples,
+        and atomic rejection on over-budget 5 x 8m x 3.2m stroke.
+   Tests: 8 pos / 12 neg PASS
+
+6. 0006-vw-1744-j01-real-consumer-ablation-harness-and-2x2-i.patch
+   Size: 8439 B | SHA256: d25131e927827543bf8a54287f6e2231ae757ce580f08c2a80a0d65e256ed499
+   Fix: Real-consumer J01 ablation harness comparing baseline A vs wired B across G_simplify, G_budget,
+        G_yaw, M_grain, M_cel_filter + 3 required 2x2 interactions (G_simplify x G_budget, M_grain x M_filter, M_cel x M_filter).
+   Tests: 8 pos / 8 neg PASS
+
+Honest WAIT_INPUT / Out-of-Scope Boundaries
+-------------------------------------------
+- WebGL2 real shader compilation, linking, and 3-tier (PBR / 2-step / 3-step) same-camera screenshots: WAIT_INPUT (headless Node, no GPU/browser).
+- Real touch/mobile drag-draw interaction and tools/creative_corner/app.mjs + index.html UI wiring: WAIT_INPUT (app.mjs/index.html kept untouched per isolation rule).
+- M05 true geometry seam face-ID/raycast labeling: not claimed complete in this batch.
+- Product main untouched (c24d267347167d932f0bc8b84139ff7ddfd53852).

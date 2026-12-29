@@ -1,0 +1,263 @@
+From 83cf789abe94a74d909cf2ae9e62a6964d771a7c Mon Sep 17 00:00:00 2001
+From: Gemini Agent <agent@local>
+Date: Tue, 29 Dec 2026 09:55:52 +0000
+Subject: [PATCH 1/6] vw-1744(g02): real deriveCreativeParts budget preflight
+ (fixes 1225 vs 880)
+
+---
+ .../creative_budget_preflight.mjs             | 118 ++++++++++++++++++
+ .../creative_budget_preflight.test.mjs        | 117 +++++++++++++++++
+ 2 files changed, 235 insertions(+)
+ create mode 100644 tools/creative_corner/creative_budget_preflight.mjs
+ create mode 100644 tools/creative_corner/creative_budget_preflight.test.mjs
+
+diff --git a/tools/creative_corner/creative_budget_preflight.mjs b/tools/creative_corner/creative_budget_preflight.mjs
+new file mode 100644
+index 0000000..d70fe8f
+--- /dev/null
++++ b/tools/creative_corner/creative_budget_preflight.mjs
+@@ -0,0 +1,118 @@
++// Real consumer budget preflight (G02 / VW-181/636/671).
++// Eliminates fixed children-per-meter estimates by running real deriveCreativeParts()
++// against MAX_PARENT_CHILDREN (256) and MAX_BOARD_CHILDREN (1024) with zero board writes.
++import {
++  deriveCreativeParts,
++  MAX_PARENT_CHILDREN,
++  MAX_BOARD_CHILDREN,
++} from './creative_material_consumer.mjs';
++
++const EPS = 1e-9;
++
++export function simplifyStrokeDP(points, { epsilonM = 0.04, stepM = 0.05 } = {}) {
++  if (!Array.isArray(points) || points.length < 2) throw new Error('STROKE_NEEDS_TWO_POINTS');
++  if (!(typeof epsilonM === 'number' && Number.isFinite(epsilonM) && epsilonM >= 0)) throw new Error('INVALID_EPSILON');
++  if (!(typeof stepM === 'number' && Number.isFinite(stepM) && stepM > 0)) throw new Error('INVALID_STEP');
++  const quant = (p) => {
++    if (!Array.isArray(p) || p.length !== 2 || !p.every((v) => typeof v === 'number' && Number.isFinite(v))) {
++      throw new Error('INVALID_STROKE_POINT');
++    }
++    const x = Math.round((p[0] / stepM) - 1e-9) * stepM, z = Math.round((p[1] / stepM) - 1e-9) * stepM;
++    return [x === 0 ? 0 : x, z === 0 ? 0 : z];
++  };
++  const dedup = [];
++  for (let i = 0; i < points.length; i++) {
++    const q = quant(points[i]);
++    if (!dedup.length || Math.hypot(q[0] - dedup[dedup.length - 1][0], q[1] - dedup[dedup.length - 1][1]) > EPS) {
++      dedup.push(q);
++    }
++  }
++  if (dedup.length < 2) throw new Error('DEGENERATE_ZERO_LENGTH_STROKE');
++  const perpDist = (p, a, b) => {
++    const dx = b[0] - a[0], dz = b[1] - a[1];
++    const len = Math.hypot(dx, dz);
++    if (len <= EPS) return Math.hypot(p[0] - a[0], p[1] - a[1]);
++    return Math.abs(dz * p[0] - dx * p[1] + b[0] * a[1] - b[1] * a[0]) / len;
++  };
++  const dp = (pts) => {
++    if (pts.length <= 2) return pts;
++    let maxD = -1, idx = 0;
++    for (let i = 1; i < pts.length - 1; i++) {
++      const d = perpDist(pts[i], pts[0], pts[pts.length - 1]);
++      if (d > maxD) { maxD = d; idx = i; }
++    }
++    if (maxD > epsilonM) {
++      const l = dp(pts.slice(0, idx + 1));
++      const r = dp(pts.slice(idx));
++      return [...l.slice(0, -1), ...r];
++    }
++    return [pts[0], pts[pts.length - 1]];
++  };
++  return dp(dedup);
++}
++
++/**
++ * Pure, side-effect-free budget preflight using real deriveCreativeParts().
++ * Never fits fixed children/meter; rejects caller-supplied fake budget overrides.
++ */
++export function preflightCreativeBudget(candidateParts, options = {}) {
++  if (!Array.isArray(candidateParts) || candidateParts.length === 0) {
++    throw new Error('EMPTY_CANDIDATE_PARTS');
++  }
++  const allowedKeys = new Set(['existingChildren', 'maxParentChildren', 'maxBoardChildren']);
++  for (const k of Object.keys(options)) {
++    if (!allowedKeys.has(k)) throw new Error(`UNKNOWN_PREFLIGHT_OPTION:${k}`);
++  }
++  const existingChildren = options.existingChildren ?? 0;
++  const maxParent = options.maxParentChildren ?? MAX_PARENT_CHILDREN;
++  const maxBoard = options.maxBoardChildren ?? MAX_BOARD_CHILDREN;
++  if (!Number.isInteger(existingChildren) || existingChildren < 0) throw new Error('INVALID_EXISTING_CHILDREN');
++  if (!Number.isInteger(maxParent) || maxParent < 1 || maxParent > MAX_PARENT_CHILDREN) throw new Error('INVALID_PARENT_BUDGET');
++  if (!Number.isInteger(maxBoard) || maxBoard < 1 || maxBoard > MAX_BOARD_CHILDREN) throw new Error('INVALID_BOARD_BUDGET');
++
++  const perPart = [];
++  let totalNew = 0;
++  for (const part of candidateParts) {
++    if (!part || typeof part !== 'object' || typeof part.id !== 'string' || !part.id) {
++      throw new Error('INVALID_PART_FOR_PREFLIGHT');
++    }
++    const derived = deriveCreativeParts(part);
++    const count = derived.length;
++    if (count > maxParent) {
++      return {
++        ok: false,
++        code: 'PARENT_CHILD_BUDGET_EXCEEDED',
++        partId: part.id,
++        partChildren: count,
++        maxParentChildren: maxParent,
++        totalChildren: existingChildren + totalNew + count,
++        maxBoardChildren: maxBoard,
++        perPart,
++      };
++    }
++    totalNew += count;
++    perPart.push({ id: part.id, children: count, triangles: count * 12 });
++    if (existingChildren + totalNew > maxBoard) {
++      return {
++        ok: false,
++        code: 'CREATIVE_BOARD_CHILD_BUDGET',
++        partId: part.id,
++        partChildren: count,
++        maxParentChildren: maxParent,
++        totalChildren: existingChildren + totalNew,
++        maxBoardChildren: maxBoard,
++        perPart,
++      };
++    }
++  }
++  return {
++    ok: true,
++    code: 'WITHIN_BUDGET',
++    totalNewChildren: totalNew,
++    totalChildren: existingChildren + totalNew,
++    totalTriangles: totalNew * 12,
++    maxParentChildren: maxParent,
++    maxBoardChildren: maxBoard,
++    perPart,
++  };
++}
+diff --git a/tools/creative_corner/creative_budget_preflight.test.mjs b/tools/creative_corner/creative_budget_preflight.test.mjs
+new file mode 100644
+index 0000000..6dd7cb1
+--- /dev/null
++++ b/tools/creative_corner/creative_budget_preflight.test.mjs
+@@ -0,0 +1,117 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import { buildManualPartFromSpec } from '../../research/vw_636/manualPartTransaction.mjs';
++import { MAX_PARENT_CHILDREN, MAX_BOARD_CHILDREN, deriveCreativeParts } from './creative_material_consumer.mjs';
++import { preflightCreativeBudget, simplifyStrokeDP } from './creative_budget_preflight.mjs';
++
++const wallSpec = (id, widthM = 8, height = 3.2, construction = 'runningBond', role = 'tile') => ({
++  id, role, widthM, height, depthM: 0.12, origin: [0, 0], baseY: 0, yawRad: 0, construction,
++});
++
++// 8 positive tests
++test('POS-1: real 8m x 2.4m runningBond wall derives exactly 175 children / 2100 tris', () => {
++  const part = buildManualPartFromSpec(wallSpec('w_175', 8, 2.4));
++  const res = preflightCreativeBudget([part]);
++  assert.equal(res.ok, true);
++  assert.equal(res.totalNewChildren, 175);
++  assert.equal(res.totalTriangles, 2100);
++});
++test('POS-2: real 8m x 3.2m runningBond wall derives 245 children (<=256 parent)', () => {
++  const part = buildManualPartFromSpec(wallSpec('w_245', 8, 3.2));
++  const res = preflightCreativeBudget([part]);
++  assert.equal(res.ok, true);
++  assert.equal(res.totalNewChildren, 245);
++});
++test('POS-3: 4 x 8m x 3.2m runningBond walls (980 <= 1024) pass exact preflight', () => {
++  const parts = [0, 1, 2, 3].map((i) => buildManualPartFromSpec(wallSpec(`w4_${i}`, 8, 3.2)));
++  const res = preflightCreativeBudget(parts);
++  assert.equal(res.ok, true);
++  assert.equal(res.totalNewChildren, 980);
++});
++test('POS-4: exact board boundary existingChildren + new === 1024 passes', () => {
++  const part = buildManualPartFromSpec(wallSpec('w_exact_1024', 8, 3.2));
++  const res = preflightCreativeBudget([part], { existingChildren: MAX_BOARD_CHILDREN - 245 });
++  assert.equal(res.ok, true);
++  assert.equal(res.totalChildren, 1024);
++});
++test('POS-5: DP simplification collapses 2/9/81/161 collinear samples on 8m stroke to identical endpoints', () => {
++  for (const n of [2, 9, 81, 161]) {
++    const pts = Array.from({ length: n }, (_, i) => [(8 * i) / (n - 1), 0]);
++    const out = simplifyStrokeDP(pts);
++    assert.equal(out.length, 2);
++    assert.deepEqual(out[0], [0, 0]);
++    assert.deepEqual(out[1], [8, 0]);
++  }
++});
++test('POS-6: solid wall counts as exactly 1 real child', () => {
++  const part = buildManualPartFromSpec(wallSpec('w_solid', 8, 3.2, 'solid', 'concrete'));
++  const res = preflightCreativeBudget([part]);
++  assert.equal(res.ok, true);
++  assert.equal(res.totalNewChildren, 1);
++});
++test('POS-7: exact parent boundary MAX_PARENT_CHILDREN=256 passes for solid/runningBond <=256', () => {
++  const part = buildManualPartFromSpec(wallSpec('w_sub', 8, 3.2));
++  const realCount = deriveCreativeParts(part).length;
++  const res = preflightCreativeBudget([part], { maxParentChildren: realCount });
++  assert.equal(res.ok, true);
++});
++test('POS-8: pure preflight returns exact per-part count and leaves input frozen/unmutated', () => {
++  const part = buildManualPartFromSpec(wallSpec('w_pure', 4, 2.4));
++  const snap = JSON.stringify(part);
++  const res = preflightCreativeBudget([part]);
++  assert.equal(res.perPart.length, 1);
++  assert.equal(JSON.stringify(part), snap);
++});
++
++// 12 negative tests
++test('NEG-1: 17:37 counterexample - 5 x 8m x 3.2m runningBond (actual 1225 > 1024) MUST FAIL', () => {
++  const parts = [0, 1, 2, 3, 4].map((i) => buildManualPartFromSpec(wallSpec(`w5_${i}`, 8, 3.2)));
++  const res = preflightCreativeBudget(parts);
++  assert.equal(res.ok, false);
++  assert.equal(res.code, 'CREATIVE_BOARD_CHILD_BUDGET');
++  assert.equal(res.totalChildren, 1225);
++});
++test('NEG-2: exact board boundary 1025 rejects', () => {
++  const part = buildManualPartFromSpec(wallSpec('w_1025', 8, 3.2));
++  const res = preflightCreativeBudget([part], { existingChildren: MAX_BOARD_CHILDREN - 244 });
++  assert.equal(res.ok, false);
++  assert.equal(res.code, 'CREATIVE_BOARD_CHILD_BUDGET');
++  assert.equal(res.totalChildren, 1025);
++});
++test('NEG-3: exact parent boundary 257 via maxParentChildren=244 rejects 245-child wall', () => {
++  const part = buildManualPartFromSpec(wallSpec('w_pover', 8, 3.2));
++  const res = preflightCreativeBudget([part], { maxParentChildren: 244 });
++  assert.equal(res.ok, false);
++  assert.equal(res.code, 'PARENT_CHILD_BUDGET_EXCEEDED');
++});
++test('NEG-4: caller cannot inject fake childrenPerMeter override', () => {
++  const part = buildManualPartFromSpec(wallSpec('w_fake', 8, 3.2));
++  assert.throws(() => preflightCreativeBudget([part], { childrenPerMeter: 22 }), /UNKNOWN_PREFLIGHT_OPTION/);
++});
++test('NEG-5: maxBoardChildren > 1024 rejected', () => {
++  const part = buildManualPartFromSpec(wallSpec('w_hi', 2, 2));
++  assert.throws(() => preflightCreativeBudget([part], { maxBoardChildren: 2048 }), /INVALID_BOARD_BUDGET/);
++});
++test('NEG-6: maxParentChildren > 256 rejected', () => {
++  const part = buildManualPartFromSpec(wallSpec('w_phi', 2, 2));
++  assert.throws(() => preflightCreativeBudget([part], { maxParentChildren: 512 }), /INVALID_PARENT_BUDGET/);
++});
++test('NEG-7: negative existingChildren rejected', () => {
++  const part = buildManualPartFromSpec(wallSpec('w_neg', 2, 2));
++  assert.throws(() => preflightCreativeBudget([part], { existingChildren: -1 }), /INVALID_EXISTING_CHILDREN/);
++});
++test('NEG-8: empty candidate array rejected', () => {
++  assert.throws(() => preflightCreativeBudget([]), /EMPTY_CANDIDATE_PARTS/);
++});
++test('NEG-9: invalid part missing id rejected', () => {
++  assert.throws(() => preflightCreativeBudget([{ role: 'tile' }]), /INVALID_PART_FOR_PREFLIGHT/);
++});
++test('NEG-10: zero-length stroke rejected by DP simplifier', () => {
++  assert.throws(() => simplifyStrokeDP([[0, 0], [4e-7, 0]]), /DEGENERATE_ZERO_LENGTH_STROKE/);
++});
++test('NEG-11: single-point stroke rejected', () => {
++  assert.throws(() => simplifyStrokeDP([[0, 0]]), /STROKE_NEEDS_TWO_POINTS/);
++});
++test('NEG-12: invalid NaN stroke coordinate rejected', () => {
++  assert.throws(() => simplifyStrokeDP([[0, 0], [NaN, 1]]), /INVALID_STROKE_POINT/);
++});
+-- 
+2.39.5
+

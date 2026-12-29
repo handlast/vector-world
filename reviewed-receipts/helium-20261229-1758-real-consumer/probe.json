@@ -1,0 +1,269 @@
+{
+  "diagonal": [
+    {
+      "angle": 0,
+      "actual": {
+        "ok": true,
+        "data": {
+          "maxLateral": 0.059999942779541016,
+          "minAlong": -1,
+          "maxAlong": 1,
+          "expectedLength": 2
+        }
+      }
+    },
+    {
+      "angle": 0.37,
+      "actual": {
+        "ok": true,
+        "data": {
+          "maxLateral": 0.060000058768871545,
+          "minAlong": -1.0000000494465593,
+          "maxAlong": 1.000000109925008,
+          "expectedLength": 2
+        }
+      }
+    },
+    {
+      "angle": -0.37,
+      "actual": {
+        "ok": true,
+        "data": {
+          "maxLateral": 0.060000058768871545,
+          "minAlong": -1.000000109925008,
+          "maxAlong": 1.0000000494465593,
+          "expectedLength": 2
+        }
+      }
+    },
+    {
+      "angle": 1.5707963267948966,
+      "actual": {
+        "ok": true,
+        "data": {
+          "maxLateral": 0.059999942779541016,
+          "minAlong": -1,
+          "maxAlong": 1,
+          "expectedLength": 2
+        }
+      }
+    }
+  ],
+  "straight": [
+    {
+      "n": 2,
+      "r": {
+        "state": "COMMITTED",
+        "committed": 1,
+        "totalNewChildren": 175,
+        "totalTriangles": 2100,
+        "ids": [
+          "creative_corner/drag_1_s0"
+        ]
+      },
+      "child": 175,
+      "minX": -4,
+      "maxX": 4,
+      "rev": 1
+    },
+    {
+      "n": 9,
+      "r": {
+        "state": "COMMITTED",
+        "committed": 1,
+        "totalNewChildren": 175,
+        "totalTriangles": 2100,
+        "ids": [
+          "creative_corner/drag_1_s0"
+        ]
+      },
+      "child": 175,
+      "minX": -4,
+      "maxX": 4,
+      "rev": 1
+    },
+    {
+      "n": 81,
+      "r": {
+        "state": "COMMITTED",
+        "committed": 1,
+        "totalNewChildren": 175,
+        "totalTriangles": 2100,
+        "ids": [
+          "creative_corner/drag_1_s0"
+        ]
+      },
+      "child": 175,
+      "minX": -4,
+      "maxX": 4,
+      "rev": 1
+    },
+    {
+      "n": 161,
+      "r": {
+        "state": "COMMITTED",
+        "committed": 1,
+        "totalNewChildren": 175,
+        "totalTriangles": 2100,
+        "ids": [
+          "creative_corner/drag_1_s0"
+        ]
+      },
+      "child": 175,
+      "minX": -4,
+      "maxX": 4,
+      "rev": 1
+    }
+  ],
+  "defaultBoard": {
+    "ok": false,
+    "error": "CROSS_SCOPE_ID:instanceId=drag_wall_1_s0 (expected prefix creative_corner/)"
+  },
+  "defaultBoardParts": 0,
+  "atomic": {
+    "r": {
+      "ok": true,
+      "data": {
+        "state": "COMMITTED",
+        "committed": 2,
+        "totalNewChildren": 2,
+        "totalTriangles": 24,
+        "ids": [
+          "creative_corner/drag_1_s0",
+          "creative_corner/drag_1_s1"
+        ]
+      }
+    },
+    "parts": 2,
+    "history": 2,
+    "revision": 2,
+    "afterUndo": 1
+  },
+  "existing": {
+    "before": 980,
+    "commit": {
+      "ok": true,
+      "data": {
+        "state": "COMMITTED",
+        "committed": 1,
+        "totalNewChildren": 245,
+        "totalTriangles": 2940,
+        "ids": [
+          "creative_corner/drag_1_s0"
+        ]
+      }
+    },
+    "parts": 5,
+    "afterBake": {
+      "ok": false,
+      "error": "CREATIVE_BOARD_CHILD_BUDGET"
+    }
+  },
+  "budget": {
+    "ok": false,
+    "code": "CREATIVE_BOARD_CHILD_BUDGET",
+    "partId": "w4",
+    "partChildren": 245,
+    "maxParentChildren": 256,
+    "totalChildren": 1225,
+    "maxBoardChildren": 1024,
+    "perPart": [
+      {
+        "id": "w0",
+        "children": 245,
+        "triangles": 2940
+      },
+      {
+        "id": "w1",
+        "children": 245,
+        "triangles": 2940
+      },
+      {
+        "id": "w2",
+        "children": 245,
+        "triangles": 2940
+      },
+      {
+        "id": "w3",
+        "children": 245,
+        "triangles": 2940
+      },
+      {
+        "id": "w4",
+        "children": 245,
+        "triangles": 2940
+      }
+    ]
+  },
+  "grain": "y",
+  "backtracking": {
+    "ok": true,
+    "data": [
+      [
+        0,
+        0
+      ],
+      [
+        1,
+        0
+      ]
+    ]
+  },
+  "ablation": {
+    "baselineTree": "5dd4c1943d799a302a314c49ae98295d1d745831",
+    "gpuScreenshots": "WAIT_INPUT",
+    "results": [
+      {
+        "group": "G_simplify",
+        "baselineSamples": 161,
+        "wiredSegments": 1,
+        "verdict": "KEEP"
+      },
+      {
+        "group": "G_budget",
+        "oldEstimate": 880,
+        "realCount": 1225,
+        "rejected": true,
+        "verdict": "KEEP"
+      },
+      {
+        "group": "G_yaw",
+        "oldLateralM": 0.718596,
+        "wiredLateralM": 0.06,
+        "verdict": "KEEP"
+      },
+      {
+        "group": "M_grain",
+        "oldFallback": "x",
+        "wiredAxis": "y",
+        "verdict": "KEEP"
+      },
+      {
+        "group": "M_cel_filter",
+        "sunPBR": 0.37,
+        "sunCel3": 0.3333333333333333,
+        "attenPos": 0.733877,
+        "attenNeg": 0.733877,
+        "gpuStatus": "WAIT_INPUT_NO_WEBGL2",
+        "verdict": "WAIT_INPUT"
+      }
+    ],
+    "interactions": [
+      {
+        "pair": "G_simplify x G_budget",
+        "status": "INDEPENDENT_COMPLEMENTARY",
+        "note": "DP prevents sample inflation; real preflight prevents height inflation."
+      },
+      {
+        "pair": "M_grain x M_filter",
+        "status": "INDEPENDENT_COMPLEMENTARY",
+        "note": "meta.grainAxis sets orientation; symmetric derivative clamps grazing aliasing."
+      },
+      {
+        "pair": "M_cel x M_filter",
+        "status": "COUPLED_WAIT_GPU",
+        "note": "Cel quantization activates derivative clamp inside shaders.mjs; screenshots WAIT_INPUT."
+      }
+    ]
+  }
+}

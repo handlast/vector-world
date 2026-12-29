@@ -1,0 +1,165 @@
+From 30e60bc7abd7d6a950a1e705a3cffc368f178362 Mon Sep 17 00:00:00 2001
+From: Gemini Agent <agent@local>
+Date: Tue, 29 Dec 2026 09:55:52 +0000
+Subject: [PATCH 3/6] vw-1744(m03): bind wood grainAxis to real
+ part.meta.grainAxis without silent x fallback
+
+---
+ .../creative_corner/wood_grain_meta_guard.mjs | 46 ++++++++++
+ .../wood_grain_meta_guard.test.mjs            | 91 +++++++++++++++++++
+ 2 files changed, 137 insertions(+)
+ create mode 100644 tools/creative_corner/wood_grain_meta_guard.mjs
+ create mode 100644 tools/creative_corner/wood_grain_meta_guard.test.mjs
+
+diff --git a/tools/creative_corner/wood_grain_meta_guard.mjs b/tools/creative_corner/wood_grain_meta_guard.mjs
+new file mode 100644
+index 0000000..815a7be
+--- /dev/null
++++ b/tools/creative_corner/wood_grain_meta_guard.mjs
+@@ -0,0 +1,46 @@
++// Real consumer wood grainAxis binding (M03 / VW-431/434/671).
++// Fixes 17:37 B1 counterexample: buildManualPartFromSpec stores grainAxis at part.meta.grainAxis.
++// Never silently falls back to 'x' and never overwrites an explicitly chosen 'x' or 'y'.
++import { localVertexUV, localFaceBasis } from '../../web/tw-buildings/city/material_local.mjs';
++
++const VALID_AXES = new Set(['x', 'y']);
++
++export function resolveWoodGrainAxis(part) {
++  if (!part || typeof part !== 'object') throw new Error('INVALID_PART_FOR_GRAIN_AXIS');
++  if (part.role !== 'wood') return null;
++  const metaAxis = part.meta?.grainAxis;
++  const topAxis = part.grainAxis;
++  if (metaAxis !== undefined && metaAxis !== null) {
++    if (!VALID_AXES.has(metaAxis)) throw new Error(`INVALID_WOOD_GRAIN_AXIS:${String(metaAxis)}`);
++    return metaAxis;
++  }
++  if (topAxis !== undefined && topAxis !== null) {
++    if (!VALID_AXES.has(topAxis)) throw new Error(`INVALID_WOOD_GRAIN_AXIS:${String(topAxis)}`);
++    return topAxis;
++  }
++  throw new Error('WOOD_AXIS_REQUIRED_SELECT_GRAIN_AXIS');
++}
++
++/**
++ * Explicit legacy migration: ONLY populates meta.grainAxis when absent.
++ * Never overwrites an already-valid 'x' or 'y' choice.
++ */
++export function migrateWoodGrainAxis(part, explicitDefaultAxis) {
++  if (!part || typeof part !== 'object') throw new Error('INVALID_PART_FOR_MIGRATION');
++  if (part.role !== 'wood') return part;
++  const existing = part.meta?.grainAxis;
++  if (existing !== undefined && existing !== null) {
++    if (!VALID_AXES.has(existing)) throw new Error(`INVALID_WOOD_GRAIN_AXIS:${String(existing)}`);
++    return part;
++  }
++  if (!VALID_AXES.has(explicitDefaultAxis)) throw new Error(`INVALID_MIGRATION_GRAIN_AXIS:${String(explicitDefaultAxis)}`);
++  return { ...part, meta: { ...part.meta, grainAxis: explicitDefaultAxis } };
++}
++
++export function woodUVAndBasis(part, lx, ly, lz, faceKind, frame, nv) {
++  const grainAxis = resolveWoodGrainAxis(part);
++  if (!grainAxis) throw new Error('NOT_A_WOOD_PART');
++  const uv = localVertexUV(lx, ly, lz, faceKind, frame, { grainAxis });
++  const basis = localFaceBasis(nv, frame, { grainAxis });
++  return { grainAxis, uv, basis };
++}
+diff --git a/tools/creative_corner/wood_grain_meta_guard.test.mjs b/tools/creative_corner/wood_grain_meta_guard.test.mjs
+new file mode 100644
+index 0000000..bf36aec
+--- /dev/null
++++ b/tools/creative_corner/wood_grain_meta_guard.test.mjs
+@@ -0,0 +1,91 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import { buildManualPartFromSpec } from '../../research/vw_636/manualPartTransaction.mjs';
++import { resolvePartLocalFrame } from '../../web/tw-buildings/city/material_local.mjs';
++import { resolveWoodGrainAxis, migrateWoodGrainAxis, woodUVAndBasis } from './wood_grain_meta_guard.mjs';
++
++const woodSpec = (id, grainAxis, extra = {}) => ({
++  id, role: 'wood', widthM: 2, height: 2.4, depthM: 0.12, origin: [0, 0], baseY: 0, yawRad: 0, construction: 'solid', grainAxis, ...extra,
++});
++const frame = { p0: [0, 0], u2: [1, 0], v2: [0, 1], u3: [1, 0, 0], v3: [0, 1, 0], w3: [0, 0, 1], z0: 0, z1: 0.12, widthM: 2, height: 2.4, depthM: 0.12 };
++
++// 8 positive tests
++test('POS-1: 17:37 counterexample - reads real part.meta.grainAxis="y" from buildManualPartFromSpec', () => {
++  const part = buildManualPartFromSpec(woodSpec('wy', 'y'));
++  assert.equal(part.meta.grainAxis, 'y');
++  assert.equal(resolveWoodGrainAxis(part), 'y');
++});
++test('POS-2: reads real part.meta.grainAxis="x" from buildManualPartFromSpec', () => {
++  const part = buildManualPartFromSpec(woodSpec('wx', 'x'));
++  assert.equal(resolveWoodGrainAxis(part), 'x');
++});
++test('POS-3: meta.grainAxis takes strict precedence over legacy top-level part.grainAxis', () => {
++  const part = { role: 'wood', grainAxis: 'x', meta: { grainAxis: 'y' } };
++  assert.equal(resolveWoodGrainAxis(part), 'y');
++});
++test('POS-4: legacy top-level grainAxis accepted only when meta.grainAxis absent', () => {
++  assert.equal(resolveWoodGrainAxis({ role: 'wood', grainAxis: 'y', meta: {} }), 'y');
++});
++test('POS-5: serialize/deserialize round-trip preserves meta.grainAxis="y"', () => {
++  const part = buildManualPartFromSpec(woodSpec('w_rt', 'y'));
++  const round = JSON.parse(JSON.stringify(part));
++  assert.equal(resolveWoodGrainAxis(round), 'y');
++});
++test('POS-6: explicit migration preserves existing valid "y" without overwriting', () => {
++  const part = buildManualPartFromSpec(woodSpec('w_mig_keep', 'y'));
++  const after = migrateWoodGrainAxis(part, 'x');
++  assert.equal(after.meta.grainAxis, 'y');
++});
++test('POS-7: explicit migration populates missing axis with caller-supplied explicit axis', () => {
++  const legacy = { role: 'wood', meta: {} };
++  const after = migrateWoodGrainAxis(legacy, 'y');
++  assert.equal(after.meta.grainAxis, 'y');
++});
++test('POS-8: real localVertexUV & localFaceBasis swap U/V orientation between x and y', () => {
++  const px = buildManualPartFromSpec(woodSpec('w_bx', 'x'));
++  const py = buildManualPartFromSpec(woodSpec('w_by', 'y'));
++  const fx = resolvePartLocalFrame(px), fy = resolvePartLocalFrame(py);
++  const rx = woodUVAndBasis(px, 1, 2, 0.06, 'cap', fx, [0, 0, 1]);
++  const ry = woodUVAndBasis(py, 1, 2, 0.06, 'cap', fy, [0, 0, 1]);
++  assert.equal(rx.grainAxis, 'x');
++  assert.equal(ry.grainAxis, 'y');
++  assert.notDeepEqual(rx.uv, ry.uv);
++});
++
++// 12 negative tests
++test('NEG-1: wood part missing both meta.grainAxis and top grainAxis throws WOOD_AXIS_REQUIRED_SELECT_GRAIN_AXIS', () => {
++  assert.throws(() => resolveWoodGrainAxis({ role: 'wood', meta: {} }), /WOOD_AXIS_REQUIRED_SELECT_GRAIN_AXIS/);
++});
++test('NEG-2: invalid meta.grainAxis="z" rejected', () => {
++  assert.throws(() => resolveWoodGrainAxis({ role: 'wood', meta: { grainAxis: 'z' } }), /INVALID_WOOD_GRAIN_AXIS:z/);
++});
++test('NEG-3: invalid meta.grainAxis="auto" rejected', () => {
++  assert.throws(() => resolveWoodGrainAxis({ role: 'wood', meta: { grainAxis: 'auto' } }), /INVALID_WOOD_GRAIN_AXIS:auto/);
++});
++test('NEG-4: numeric meta.grainAxis=1 rejected', () => {
++  assert.throws(() => resolveWoodGrainAxis({ role: 'wood', meta: { grainAxis: 1 } }), /INVALID_WOOD_GRAIN_AXIS:1/);
++});
++test('NEG-5: invalid top-level grainAxis="diag" rejected when meta absent', () => {
++  assert.throws(() => resolveWoodGrainAxis({ role: 'wood', grainAxis: 'diag', meta: {} }), /INVALID_WOOD_GRAIN_AXIS:diag/);
++});
++test('NEG-6: null part rejected', () => {
++  assert.throws(() => resolveWoodGrainAxis(null), /INVALID_PART_FOR_GRAIN_AXIS/);
++});
++test('NEG-7: non-wood part returns null from resolveWoodGrainAxis', () => {
++  assert.equal(resolveWoodGrainAxis({ role: 'tile', meta: {} }), null);
++});
++test('NEG-8: woodUVAndBasis rejects non-wood part', () => {
++  assert.throws(() => woodUVAndBasis({ role: 'concrete', meta: {} }, 0, 0, 0, 'front', frame, [0, 0, 1]), /NOT_A_WOOD_PART/);
++});
++test('NEG-9: migrateWoodGrainAxis rejects invalid migration default', () => {
++  assert.throws(() => migrateWoodGrainAxis({ role: 'wood', meta: {} }, 'z'), /INVALID_MIGRATION_GRAIN_AXIS:z/);
++});
++test('NEG-10: migrateWoodGrainAxis rejects corrupted existing meta.grainAxis', () => {
++  assert.throws(() => migrateWoodGrainAxis({ role: 'wood', meta: { grainAxis: 'bad' } }, 'x'), /INVALID_WOOD_GRAIN_AXIS:bad/);
++});
++test('NEG-11: migrateWoodGrainAxis rejects null part', () => {
++  assert.throws(() => migrateWoodGrainAxis(null, 'x'), /INVALID_PART_FOR_MIGRATION/);
++});
++test('NEG-12: wood part with undefined meta throws required axis (no silent x fallback)', () => {
++  assert.throws(() => resolveWoodGrainAxis({ role: 'wood' }), /WOOD_AXIS_REQUIRED_SELECT_GRAIN_AXIS/);
++});
+-- 
+2.39.5
+

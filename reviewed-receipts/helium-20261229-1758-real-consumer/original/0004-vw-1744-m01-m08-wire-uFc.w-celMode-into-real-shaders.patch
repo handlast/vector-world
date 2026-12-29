@@ -1,0 +1,262 @@
+From 1d917ff2fb57ccef18f66ca9b3bf1d2b0f81ef69 Mon Sep 17 00:00:00 2001
+From: Gemini Agent <agent@local>
+Date: Tue, 29 Dec 2026 09:55:52 +0000
+Subject: [PATCH 4/6] vw-1744(m01,m08): wire uFc.w celMode into real
+ shaders.mjs/render.mjs and reject fake GL
+
+---
+ .../cel_shader_real_wiring.mjs                |  77 +++++++++++++
+ .../cel_shader_real_wiring.test.mjs           | 108 ++++++++++++++++++
+ web/tw-buildings/city/render.mjs              |   2 +-
+ web/tw-buildings/city/shaders.mjs             |   9 +-
+ 4 files changed, 192 insertions(+), 4 deletions(-)
+ create mode 100644 tools/creative_corner/cel_shader_real_wiring.mjs
+ create mode 100644 tools/creative_corner/cel_shader_real_wiring.test.mjs
+
+diff --git a/tools/creative_corner/cel_shader_real_wiring.mjs b/tools/creative_corner/cel_shader_real_wiring.mjs
+new file mode 100644
+index 0000000..ee91de0
+--- /dev/null
++++ b/tools/creative_corner/cel_shader_real_wiring.mjs
+@@ -0,0 +1,77 @@
++// Real cel-mode uniform validator & strict WebGL2 compile gate (M01 / M08).
++// Never accepts caller-supplied lastLinkOk=true or empty stub GL functions.
++export const CEL_MODES = Object.freeze({ PBR: 0, CEL_2: 1, CEL_3: 2 });
++
++export function normalizeCelMode(mode = 0) {
++  if (mode === 0 || mode === 1 || mode === 2) return mode;
++  throw new Error(`INVALID_CEL_MODE:${String(mode)}`);
++}
++
++export function quantizeCelSun(rawSun, celMode = 0) {
++  const m = normalizeCelMode(celMode);
++  if (!(typeof rawSun === 'number' && Number.isFinite(rawSun))) throw new Error('INVALID_SUN_VALUE');
++  const clamped = Math.max(0, Math.min(1, rawSun));
++  if (m === 0) return clamped;
++  const bands = m === 2 ? 3 : 2;
++  return Math.floor(clamped * bands + 0.5) / bands;
++}
++
++export function symmetricDerivativeAtten(dx, dy, freq, celMode = 0) {
++  const m = normalizeCelMode(celMode);
++  if (!Number.isFinite(dx) || !Number.isFinite(dy) || !Number.isFinite(freq) || freq <= 0) {
++    throw new Error('INVALID_DERIVATIVE_INPUT');
++  }
++  if (m === 0) return 1;
++  const fp = Math.max(Math.abs(dx), Math.abs(dy));
++  const t = Math.max(0, Math.min(1, (fp * freq - 0.12) / (0.38 - 0.12)));
++  const ss = t * t * (3 - 2 * t);
++  return Math.max(0, Math.min(1, 1 - ss));
++}
++
++function isNativeOrRealWebGL2(gl) {
++  if (!gl || typeof gl !== 'object') return false;
++  if (gl.lastLinkOk !== undefined || gl.fake === true) return false;
++  const req = ['createShader', 'shaderSource', 'compileShader', 'getShaderParameter', 'createProgram', 'attachShader', 'linkProgram', 'getProgramParameter'];
++  for (const fn of req) {
++    if (typeof gl[fn] !== 'function') return false;
++    const src = Function.prototype.toString.call(gl[fn]);
++    // Reject empty/trivial stub functions like `() => {}` or `() => true`
++    if (/^\s*(?:function\s*\w*\s*)?\([^)]*\)\s*(?:=>\s*)?(?:\{\s*\}|\{\s*return\s+true\s*;?\s*\}|true)\s*$/.test(src)) {
++      return false;
++    }
++  }
++  if (typeof WebGL2RenderingContext !== 'undefined' && gl instanceof WebGL2RenderingContext) return true;
++  return false;
++}
++
++export function verifyWebGL2Program(gl, vsSource, fsSource) {
++  if (typeof vsSource !== 'string' || !vsSource.trim() || typeof fsSource !== 'string' || !fsSource.trim()) {
++    throw new Error('INVALID_SHADER_SOURCE');
++  }
++  if (!gl) {
++    return { status: 'WAIT_INPUT_NO_WEBGL2', compiled: false, linked: false, reason: 'NO_GL_CONTEXT' };
++  }
++  if (!isNativeOrRealWebGL2(gl)) {
++    throw new Error('FAKE_OR_MOCK_WEBGL2_CONTEXT_REJECTED');
++  }
++  const vs = gl.createShader(gl.VERTEX_SHADER);
++  gl.shaderSource(vs, vsSource);
++  gl.compileShader(vs);
++  if (!gl.getShaderParameter(vs, gl.COMPILE_STATUS)) {
++    return { status: 'COMPILE_FAILED', compiled: false, linked: false, log: gl.getShaderInfoLog(vs) };
++  }
++  const fs = gl.createShader(gl.FRAGMENT_SHADER);
++  gl.shaderSource(fs, fsSource);
++  gl.compileShader(fs);
++  if (!gl.getShaderParameter(fs, gl.COMPILE_STATUS)) {
++    return { status: 'COMPILE_FAILED', compiled: false, linked: false, log: gl.getShaderInfoLog(fs) };
++  }
++  const prog = gl.createProgram();
++  gl.attachShader(prog, vs);
++  gl.attachShader(prog, fs);
++  gl.linkProgram(prog);
++  if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
++    return { status: 'LINK_FAILED', compiled: true, linked: false, log: gl.getProgramInfoLog(prog) };
++  }
++  return { status: 'COMPILED_WEBGL2', compiled: true, linked: true, program: prog };
++}
+diff --git a/tools/creative_corner/cel_shader_real_wiring.test.mjs b/tools/creative_corner/cel_shader_real_wiring.test.mjs
+new file mode 100644
+index 0000000..329a644
+--- /dev/null
++++ b/tools/creative_corner/cel_shader_real_wiring.test.mjs
+@@ -0,0 +1,108 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import fs from 'node:fs';
++import {
++  CEL_MODES,
++  normalizeCelMode,
++  quantizeCelSun,
++  symmetricDerivativeAtten,
++  verifyWebGL2Program,
++} from './cel_shader_real_wiring.mjs';
++
++const shadersSrc = fs.readFileSync('web/tw-buildings/city/shaders.mjs', 'utf8');
++const renderSrc = fs.readFileSync('web/tw-buildings/city/render.mjs', 'utf8');
++
++// 8 positive tests
++test('POS-1: real shaders.mjs uses uFc.w for celMode (no longer unused)', () => {
++  assert.match(shadersSrc, /uniform vec4 uFc;.*celMode/);
++  assert.match(shadersSrc, /float celBands=uFc\.w>1\.5\?3\.:/);
++});
++test('POS-2: real shaders.mjs applies symmetric abs(fp) cel attenuation in fbmL', () => {
++  assert.match(shadersSrc, /abs\(fp\)\*f/);
++});
++test('POS-3: real render.mjs preserves o.celMode in uFc.w instead of zeroing', () => {
++  assert.match(renderSrc, /U\.uFc\.value\.set\(\+o\.street, \+o\.props, \+o\.sky, o\.celMode === 2 \? 2 : \(o\.celMode === 1 \? 1 : 0\)\);/);
++});
++test('POS-4: quantizeCelSun mode 0 preserves smooth PBR value', () => {
++  assert.equal(quantizeCelSun(0.37, CEL_MODES.PBR), 0.37);
++});
++test('POS-5: quantizeCelSun mode 1 snaps to 2-step cel bands', () => {
++  assert.equal(quantizeCelSun(0.1, CEL_MODES.CEL_2), 0);
++  assert.equal(quantizeCelSun(0.5, CEL_MODES.CEL_2), 0.5);
++  assert.equal(quantizeCelSun(0.9, CEL_MODES.CEL_2), 1);
++});
++test('POS-6: quantizeCelSun mode 2 snaps to 3-step cel bands', () => {
++  assert.ok(Math.abs(quantizeCelSun(0.35, CEL_MODES.CEL_3) - 1 / 3) < 1e-12);
++  assert.ok(Math.abs(quantizeCelSun(0.68, CEL_MODES.CEL_3) - 2 / 3) < 1e-12);
++});
++test('POS-7: symmetric derivative attenuation is strictly invariant under sign flip (-dx/-dy)', () => {
++  const a = symmetricDerivativeAtten(0.0065, 0, 32, CEL_MODES.CEL_3);
++  const b = symmetricDerivativeAtten(-0.0065, 0, 32, CEL_MODES.CEL_3);
++  assert.equal(a, b);
++  assert.ok(a > 0 && a < 1);
++});
++test('POS-8: headless null GL honestly reports WAIT_INPUT_NO_WEBGL2 (never fake COMPILED_WEBGL2)', () => {
++  const res = verifyWebGL2Program(null, 'void main(){}', 'void main(){}');
++  assert.equal(res.status, 'WAIT_INPUT_NO_WEBGL2');
++  assert.equal(res.compiled, false);
++  assert.equal(res.linked, false);
++});
++
++// 12 negative tests
++test('NEG-1: 17:37 counterexample - fake GL with empty stubs + lastLinkOk=true is REJECTED', () => {
++  const fakeGL = {
++    lastLinkOk: true,
++    createShader: () => {},
++    shaderSource: () => {},
++    compileShader: () => {},
++    getShaderParameter: () => true,
++    createProgram: () => {},
++    attachShader: () => {},
++    linkProgram: () => {},
++    getProgramParameter: () => true,
++  };
++  assert.throws(() => verifyWebGL2Program(fakeGL, 'vs', 'fs'), /FAKE_OR_MOCK_WEBGL2_CONTEXT_REJECTED/);
++});
++test('NEG-2: mock GL without lastLinkOk but empty compileShader stub rejected', () => {
++  const mock = {
++    createShader: () => ({}),
++    shaderSource: () => {},
++    compileShader: () => {},
++    getShaderParameter: () => true,
++    createProgram: () => ({}),
++    attachShader: () => {},
++    linkProgram: () => {},
++    getProgramParameter: () => true,
++  };
++  assert.throws(() => verifyWebGL2Program(mock, 'vs', 'fs'), /FAKE_OR_MOCK_WEBGL2_CONTEXT_REJECTED/);
++});
++test('NEG-3: fake:true flagged context rejected', () => {
++  assert.throws(() => verifyWebGL2Program({ fake: true }, 'vs', 'fs'), /FAKE_OR_MOCK_WEBGL2_CONTEXT_REJECTED/);
++});
++test('NEG-4: empty vertex shader source rejected', () => {
++  assert.throws(() => verifyWebGL2Program(null, '', 'fs'), /INVALID_SHADER_SOURCE/);
++});
++test('NEG-5: empty fragment shader source rejected', () => {
++  assert.throws(() => verifyWebGL2Program(null, 'vs', '   '), /INVALID_SHADER_SOURCE/);
++});
++test('NEG-6: celMode=3 rejected', () => {
++  assert.throws(() => normalizeCelMode(3), /INVALID_CEL_MODE:3/);
++});
++test('NEG-7: celMode=-1 rejected', () => {
++  assert.throws(() => normalizeCelMode(-1), /INVALID_CEL_MODE:-1/);
++});
++test('NEG-8: celMode="toon" rejected', () => {
++  assert.throws(() => normalizeCelMode('toon'), /INVALID_CEL_MODE:toon/);
++});
++test('NEG-9: NaN rawSun rejected', () => {
++  assert.throws(() => quantizeCelSun(NaN, 1), /INVALID_SUN_VALUE/);
++});
++test('NEG-10: Infinity derivative dx rejected', () => {
++  assert.throws(() => symmetricDerivativeAtten(Infinity, 0, 10, 1), /INVALID_DERIVATIVE_INPUT/);
++});
++test('NEG-11: zero frequency rejected', () => {
++  assert.throws(() => symmetricDerivativeAtten(0.01, 0, 0, 1), /INVALID_DERIVATIVE_INPUT/);
++});
++test('NEG-12: negative frequency rejected', () => {
++  assert.throws(() => symmetricDerivativeAtten(0.01, 0, -5, 2), /INVALID_DERIVATIVE_INPUT/);
++});
+diff --git a/web/tw-buildings/city/render.mjs b/web/tw-buildings/city/render.mjs
+index d232d19..02f9ca9 100644
+--- a/web/tw-buildings/city/render.mjs
++++ b/web/tw-buildings/city/render.mjs
+@@ -266,7 +266,7 @@ function buildCity({ seed = 11, count = 30, on, presetKey = 'night', shadowSize
+     const o = S.on;
+     U.uFa.value.set(+o.mat, +o.detail, +o.lod, +o.sun);
+     U.uFb.value.set(+o.shadow, +o.ao, +o.lights, +o.interior);
+-    U.uFc.value.set(+o.street, +o.props, +o.sky, 0);
++    U.uFc.value.set(+o.street, +o.props, +o.sky, o.celMode === 2 ? 2 : (o.celMode === 1 ? 1 : 0));
+     streetMesh.visible = o.street;
+     for (const ib of instBuilt) {
+       ib.mesh.visible = ib.cat === 'props' ? o.props : o.geo;
+diff --git a/web/tw-buildings/city/shaders.mjs b/web/tw-buildings/city/shaders.mjs
+index 28fdf90..7455718 100644
+--- a/web/tw-buildings/city/shaders.mjs
++++ b/web/tw-buildings/city/shaders.mjs
+@@ -9,7 +9,7 @@ uniform float uSharedSky;
+ uniform float uFogDen,uExposure,uNight,uAmbI,uLampOn,uSignOn,uWetness,uMoon;
+ uniform vec4 uFa; // x mat, y detail, z lod, w sun
+ uniform vec4 uFb; // x shadow, y ao, z lights, w interior
+-uniform vec4 uFc; // x street, y props, z sky/fog, w unused
++uniform vec4 uFc; // x street, y props, z sky/fog, w celMode (0 PBR, 1 2-step cel, 2 3-step cel)
+ uniform sampler2D uShadow; uniform vec3 uShU,uShV,uShMin,uShScale; uniform float uShTexel;
+ uniform highp sampler3D uAO; uniform vec3 uAOMin,uAOInv;
+ uniform sampler2D uLightField; uniform vec4 uLFRect;
+@@ -33,7 +33,8 @@ struct S{vec3 alb;float rough;float spec;float h;float ao;vec3 emis;float metal;
+ float fbmL(vec2 p,float f0,float fp,int octs){
+  float s=0.,a=.5,f=f0;
+  for(int i=0;i<4;i++){ if(i>=octs)break;
+-  float fade=uFa.z>.5?1.-smoothstep(.20,.50,fp*f):1.;
++  float celAtten=uFc.w>.5?clamp(1.-smoothstep(.12,.38,abs(fp)*f),0.,1.):1.;
++  float fade=(uFa.z>.5?1.-smoothstep(.20,.50,fp*f):1.)*celAtten;
+   s+=a*fade*(vn(p*f)-.5); f*=2.07;a*=.5;}
+  return s*2.;}
+ vec3 bumpN(vec3 n,vec3 p,float h){
+@@ -109,7 +110,9 @@ vec3 shadeUrban(S s,vec3 Ng,vec3 N,vec3 wp,vec2 uv){
+  float ndl=dot(N,uSunDir),ndg=dot(Ng,uSunDir);
+  float sh=1.;
+  if(uFa.w>.5&&uFb.x>.5&&ndg>-.1)sh=sunShadow(wp,Ng,ndg);
+- float sunT=max(ndl,0.)*sh*uFa.w;
++ float celBands=uFc.w>1.5?3.:(uFc.w>.5?2.:0.);
++ float rawSun=clamp(max(ndl,0.)*sh,0.,1.);
++ float sunT=(celBands>0.?floor(rawSun*celBands+.5)/celBands:rawSun)*uFa.w;
+  float aov=volAO(wp,Ng);
+  vec3 hemi=mix(uGndCol,uSkyCol,N.y*.5+.5)*uAmbI*(uFa.w>.5?1.:1.42);
+  // Subtle warm-cool urban canyon bounce so dark night facades read crisply
+-- 
+2.39.5
+
