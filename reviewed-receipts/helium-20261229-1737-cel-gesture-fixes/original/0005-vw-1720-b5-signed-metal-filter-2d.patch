@@ -1,0 +1,133 @@
+From 4665089d7c7ba67a5e4ec8b19111e635f7c3387c Mon Sep 17 00:00:00 2001
+From: Gemini Agent <agent@local>
+Date: Tue, 29 Dec 2026 09:29:00 +0000
+Subject: [PATCH] fix(vw-1720-b5): allow signed negative UV derivatives per
+ GLSL ES 3.00
+
+---
+ research/vw_1720_b5/signedMetalFilter2D.mjs   | 27 +++++++
+ .../vw_1720_b5/test_signedMetalFilter2D.mjs   | 78 +++++++++++++++++++
+ 2 files changed, 105 insertions(+)
+ create mode 100644 research/vw_1720_b5/signedMetalFilter2D.mjs
+ create mode 100644 research/vw_1720_b5/test_signedMetalFilter2D.mjs
+
+diff --git a/research/vw_1720_b5/signedMetalFilter2D.mjs b/research/vw_1720_b5/signedMetalFilter2D.mjs
+new file mode 100644
+index 0000000..2781a18
+--- /dev/null
++++ b/research/vw_1720_b5/signedMetalFilter2D.mjs
+@@ -0,0 +1,27 @@
++// 1720 M08 Fix (VW-434 / 671)
++// GLSL ES 3.00 §8.11: dFdx/dFdy are SIGNED differences! Negative and zero single-axis derivatives are LEGAL.
++export function evalSignedMetalFootprint(input) {
++  if (!input || typeof input !== 'object') throw new TypeError('INVALID_INPUT');
++  const { role, brushDir, duvDx, duvDy, sampleMultiplier = 1.0 } = input;
++  if (role !== 'metal') throw new TypeError(`NON_METAL_ROLE:${String(role)}`);
++  if (brushDir !== 'x' && brushDir !== 'y') throw new TypeError(`INVALID_BRUSH_DIR:${String(brushDir)}`);
++  if (!Number.isFinite(duvDx) || !Number.isFinite(duvDy)) {
++    throw new RangeError('NON_FINITE_UV_DERIVATIVE');
++  }
++  if (!Number.isFinite(sampleMultiplier) || sampleMultiplier <= 0 || sampleMultiplier > 64) {
++    throw new RangeError('INVALID_SAMPLE_MULTIPLIER');
++  }
++  const freqPrimary = brushDir === 'x' ? 138.0 : 220.0;
++  const freqSecondary = brushDir === 'x' ? 2.4 : 7.0;
++  const footprint = Math.hypot(Math.abs(duvDx), Math.abs(duvDy)) * sampleMultiplier;
++  const attenPrimary = Math.exp(-0.55 * (freqPrimary * footprint) ** 2);
++  const attenSecondary = Math.exp(-0.35 * (freqSecondary * footprint) ** 2);
++  return {
++    role: 'metal',
++    brushDir,
++    footprint: Number(footprint.toFixed(6)),
++    attenPrimary: Number(attenPrimary.toFixed(6)),
++    attenSecondary: Number(attenSecondary.toFixed(6)),
++    streakGain: Number((0.62 * attenPrimary + 0.38 * attenSecondary).toFixed(6)),
++  };
++}
+diff --git a/research/vw_1720_b5/test_signedMetalFilter2D.mjs b/research/vw_1720_b5/test_signedMetalFilter2D.mjs
+new file mode 100644
+index 0000000..d0bf0ef
+--- /dev/null
++++ b/research/vw_1720_b5/test_signedMetalFilter2D.mjs
+@@ -0,0 +1,78 @@
++import assert from 'node:assert/strict';
++import { performance } from 'node:perf_hooks';
++import { evalSignedMetalFootprint } from './signedMetalFilter2D.mjs';
++
++const t0 = performance.now();
++let passed = 0;
++function test(name, fn) { fn(); passed += 1; }
++
++// 8 Positive
++test('pos1: negative duvDx is LEGAL and symmetric with positive', () => {
++  const p = evalSignedMetalFootprint({ role: 'metal', brushDir: 'x', duvDx: 0.005, duvDy: 0.003 });
++  const n = evalSignedMetalFootprint({ role: 'metal', brushDir: 'x', duvDx: -0.005, duvDy: 0.003 });
++  assert.deepEqual(p, n);
++});
++test('pos2: both negative derivatives match positive magnitude', () => {
++  const p = evalSignedMetalFootprint({ role: 'metal', brushDir: 'y', duvDx: 0.004, duvDy: 0.006 });
++  const n = evalSignedMetalFootprint({ role: 'metal', brushDir: 'y', duvDx: -0.004, duvDy: -0.006 });
++  assert.deepEqual(p, n);
++});
++test('pos3: orthogonal zero single-axis derivative is legal', () => {
++  const r = evalSignedMetalFootprint({ role: 'metal', brushDir: 'x', duvDx: -0.005, duvDy: 0 });
++  assert.equal(r.footprint, 0.005);
++});
++test('pos4: zero-zero footprint is safe', () => {
++  const r = evalSignedMetalFootprint({ role: 'metal', brushDir: 'x', duvDx: 0, duvDy: 0 });
++  assert.equal(r.streakGain, 1);
++});
++test('pos5: sampleMultiplier scales Euclidean footprint', () => {
++  const r = evalSignedMetalFootprint({ role: 'metal', brushDir: 'x', duvDx: -0.003, duvDy: 0.004, sampleMultiplier: 2 });
++  assert.ok(Math.abs(r.footprint - 0.01) < 1e-6);
++});
++test('pos6: monotonic across 2.5m / 5m / 10m', () => {
++  const g1 = evalSignedMetalFootprint({ role: 'metal', brushDir: 'x', duvDx: -0.003, duvDy: 0 }).streakGain;
++  const g2 = evalSignedMetalFootprint({ role: 'metal', brushDir: 'x', duvDx: -0.006, duvDy: 0 }).streakGain;
++  const g3 = evalSignedMetalFootprint({ role: 'metal', brushDir: 'x', duvDx: -0.012, duvDy: 0 }).streakGain;
++  assert.ok(g1 > g2 && g2 > g3);
++});
++test('pos7: y-axis high freq (220) attenuates faster than x (138)', () => {
++  const rx = evalSignedMetalFootprint({ role: 'metal', brushDir: 'x', duvDx: 0.007, duvDy: 0 });
++  const ry = evalSignedMetalFootprint({ role: 'metal', brushDir: 'y', duvDx: 0.007, duvDy: 0 });
++  assert.ok(ry.attenPrimary < rx.attenPrimary);
++});
++test('pos8: rotated UV sign flip leaves gain invariant', () => {
++  const a = evalSignedMetalFootprint({ role: 'metal', brushDir: 'x', duvDx: 0.004, duvDy: -0.004 });
++  const b = evalSignedMetalFootprint({ role: 'metal', brushDir: 'x', duvDx: -0.004, duvDy: 0.004 });
++  assert.equal(a.streakGain, b.streakGain);
++});
++
++// 12 Negative
++for (const r of ['wood', 'tile', 'concrete', 'glass', 'paint']) {
++  test(`neg: rejects non-metal role ${r}`, () => {
++    assert.throws(() => evalSignedMetalFootprint({ role: r, brushDir: 'x', duvDx: 0.002, duvDy: 0 }), /NON_METAL_ROLE/);
++  });
++}
++test('neg6: rejects null input', () => {
++  assert.throws(() => evalSignedMetalFootprint(null), /INVALID_INPUT/);
++});
++test('neg7: rejects invalid brushDir', () => {
++  assert.throws(() => evalSignedMetalFootprint({ role: 'metal', brushDir: 'z', duvDx: 0.002, duvDy: 0 }), /INVALID_BRUSH_DIR/);
++});
++test('neg8: rejects NaN duvDx', () => {
++  assert.throws(() => evalSignedMetalFootprint({ role: 'metal', brushDir: 'x', duvDx: NaN, duvDy: 0 }), /NON_FINITE_UV_DERIVATIVE/);
++});
++test('neg9: rejects Infinity duvDy', () => {
++  assert.throws(() => evalSignedMetalFootprint({ role: 'metal', brushDir: 'x', duvDx: 0, duvDy: Infinity }), /NON_FINITE_UV_DERIVATIVE/);
++});
++test('neg10: rejects -Infinity duvDx', () => {
++  assert.throws(() => evalSignedMetalFootprint({ role: 'metal', brushDir: 'x', duvDx: -Infinity, duvDy: 0 }), /NON_FINITE_UV_DERIVATIVE/);
++});
++test('neg11: rejects zero sampleMultiplier', () => {
++  assert.throws(() => evalSignedMetalFootprint({ role: 'metal', brushDir: 'x', duvDx: 0.002, duvDy: 0, sampleMultiplier: 0 }), /INVALID_SAMPLE_MULTIPLIER/);
++});
++test('neg12: rejects huge sampleMultiplier', () => {
++  assert.throws(() => evalSignedMetalFootprint({ role: 'metal', brushDir: 'x', duvDx: 0.002, duvDy: 0, sampleMultiplier: 128 }), /INVALID_SAMPLE_MULTIPLIER/);
++});
++
++const ms = performance.now() - t0;
++console.log(`PASS test_signedMetalFilter2D: ${passed}/20 (${ms.toFixed(3)} ms)`);
+-- 
+2.39.5
+

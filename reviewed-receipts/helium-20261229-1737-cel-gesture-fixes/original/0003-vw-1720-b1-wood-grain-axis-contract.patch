@@ -1,0 +1,143 @@
+From 627860308551bd1ed684d7396e66ead0c83cf901 Mon Sep 17 00:00:00 2001
+From: Gemini Agent <agent@local>
+Date: Tue, 29 Dec 2026 09:29:00 +0000
+Subject: [PATCH] fix(vw-1720-b1): support role=wood with explicit grainAxis or
+ legacy policy
+
+---
+ .../vw_1720_b1/test_woodGrainAxisContract.mjs | 86 +++++++++++++++++++
+ research/vw_1720_b1/woodGrainAxisContract.mjs | 29 +++++++
+ 2 files changed, 115 insertions(+)
+ create mode 100644 research/vw_1720_b1/test_woodGrainAxisContract.mjs
+ create mode 100644 research/vw_1720_b1/woodGrainAxisContract.mjs
+
+diff --git a/research/vw_1720_b1/test_woodGrainAxisContract.mjs b/research/vw_1720_b1/test_woodGrainAxisContract.mjs
+new file mode 100644
+index 0000000..0beaec2
+--- /dev/null
++++ b/research/vw_1720_b1/test_woodGrainAxisContract.mjs
+@@ -0,0 +1,86 @@
++import assert from 'node:assert/strict';
++import { performance } from 'node:perf_hooks';
++import { resolveWoodGrainAxisContract } from './woodGrainAxisContract.mjs';
++
++const t0 = performance.now();
++let passed = 0;
++function test(name, fn) { fn(); passed += 1; }
++
++// 8 Positive
++test('pos1: real role=wood with grainAxis=y resolves pillar vertical', () => {
++  const r = resolveWoodGrainAxisContract({ role: 'wood', grainAxis: 'y', height: 2.4 });
++  assert.deepEqual(r.axis, [0, 1, 0]);
++  assert.equal(r.source, 'explicit_grainAxis_key');
++});
++test('pos2: real role=wood with grainAxis=x resolves beam horizontal', () => {
++  const r = resolveWoodGrainAxisContract({ role: 'wood', grainAxis: 'x' });
++  assert.deepEqual(r.axis, [1, 0, 0]);
++});
++test('pos3: real role=wood with grainAxis=z resolves depth axis', () => {
++  const r = resolveWoodGrainAxisContract({ role: 'wood', grainAxis: 'z' });
++  assert.deepEqual(r.axis, [0, 0, 1]);
++});
++test('pos4: explicit vec3 grainAxis normalizes', () => {
++  const r = resolveWoodGrainAxisContract({ role: 'wood', grainAxis: [0, 4, 0] });
++  assert.deepEqual(r.axis, [0, 1, 0]);
++  assert.equal(r.source, 'explicit_grainAxis_vec');
++});
++test('pos5: legacy role=wood with explicit legacyDefaultAxis succeeds without guessing dims', () => {
++  const r = resolveWoodGrainAxisContract({ role: 'wood', widthM: 0.28, height: 2.09 }, { legacyDefaultAxis: 'y' });
++  assert.deepEqual(r.axis, [0, 1, 0]);
++  assert.equal(r.source, 'legacy_default_policy');
++});
++test('pos6: 2.09 -> 2.11 preserves axis verbatim', () => {
++  const a = resolveWoodGrainAxisContract({ role: 'wood', grainAxis: 'y', height: 2.09 });
++  const b = resolveWoodGrainAxisContract({ role: 'wood', grainAxis: 'y', height: 2.11 });
++  assert.deepEqual(a.axis, b.axis);
++});
++test('pos7: legacyDefaultAxis ignored when explicit grainAxis exists', () => {
++  const r = resolveWoodGrainAxisContract({ role: 'wood', grainAxis: 'x' }, { legacyDefaultAxis: 'y' });
++  assert.deepEqual(r.axis, [1, 0, 0]);
++});
++test('pos8: diagonal grainAxis normalizes to unit length', () => {
++  const r = resolveWoodGrainAxisContract({ role: 'wood', grainAxis: [3, 4, 0] });
++  assert.ok(Math.abs(Math.hypot(...r.axis) - 1) < 1e-9);
++});
++
++// 12 Negative
++test('neg1: legacy role=wood without grainAxis or policy refuses dims guess', () => {
++  assert.throws(() => resolveWoodGrainAxisContract({ role: 'wood', widthM: 0.28, height: 2.4 }), /WOOD_AXIS_REQUIRED_SELECT_GRAIN_AXIS/);
++});
++test('neg2: rejects null part', () => {
++  assert.throws(() => resolveWoodGrainAxisContract(null), /INVALID_PART/);
++});
++test('neg3: rejects non-wood role tile', () => {
++  assert.throws(() => resolveWoodGrainAxisContract({ role: 'tile' }), /UNSUPPORTED_WOOD_ROLE/);
++});
++test('neg4: rejects invalid grainAxis string', () => {
++  assert.throws(() => resolveWoodGrainAxisContract({ role: 'wood', grainAxis: 'w' }), /INVALID_GRAIN_AXIS/);
++});
++test('neg5: rejects prototype key toString', () => {
++  assert.throws(() => resolveWoodGrainAxisContract({ role: 'wood', grainAxis: 'toString' }), /INVALID_GRAIN_AXIS/);
++});
++test('neg6: rejects zero vec3 grainAxis', () => {
++  assert.throws(() => resolveWoodGrainAxisContract({ role: 'wood', grainAxis: [0, 0, 0] }), /ZERO_GRAIN_AXIS/);
++});
++test('neg7: rejects NaN vec3 grainAxis', () => {
++  assert.throws(() => resolveWoodGrainAxisContract({ role: 'wood', grainAxis: [NaN, 1, 0] }), /INVALID_GRAIN_AXIS/);
++});
++test('neg8: rejects short vec3 grainAxis', () => {
++  assert.throws(() => resolveWoodGrainAxisContract({ role: 'wood', grainAxis: [1, 0] }), /INVALID_GRAIN_AXIS/);
++});
++test('neg9: rejects numeric grainAxis', () => {
++  assert.throws(() => resolveWoodGrainAxisContract({ role: 'wood', grainAxis: 1 }), /INVALID_GRAIN_AXIS/);
++});
++test('neg10: rejects invalid legacyDefaultAxis', () => {
++  assert.throws(() => resolveWoodGrainAxisContract({ role: 'wood' }, { legacyDefaultAxis: 'bad' }), /WOOD_AXIS_REQUIRED_SELECT_GRAIN_AXIS/);
++});
++test('neg11: rejects role concrete', () => {
++  assert.throws(() => resolveWoodGrainAxisContract({ role: 'concrete' }), /UNSUPPORTED_WOOD_ROLE/);
++});
++test('neg12: rejects undefined role', () => {
++  assert.throws(() => resolveWoodGrainAxisContract({}), /UNSUPPORTED_WOOD_ROLE/);
++});
++
++const ms = performance.now() - t0;
++console.log(`PASS test_woodGrainAxisContract: ${passed}/20 (${ms.toFixed(3)} ms)`);
+diff --git a/research/vw_1720_b1/woodGrainAxisContract.mjs b/research/vw_1720_b1/woodGrainAxisContract.mjs
+new file mode 100644
+index 0000000..a759f78
+--- /dev/null
++++ b/research/vw_1720_b1/woodGrainAxisContract.mjs
+@@ -0,0 +1,29 @@
++// 1720 M03 Fix (VW-187 / 393 / 430 / 431 / 671)
++// Fixes 17:10 regression where real wood pillar has role:'wood' (no structuralKind/partType).
++const AXIS_VECS = Object.freeze({
++  x: [1, 0, 0],
++  y: [0, 1, 0],
++  z: [0, 0, 1],
++});
++
++export function resolveWoodGrainAxisContract(part, opts = {}) {
++  if (!part || typeof part !== 'object') throw new TypeError('INVALID_PART');
++  if (part.grainAxis !== undefined) {
++    if (typeof part.grainAxis === 'string' && Object.prototype.hasOwnProperty.call(AXIS_VECS, part.grainAxis)) {
++      return { axis: AXIS_VECS[part.grainAxis].slice(), source: 'explicit_grainAxis_key' };
++    }
++    if (Array.isArray(part.grainAxis) && part.grainAxis.length === 3 && part.grainAxis.every(Number.isFinite)) {
++      const len = Math.hypot(part.grainAxis[0], part.grainAxis[1], part.grainAxis[2]);
++      if (len <= 1e-6) throw new RangeError('ZERO_GRAIN_AXIS');
++      return { axis: [part.grainAxis[0] / len, part.grainAxis[1] / len, part.grainAxis[2] / len], source: 'explicit_grainAxis_vec' };
++    }
++    throw new TypeError('INVALID_GRAIN_AXIS');
++  }
++  if (part.role === 'wood') {
++    if (opts.legacyDefaultAxis && Object.prototype.hasOwnProperty.call(AXIS_VECS, opts.legacyDefaultAxis)) {
++      return { axis: AXIS_VECS[opts.legacyDefaultAxis].slice(), source: 'legacy_default_policy' };
++    }
++    throw new Error('WOOD_AXIS_REQUIRED_SELECT_GRAIN_AXIS');
++  }
++  throw new Error(`UNSUPPORTED_WOOD_ROLE:${String(part.role)}`);
++}
+-- 
+2.39.5
+

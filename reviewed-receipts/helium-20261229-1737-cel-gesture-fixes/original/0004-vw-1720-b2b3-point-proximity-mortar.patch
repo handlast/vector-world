@@ -1,0 +1,197 @@
+From 9551869eafa48e06c8b4a2eeb4fe00f517283389 Mon Sep 17 00:00:00 2001
+From: Gemini Agent <agent@local>
+Date: Tue, 29 Dec 2026 09:29:00 +0000
+Subject: [PATCH] fix(vw-1720-b2b3): compute point-to-neighbor proximity for
+ mortar seam guard
+
+---
+ .../vw_1720_b2b3/pointProximityMortar.mjs     | 71 ++++++++++++++
+ .../test_pointProximityMortar.mjs             | 98 +++++++++++++++++++
+ 2 files changed, 169 insertions(+)
+ create mode 100644 research/vw_1720_b2b3/pointProximityMortar.mjs
+ create mode 100644 research/vw_1720_b2b3/test_pointProximityMortar.mjs
+
+diff --git a/research/vw_1720_b2b3/pointProximityMortar.mjs b/research/vw_1720_b2b3/pointProximityMortar.mjs
+new file mode 100644
+index 0000000..7757551
+--- /dev/null
++++ b/research/vw_1720_b2b3/pointProximityMortar.mjs
+@@ -0,0 +1,71 @@
++// 1720 M05 Fix (VW-621 / 671 / 431 / 434)
++// Fixes 17:10 regression where querying x=0 (far outer face of b0 [0..0.24]) returned mortarAllowed=true
++// because prior code checked whole-brick gap to b1 [0.25..0.49] instead of query POINT distance to b1!
++function distPointToAABB(p, min, max) {
++  const dx = Math.max(0, min[0] - p[0], p[0] - max[0]);
++  const dy = Math.max(0, min[1] - p[1], p[1] - max[1]);
++  const dz = Math.max(0, min[2] - p[2], p[2] - max[2]);
++  return Math.hypot(dx, dy, dz);
++}
++
++export function evaluatePointMortarProximity(children, query) {
++  if (!Array.isArray(children) || children.length === 0) throw new TypeError('EMPTY_CHILDREN');
++  const seen = new Set();
++  for (const c of children) {
++    if (!c || typeof c.childId !== 'string' || !c.childId) throw new TypeError('INVALID_CHILD_ID');
++    if (seen.has(c.childId)) throw new Error(`DUPLICATE_CHILD_ID:${c.childId}`);
++    seen.add(c.childId);
++    if (!Array.isArray(c.min) || !Array.isArray(c.max) || c.min.length !== 3 || c.max.length !== 3) {
++      throw new TypeError('INVALID_BOUNDS');
++    }
++    for (let i = 0; i < 3; i++) {
++      if (!Number.isFinite(c.min[i]) || !Number.isFinite(c.max[i]) || c.max[i] <= c.min[i]) {
++        throw new RangeError('DEGENERATE_BOUNDS');
++      }
++    }
++  }
++  if (!query || typeof query !== 'object') throw new TypeError('INVALID_QUERY');
++  const { childId, x, y, z, maxSeamReachM = 0.03 } = query;
++  if (![x, y, z].every(Number.isFinite)) throw new TypeError('INVALID_POINT');
++  if (!Number.isFinite(maxSeamReachM) || maxSeamReachM <= 0 || maxSeamReachM > 0.25) {
++    throw new RangeError('INVALID_SEAM_REACH');
++  }
++  const target = children.find((c) => c.childId === childId);
++  if (!target) throw new Error(`UNKNOWN_CHILD_ID:${String(childId)}`);
++
++  const eps = 1e-4;
++  const inside =
++    x > target.min[0] + eps && x < target.max[0] - eps &&
++    y > target.min[1] + eps && y < target.max[1] - eps &&
++    z > target.min[2] + eps && z < target.max[2] - eps;
++  if (inside) {
++    return { childId, classification: 'interior_solid', mortarAllowed: false, pointToNeighborDistM: 0 };
++  }
++
++  let bestDist = Infinity;
++  for (const other of children) {
++    if (other.childId === target.childId) continue;
++    const d = distPointToAABB([x, y, z], other.min, other.max);
++    if (d < bestDist) bestDist = d;
++  }
++
++  const onTarget =
++    x >= target.min[0] - eps && x <= target.max[0] + eps &&
++    y >= target.min[1] - eps && y <= target.max[1] + eps &&
++    z >= target.min[2] - eps && z <= target.max[2] + eps;
++  if (!onTarget) {
++    return {
++      childId,
++      classification: 'off_surface',
++      mortarAllowed: false,
++      pointToNeighborDistM: Number.isFinite(bestDist) ? Number(bestDist.toFixed(6)) : null,
++    };
++  }
++  const mortarAllowed = Number.isFinite(bestDist) && bestDist > eps && bestDist <= maxSeamReachM;
++  return {
++    childId,
++    classification: 'surface_face',
++    mortarAllowed,
++    pointToNeighborDistM: Number.isFinite(bestDist) ? Number(bestDist.toFixed(6)) : null,
++  };
++}
+diff --git a/research/vw_1720_b2b3/test_pointProximityMortar.mjs b/research/vw_1720_b2b3/test_pointProximityMortar.mjs
+new file mode 100644
+index 0000000..d30b110
+--- /dev/null
++++ b/research/vw_1720_b2b3/test_pointProximityMortar.mjs
+@@ -0,0 +1,98 @@
++import assert from 'node:assert/strict';
++import { performance } from 'node:perf_hooks';
++import { evaluatePointMortarProximity } from './pointProximityMortar.mjs';
++
++const t0 = performance.now();
++let passed = 0;
++function test(name, fn) { fn(); passed += 1; }
++
++const bricks = [
++  { childId: 'b0', min: [0, 0, 0], max: [0.24, 0.08, 0.12] },
++  { childId: 'b1', min: [0.25, 0, 0], max: [0.49, 0.08, 0.12] },
++];
++
++// 8 Positive
++test('pos1: 17:10 regression FIXED — far outer face x=0 has mortarAllowed=false', () => {
++  const r = evaluatePointMortarProximity(bricks, { childId: 'b0', x: 0, y: 0.04, z: 0.06 });
++  assert.equal(r.classification, 'surface_face');
++  assert.equal(r.mortarAllowed, false);
++  assert.ok(Math.abs(r.pointToNeighborDistM - 0.25) < 1e-6);
++});
++test('pos2: seam-facing face x=0.24 next to 1cm gap has mortarAllowed=true', () => {
++  const r = evaluatePointMortarProximity(bricks, { childId: 'b0', x: 0.24, y: 0.04, z: 0.06 });
++  assert.equal(r.classification, 'surface_face');
++  assert.equal(r.mortarAllowed, true);
++  assert.ok(Math.abs(r.pointToNeighborDistM - 0.01) < 1e-6);
++});
++test('pos3: interior point strictly blocks mortar', () => {
++  const r = evaluatePointMortarProximity(bricks, { childId: 'b0', x: 0.12, y: 0.04, z: 0.06 });
++  assert.equal(r.classification, 'interior_solid');
++  assert.equal(r.mortarAllowed, false);
++});
++test('pos4: point on b1 facing b0 (x=0.25) has mortarAllowed=true', () => {
++  const r = evaluatePointMortarProximity(bricks, { childId: 'b1', x: 0.25, y: 0.04, z: 0.06 });
++  assert.equal(r.mortarAllowed, true);
++});
++test('pos5: point on far outer face of b1 (x=0.49) has mortarAllowed=false', () => {
++  const r = evaluatePointMortarProximity(bricks, { childId: 'b1', x: 0.49, y: 0.04, z: 0.06 });
++  assert.equal(r.mortarAllowed, false);
++});
++test('pos6: flush touching children (dist=0) have mortarAllowed=false', () => {
++  const flush = [
++    { childId: 'c0', min: [0, 0, 0], max: [1, 1, 0.1] },
++    { childId: 'c1', min: [1, 0, 0], max: [2, 1, 0.1] },
++  ];
++  const r = evaluatePointMortarProximity(flush, { childId: 'c0', x: 1, y: 0.5, z: 0.05 });
++  assert.equal(r.mortarAllowed, false);
++});
++test('pos7: single isolated brick has mortarAllowed=false', () => {
++  const r = evaluatePointMortarProximity([bricks[0]], { childId: 'b0', x: 0.24, y: 0.04, z: 0.06 });
++  assert.equal(r.mortarAllowed, false);
++  assert.equal(r.pointToNeighborDistM, null);
++});
++test('pos8: off-surface point classified cleanly', () => {
++  const r = evaluatePointMortarProximity(bricks, { childId: 'b0', x: 0.245, y: 0.04, z: 0.06 });
++  assert.equal(r.classification, 'off_surface');
++  assert.equal(r.mortarAllowed, false);
++});
++
++// 12 Negative
++test('neg1: rejects empty children', () => {
++  assert.throws(() => evaluatePointMortarProximity([], { childId: 'b0', x: 0, y: 0, z: 0 }), /EMPTY_CHILDREN/);
++});
++test('neg2: rejects duplicate childId', () => {
++  assert.throws(() => evaluatePointMortarProximity([bricks[0], bricks[0]], { childId: 'b0', x: 0, y: 0, z: 0 }), /DUPLICATE_CHILD_ID/);
++});
++test('neg3: rejects empty childId', () => {
++  assert.throws(() => evaluatePointMortarProximity([{ childId: '', min: [0, 0, 0], max: [1, 1, 1] }], { childId: '', x: 0, y: 0, z: 0 }), /INVALID_CHILD_ID/);
++});
++test('neg4: rejects malformed bounds', () => {
++  assert.throws(() => evaluatePointMortarProximity([{ childId: 'x', min: [0, 0], max: [1, 1, 1] }], { childId: 'x', x: 0, y: 0, z: 0 }), /INVALID_BOUNDS/);
++});
++test('neg5: rejects degenerate bounds', () => {
++  assert.throws(() => evaluatePointMortarProximity([{ childId: 'x', min: [0, 0, 0], max: [0, 1, 1] }], { childId: 'x', x: 0, y: 0, z: 0 }), /DEGENERATE_BOUNDS/);
++});
++test('neg6: rejects null query', () => {
++  assert.throws(() => evaluatePointMortarProximity(bricks, null), /INVALID_QUERY/);
++});
++test('neg7: rejects unknown childId', () => {
++  assert.throws(() => evaluatePointMortarProximity(bricks, { childId: 'nope', x: 0, y: 0, z: 0 }), /UNKNOWN_CHILD_ID/);
++});
++test('neg8: rejects NaN point', () => {
++  assert.throws(() => evaluatePointMortarProximity(bricks, { childId: 'b0', x: NaN, y: 0, z: 0 }), /INVALID_POINT/);
++});
++test('neg9: rejects Infinity point', () => {
++  assert.throws(() => evaluatePointMortarProximity(bricks, { childId: 'b0', x: 0, y: Infinity, z: 0 }), /INVALID_POINT/);
++});
++test('neg10: rejects zero maxSeamReachM', () => {
++  assert.throws(() => evaluatePointMortarProximity(bricks, { childId: 'b0', x: 0, y: 0, z: 0, maxSeamReachM: 0 }), /INVALID_SEAM_REACH/);
++});
++test('neg11: rejects negative maxSeamReachM', () => {
++  assert.throws(() => evaluatePointMortarProximity(bricks, { childId: 'b0', x: 0, y: 0, z: 0, maxSeamReachM: -0.02 }), /INVALID_SEAM_REACH/);
++});
++test('neg12: rejects excessive maxSeamReachM', () => {
++  assert.throws(() => evaluatePointMortarProximity(bricks, { childId: 'b0', x: 0, y: 0, z: 0, maxSeamReachM: 1.0 }), /INVALID_SEAM_REACH/);
++});
++
++const ms = performance.now() - t0;
++console.log(`PASS test_pointProximityMortar: ${passed}/20 (${ms.toFixed(3)} ms)`);
+-- 
+2.39.5
+

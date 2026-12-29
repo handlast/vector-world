@@ -1,0 +1,3550 @@
+diff --git a/docs/RESEARCH_TOOL_INDEX.md b/docs/RESEARCH_TOOL_INDEX.md
+index 53d2863..bcce7f1 100644
+--- a/docs/RESEARCH_TOOL_INDEX.md
++++ b/docs/RESEARCH_TOOL_INDEX.md
+@@ -28,6 +28,11 @@
+ 
+ | 工具/编号 | 入口与来源 | 验证边界 |
+ | --- | --- | --- |
++| 静态建筑两链合装（c24d267） | [Node 24 公共入口](../research/preview/index.mjs) · [调用和边界](../research/preview/README.md) · [联合回归](../research/preview/editability_aba/consumers.test.mjs) · [原 A/B/A](../research/preview/editability_aba/README.md) · [外观历史](../research/preview/appearance_history/README.md) · [角色预设](../research/preview/variant_role/variants.mjs) | OFFLINE_PREP。下列历史入口保留，已合装时不要重装前置。手建、尺寸输入、当前预览独立持有事务。仅静态 CPU，规划无写回，固定眼睛与 ART4 分树，原生输入、屏幕、GPU、生产 WAIT。 |
++| EDITOR-GESTURE-1（VW-613） | [使用、复跑与回退](../tools/editor_gesture/GUIDE.md)、[入口](../tools/editor_gesture/index.mjs)、[静态画布](../tools/editor_gesture/index.html)、[联合回归](../tools/tests/editor_gesture.test.mjs) | DISPLAY_ONLY / OFFLINE_PREP。VW-593–599 与 EDIT-INPUT-1 连接 636、659，单网格手建件宽高深及水平移动。已验 Chromium 软件 WebGL 程序化鼠标，真人、原生 GPU、实战与生产接入待验。 |
++| MANUAL-MATERIAL-1（VW-659 R2） | [材质与厚度事务](../research/vw_659/manualMaterialThicknessConsumer.mjs)、[回归](../research/vw_659/test_vw659.mjs) | OFFLINE_PREP。复用 VW-636，独立编辑材质和厚度，显式厚度优先。执行 `node --experimental-loader ./tools/vw138_three_loader.mjs --test research/vw_659/test*.mjs`。无实战接入。 |
++| FREE-BUILD-CLOSURE-1（636、657） | [使用与复验](../research/vw_636/README.md)、[事务](../research/vw_636/manualPartTransaction.mjs)、[墙体会话](../research/vw_657/manualWallOpeningAdapter.mjs)、[联合测试](../research/vw_657/test_free_build_closure.mjs) | OFFLINE_PREP，复用 MANUAL-PART-1 和 WALL-OPENING-1。按 revision 执行单件编辑，按原栈顶撤销，验证 25 组正交墙开口及六缓冲。浏览器、GPU、玩家输入和生产接入 WAIT_INPUT。 |
++| WALL-OPENING-1 墙片矩形洞与内外层 | [调用、复跑与回退](WALL-OPENING-1.md)、[统一入口](../web/tw-buildings/city/profile-opening/layeredWallOpening.mjs)、[测试](../tests/profile-opening/test_layered_wall_opening.mjs) | OFFLINE_PREP，基线 c24d267，复用 617R2 与 621R2，限独立矩形墙片或生成的首层后墙单件，材质与总厚度独立。内部共享面保留。UI、真实像素、GPU、通行与生产 WAIT_INPUT。 |
+ | 建筑挤出 VW-183–188 | [复跑说明](EXTRUSION_PREP_R4.md)、[capture.mjs](../tools/extrusion_prep/capture.mjs)、[compose.py](../tools/extrusion_prep/compose.py)、[测试](../tests/test_extrusion_prep.py)；归档提交 `b93a871` | OFFLINE_PREP，有限正交剖面、轴对齐局部盒体、小批事件、预验证稳定身份、整数纹理周期。30实际构件原形通过、26拆层通过、4薄带退化拒绝；角柱重叠和真实最终立面材质策略仍阻断产品接入。 |
+ | 遮挡 VW-189–195 | [复跑说明](CHC_OFFLINE_R3.md)、[tools/chc_offline](../tools/chc_offline/)、[测试](../tests/test_chc_offline.py)；归档提交 `2891b6b` | OFFLINE_PREP，静态正交 CPU 几何/模拟票据诊断，387实际构件、4644三角形、768独立射线对照。draw始终保留所有源 ID；真实查询0。独立CPU额外约12.18ms，未证实提速。长期模拟票据饥饿、真实查询/像素/GPU仍待验，不得启用跳绘。 |
+ 
+@@ -38,6 +43,14 @@
+ | 立面单件材质周期 VW-339（原生受限工具） | [复跑说明](FACADE_MEMBER_PERIOD_PREP.md)、[实际烘焙抓取](../tools/facade_member_period_prep/capture.mjs)、[诊断工具](../tools/facade_member_period_prep/audit.py)、[测试](../tests/test_facade_member_period_prep.py)；归档提交 `c1bf8aa` | OFFLINE_PREP，严格已知矩形单件/建筑身份/六材质物理格尺寸、只报告假定整数N与误差。实际30栋12641源成员、3892合格单件与独立真实底边一致、7784次N精确复算、21非法输入拒绝，最大端点2.744µm、周长13.096µm。1763/3892满足假设2%非批准缩放，真实相位差不等可见接缝；无整栋连续立面、UV或生产材质修改。 |
+ | 单栋都市建筑工具链封装（Phase 1） | [封装说明](VW_SINGLE_BUILDING_TOOLCHAIN.md)、[二进制采集](../tools/vw_toolchain/capture_building.mjs)、[总调度器](../tools/vw_toolchain/__main__.py)、[IR校验](../tools/vw_toolchain/ir_validator.py)、[适配器](../tools/vw_toolchain/adapters/)、[原子发布](../tools/vw_toolchain/publisher.py)、[测试](../tests/test_vw_toolchain.py)；基于基线 `10a9fb3` | OFFLINE_PREP，单一事实源封装（默认 `planDistrict(11,1)` `nw_01`：387构件/205 macro+182 detail/9288顶点/4644三角/14角色/631584B 7个二进制类型数组），独立复跑 generator 逐项绑定 `seed`/`count`/`lot`/构件几何，全通道校验（含 `aSem.y`）与闭合流形面双射拓扑、单源单汇无孤立 DAG、严格五适配器实跑门禁及 9 文件完整 manifest/防 `current` 丢失重置/安全恢复重试。不改原工具与 `world_game.py`；`chc_offline` 387/387 同源一致，`vw_depth_light` 387/387 同楼定机位一致，`extrusion_prep` 10/387 原快照交集精确+全楼158通过/229量化拒，`facade_member_period_prep` 133/387 零差，`numeric_truth` 原历史数据集0交集独立执行+全楼精确谓词评估。19项工具链测试、8项发布回归和38项原工具回归。R3 仅恢复有提交凭据且核验完整的最新版本，旧版无日志目录需人工核验；生产引擎、原生 GPU 及玩家实测均 WAIT_INPUT。可完整删除新文件回退。 |
+ | VW-425 工作包 A 公共静态参考 | [复跑与回退说明](research/VW-425-STATIC-REFERENCE.md)、[R3 实采入口](../tools/vw_toolchain/acceptance.py)、[回归](../tests/test_vw_static_reference.py) | PARTIAL，基线 9b03fe4。两栋或完整 30 地块，逐栋独立 A/B/A 和可选四阶段、七缓冲及构件身份校验。只认本次采集，旧观察器、真实编辑、GPU 与实战 WAIT_INPUT。 |
++| MANUAL-PART-1（633/634/635） | [共享入口](../research/vw_633_635_r5/manualParts.mjs)、[调用、复跑与回退](../research/vw_633_635_r5/README.md)、[回归](../research/vw_633_635_r5/test_manualParts.mjs) | OFFLINE_PREP，基于 c24d267，手建矩形挤出、局部三轴编辑、复制、撤销和 city 静态烘焙。双件逐三角身份及六缓冲 A/B/A；屏幕、原生 GPU、玩家输入、生产接入 WAIT_INPUT。 |
++| VW-605 GENERATOR-HEIGHT-TAGS-1，基于 c24d267 | [高度](../tools/vw_588_height_port/height_port.mjs)、[生成及校验](../tools/vw_590_source_tags/source_tags.mjs)、[回归](../tools/vw_590_source_tags/test_vw_605.mjs) | OFFLINE_PREP。Node 24 运行 `node tools/vw_590_source_tags/test_vw_605.mjs`。用 `generateTaggedBuilding(lot, seed, height)` 取得同次静态楼体与标签。只认进程内原件，按旧高度重生成可撤回编辑。固定旧 grammar 源码的验收仍会拒绝候选，动态、像素、GPU、触摸、实战均 WAIT。 |
++| HOST-PORT-SHELL-1，VW-619/620/538，依赖 VW-605 | [离线入口](../tools/host_port_shell/host.mjs)、[独立回归](../tools/host_port_shell/test.mjs) | OFFLINE_PREP / DISPLAY_ONLY。Node 24 执行 `node --no-warnings --loader ./tools/vw138_three_loader.mjs tools/host_port_shell/test.mjs`。当前生成原件与静态成员引用绑定。仅主段壳，rollback 丢弃派生预览。旧接口 UNVERIFIED。固定源码门禁、真实显示、物理、设备、生产均 WAIT。 |
++| PREVIEW-CONSUMER-SAVE-1，VW-572/573/612，575 仅申请 | [静态入口](../research/preview/preview.mjs)、[联合测试](../research/preview/test.mjs) | OFFLINE_PREP / DISPLAY_ONLY。Node 24 执行 `node --no-warnings --loader ./tools/vw138_three_loader.mjs research/preview/test.mjs`。用 `createPreview().load(plannedRecipe(11).json,'all')` 取得 bridge。按实际 LOD 选择成员并读取七缓冲。原尺寸重建 host，改宽深 UNVERIFIED。房间限仓内三份未测绘数据。截图、GPU、R3/VW-425 固定源码门禁和实战 WAIT。 |
++| DISPLAY-RESOURCE-1，VW-582/565/606，585 限离线计数 | [调用](../research/preview/display_resource.mjs)、[使用范围](../web/tw-buildings/research/vw-565/README.md)、[联合测试](../research/preview/test_display_resource.mjs) | OFFLINE_PREP / DISPLAY_ONLY。PREVIEW 树 84424abe 上执行 `node --no-warnings --loader ./tools/vw138_three_loader.mjs research/preview/test_display_resource.mjs`。单栋快照跨代借阅、真实 Three 释放事件及独立城市静态配置。renderer.info 离线值 UNVERIFIED。固定源 R3/VW-425、真实渲染、GPU 及生产 WAIT。 |
++| ENGINE-CONTRACT-1，VW-563/564/567 | [范围](../web/tw-buildings/research/vw-563/member_spans.mjs)、[颜色](../web/tw-buildings/research/vw-564/README.md)、[回归](../research/preview/test_member_colors.mjs) | OFFLINE_PREP / DISPLAY_ONLY。在 DISPLAY 树 5bb9fa94 叠加增量。运行 `node --no-warnings --loader ./tools/vw138_three_loader.mjs research/preview/test_member_colors.mjs`。当前 LOD 单栋独占副本，受限 hex 写入及复原。GPU、旧固定源和生产 WAIT。 |
++| SEMANTIC-SOURCE-1（VW-457/458/459） | [同源入口](../research/preview/vw573_member_bridge/member_bridge.mjs)、[调用与回退](../research/preview/semantic_source/README.md)、[示例](../research/preview/semantic_source/example.mjs) | OFFLINE_PREP，接在 RESOURCE-CLOSE-1 树 b3042908。运行 `node --no-warnings --loader ./tools/vw138_three_loader.mjs research/preview/semantic_source/test.mjs`。当前 HOST 原件、活动 LOD、语义筛选、拾取与锚点。父路径、改宽深、旧固定源验收、原生 GPU 和生产 WAIT_INPUT。 |
++| LOCAL-EDIT-COMMAND-1（VW-461/463） | [调用与边界](../research/preview/local_edit_command/README.md)、[示例](../research/preview/local_edit_command/example.mjs) | OFFLINE_PREP / DISPLAY_ONLY，接在 A1 树 2f3891cb。Node 24 执行 `node --no-warnings --loader ./tools/vw138_three_loader.mjs research/preview/local_edit_command/test.mjs`。当前 HOST 单件线性 RGB、PREVIEW 独占写入、有限回执与显式原色恢复。无自动重绑或完整历史。固定源、渲染、GPU、联机与实战 WAIT。 |
+ 
+ **从仓库根目录复跑（Node 24、Python 3.12；输出为本地临时文件）**：
+ 
+@@ -100,7 +113,13 @@ node --test tools/tests/VW-162-art-acceptance.test.mjs
+ 
+ | 需求 | 当前入口/资料 | 避免误用 |
+ | --- | --- | --- |
++| 单地块宽深拖动、正面饰面、取消与撤销 | [FREEDRAW-1 使用说明](../web/tw-buildings/research/vw-181/README.md)、[真实调用例](../web/tw-buildings/research/vw-181/example.mjs) | OFFLINE_PREP / PARTIAL，VW-181 + VW-459，Node 24 加载仓库 Three；仅独立地块、单处覆盖，中心窗冲突拒绝。高度派生，无真实开洞、GPU 或生产验收。 |
++| EDIT-INPUT-1 · 单轴与数字宽深 | [调用、复跑与回滚](../tools/edit_input/README.md) · [createEditInput](../tools/edit_input/index.mjs) · [联合测试](../tools/tests/edit_input.test.mjs) | OFFLINE_PREP，c24d267 + FREEDRAW-1 + VW-593/595/596/600/602 R2。仅指定两栋、显式宿主、单轴宽深。平面只作候选，无拾取、生产 UI、GPU 或实战验收。 |
+ | 建筑造型、finish 与连续都市街景 | [TW预览](../web/tw-buildings/README.md)、[真实构件预览](../web/tw-buildings/form/README.md)、[finish](../web/tw-buildings/finish/README.md)、[city](../web/tw-buildings/city/README.md) | DISPLAY_ONLY，分别对应 /tw-buildings/、/tw-buildings/form/、/tw-buildings/finish/、/tw-buildings/city/，不是实战入口。 |
++| VW-578/579/581 当前单饰件轮廓规划 | [入口](../research/preview/ornament_plan/session.mjs) · [CPU 示例](../research/preview/ornament_plan/example.mjs) · [回归](../research/preview/ornament_plan/test.mjs) | OFFLINE_PREP，前置索引树 `e0772e7d`。仓根执行 `node --no-warnings --loader ./tools/vw138_three_loader.mjs research/preview/ornament_plan/test.mjs`。仅限 HOST_CURRENT 活动正面招牌和店面饰框的 +Z 四角，绑定当前布局，锁点投影、圆弧或矩形、分项距离和可丢弃 Three 线框。无写回。像素、GPU、实战、接缝与旧 425/R3 WAIT。整片逆补丁回退。 |
++| VW-580 双边对齐预览 | [入口](../research/preview/seam_plan/session.mjs) · [示例](../research/preview/seam_plan/example.mjs) · [回归](../research/preview/seam_plan/test.mjs) | OFFLINE_PREP，前置树 `a5fce973`。显式两件两边，核对同楼、局部前缘和反向端点。仅对已几何对应的整边预览可逆平移复位。可比较当前矩形饰件，部分重合只诊断。拓扑、写回、GPU、屏幕和 425/R3 WAIT。 |
++| VW-576/577 主立面开间规划 | [规划](../research/preview/layout_edit/layout.mjs) · [会话](../research/preview/layout_edit/session.mjs) · [示例](../research/preview/layout_edit/example.mjs) | OFFLINE_PREP 候选，前置索引树 `1c5cb7d9`。仓根执行 `node --no-warnings --loader ./tools/vw138_three_loader.mjs research/preview/layout_edit/test.mjs`。HOST_CURRENT 正面角柱外缘定宽，定数等距，软偏好按序试配，锁定与历史仅限规划。生成器写回、像素、GPU、实战和旧 425/R3 WAIT。整片逆补丁回退。 |
++| VW-568 同源静态配色对照 | [独立实例](../research/preview/instance_appearance/instance.mjs) · [离线复验](../research/preview/instance_appearance/test.mjs) | DISPLAY_ONLY 候选，前置索引树 `5eeaca23`。仓根执行 `node --no-warnings --loader ./tools/vw138_three_loader.mjs research/preview/instance_appearance/test.mjs`。HOST_CURRENT 子视图用 B 组编辑，独立 CPU Mesh 快照与七缓冲，关闭实例后仍须归还借阅。底模共享、同帧像素、GPU、实战 WAIT。整片逆补丁回退。 |
+ | 都市展示构件ID与移除证据 | [VW-138/143 显示适配](VW-138-143-DISPLAY-ADAPTER.md)、[适配工具](../tools/vw138143_city_adapter.mjs)、[测试](../tools/vw138143_city_adapter.test.mjs) | DISPLAY_ONLY，CPU射线不证明实际像素、碰撞或破口。 |
+ | 建筑样板与后端兼容、破碎及支撑 | [VW-140 几何QA](VW-140-independent-geometry-qa.md)、[VW-141独立审查](VW-141-independent-review.md)、[VW-142支撑缓存](VW-142-independent-review.md) | PARTIAL/研究，具体否决和边界见文档。不得把原型变成正式物理合同。 |
+ | 实战正式房间与家具 | [Ward室内构建](../engine/ward_interiors.py)、[家具规划](../engine/room_furniture_planner.py)、[空间索引](../engine/spatial_cells.py)、[VW-144试用说明](VW-144-live-furniture.md) | RUNTIME；家具试验由独立服务器环境变量控制，读说明核实当下默认状态。预览房子不等于房间可进入。 |
+@@ -116,3 +135,9 @@ node --test tools/tests/VW-162-art-acceptance.test.mjs
+ 5. 每次落库时更新本索引，标明新增工具、相对路径、测试入口、适用范围、尚未验证内容、真实版本及可回退方式；确保未来接手无需查看以前聊天。未合入者保存在任务账本中，不冒称 main 已具备。
+ 
+ 所有离线准备不是正式玩法或画面升级。用户批准新的生产接入后才进入实际入口验收。
++
++### 街角工坊光照候选
++
++[创作入口及复跑](../tools/creative_corner/README.md) · [光照契约](../web/tests/tw-city-lookdev.test.mjs)。DISPLAY_ONLY，createPreviewCity 显式启用 LOOKDEV。适用于已验材料编辑器的独立候选。原生 GPU、真实手机、其他候选合装、生产均待验。
++
++[街角工坊放置音效](../tools/creative_corner/README.md) · [回执回归](../tools/creative_corner/placement_sound.test.mjs)。独立离线创作候选的可选材质短音，默认原声。真实设备、扬声器听感与生产接入待验。
+diff --git a/docs/WALL-OPENING-1.md b/docs/WALL-OPENING-1.md
+new file mode 100644
+index 0000000..ee7cbfa
+--- /dev/null
++++ b/docs/WALL-OPENING-1.md
+@@ -0,0 +1,82 @@
++# WALL-OPENING-1 调用指南
++
++限定于虚构游戏中的静态墙片显示。Node 24 使用仓内 Three r180 和现成 loader。直接从干净的 handlast/vector-world 基线应用正向补丁。两份 R2 原模块与原测已随补丁完整带入，无需另装。先在独立工作区使用，勿在已应用其它候选的目录叠加。
++
++```bash
++# 在基线仓库根目录运行。将 PKG 换成解压后的绝对目录。
++PKG=/absolute/path/to/WALL-OPENING-1
++git rev-parse HEAD HEAD^{tree}
++# 期望 c24d267347167d932f0bc8b84139ff7ddfd53852 和 031f1e56c44b5c59385326641c1f3e8a7841e388
++git apply --check --index "$PKG/WALL-OPENING-1.patch"
++git apply --index "$PKG/WALL-OPENING-1.patch"
++git write-tree
++node --no-warnings --loader ./tools/vw138_three_loader.mjs --input-type=module < "$PKG/example.mjs"
++node --no-warnings --loader ./tools/vw138_three_loader.mjs --test tests/profile-opening/*.mjs
++node --test --test-concurrency=1 web/tests/tw-city.test.mjs web/tests/tw-city-perf.test.mjs tools/vw138143_city_adapter.test.mjs
++```
++
++## 一次调用
++
++下面例子使用真实生成的墙片。修改厚度或角色时，从同一份源重新调用。一个结果只包含被选墙片的剩余分层。示例结束后释放几何。实际显示使用期间应保留几何。
++
++```js
++import { planDistrict } from './web/tw-buildings/city/district.mjs';
++import { generateBuilding } from './web/tw-buildings/city/grammar.mjs';
++import { bakeLayeredWall } from './web/tw-buildings/city/profile-opening/layeredWallOpening.mjs';
++
++const seed = 11, count = 10, lotId = 'nw_01';
++const lot = planDistrict(seed, count).lots.find(l => l.id === lotId);
++const hostId = lotId + '/gf/back/wall0';
++const member = generateBuilding(lot, seed).parts.find(p => p.id === hostId);
++const edit = {
++  source: { kind: 'city', seed, count, lotId, member },
++  hostId, thickness: 0.02,
++  openings: [{ id: 'w', u0: 1.5, u1: 2.5, v0: 1, v1: 2 }],
++  inner: { role: 'wood', color: 0xbb895c },
++  outer: { role: 'concrete', color: 0xb6b6b2 },
++  core: { role: 'wood' },
++};
++for (const thickness of [0.02, 0.6]) {
++  const wall = bakeLayeredWall({ ...edit, thickness });
++  console.log(wall.hostId, thickness, wall.parts.length, wall.baked.tris(),
++    wall.openingArea, wall.solidVolume, wall.sharedInterfaces.length);
++  wall.baked.geometry.dispose();
++}
++```
++
++如需复现 4 × 3 的 617 局部墙片，可以在同一模块中使用以下输入。
++
++```js
++const result = bakeLayeredWall({
++  source: { kind: 'panel', hostId: 'probe', width: 4, height: 3, origin: [0,0], yaw: 0, baseY: 0 },
++  hostId: 'probe', thickness: 0.4,
++  openings: [{ id: 'window', u0: 1.5, u1: 2.5, v0: 1, v1: 2 }],
++  inner: { role: 'wood', thickness: 0.05 },
++  outer: { role: 'concrete', thickness: 0.05 }
++});
++console.log(result.solidArea, result.openingArea, result.parts.length); // 11 1 12
++result.baked.geometry.dispose();
++```
++
++## 输入边界
++
++- `city` 模式限固定版本 `planDistrict(seed,count)` 返回的地块、`generateBuilding(lot,seed)` 产出的原始 `<lot>/gf/back/wallN`。逐字段比对重建源。以原墙内侧中心为局部基准，沿原建筑 −Z 向外增厚，u 沿原建筑 −X。侧面和任意其它构件不接受。其它表面可在已知且确认坐标的情况下按下面的独立墙片合同提供，不自动推定外侧。
++- `panel` 是调用方自行声明的 617 墙域，仅核对 hostId、有效输入和浮点表达，不认证城市来源。局部 x = u − width/2，y = baseY + v，z 从 0 到玩家总厚度，origin 为内表面中线的世界 [x,z]，yaw 用弧度。默认 [0,0]、0、baseY=0、lod=macro。无自动中心锚定或原手动墙基准换算。
++- 开口必须显式传数组，空数组表示完整分层墙。每个矩形有唯一非空 id，宽高为正，边界位于墙域内。可触边和共边，拒绝重叠、整墙切空和会被 617 合并的不同切线。长度单位为米。仅限有限小批量输入，沿用 617/621 的 1e−7 阈值及 stock bake 的退化面限制。检查烘焙属性、三角方向与开口边界的 Float32 折叠，极端坐标与任意精度未验。
++- inner、outer 必填。role 采用 CITY_ROLE_SEM 自身的键。color 可选，为 0 到 0xffffff 的整数。两侧未指定的厚度分别取总厚度的 1/8，与 role 无关。显式厚度原值保留，超预算直接报错。余量大于 1e−7 才能生成一个 core，默认沿用 621 的内层角色与默认芯色，也可指定 core 的 role、color。厚度和按 JS Number 计算，恰好用尽时须省略 core，微小正余量明确拒绝。无独立 core 厚度或 top。颜色默认值与长轴 UV 规则均来自原工具。
++- `parts` 是实际烘焙输入。不要再附加原整片、617 原实片或 621 整面层。合批时用 `parts.flatMap(p => p.id === hostId ? wall.parts : [p])` 替换唯一已验证的原成员，再按原方式 bakeSector。整栋其它构件（包括楼体核心）仍存在。撤销时丢弃临时结果，使用未改源重烘焙。工具不写回、不保管历史。
++- `baked.geometry` 为 THREE.BufferGeometry，`baked.memberAt(hit)` 用当前索引内的 faceIndex 返回层 ID。按 `parts` 的 id 查回 hostId、pieceId、layer。片 ID 为含来源、墙框架、u/v 边界的确定性 JSON 数组字符串，层 ID 追加 621 后缀。同框架、同矩形改颜色/厚度不改片 ID。partitionIndex 仅供本次查 rects，旧序号可能指向另一块。跨修订持久引用、拆并映射未实现。
++- `sharedInterfaces` 按局部相邻棱柱对给出正面积接触，含部分重合的分片边界。每对计一次，实际两侧闭面均保留。该数值不等于重复三角形数。zeroCoincidentFaces=false。未做真实像素、GPU、UI、通行、物理或生产验证，均 WAIT_INPUT。
++
++## 回退补丁
++
++在同一未再编辑的候选工作区执行。若检查报冲突，先保留自己的改动。
++
++```bash
++git apply --check --index "$PKG/WALL-OPENING-1.reverse.patch"
++git apply --index "$PKG/WALL-OPENING-1.reverse.patch"
++git write-tree
++git status --short
++```
++
++期望返回基线树且工作区干净。
+diff --git a/research/preview/README.md b/research/preview/README.md
+new file mode 100644
+index 0000000..7093b06
+--- /dev/null
++++ b/research/preview/README.md
+@@ -0,0 +1,58 @@
++# 静态建筑公共入口
++
++在基线 `c24d267` 的合装候选中，从仓根用 Node 24 和仓内 Three r180 运行。这里仅处理虚构游戏的离线建造、编辑与展示数据。公共入口只取已有函数引用，导入时不创建事务、楼或显示资源。配方检查依赖 Node 文件系统，浏览器画布仍从 `tools/editor_gesture/index.mjs` 直接导入。
++
++```bash
++node --no-warnings --loader ./tools/vw138_three_loader.mjs --input-type=module <<'JS'
++import {source, freebuild, style, constraints, display} from './research/preview/index.mjs';
++import {MeshBasicMaterial} from 'three';
++
++const board = new freebuild.ManualPartTransactionPort('desk');
++freebuild.createPartWithOptionalDefaults(board, {
++  id:'desk/a', role:'wood', widthM:2, height:3, depthM:0.02, color:0x7a5533
++});
++const piece = board.bake();
++try { console.log(board.get('desk/a').part.z, piece.tris()); }
++finally { piece.geometry.dispose(); }
++
++const bridge = source.createMemberBridge({seed:11,districtCount:10,lod:'all'});
++const pool = display.createDisplayResources();
++try {
++  const id = 'nw_01', record = bridge.getHost(id).current;
++  const layout = constraints.openLayout(bridge,id,record);
++  const variants = style.openVariants(bridge,id,record);
++  const plan = variants.preview('warm_terracotta');
++  if (!plan.ok) throw Error(plan.code);
++  console.log(layout.read().plan.kind, plan.active); // 仅列选择，不自动改色
++  const material = new MeshBasicMaterial({vertexColors:true});
++  const publication = pool.swap({bridge,id,material});
++  if (!publication.ok) { material.dispose(); throw Error(publication.reason); }
++  const reader = pool.acquireReader(publication.id);
++  if (!reader.ok) throw Error(reader.reason);
++  try { console.log(reader.read().sector.triangle_member.length); }
++  finally { reader.release(); }
++} finally { pool.dispose(); bridge.dispose(); }
++JS
++```
++
++| 调用域 | 直接调用 | 所有权与限制 |
++|---|---|---|
++| source / eye | `createMemberBridge`、`createPreview`、`plannedRecipe`、`saveRecipe`、`decodeExactLocator` | 当前 HOST 的 `bridge.semanticSource(id,record)` 发出定位器。地址只能解释数据，无权代替真实 key。换代重取当前记录。固定 EYE-SOURCE-2 与屏幕观察 WAIT。 |
++| freebuild / edit | `ManualPartTransactionPort`、`ManualWallOpeningSession`、`createPartWithOptionalDefaults`、`previewMaterialChange`、`applyMaterialChange`、`previewThicknessChange`、`applyThicknessChange`、`attachEditorGesture`、`createEditInput` | 手建件使用自己的 board，建议同时传预期 revision 和 version。显式选材和厚度独立。尺寸输入另有 host，仅 count=10、11/0/nw_01 或 17/1/ne_01。预览几何由调用者释放。 |
++| style / appearance | `openVariants`、`openInstance` | 仅在原始计划中明确选择 2–32 行再 apply。用返回状态和同组 ID 撤销。一个存储只能选择 `bridge.localEdits` 或 `bridge.appearanceHistory`，后者由 variants 复用。实例单独重烘、归还 loan 后关闭。ART4 WAIT。 |
++| constraints / plan | `openLayout`、`openOrnament`、`openSeam` | 同一 bridge、id 和当前 record，同一 layout 与其当前状态。仅 PLAN_ONLY，旧快照拒绝。导引 lines 由调用端 dispose。 |
++| display / resources | `createDisplayResources`、`createSharedResourceRegistry`、`createConfigPublisher` | 仅显式发布显示副本。swap 成功转移材质，读者必须 release，最后一次归还才可回收。不要对借阅对象直接 dispose。 |
++
++修改尺寸后，只可将已提交的 `frontageW`、`lotDepth` 与 seed、districtCount、lotId 一起交给 `source.saveRecipe`，再以新 `source.createPreview().load` 重建。保留 preview 引用并最终 dispose。偏离原规划尺寸的结果为 UNVERIFIED，不能获得当前 HOST 或调用其规划与历史接口。两个手建事务、不同桥或同名构件均不能互借身份。自动配色不写回手建件。
++
++## 从仓根复跑
++
++```bash
++set -e
++for d in semantic_source variant_role layout_edit ornament_plan seam_plan; do
++  node --no-warnings --loader ./tools/vw138_three_loader.mjs "research/preview/$d/example.mjs"
++done
++node --no-warnings --loader ./tools/vw138_three_loader.mjs --test research/preview/editability_aba/consumers.test.mjs
++```
++
++独立 A/B/A 读取留在 [editability_aba](editability_aba/README.md)。原有导入路径仍可使用。完整累计安装与反向补丁见候选外层说明，历史目录中的增量步骤只适用各自原基线。原生鼠标、浏览器画面、GPU、真实像素、持久化及生产均 WAIT。
+diff --git a/research/preview/appearance_history/README.md b/research/preview/appearance_history/README.md
+new file mode 100644
+index 0000000..5142819
+--- /dev/null
++++ b/research/preview/appearance_history/README.md
+@@ -0,0 +1,32 @@
++# PREVIEW 同楼外观历史
++
++使用 Node 24 和仓内 Three r180，在仓根执行下方命令。example.mjs 从真实配方和 HOST 进入，按当前楼与活动面取两个不同构件，对比改色、撤销和重做后的七缓冲及 Three Mesh。
++
++```bash
++node --no-warnings --loader ./tools/vw138_three_loader.mjs research/preview/appearance_history/example.mjs 11 all
++node --no-warnings --loader ./tools/vw138_three_loader.mjs research/preview/appearance_history/test.mjs
++```
++
++在已有的全新 HOST_CURRENT 桥上，使用当前楼的两次真实命中。每个请求在用户发起操作时捕获 base。异步到达后直接提交原请求，拒绝后需要重新确认选择和版本。
++
++```js
++const history = bridge.appearanceHistory(id,bridge.getHost(id).current);
++const base = history.state();
++const ops = [faceA,faceB].map((face,i)=>({
++  target:history.source.memberAt(face),field:'color',
++  value:i ? [0.9,0.23,0.4] : [0.1,0.7,0.3]
++}));
++const result = history.apply({groupId:'paint-1',base,ops});
++if (!result.ok) throw Error(result.code);
++const back = history.undo(result.state,'paint-1');
++if (!back.ok) throw Error(back.code);
++const again = history.redo(back.state,'paint-1');
++if (!again.ok) throw Error(again.code);
++```
++
++- 每楼每烘焙视图只可选 appearanceHistory 或 localEdits 一种模式，重复打开同模式返回同一对象。开启后裸写、整楼恢复及另一模式锁定至桥释放。曾被裸写的存储不可打开。确需独立新视图由原桥 previewCurrent 创建并明确重选，该视图从源重新烘焙，不继承编辑或容量。撤销无法跨视图。
++- 字段仅 color，线性 RGB 三个有限数，闭区间 0 到 1，拒绝负零、洞、额外字段、代理容器、访问器。每组 2 至 32 个不同活动构件，每个目标必须通过 A1 的精确 key 和地址解析。相同 key 重复、跨楼、跨代、隐藏项、复制的 key、非法值会使整组失败。HOST 更新或桥失效后旧会话只保留历史摘要，无法再写。不能把显示副本或字符串当作可写引用。
++- state() 是冻结的原引用，包括从 1 开始的 rev、Three colorVersion、cursor（初始 -1）、length、undoId、redoId、limit、used、remaining、maxMembers。apply 和 undo/redo 需要本会话当前 state 的对象身份。undo/redo 还要求确切的栈顶或下一组名。过期回执不能触发撤销，即使回到同样颜色也不行。应保存新返回的 state。只支持顺序操作，包括不相交的组。
++- 组名为去掉首尾空白后不变的非空合法字符串，最多 128 个 UTF-16 单元。每会话 64 个成功组 ID，各视图各楼独立。成功的新组删除游标右侧记录，仍保留被截断的 ID。重复 ID 拒绝。全部目标按 Float32 不变时返回 UNCHANGED，整组拒绝且无记录。部分相同时保留完整组，仅计算实际改色顶点。取消只需丢弃尚未提交的请求，不预占资源。成功撤销、重做增加版本，复用已有条目，满额也可恢复。新组满额返回 HISTORY_FULL，不自动淘汰、不清空。既有 A2 的 256 成功 ID 规则保持独立。
++- 成功返回 ok、status（APPLIED、UNDONE、REDONE）、groupId、baseRev、state、updatedVertices、stagedBytes、receipt。每项目回执给出地址、成员、活动索引半开区间和本次真实 before、after，均为线性 Float32。常见拒绝码为 STALE_SOURCE、STALE_REVISION、INVALID_TARGET、WRONG_GROUP、EMPTY_HISTORY、NOTHING_TO_REDO、DUPLICATE_GROUP_ID。开会话失败会抛错，普通编辑拒绝返回 {ok:false,code}。
++- 仅同步 CPU 显示存储。发布是快照，更新显示需要再次发布。没有屏幕渲染、GPU 上传、存盘、选择性撤销或协作同步承诺。
+diff --git a/research/preview/appearance_history/atomic_group.mjs b/research/preview/appearance_history/atomic_group.mjs
+new file mode 100644
+index 0000000..bb98f85
+--- /dev/null
++++ b/research/preview/appearance_history/atomic_group.mjs
+@@ -0,0 +1,106 @@
++// VW-561 group checks, previous values and stale-undo protection on the
++// bridge's own live members. No hex color store or independent member map.
++import {types} from 'node:util';
++import {shape,validateCommand} from '../local_edit_command/command_ledger.mjs';
++import {readColor,paintMember} from '../local_edit_command/local_overrides.mjs';
++import {createEditHistoryCursor} from './history_cursor.mjs';
++
++const limit = 64, maxMembers = 32;
++const reject = code => ({ok:false,code});
++const same = (a,b) => a.every((v,i)=>v===b[i]);
++
++function stateOf(line,used,version) {
++  return Object.freeze({rev:version+1,colorVersion:version,cursor:line.cursor,length:line.length,
++    undoId:line.previous?.groupId??null,redoId:line.next?.groupId??null,
++    limit,used,remaining:limit-used,maxMembers});
++}
++
++// Only the bridge can supply its storage. No caller objects are retained.
++// A frozen current state reference binds requests to one session and revision.
++export function bindAppearanceHistory(source,current) {
++  let line = createEditHistoryCursor(), seen = new Set(), state = stateOf(line,0,0);
++
++  function apply(request) {
++    const storage = current();
++    if (!storage) return reject('STALE_SOURCE');
++    if (arguments.length!==1 || !shape(request,['groupId','base','ops'])) return reject('INVALID_GROUP');
++    const {groupId,base,ops} = request;
++    if (base!==state) return reject('STALE_REVISION');
++    if (seen.has(groupId)) return reject('DUPLICATE_GROUP_ID');
++    if (seen.size>=limit) return reject('HISTORY_FULL');
++    if (types.isProxy(ops) || !Array.isArray(ops) || ops.length<2 || ops.length>maxMembers ||
++        !shape(ops,[...Array.from({length:ops.length},(_,i)=>String(i)),'length'],Array.prototype)) {
++      return reject('INVALID_OPS');
++    }
++    const recorded = [], members = new Set();
++    for (const op of ops) {
++      if (!shape(op,['target','field','value'])) return reject('INVALID_OP');
++      const {target,field,value} = op;
++      const error = validateCommand({cmdId:groupId,baseRev:base.rev,intent:'exact',target,field,value});
++      if (error) return reject(error==='INVALID_CMD_ID'?'INVALID_GROUP_ID':error);
++      let member;
++      try { member = source.resolve(target); }
++      catch { return reject('INVALID_TARGET'); }
++      if (members.has(member.key)) return reject('DUPLICATE_MEMBER');
++      members.add(member.key);
++      const before = readColor(storage.arrays,member);
++      if (!before) return reject('UNSUPPORTED_BASE_COLOR');
++      recorded.push({target:Object.freeze({key:member.key,address:target.address}),
++        before,after:Object.freeze(value.map(Math.fround))});
++    }
++    if (recorded.every(r=>same(r.before,r.after))) return reject('UNCHANGED');
++    const entry = {groupId,recorded};
++    return commit(storage,entry,'APPLIED',line.apply(entry),new Set(seen).add(groupId));
++  }
++
++  function step(args,back) {
++    const storage = current();
++    if (!storage) return reject('STALE_SOURCE');
++    if (args.length!==2 || args[0]!==state) return reject('STALE_REVISION');
++    const entry = back ? line.previous : line.next;
++    if (!entry) return reject(back?'EMPTY_HISTORY':'NOTHING_TO_REDO');
++    if (args[1]!==entry.groupId) return reject('WRONG_GROUP');
++    return commit(storage,entry,back?'UNDONE':'REDONE',back?line.undo():line.redo(),seen);
++  }
++
++  function commit(storage,entry,status,next,ids) {
++    const {arrays,baked} = storage, attr = baked.geometry.attributes.aCol;
++    if (attr.version!==state.colorVersion || attr.array!==arrays.color) return reject('STALE_STORAGE');
++    if (!Number.isSafeInteger(state.rev+1)) return reject('REVISION_FULL');
++    const plan = [];
++    for (const r of entry.recorded) {
++      let member;
++      try { member = source.resolve(r.target); }
++      catch { return reject('INVALID_TARGET'); }
++      const before = readColor(arrays,member);
++      const expected = status==='UNDONE' ? r.after : r.before;
++      if (!before || !same(before,expected)) return reject('COLOR_CONFLICT');
++      const after = status==='UNDONE' ? r.before : r.after;
++      plan.push({member,before,after,address:r.target.address});
++    }
++    const staged = {index:arrays.index,color:arrays.color.slice()};
++    let updatedVertices = 0;
++    for (const {member,before,after} of plan) {
++      if (!same(before,after)) updatedVertices += paintMember(staged,member,after);
++    }
++    if (!updatedVertices) return reject('UNCHANGED');
++    const proposed = stateOf(next,ids.size,state.colorVersion+1);
++    const receipt = Object.freeze(plan.map(({member,before,after,address})=>Object.freeze({
++      memberId:member.memberId,start:member.start,end:member.end,address,before,after})));
++    const result = Object.freeze({ok:true,status,groupId:entry.groupId,baseRev:state.rev,
++      state:proposed,updatedVertices,stagedBytes:staged.color.byteLength,receipt});
++
++    // Synchronous, private Float32 storage. All allocation, validation and
++    // planning precede this one copy. Three r180 needsUpdate increments version.
++    arrays.color.set(staged.color);
++    attr.needsUpdate = true;
++    line = next;
++    seen = ids;
++    state = proposed;
++    return result;
++  }
++
++  return Object.freeze({source,state:()=>state,apply,
++    undo(...args) { return step(args,true); },
++    redo(...args) { return step(args,false); }});
++}
+diff --git a/research/preview/appearance_history/example.mjs b/research/preview/appearance_history/example.mjs
+new file mode 100644
+index 0000000..8f2328f
+--- /dev/null
++++ b/research/preview/appearance_history/example.mjs
+@@ -0,0 +1,36 @@
++import assert from 'node:assert/strict';
++import {createPreview,plannedRecipe} from '../preview.mjs';
++import {reference,read,difference} from '../editability_aba/readback.mjs';
++
++const seed = Number(process.argv[2]??11), lod = process.argv[3]??'all';
++const preview = createPreview();
++try {
++  const loaded = preview.load(plannedRecipe(seed).json,lod);
++  if (!loaded.ok) throw Error(loaded.code);
++  const {bridge,recipe:{lotId:id}} = loaded;
++  const record = bridge.getHost(id).current;
++  const history = bridge.appearanceHistory(id,record), {source} = history;
++  const rows = source.select({floor:1,facade:'front'}).slice(0,2);
++  const ops = rows.map((row,i)=>({field:'color',target:source.memberAt(row.start/3),
++    value:i ? [0.9,0.23,0.4] : [0.1,0.7,0.3]}));
++  const base = reference(record,lod,source.audit().members);
++  const before = read(bridge,record,base,'before');
++  const expected = structuredClone(base);
++  rows.forEach(({start,end},i)=>{
++    for (const v of base.index.subarray(start,end)) expected.color.set(ops[i].value,3*v);
++  });
++  const clock = process.cpuUsage(), start = performance.now();
++  const applied = history.apply({base:history.state(),groupId:'front',ops});
++  const wallMs = performance.now()-start, cpu = process.cpuUsage(clock);
++  assert.equal(applied.status,'APPLIED',applied.code);
++  const after = read(bridge,record,expected,'after');
++  const undone = history.undo(applied.state,'front');
++  assert.equal(undone.status,'UNDONE',undone.code);
++  const restored = read(bridge,record,base,'undo');
++  const redone = history.redo(undone.state,'front');
++  assert.equal(redone.status,'REDONE',redone.code);
++  const again = read(bridge,record,expected,'redo');
++  console.log(JSON.stringify({seed,lod,id,applied,wallMs,cpuUs:cpu.user+cpu.system,
++    undo:undone.state,redo:redone.state,changedBytes:difference(before.arrays,after.arrays),
++    before:before.summary,after:after.summary,restored:restored.summary,again:again.summary}));
++} finally { preview.dispose(); }
+diff --git a/research/preview/appearance_history/history_cursor.mjs b/research/preview/appearance_history/history_cursor.mjs
+new file mode 100644
+index 0000000..43d5959
+--- /dev/null
++++ b/research/preview/appearance_history/history_cursor.mjs
+@@ -0,0 +1,22 @@
++// VW-562, extracted from createEditHistoryCursor. An entry is now an entire
++// transaction. Return the proposed next cursor without mutating the current
++// one, so a failed write cannot move the cursor or discard its redo tail.
++export function createEditHistoryCursor(history = [], cursor = -1) {
++  return {
++    cursor, length:history.length,
++    previous:history[cursor], next:history[cursor+1],
++    apply(entry) {
++      const kept = history.slice(0,cursor+1);
++      kept.push(entry);
++      return createEditHistoryCursor(kept,kept.length-1);
++    },
++    undo() {
++      if (cursor < 0) return null;
++      return createEditHistoryCursor(history,cursor-1);
++    },
++    redo() {
++      if (cursor+1 >= history.length) return null;
++      return createEditHistoryCursor(history,cursor+1);
++    },
++  };
++}
+diff --git a/research/preview/appearance_history/test.mjs b/research/preview/appearance_history/test.mjs
+new file mode 100644
+index 0000000..a7568c0
+--- /dev/null
++++ b/research/preview/appearance_history/test.mjs
+@@ -0,0 +1,370 @@
++import assert from 'node:assert/strict';
++import {REVISION} from 'three';
++import {createPreview,plannedRecipe} from '../preview.mjs';
++import {createMemberBridge} from '../vw573_member_bridge/member_bridge.mjs';
++import {reference,read} from '../editability_aba/readback.mjs';
++import {bakeSector} from '../../../web/tw-buildings/city/bake.mjs';
++
++assert.equal(REVISION,'180');
++const cases = {P:new Set(),N:new Set(),JP:new Set(),JN:new Set()};
++function test(group,name,fn) {
++  fn();
++  if (!cases[group].has(name)) console.log(group,name);
++  cases[group].add(name);
++}
++const open = (b,id)=>b.appearanceHistory(id,b.getHost(id).current);
++const snapshot = (b,id,h)=>[b.readBuffers(id),b.getColorVersion(id),h.state()];
++const refuse = (result,code)=>assert.deepEqual(result,{ok:false,code});
++const op = (target,value=[0.8,0,1])=>({target,value,field:'color'});
++const request = (h,groupId,ops)=>({base:h.state(),groupId,ops});
++const picks = s=>s.select({floor:1,facade:'front'}).slice(0,4).map(row=>s.memberAt(row.start/3));
++const paint = (targets,rgb)=>targets.map(target=>op(target,[...rgb]));
++const red = [1,0,0], blue = [0,0,1], green = [0,1,0], amber = [0.8,0.3,0.1];
++
++for (const seed of [11,17,23]) for (const lod of ['macro','detail','all']) {
++  const b = createMemberBridge({seed,lod,districtCount:2});
++  const [id,other] = b.buildingIds;
++  const h = open(b,id), s = h.source, h2 = open(b,other);
++  const host = b.getHost(id), record = host.current, copy = structuredClone(record);
++  const [x,y,z,w] = picks(s), [foreign,q] = picks(h2.source);
++  const A = [op(x,red),op(y,amber)], B = paint([y,z],blue), C = paint([x,z,w],green);
++  const D = paint([x,y],blue);
++  const base = reference(record,lod,s.audit().members);
++  const ref = bakeSector(record.building.parts,{owner:id,keyColors:record.building.paletteColors});
++  const second = snapshot(b,other,h2);
++  const unchanged = (group,name,fn,extra=()=>null)=>test(group,name,()=>{
++    const snap = ()=>[snapshot(b,id,h),snapshot(b,other,h2),extra()];
++    const before = snap(), state = h.state();
++    fn();
++    assert.equal(h.state(),state);
++    assert.deepEqual(snap(),before);
++  });
++  function bad(name,ops,code,groupId='A') {
++    unchanged('N',name,()=>refuse(h.apply(request(h,groupId,ops)),code));
++  }
++  // Independent tier-list ranges, including unselected and hidden vertex bytes.
++  function expected(previous,ops) {
++    const arrays = structuredClone(previous);
++    let count = 0;
++    for (const {target,value} of ops) {
++      const m = s.resolve(target), r = ref.ranges[m.sourceIndex];
++      const vertices = new Set(ref.lists[r.tier].slice(r.start,r.end));
++      assert.equal(r.id,m.memberId);
++      assert.deepEqual(vertices,new Set(base.index.slice(m.start,m.end)));
++      for (const v of vertices) {
++        if (value.some((c,i)=>Math.fround(c)!==arrays.color[3*v+i])) count++;
++        arrays.color.set(value,3*v);
++      }
++    }
++    return {arrays,count};
++  }
++  const apply = (groupId,ops,previous,cursor,used)=>{
++    const e = expected(previous,ops), before = h.state();
++    const result = h.apply(request(h,groupId,ops));
++    assert.equal(result.status,'APPLIED',result.code);
++    assert.equal(result.updatedVertices,e.count);
++    assert.equal(result.baseRev,before.rev);
++    assert.equal(result.stagedBytes,base.color.byteLength);
++    assert.equal(result.state,h.state());
++    assert.equal(result.receipt.length,ops.length);
++    result.receipt.forEach(({before,after,address},i)=>{
++      const {target,value} = ops[i], off = 3*base.index[s.resolve(target).start];
++      assert.equal(address,target.address);
++      assert.deepEqual(before,[...previous.color.slice(off,off+3)]);
++      assert.deepEqual(after,value.map(Math.fround));
++    });
++    check(e.arrays,cursor,cursor+1,used,before.rev);
++    return e.arrays;
++  };
++  function check(arrays,cursor,length,used,version) {
++    const st = h.state();
++    assert.deepEqual([st.cursor,st.length,st.used,st.rev,st.colorVersion,b.getColorVersion(id)],
++      [cursor,length,used,version+1,version,version]);
++    read(b,record,arrays,'transition');
++    assert.deepEqual(snapshot(b,other,h2),second);
++    assert.equal(host.current,record);
++    assert.deepEqual(record,copy);
++  }
++  function step(method,groupId,arrays,cursor,length,used) {
++    const before = h.state();
++    const r = h[method](before,groupId);
++    assert.equal(r.status,method==='undo'?'UNDONE':'REDONE',r.code);
++    assert.equal(r.state,h.state());
++    check(arrays,cursor,length,used,before.rev);
++  }
++  try {
++    test('JP','HOST, active face, tag, exact part and anchors agree',()=>{
++      assert.equal(open(b,id),h);
++      const m = s.resolve(x);
++      assert.equal(s.anchors(x).member,record.building.parts[m.sourceIndex]);
++      assert.equal(m.tag,record.tags[m.sourceIndex]);
++      assert.equal(s.locate(m.sourcePart).key,x.key);
++      check(base,-1,0,0,0);
++    });
++    unchanged('JN','foreign record and caller-supplied options rejected',()=>{
++      assert.throws(()=>b.appearanceHistory(id,copy),/FOREIGN_RECORD/);
++      assert.throws(()=>b.appearanceHistory(id,record,{}),/EXPECTED_ID_AND_RECORD/);
++    });
++    unchanged('JN','exclusive raw write and restore lock',()=>{
++      refuse(b.setMemberColor(x.key,red),'EDIT_SESSION_ACTIVE');
++      refuse(b.restoreBuildingColors(id),'EDIT_SESSION_ACTIVE');
++    });
++    unchanged('JN','history excludes A2 even before first write',()=>{
++      assert.throws(()=>b.localEdits(id,record),/EDIT_SESSION_ACTIVE/);
++    });
++    unchanged('N','empty history',()=>refuse(h.undo(h.state(),'A'),'EMPTY_HISTORY'));
++    bad('minimum group',[A[0]],'INVALID_OPS');
++    bad('maximum group',Array(33).fill(A[0]),'INVALID_OPS');
++    bad('invalid group ID',A,'INVALID_GROUP_ID',' ');
++    bad('duplicate member by re-pick',[A[0],op(s.locate(s.resolve(x).sourcePart))],'DUPLICATE_MEMBER');
++    bad('unknown field on final op',[A[0],{...A[1],field:'position'}],'DISALLOWED_FIELD');
++    bad('hex color',[A[0],op(y,0x112233)],'INVALID_RGB');
++    bad('nonfinite final color',[A[0],op(y,[0,NaN,1])],'INVALID_RGB');
++    bad('outside linear range',[A[0],op(y,[1.1,0,0])],'INVALID_RGB');
++    bad('copied key',[A[0],op(structuredClone(y))],'INVALID_TARGET');
++    bad('swapped address',[A[0],op({...y,address:z.address})],'INVALID_TARGET');
++    bad('extra field',[A[0],{...A[1],visible:true}],'INVALID_OP');
++    bad('sparse ops',[A[0],,A[1]],'INVALID_OPS');
++    unchanged('N','getter and proxy rejected without callbacks',()=>{
++      let calls = 0;
++      const bomb = ()=>{calls++; return red;};
++      refuse(h.apply(request(h,'A',[A[0],{...A[1],get value(){return bomb();}}])),'INVALID_OP');
++      refuse(h.apply(request(h,'A',new Proxy(A,{get:bomb}))),'INVALID_OPS');
++      refuse(h.apply(request(h,'A',[A[0],op(y,new Proxy(red,{get:bomb}))])),'INVALID_RGB');
++      assert.equal(calls,0);
++    });
++    unchanged('N','copied state is not live',()=>{
++      refuse(h.apply({...request(h,'A',A),base:{...h.state()}}),'STALE_REVISION');
++    });
++    unchanged('JN','other building mixed with valid first op',()=>{
++      refuse(h.apply(request(h,'A',[A[0],op(foreign)])),'INVALID_TARGET');
++      refuse(h2.apply(request(h,'A',paint([foreign,q],red))),'STALE_REVISION');
++    });
++    let a,ab,abc,ad,old;
++    test('P','two targets commit together after failed ID reuse',()=>{
++      a = apply('A',A,base,0,1);
++      old = h.state();
++      assert.ok(Object.isFrozen(old));
++    });
++    test('P','partial overlap captures current float32 values',()=>{ab = apply('B',B,a,1,2);});
++    unchanged('N','old A undo after B',()=>{
++      refuse(h.undo(old,'A'),'STALE_REVISION');
++      refuse(h.undo(h.state(),'A'),'WRONG_GROUP');
++    });
++    bad('successful ID cannot be reused',C,'DUPLICATE_GROUP_ID','B');
++    test('P','undo B preserves A',()=>step('undo','B',a,0,2,2));
++    test('P','undo A restores all original bytes',()=>step('undo','A',base,-1,2,2));
++    test('P','redo both restores overlap and ordering',()=>{
++      step('redo','A',a,0,2,2);
++      step('redo','B',ab,1,2,2);
++    });
++    test('P','three-member group',()=>{abc = apply('C',C,ab,2,3);});
++    test('P','undo twice then redo one',()=>{
++      step('undo','C',ab,1,3,3);
++      step('undo','B',a,0,3,3);
++      step('redo','B',ab,1,3,3);
++      assert.equal(h.state().redoId,'C');
++    });
++    bad('equal float32 values preserve redo tail',B,'UNCHANGED','D');
++    bad('invalid sibling preserves redo tail',[D[0],op(y,[0,,0])],'INVALID_RGB','D');
++    test('P','redo survives failures and returns to exact C',()=>{
++      step('redo','C',abc,2,3,3);
++      step('undo','C',ab,1,3,3);
++    });
++    test('P','new D truncates C and skips unchanged y',()=>{
++      ad = apply('D',D,ab,2,4);
++      assert.equal(h.state().redoId,null);
++    });
++    unchanged('N','discarded tail cannot redo',()=>refuse(h.redo(h.state(),'C'),'NOTHING_TO_REDO'));
++    bad('discarded group ID remains reserved',C,'DUPLICATE_GROUP_ID','C');
++    test('JP','Three Mesh publication after undo and redo of branch',()=>{
++      step('undo','D',ab,1,3,4);
++      step('redo','D',ad,2,3,4);
++    });
++    const sibling = b.previewCurrent(id,record), single = sibling.localEdits(id,record);
++    const same = picks(single.source)[0];
++    unchanged('JN','same address, real key from separate storage',()=>{
++      assert.equal(same.address,x.address);
++      refuse(h.apply(request(h,'E',[op(y),op(same)])),'INVALID_TARGET');
++    },()=>snapshot(sibling,id,single));
++    unchanged('JN','A2 reserves storage even if ledger empty',()=>{
++      assert.throws(()=>open(sibling,id),/EDIT_SESSION_ACTIVE/);
++    },()=>snapshot(sibling,id,single));
++    test('JP','A2 writes and replays in independent current view',()=>{
++      const first = snapshot(b,id,h);
++      const cmd = {cmdId:'single',intent:'exact',baseRev:1,...op(same,blue)};
++      assert.equal(single.submit(cmd).status,'APPLIED');
++      assert.equal(single.submit(cmd).status,'REPLAY');
++      read(sibling,record,expected(base,[op(x,blue)]).arrays,'A2');
++      assert.deepEqual(snapshot(b,id,h),first);
++    });
++    const dirty = b.previewCurrent(id,record);
++    assert.ok(dirty.setMemberColor(dirty.getMemberKey(id,x.key.memberId),green).ok);
++    unchanged('JN','previous raw edit cannot be adopted',()=>{
++      assert.throws(()=>open(dirty,id),/fresh storage/);
++    },()=>[dirty.readBuffers(id),dirty.getColorVersion(id)]);
++    if (lod!=='all') {
++      const opposite = b.previewCurrent(id,record,lod==='macro'?'detail':'macro');
++      const otherLod = open(opposite,id), hidden = picks(otherLod.source)[0];
++      unchanged('JN','hidden tier cannot be rebound',()=>{
++        assert.throws(()=>s.locate(otherLod.source.resolve(hidden).sourcePart),/HIDDEN_MEMBER/);
++        refuse(h.apply(request(h,'E',[op(y),op(hidden)])),'INVALID_TARGET');
++      },()=>snapshot(opposite,id,otherLod));
++    }
++    test('JP','second lot edits independently and restores',()=>{
++      const before = snapshot(b,id,h);
++      const r = h2.apply(request(h2,'other',paint([foreign,q],green)));
++      assert.equal(r.status,'APPLIED');
++      assert.notEqual(b.readBuffers(other).hashes.color,second[0].hashes.color);
++      assert.equal(h2.undo(r.state,'other').status,'UNDONE');
++      assert.deepEqual(b.readBuffers(other),second[0]);
++      assert.deepEqual(snapshot(b,id,h),before);
++    });
++    // Reissue identical content through the existing HOST fixture. No patch to HOST.
++    const next = host.edit(null), rebound = b.previewCurrent(id,next), fresh = open(rebound,id);
++    const [u,v] = picks(fresh.source);
++    unchanged('JN','revoked session cannot undo, redo or submit',()=>{
++      assert.equal(b.readBuffers(id),null);
++      assert.notEqual(record.objectRev,next.objectRev);
++      assert.equal(next.geomRev,record.geomRev);
++      refuse(h.undo(h.state(),'D'),'STALE_SOURCE');
++      refuse(h.redo(h.state(),'C'),'STALE_SOURCE');
++      refuse(h.apply(request(h,'E',C)),'STALE_SOURCE');
++    },()=>snapshot(rebound,id,fresh));
++    unchanged('JN','same content new generation rejects old key with fresh address',()=>{
++      refuse(fresh.apply(request(fresh,'E',[op(u),op({...y,address:v.address})])),'INVALID_TARGET');
++      refuse(fresh.apply(request(fresh,'E',[op(u),op(y)])),'INVALID_TARGET');
++    },()=>snapshot(rebound,id,fresh));
++    test('JP','new generation picks fresh active targets',()=>{
++      assert.deepEqual(rebound.readBuffers(id).arrays,base);
++      const nextOps = paint([u,v],blue);
++      assert.equal(fresh.apply(request(fresh,'E',nextOps)).status,'APPLIED');
++      const wanted = structuredClone(base);
++      for (const {target} of nextOps) {
++        const {start,end} = fresh.source.resolve(target);
++        for (const vertex of wanted.index.slice(start,end)) wanted.color.set(blue,3*vertex);
++      }
++      read(rebound,next,wanted,'fresh');
++    });
++    b.dispose();
++    unchanged('JN','parent disposal revokes child writer',()=>{
++      refuse(fresh.undo(fresh.state(),'E'),'STALE_SOURCE');
++      assert.equal(rebound.readBuffers(id),null);
++    },()=>fresh.state());
++    console.log('MATRIX',seed,lod,id,other,x.key.memberId,y.key.memberId,base.color.byteLength);
++  } finally { ref.geometry.dispose(); b.dispose(); }
++}
++
++const preview = createPreview();
++try {
++  const {bridge:b,recipe:{lotId:id}} = preview.load(plannedRecipe(11).json,'all');
++  const h = open(b,id), s = h.source, [x,y] = picks(s), base = b.readBuffers(id);
++  const both = paint([x,y],amber);
++  test('JP','PREVIEW capture sees display hashes while retaining original baseline',()=>{
++    const r = h.apply(request(h,'first',both));
++    assert.equal(r.status,'APPLIED');
++    const requestB = preview.requestCapture('B');
++    assert.equal(requestB.status,'WAIT_INPUT');
++    assert.deepEqual(requestB.baseHashes,base.hashes);
++    assert.deepEqual(requestB.displayHashes,b.readBuffers(id).hashes);
++    assert.notEqual(requestB.displayHashes.color,base.hashes.color);
++  });
++  test('P','float32 no-op does not reserve ID',()=>{
++    const before = snapshot(b,id,h);
++    refuse(h.apply(request(h,'same',both)),'UNCHANGED');
++    assert.deepEqual(snapshot(b,id,h),before);
++  });
++  test('P','receipt and history isolated from caller mutation',()=>{
++    both[0].value.fill(1);
++    both[1].target = x;
++    const result = h.undo(h.state(),'first');
++    assert.equal(result.status,'UNDONE');
++    assert.deepEqual(result.receipt[0].before,amber.map(Math.fround));
++    assert.throws(()=>{result.receipt[0].before[0] = 0;},TypeError);
++    assert.deepEqual(b.readBuffers(id),base);
++  });
++  test('P','32 active members share one slot, detached request costs none',()=>{
++    const targets = s.audit().members.slice(0,32).map(row=>s.locate(row.member));
++    const before = snapshot(b,id,h);
++    const discarded = request(h,'same',paint(targets,green));
++    assert.equal(discarded.ops.length,32);
++    assert.deepEqual(snapshot(b,id,h),before);
++    const r = h.apply(request(h,'same',paint(targets,blue)));
++    assert.equal(r.status,'APPLIED');
++    assert.equal(r.state.used,2);
++    assert.equal(r.receipt.length,32);
++    const wanted = structuredClone(base.arrays);
++    for (const target of targets) {
++      const {start,end} = s.resolve(target);
++      for (const v of wanted.index.slice(start,end)) wanted.color.set(blue,3*v);
++    }
++    read(b,b.getRecord(id),wanted,'32 members');
++    assert.equal(h.undo(h.state(),'same').status,'UNDONE');
++    assert.deepEqual(b.readBuffers(id),base);
++  });
++} finally { preview.dispose(); }
++
++const b = createMemberBridge({seed:11,lod:'macro',districtCount:2});
++try {
++  const [id,other] = b.buildingIds, h = open(b,id), h2 = open(b,other);
++  const base = b.readBuffers(id), otherStart = snapshot(b,other,h2);
++  const [x,y] = picks(h.source);
++  const batch = i=>request(h,String(i),paint([x,y],i%2 ? blue : red));
++  const snapshots = [base];
++  const still = fn=>{
++    const before = snapshot(b,id,h);
++    fn();
++    assert.deepEqual(snapshot(b,id,h),before);
++    assert.deepEqual(snapshot(b,other,h2),otherStart);
++  };
++  test('P','wide capacity to one remaining',()=>{
++    assert.equal(h.state().limit,64);
++    for (let i=1;i<64;i++) {
++      const r = h.apply(batch(i));
++      assert.equal(r.status,'APPLIED');
++      assert.equal(r.state.remaining,64-i);
++      assert.equal(b.getColorVersion(id),i);
++      if (i<=2) snapshots.push(b.readBuffers(id));
++      else assert.deepEqual(b.readBuffers(id),snapshots[2-i%2]);
++    }
++  });
++  test('N','one left, duplicate and failed sibling do not spend it',()=>still(()=>{
++    refuse(h.apply(batch(1)),'DUPLICATE_GROUP_ID');
++    refuse(h.apply(request(h,'64',[op(x),op(y,[0,0,2])])),'INVALID_RGB');
++    refuse(h.apply(request(h,'64',paint([x,y],blue))),'UNCHANGED');
++  }));
++  test('P','last slot accepts full group',()=>{
++    const r = h.apply(batch(64));
++    assert.equal(r.status,'APPLIED');
++    assert.equal(r.state.remaining,0);
++    assert.deepEqual(b.readBuffers(id),snapshots[2]);
++  });
++  test('N','zero slots rejects 65th before any write',()=>still(()=>{
++    refuse(h.apply(batch(65)),'HISTORY_FULL');
++  }));
++  test('P','full ledger undo and redo all entries without eviction',()=>{
++    for (let i=64;i>=1;i--) {
++      const r = h.undo(h.state(),String(i));
++      assert.equal(r.status,'UNDONE');
++      assert.equal(r.state.remaining,0);
++      assert.equal(r.state.cursor,i-2);
++      assert.equal(b.getColorVersion(id),129-i);
++      assert.deepEqual(b.readBuffers(id),snapshots[i===1?0:1+i%2]);
++    }
++    still(()=>refuse(h.apply(batch(65)),'HISTORY_FULL'));
++    for (let i=1;i<=64;i++) {
++      const r = h.redo(h.state(),String(i));
++      assert.equal(r.status,'REDONE');
++      assert.equal(r.state.remaining,0);
++      assert.equal(r.state.cursor,i-1);
++      assert.equal(b.getColorVersion(id),128+i);
++      assert.deepEqual(b.readBuffers(id),snapshots[2-i%2]);
++    }
++    assert.deepEqual(snapshot(b,other,h2),otherStart);
++    console.log('CAPACITY',JSON.stringify(h.state()));
++  });
++} finally { b.dispose(); }
++
++const counts = Object.fromEntries(Object.entries(cases).map(([k,v])=>[k,v.size]));
++for (const [k,min] of Object.entries({P:8,N:12,JP:6,JN:8})) assert.ok(counts[k]>=min);
++console.log(JSON.stringify({status:'PASS',three:REVISION,...counts}));
+diff --git a/research/preview/buffers.mjs b/research/preview/buffers.mjs
+new file mode 100644
+index 0000000..33017e1
+--- /dev/null
++++ b/research/preview/buffers.mjs
+@@ -0,0 +1,66 @@
++// bakeSector stores offsets relative to each tier. Draw order is macro then detail.
++import {createHash} from 'node:crypto';
++import {bakeSector} from '../../web/tw-buildings/city/bake.mjs';
++
++export const digest = bytes => createHash('sha256').update(bytes).digest('hex');
++export function hashes(arrays) {
++  return Object.freeze(Object.fromEntries(Object.entries(arrays).map(([k,a]) => [k,digest(a)])));
++}
++
++export function activeBuffers(baked) {
++  const {geometry:g, ranges, lists} = baked;
++  const {start,count} = g.drawRange;
++  const index = g.index.array.subarray(0,count);
++  if (start !== 0 || !count || count !== index.length || count % 3) throw Error('invalid draw range');
++  const arrays = {index, triangle_member:new Uint32Array(count/3)};
++  for (const [field,name,n] of [['position','position',3],['normal','normal',3],['color','aCol',3],
++    ['uv','aUv',2],['aSem','aSem',4]]) {
++    const attr = g.getAttribute(name);
++    if (attr.itemSize !== n || attr.count !== g.attributes.position.count) throw Error('invalid attribute');
++    arrays[field] = attr.array;
++  }
++  const members = new Map();
++  let offset = 0;
++  const first = baked.memberAt({faceIndex:0});
++  const firstTier = ranges.find(r=>r.id===first)?.tier;
++  for (const tier of ['macro','detail']) {
++    if ((tier==='macro' && firstTier==='detail') || offset===count) continue;
++    const base = offset;
++    for (const [partIndex,r] of ranges.entries()) {
++      if (r.tier !== tier) continue;
++      const start = base + r.start, end = base + r.end;
++      if (members.has(r.id) || start !== offset || end<=start || end>count || end%3 ||
++          baked.memberAt({faceIndex:start/3})!==r.id || baked.memberAt({faceIndex:end/3-1})!==r.id) {
++        throw Error('invalid active member range');
++      }
++      for (let i=start; i<end; ++i) {
++        const v = index[i];
++        if (v !== lists[tier][i-base] || v>=g.attributes.position.count || arrays.aSem[v*4]!==r.sem) {
++          throw Error('invalid vertex binding');
++        }
++      }
++      arrays.triangle_member.fill(partIndex,start/3,end/3);
++      members.set(r.id,Object.freeze({...r,partIndex,start,end,count:end-start}));
++      offset = end;
++    }
++    if (offset-base !== lists[tier].length) throw Error('tier length mismatch');
++  }
++  if (offset !== count) throw Error('incomplete draw');
++  return {arrays,members};
++}
++
++export function bakePreview(building, paletteOverride, lod) {
++  if (!['macro','detail','all'].includes(lod)) throw Error('invalid lod');
++  // Only the two roles colored by spec.pal.glass in grammar.mjs.
++  const parts = paletteOverride ? building.parts.map(p =>
++    p.role==='glass'||p.role==='storefront' ? {...p,color:paletteOverride.glass} : p) : building.parts;
++  const baked = bakeSector(parts,{owner:building.id,keyColors:building.paletteColors});
++  try {
++    baked.apply({macro:lod!=='detail',detail:lod!=='macro'});
++    const {arrays,members} = activeBuffers(baked);
++    return {baked,arrays,members,base:hashes(arrays)};
++  } catch (error) {
++    baked.geometry.dispose();
++    throw error;
++  }
++}
+diff --git a/research/preview/display_resource.mjs b/research/preview/display_resource.mjs
+new file mode 100644
+index 0000000..24c35d5
+--- /dev/null
++++ b/research/preview/display_resource.mjs
+@@ -0,0 +1,35 @@
++// Keep the live bridge private. Bind its independent active-range copy to Three
++// once per publication, then lend the SAME geometry to multiple consumers.
++import {BufferGeometry,BufferAttribute,Material,Texture} from 'three';
++import {createCapacityLifecycleManager} from '../../web/tw-buildings/research/vw-565/capacity_lifecycle.mjs';
++export {createSharedResourceRegistry} from './vw582_shared_ownership/shared_ownership.mjs';
++export {createConfigPublisher} from './vw606_config_publication/config_publisher.mjs';
++export {captureRendererInfo,diffRendererSnapshots} from './vw585_renderer_info/renderer_info.mjs';
++
++function fromPreview({bridge,id,material,texture=material?.map}) {
++  if (!(material instanceof Material) || (texture != null && !(texture instanceof Texture)) ||
++      (material.map && material.map !== texture)) throw Error('INVALID_DISPLAY_RESOURCES');
++  const copy = bridge.readBuffers(id);
++  if (!copy) throw Error('STALE_PREVIEW');
++  const {arrays,partIds} = copy;
++  const geometry = new BufferGeometry();
++  try {
++    for (const [name,key,n] of [['position','position',3],['normal','normal',3],
++        ['aCol','color',3],['aUv','uv',2],['aSem','aSem',4]]) {
++      geometry.setAttribute(name,new BufferAttribute(arrays[key],n));
++    }
++    // Standard Three material aliases share the same storage as the baked attributes.
++    geometry.setAttribute('uv',geometry.getAttribute('aUv'));
++    geometry.setAttribute('color',geometry.getAttribute('aCol'));
++    geometry.setIndex(new BufferAttribute(arrays.index,1));
++    geometry.setDrawRange(0,arrays.index.length);
++    return {geometry,material,texture,triangle_member:arrays.triangle_member,partIds};
++  } catch (error) {
++    geometry.dispose();
++    throw error;
++  }
++}
++
++export function createDisplayResources() {
++  return createCapacityLifecycleManager({buildFn:fromPreview});
++}
+diff --git a/research/preview/editability_aba/README.md b/research/preview/editability_aba/README.md
+new file mode 100644
+index 0000000..1a33d8e
+--- /dev/null
++++ b/research/preview/editability_aba/README.md
+@@ -0,0 +1,21 @@
++# VW-464 · 同源单件静态改色复跑
++
++在 LOCAL-EDIT-COMMAND-1 树 4e423b2db17ef83df09dbc643a1fa841e654099d 上安装本增量。使用 Node 24 和仓内 Three r180。仓根命令如下。
++
++```bash
++set -eu
++A=research/preview/editability_aba
++run_vw464() { node --no-warnings --loader ./tools/vw138_three_loader.mjs "$A/cli.mjs" "$@"; }
++pick=$(run_vw464 pick 11 1 0 all 171)
++echo "$pick"
++run_vw464 run 11 1 0 all "$pick" '[0.1,0.7,0.3]' '[0.9,0.23,0.4]'
++node --no-warnings --loader ./tools/vw138_three_loader.mjs "$A/test.mjs"
++```
++
++函数入口在 editability_aba.mjs。describeFace(seed,count,index,lod,face) 从真实预览拾取三角形，返回规范 JSON 数组字符串。字段依次是正整数 seed、规划数量、从零开始的地块序号、绘制 LOD、从零开始的活动 faceIndex、楼 ID、构件 ID、role、构件 LOD、源序号、活动 index 起点与不含的终点。绘制 LOD 支持 all、macro、detail。先查看所选件，确认后原样传入 runABA(seed,count,index,lod,pick,a,b)。选择只描述本次规划和命中条件，无授权作用。换规划或 LOD 需另选。不要跨代码版本复用。
++
++a 和 b 是两组三个分量的普通 JS 数组，CLI 传 JSON 数组。固定 exact 和 color。每个分量为 [0,1] 的有限线性 RGB，拒绝负零。两色按 Float32 舍入后须彼此不同，且都要区别于真实原色。目标应为独占顶点、可恢复均匀原色的可见构件。失败抛异常，CLI 报 REJECTED 并退出 1。没有候选快照、键、SHA 或旧回执输入。
++
++pick 只帮助选择。每次 run 另开三份同进程独立会话，各自规划、保存、加载，按本代真实面与语义重新选择，用当次活键各提交一条命令，依次写 a、b、a。旧键拒绝试验不会推进版本。每代在退出时释放。A2 重建并重新应用 a，无撤销栈和自动迁移。工具核对全楼、标签、当前代与活动范围，独立重烘同一真实源，逐面检查 memberAt，逐字节比较整份属性、活动 index 与 triangle_member，并通过 DISPLAY-RESOURCE 和 Three Mesh 读回。faults.mjs 仅用于测试进程模拟读回损坏。
++
++输出 STATIC_COLOR_ABA_OK 只表示本次受信任进程的 CPU 实跑通过。各 stage 的 before 和 after 含七项字节长度及摘要，changedBytes 是逐字节差异数。time 为进程 CPU 微秒及墙钟毫秒。报告可复制，无签名和身份效力。跨进程证明、改宽深、高度路径、持久编辑、真实屏幕、原生 GPU、玩家和生产均 WAIT。旧固定源校验仍拒绝 grammar.mjs。
+diff --git a/research/preview/editability_aba/cli.mjs b/research/preview/editability_aba/cli.mjs
+new file mode 100644
+index 0000000..abe3c03
+--- /dev/null
++++ b/research/preview/editability_aba/cli.mjs
+@@ -0,0 +1,18 @@
++import {describeFace,runABA} from './editability_aba.mjs';
++
++try {
++  const [mode,seed,count,index,lod,pick,a,b] = process.argv.slice(2);
++  function integer(text) {
++    if (!/^(0|[1-9][0-9]*)$/.test(text)) throw Error('INVALID_INTEGER');
++    return Number(text);
++  }
++  const plan = [integer(seed),integer(count),integer(index),lod];
++  if (mode==='pick' && process.argv.length===8) {
++    console.log(describeFace(...plan,integer(pick)));
++  } else if (mode==='run' && process.argv.length===10) {
++    console.log(JSON.stringify(runABA(...plan,pick,JSON.parse(a),JSON.parse(b))));
++  } else throw Error('pick SEED COUNT INDEX LOD FACE | run SEED COUNT INDEX LOD PICK RGB_A RGB_B');
++} catch (error) {
++  console.error(JSON.stringify({status:'REJECTED',reason:error.message}));
++  process.exitCode = 1;
++}
+diff --git a/research/preview/editability_aba/consumers.test.mjs b/research/preview/editability_aba/consumers.test.mjs
+new file mode 100644
+index 0000000..085fee0
+--- /dev/null
++++ b/research/preview/editability_aba/consumers.test.mjs
+@@ -0,0 +1,282 @@
++// Joint offline checks beside VW-464. Use the original readers, never a new writer.
++import {test} from 'node:test';
++import assert from 'node:assert/strict';
++import {REVISION, BufferGeometry, MeshBasicMaterial} from 'three';
++import {source, freebuild, style, constraints, display} from '../index.mjs';
++import {reference, read, difference} from './readback.mjs';
++import {activeBuffers, hashes} from '../buffers.mjs';
++import {createEditInput} from '../../../tools/edit_input/index.mjs';
++import {attachEditorGesture} from '../../../tools/editor_gesture/index.mjs';
++import {ManualPartTransactionPort} from '../../vw_636/manualPartTransaction.mjs';
++import {applyMaterialChange} from '../../vw_659/manualMaterialThicknessConsumer.mjs';
++import {createMemberBridge} from '../vw573_member_bridge/member_bridge.mjs';
++import {openLayout} from '../layout_edit/session.mjs';
++import {openVariants} from '../variant_role/variants.mjs';
++import {createDisplayResources} from '../display_resource.mjs';
++
++const channels = ['aSem','color','index','normal','position','triangle_member','uv'];
++function snapshot(baked) {
++  try {
++    assert.ok(baked.geometry instanceof BufferGeometry);
++    const {arrays} = activeBuffers(baked);
++    assert.deepEqual(Object.keys(arrays).sort(),channels);
++    return hashes(arrays);
++  } finally { baked.geometry.dispose(); }
++}
++const changed = (a,b) => channels.filter(k=>a[k]!==b[k]);
++test('+ original static imports and public exports are the same functions',()=>{
++  assert.equal(REVISION,'180');
++  for (const [group,legacy] of [
++    [source,{createMemberBridge}], [freebuild,{createEditInput,attachEditorGesture,
++      ManualPartTransactionPort,applyMaterialChange}], [style,{openVariants}],
++    [constraints,{openLayout}], [display,{createDisplayResources}],
++  ]) {
++    assert.ok(Object.isFrozen(group));
++    for (const [k,v] of Object.entries(legacy)) assert.equal(group[k],v);
++  }
++});
++
++for (const [seed,lotIndex,id] of [[11,0,'nw_01'],[17,1,'ne_01']]) {
++  test('seed '+seed+' '+id,async t=>{
++    const config = {seed,count:10,lotIndex,buildingId:id};
++    const input = freebuild.createEditInput(config);
++    const board = new freebuild.ManualPartTransactionPort('desk');
++    const wall = 'desk/panel';
++    freebuild.createPartWithOptionalDefaults(board,{id:wall,role:'wood',color:0x7a5533,
++      widthM:2,height:3,depthM:.02,origin:[1,2],yawRad:Math.PI/6});
++    const manual = ()=>snapshot(board.bake()), dimensions = ()=>snapshot(input.render().baked);
++    const bridge = source.createMemberBridge({seed,districtCount:10,lod:'all'});
++    try {
++      const host = bridge.getHost(id), record = host.current;
++      const semantics = bridge.semanticSource(id,record), rows = semantics.audit().members;
++      const baseline = reference(record,'all',rows);
++      const root = ()=>bridge.readBuffers(id).hashes;
++      const a = hashes(baseline), m = manual();
++      const isolated = ()=>{
++        assert.deepEqual(root(),a);
++        assert.deepEqual(dimensions(),a);
++        assert.deepEqual(manual(),m);
++      };
++      const edge = (suffix,index)=>({locator:semantics.locate(
++        record.building.parts.find(p=>p.id===id+suffix)),edge:index});
++      const top = edge('/main/f1/front/spT',2), bottom = edge('/main/f2/front/spB',0);
++      const layout = constraints.openLayout(bridge,id,record);
++      const seam = (left,right,l=layout)=>constraints.openSeam(bridge,id,record,left,right,l,l.read());
++      await t.test('+ equal initial seven channels and member order, distinct input objects',()=>{
++        const frame = input.render();
++        try {
++          assert.deepEqual(frame.building.parts.map(p=>p.id),record.building.parts.map(p=>p.id));
++          assert.notEqual(frame.building.parts[0],record.building.parts[0]);
++          assert.equal(input.host.frontageW,layout.read().plan.values.totalWidth);
++          assert.deepEqual(activeBuffers(frame.baked).arrays,baseline);
++        } finally { frame.baked.geometry.dispose(); }
++        isolated();
++      });
++      await t.test('- matching member IDs do not authorize foreign input, keys or layout',()=>{
++        const frame = input.render();
++        try { assert.throws(()=>semantics.locate(frame.building.parts[0]),/FOREIGN_MEMBER/); }
++        finally { frame.baked.geometry.dispose(); }
++        const child = bridge.previewCurrent(id,record);
++        try {
++          assert.deepEqual(child.readBuffers(id).hashes,a);
++          assert.throws(()=>child.semanticSource(id,record).resolve(top.locator),/FOREIGN_KEY/);
++          assert.throws(()=>seam(top,bottom,openLayout(child,id,record)),/FOREIGN_LAYOUT/);
++        } finally { child.dispose(); }
++        isolated();
++      });
++      await t.test('+ legacy numeric commit and undo leave preview and manual owner unchanged',()=>{
++        const legacy = createEditInput(config);
++        for (const target of [input,legacy]) {
++          const before = target.host;
++          const {ticket,frame} = target.numeric(before,'width','16.125m');
++          const expected = snapshot(frame.baked);
++          assert.notEqual(expected.position,a.position);
++          assert.equal(target.commit(ticket).params.frontageW,16.125);
++          assert.deepEqual(snapshot(target.render().baked),expected);
++          assert.deepEqual(root(),a);
++          assert.deepEqual(manual(),m);
++          target.undo(target.host);
++          assert.notEqual(before,target.host);
++          assert.deepEqual(snapshot(target.render().baked),a);
++        }
++        isolated();
++      });
++      await t.test('+ explicit edited dimensions regenerate equal display bytes without HOST authority',()=>{
++        const {ticket,frame} = input.numeric(input.host,'width','16.125m');
++        const preview = source.createPreview();
++        try {
++          const {frontageW,lotDepth} = input.commit(ticket).params;
++          const saved = source.saveRecipe({seed,districtCount:10,lotId:id,frontageW,lotDepth});
++          assert.ok(saved.ok,saved.code);
++          const loaded = preview.load(saved.json,'all');
++          assert.ok(loaded.ok,loaded.code);
++          assert.equal(loaded.sourceStatus,'UNVERIFIED');
++          const copy = loaded.bridge.readBuffers(id);
++          assert.deepEqual(copy.arrays,activeBuffers(frame.baked).arrays);
++          assert.deepEqual(copy.partIds,frame.building.parts.map(p=>p.id));
++          assert.deepEqual(copy.hashes,dimensions());
++          assert.notEqual(copy.hashes.position,a.position);
++          assert.equal(loaded.bridge.getHost(id),null);
++          assert.throws(()=>constraints.openLayout(loaded.bridge,id,record),/HOST_CURRENT required/);
++          assert.throws(()=>style.openVariants(loaded.bridge,id,record),/FOREIGN_RECORD/);
++          assert.deepEqual(root(),a);
++          assert.deepEqual(manual(),m);
++        } finally {
++          frame.baked.geometry.dispose();
++          preview.dispose();
++          input.undo(input.host);
++        }
++        isolated();
++      });
++      await t.test('- copied host, canceled ticket and unsupported district cannot commit',()=>{
++        assert.throws(()=>freebuild.createEditInput({...config,count:2}),/unsupported lot/);
++        assert.throws(()=>input.numeric({...input.host},'width','18m'),/stale host/);
++        const {ticket,frame} = input.numeric(input.host,'depth','14.5m');
++        assert.notEqual(snapshot(frame.baked).position,a.position);
++        input.cancel(ticket);
++        assert.throws(()=>input.commit(ticket),/stale preview/);
++        isolated();
++      });
++      await t.test('+ manual material and actual 0.02 to 0.60 thickness edit separately',()=>{
++        const z = board.get(wall).part.z;
++        applyMaterialChange(board,wall,{role:'concrete',color:0x8a929a});
++        const painted = manual();
++        // City faceBasis rotates the long UV axis for wood but not for concrete.
++        assert.deepEqual(changed(m,painted),['aSem','color','uv']);
++        assert.deepEqual(board.get(wall).part.z,z);
++        assert.deepEqual(root(),a);
++        assert.deepEqual(dimensions(),a);
++        const {part} = freebuild.applyThicknessChange(board,wall,{depthM:.60,anchor:'min'});
++        assert.equal(part.z[0],z[0]);
++        assert.ok(Math.abs(part.z[1]-z[0]-.60)<1e-12);
++        assert.equal(part.role,'concrete');
++        assert.equal(part.color,0x8a929a);
++        const thick = manual();
++        assert.notEqual(thick.position,painted.position);
++        for (const k of ['color','aSem','index','triangle_member']) assert.equal(thick[k],painted[k]);
++        assert.deepEqual(root(),a);
++        assert.deepEqual(dimensions(),a);
++        board.undo();
++        assert.deepEqual(manual(),painted);
++        board.undo();
++        isolated();
++      });
++      await t.test('- abandoned thickness and pre-undo revision cannot overwrite restored part',()=>{
++        const rev = board.revision;
++        const draft = freebuild.previewThicknessChange(board,wall,{depthM:.22,anchor:'min'});
++        draft.cancel();
++        assert.throws(()=>draft.commit(),/STALE_PREVIEW/);
++        freebuild.applyMaterialChange(board,wall,{role:'metal',color:0x99aa88});
++        board.undo();
++        assert.throws(()=>freebuild.applyMaterialChange(board,wall,{role:'metal',color:0x99aa88},
++          {expectedRevision:rev}),/STALE_REVISION/);
++        isolated();
++      });
++      const variants = style.openVariants(bridge,id,record);
++      const plan = variants.preview('warm_terracotta'), pick = plan.candidates.slice(0,2);
++      await t.test('- no second writer or selection from another plan',()=>{
++        assert.throws(()=>bridge.localEdits(id,record),/EDIT_SESSION_ACTIVE/);
++        const other = variants.preview('cool_slate');
++        assert.equal(variants.apply(plan,'other',other.candidates.slice(0,2)).code,'NOT_IN_ACTIVE_PLAN');
++        isolated();
++      });
++      await t.test('+ selected colors reach real display, same-source seam stays read-only, undo',()=>{
++        assert.equal(variants.history,bridge.appearanceHistory(id,record));
++        const expected = structuredClone(baseline);
++        for (const row of pick) {
++          const member = semantics.resolve(row.target);
++          assert.equal(record.building.parts[member.sourceIndex],member.sourcePart);
++          for (const v of baseline.index.subarray(row.start,row.end)) expected.color.set(row.linear,3*v);
++        }
++        const before = read(bridge,record,baseline,'A1');
++        const paint = variants.apply(plan,'pair',pick);
++        assert.ok(paint.ok,paint.code);
++        const after = read(bridge,record,expected,'B');
++        const delta = difference(before.arrays,after.arrays);
++        assert.deepEqual(changed(a,root()),['color']);
++        assert.ok(delta.color>0);
++        assert.deepEqual(dimensions(),a);
++        assert.deepEqual(manual(),m);
++        const tool = seam(top,bottom);
++        const result = tool.preview(tool.read(),{offset:[0,1e-8,0],tol:1e-9});
++        assert.ok(result.ok,result.reason);
++        assert.equal(result.state.pending.kind,'PLAN_ONLY');
++        assert.equal(result.state.pending.residual.after.maxResidual,0);
++        assert.ok(tool.cancel(result.state).ok);
++        assert.deepEqual(root(),hashes(expected));
++        assert.ok(variants.history.undo(paint.state,'pair').ok);
++        const restored = read(bridge,record,baseline,'A2');
++        assert.deepEqual(before.summary,restored.summary);
++        console.log('JOINT',JSON.stringify({seed,id,members:rows.length,delta,
++          a,b:after.summary.displaySha256,restored:restored.summary.displaySha256}));
++        isolated();
++      });
++      await t.test('- identical bytes after undo do not revive old plan',()=>{
++        assert.equal(variants.apply(plan,'repeat',pick).code,'STALE_REVISION');
++        isolated();
++      });
++      await t.test('- real depth gap blocks proposal even at excessive tolerance',()=>{
++        const tool = seam(edge('/gf/front/lintel',2),edge('/main/f1/front/spB',0));
++        const r = tool.preview(tool.read(),{tol:1e6});
++        assert.equal(r.reason,'WAIT_DIFFERENT_DEPTH');
++        assert.equal(r.state.pending,null);
++        assert.ok(Math.abs(r.state.diagnostic.before.distance-.02)<1e-10);
++        assert.ok(tool.cancel(r.state).ok);
++        isolated();
++      });
++      await t.test('- stale layout invalidates dependent seam even after cancellation',()=>{
++        const tool = seam(top,bottom), start = layout.read();
++        const draft = layout.preview(start,{bayCount:5});
++        assert.ok(draft.ok,draft.reason);
++        assert.ok(layout.cancel(draft.state).ok);
++        assert.deepEqual(layout.read().plan,start.plan);
++        assert.throws(()=>tool.read(),/STALE_LAYOUT/);
++        isolated();
++      });
++      await t.test('+ display retires only after last real reader, without owning manual geometry',()=>{
++        const resources = display.createDisplayResources();
++        const material = new MeshBasicMaterial({vertexColors:true});
++        const publication = resources.swap({bridge,id,material});
++        assert.ok(publication.ok,publication.reason);
++        const reader = resources.acquireReader(publication.id);
++        const {geometry,triangle_member} = reader.read().sector;
++        assert.ok(geometry instanceof BufferGeometry);
++        assert.deepEqual(triangle_member,baseline.triangle_member);
++        assert.deepEqual(geometry.attributes.color.array,baseline.color);
++        const events = [];
++        for (const obj of [material,geometry]) obj.addEventListener('dispose',()=>events.push(obj));
++        resources.dispose();
++        assert.equal(events.length,0);
++        assert.equal(resources.acquireReader(publication.id).ok,false);
++        assert.ok(reader.release().ok);
++        assert.equal(reader.read(),null);
++        assert.equal(reader.release().ok,false);
++        assert.equal(events.length,2);
++        assert.equal(new Set(events).size,2);
++        isolated();
++      });
++      await t.test('- closed instance invalidates loan, keeps root usable',()=>{
++        const child = style.openInstance(bridge,id,record), loan = child.borrow();
++        assert.deepEqual(loan.read().mesh.geometry.attributes.color.array,baseline.color);
++        child.close();
++        assert.throws(()=>loan.read(),/STALE_LOAN/);
++        assert.ok(loan.release().ok);
++        isolated();
++      });
++      await t.test('- regeneration revokes old records and keys even with identical bytes',()=>{
++        const next = host.edit(null);
++        assert.notEqual(next,record);
++        assert.throws(()=>semantics.resolve(top.locator),/STALE_SOURCE/);
++        assert.throws(()=>bridge.previewCurrent(id,record),/FOREIGN_RECORD/);
++        assert.equal(bridge.readBuffers(id),null);
++        const fresh = bridge.previewCurrent(id,next);
++        try {
++          assert.deepEqual(fresh.readBuffers(id).hashes,a);
++          assert.equal(fresh.lookupMemberByKey(top.locator.key).code,'FOREIGN_KEY');
++        } finally { fresh.dispose(); }
++        assert.deepEqual(dimensions(),a);
++        assert.deepEqual(manual(),m);
++      });
++    } finally { bridge.dispose(); }
++  });
++}
+diff --git a/research/preview/editability_aba/editability_aba.mjs b/research/preview/editability_aba/editability_aba.mjs
+new file mode 100644
+index 0000000..6af911d
+--- /dev/null
++++ b/research/preview/editability_aba/editability_aba.mjs
+@@ -0,0 +1,132 @@
++// VW-464. A plan and an explicit face selection are requests, never captures.
++// No stored snapshots, tokens, records, keys or writer callbacks as inputs.
++import {isDeepStrictEqual as equal} from 'node:util';
++import {REVISION} from 'three';
++import {createPreview,plannedRecipe,saveRecipe} from '../preview.mjs';
++import {decodeExactLocator} from '../semantic_source/exact_locator.mjs';
++import {readColor} from '../local_edit_command/local_overrides.mjs';
++import {check,reference,read,difference} from './readback.mjs';
++
++function withFace(seed,count,index,lod,face,fn) {
++  check([seed,count,index,face].every(v=>Number.isSafeInteger(v) && v>=0 && !Object.is(v,-0)) &&
++    seed>0 && index<count,'INVALID_PLAN_OR_FACE');
++  const plan = plannedRecipe(seed,count,index);
++  check(plan.ok,plan.code);
++  const saved = saveRecipe(plan.recipe);
++  check(saved.ok && saved.json===plan.json,'SAVE_MISMATCH');
++  const session = createPreview();
++  try {
++    const {ok,code,bridge,recipe,sourceStatus} = session.load(saved.json,lod);
++    check(ok,code);
++    const id = recipe.lotId;
++    const host = bridge.getHost(id), record = host?.current;
++    check(sourceStatus==='HOST_CURRENT' && equal(recipe,saved.recipe) && record &&
++      record===bridge.getRecord(id) && record.seed===seed && record.lot.index===index &&
++      record.lot.id===id && record.lot.frontageW===recipe.frontageW &&
++      record.lot.lotDepth===recipe.lotDepth && bridge.lod===lod,'SOURCE_MISMATCH');
++    const edits = bridge.localEdits(id,record), source = edits.source;
++    const hit = source.resolve(source.memberAt(face));
++    const {memberId,sourcePart:part,sourceIndex,start,end} = hit;
++    const {role,lod:tier} = part;
++    const rows = source.select({memberId,role,lod:tier});
++    check(rows.length===1 && rows[0].member===part && rows[0].sourceIndex===sourceIndex &&
++      start===rows[0].start && end===rows[0].end && start<=face*3 && face*3<end,'PICK_MISMATCH');
++    const target = source.locate(rows[0].member);
++    check(target.key===hit.key && source.resolve(target).sourcePart===part,'KEY_MISMATCH');
++    const selection = JSON.stringify([seed,count,index,lod,face,id,memberId,role,tier,sourceIndex,start,end]);
++    return fn({session,recipe,bridge,host,record,edits,source,part,target,selection,row:rows[0]});
++  } finally { session.dispose(); }
++}
++
++export function describeFace(seed,count,index,lod,face) {
++  check(arguments.length===5,'EXPECTED_PLAN_AND_FACE');
++  return withFace(seed,count,index,lod,face,view=>view.selection);
++}
++
++function elapsed(start) {
++  const {user,system} = process.cpuUsage(start.cpu);
++  return {cpuUs:user+system,wallMs:performance.now()-start.wall};
++}
++const clock = () => ({cpu:process.cpuUsage(),wall:performance.now()});
++
++function execute(view,stage,value,previous) {
++  const {session,recipe,bridge,host,record,edits,source,part,target,row} = view;
++  const {lotId:id} = recipe;
++  const {members} = source.audit();
++  const {generation,...location} = decodeExactLocator(target.address);
++  check(generation===record.objectRev.serial,'GENERATION_MISMATCH');
++  // Compare all source parts and tags, excluding only per-generation identity.
++  const description = {recipe,location,building:record.building,lot:record.lot,edit:record.edit,
++    tags:record.tags.map(({objectRev,...tag})=>tag),
++    ranges:members.map(({member,tag,...range})=>range)};
++  const identities = {session,bridge,host,record,building:record.building,part,key:target.key,edits};
++  for (const old of previous) {
++    check(old.report.generation!==generation &&
++      Object.keys(identities).every(k=>old.identities[k]!==identities[k]),'REUSED_GENERATION');
++    check(equal(description,old.description),'SOURCE_DRIFT');
++  }
++
++  const expected = reference(record,bridge.lod,members);
++  const before = read(bridge,record,expected,stage+'.before');
++  if (previous.length) {
++    const delta = difference(previous[0].base,before.arrays);
++    check(Object.values(delta).every(n=>n===0),'BASE_DRIFT');
++  }
++  const command = {cmdId:'paint',baseRev:edits.state().rev,target,intent:'exact',field:'color',value};
++  check(command.baseRev===1 && bridge.getColorVersion(id)===0,'DIRTY_SESSION');
++  const rejected = {};
++  for (const old of previous) {
++    const lookup = bridge.lookupMemberByKey(old.target.key);
++    const denied = edits.submit({...command,target:old.target,value:old.report.receipt.value});
++    check(lookup.code==='FOREIGN_KEY' && denied.code==='INVALID_TARGET' &&
++      edits.state().receipts.length===0 && edits.state().rev===1 && bridge.getColorVersion(id)===0,
++      'OLD_KEY_ACCEPTED');
++    rejected[old.report.stage] = [lookup.code,denied.code];
++  }
++  if (previous.length) read(bridge,record,expected,stage+'.rejected');
++  const result = edits.submit(command);
++  check(result.ok,result.code);
++  check(result.status==='APPLIED','NO_WRITE:'+stage);
++  const vertices = new Set(expected.index.subarray(row.start,row.end));
++  for (const v of vertices) expected.color.set(value,v*3);
++  const after = read(bridge,record,expected,stage+'.after');
++  const version = bridge.getColorVersion(id);
++  const actual = readColor(after.arrays,row);
++  const {receipt,rev,updatedVertices} = result;
++  check(updatedVertices===vertices.size && version===1 && rev===2 && edits.state().rev===rev &&
++    edits.state().receipts.length===1 && receipt.address===target.address &&
++    equal(receipt.before,readColor(before.arrays,row)) && equal(receipt.value,value) &&
++    equal(actual,value.map(Math.fround)) && host.current===record,'WRITE_MISMATCH');
++  const changedBytes = difference(before.arrays,after.arrays);
++  check(changedBytes.color>0,'UNCHANGED_DISPLAY');
++  return {identities,description,target,base:before.arrays,arrays:after.arrays,
++    report:{stage,generation,location,sourceIndex:row.sourceIndex,start:row.start,end:row.end,
++      rangeCount:members.length,triangles:after.arrays.triangle_member.length,
++      rejected,receipt,rev,updatedVertices,version,actual,changedBytes,
++      before:before.summary,after:after.summary}};
++}
++
++export function runABA(seed,count,index,lod,selection,a,b) {
++  check(arguments.length===7 && typeof selection==='string' && typeof lod==='string','EXPECTED_PLAN_PICK_AND_COLORS');
++  const start = clock();
++  const pick = JSON.parse(selection);
++  check(Array.isArray(pick) && pick.length===12,'INVALID_SELECTION');
++  const runs = [];
++  for (const [stage,value] of [['A1',a],['B',b],['A2',a]]) {
++    const t = clock();
++    const run = withFace(seed,count,index,lod,pick[4],view=>{
++      check(view.selection===selection,'SELECTION_MISMATCH');
++      return execute(view,stage,value,runs);
++    });
++    run.report.time = elapsed(t);
++    runs.push(run);
++  }
++  const [first,middle,last] = runs;
++  const changed = difference(first.arrays,middle.arrays);
++  const restored = difference(first.arrays,last.arrays);
++  check(changed.color>0 && Object.keys(changed).every(k=>k==='color'||!changed[k]),'INVALID_B_DELTA');
++  check(Object.values(restored).every(n=>n===0),'A2_DRIFT');
++  return {status:'STATIC_COLOR_ABA_OK',scope:'same-process fresh sessions',three:REVISION,
++    recipe:first.description.recipe,selection,stages:runs.map(r=>r.report),
++    changedBytesA1B:changed,changedBytesA1A2:restored,time:elapsed(start)};
++}
+diff --git a/research/preview/editability_aba/faults.mjs b/research/preview/editability_aba/faults.mjs
+new file mode 100644
+index 0000000..aef69bb
+--- /dev/null
++++ b/research/preview/editability_aba/faults.mjs
+@@ -0,0 +1,57 @@
++// Test-only ESM routing. Load the real preview, then damage a returned copy
++// after the real write. Recompute even its advertised hashes. No runner hook.
++import {registerHooks} from 'node:module';
++import {createPreview as fresh} from '../preview.mjs';
++import {hashes} from '../buffers.mjs';
++export {plannedRecipe,saveRecipe} from '../preview.mjs';
++
++let fault, loads;
++export function createPreview() {
++  const preview = fresh();
++  return {...preview,load(...args) {
++    const result = preview.load(...args);
++    const b = result.bridge, stage = ++loads;
++    let reads = 0;
++    const edited = () => b.getColorVersion(result.recipe.lotId)===1;
++    return {...result,bridge:{...b,
++      readBuffers(id) {
++        const copy = b.readBuffers(id);
++        if (!edited()) return copy;
++        reads++;
++        const {arrays:a} = copy;
++        if (fault==='display') {
++          if (stage===3 && reads===2) a.color[0] += 1;
++        } else if (fault==='unselected') {
++          if (stage===2) a.color[3*a.index.at(-1)] = 0.981;
++        } else if (stage===3 && Object.hasOwn(a,fault)) {
++          // Damage one interior component. Keep lengths, layout and types valid.
++          const arr = a[fault];
++          arr[5] += 1;
++        }
++        return {...copy,hashes:hashes(a)};
++      },
++      memberAt(id,hit) {
++        const actual = b.memberAt(id,hit);
++        return fault==='face' && edited() && hit.faceIndex===4 ? 'other' : actual;
++      },
++    }};
++  }};
++}
++
++export async function faultRunner() {
++  const url = new URL('./editability_aba.mjs?fault-test',import.meta.url);
++  const hook = registerHooks({resolve(name,context,next) {
++    if (context.parentURL===url.href && name==='../preview.mjs') {
++      return {url:import.meta.url,shortCircuit:true};
++    }
++    return next(name,context);
++  }});
++  try {
++    const {runABA} = await import(url);
++    return (name,...args) => {
++      loads = 0;
++      fault = name;
++      return runABA(...args);
++    };
++  } finally { hook.deregister(); }
++}
+diff --git a/research/preview/editability_aba/readback.mjs b/research/preview/editability_aba/readback.mjs
+new file mode 100644
+index 0000000..a738c61
+--- /dev/null
++++ b/research/preview/editability_aba/readback.mjs
+@@ -0,0 +1,85 @@
++// VW-464. Compare actual active draw bytes, including the complete vertex storage.
++// All references are built locally from the current 605 building.
++import {Mesh,MeshBasicMaterial} from 'three';
++import {isDeepStrictEqual as equal} from 'node:util';
++import {bakeSector} from '../../../web/tw-buildings/city/bake.mjs';
++import {activeBuffers,hashes} from '../buffers.mjs';
++import {createDisplayResources} from '../display_resource.mjs';
++
++export function check(condition,reason) {
++  if (!condition) throw Error(reason);
++}
++
++const names = ['position','normal','color','uv','aSem','index','triangle_member'];
++const bytes = a => Buffer.from(a.buffer,a.byteOffset,a.byteLength);
++function compare(actual,expected,label) {
++  check(Object.keys(actual).length===names.length,'BUFFER_COUNT');
++  for (const name of names) {
++    const a = actual[name], b = expected[name];
++    const Type = name==='index'||name==='triangle_member' ? Uint32Array : Float32Array;
++    check(a instanceof Type && b instanceof Type && a.length && bytes(a).equals(bytes(b)),
++      label + ':' + name);
++  }
++}
++
++export function reference({building},lod,rows) {
++  const baked = bakeSector(building.parts,{owner:building.id,keyColors:building.paletteColors});
++  try {
++    baked.apply({macro:lod!=='detail',detail:lod!=='macro'});
++    const {arrays,members} = activeBuffers(baked);
++    check(rows.length===members.size,'MEMBER_COUNT');
++    for (const row of rows) {
++      const r = members.get(row.memberId);
++      check(r?.partIndex===row.sourceIndex && r.tier===row.lod &&
++        r.start===row.start && r.end===row.end,'RANGE_MISMATCH');
++    }
++    for (const a of Object.values(arrays)) check(a.every(Number.isFinite),'NON_FINITE');
++    return arrays;
++  } finally { baked.geometry.dispose(); }
++}
++
++function display(bridge,id,arrays,ids) {
++  const resources = createDisplayResources();
++  try {
++    const publication = resources.swap({bridge,id,material:new MeshBasicMaterial({vertexColors:true})});
++    check(publication.ok,publication.reason);
++    const reader = resources.acquireReader(publication.id);
++    check(reader.ok,reader.reason);
++    try {
++      const sector = reader.read().sector;
++      const {geometry:g,material} = new Mesh(sector.geometry,sector.material);
++      const {position,normal,color,uv,aSem,aUv,aCol} = g.attributes;
++      check(g.drawRange.start===0 && g.drawRange.count===arrays.index.length &&
++        material.vertexColors && g.index.itemSize===1 &&
++        [position,normal,color,uv,aSem].every((attr,i)=>attr.itemSize===[3,3,3,2,4][i] && !attr.normalized) &&
++        color===aCol && uv===aUv && equal(sector.partIds,ids),'DISPLAY_MAPPING');
++      const draw = {position:position.array,normal:normal.array,color:color.array,uv:uv.array,
++        aSem:aSem.array,index:g.index.array,triangle_member:sector.triangle_member};
++      compare(draw,arrays,'DISPLAY');
++      return hashes(draw);
++    } finally { reader.release(); }
++  } finally { resources.dispose(); }
++}
++
++export function read(bridge,record,expected,stage) {
++  const {id,parts} = record.building;
++  const {arrays,partIds,hashes:reported} = bridge.readBuffers(id);
++  compare(arrays,expected,stage);
++  const computed = hashes(arrays);
++  check(equal(reported,computed) && equal(partIds,parts.map(p=>p.id)),'READBACK_METADATA');
++  for (const [faceIndex,owner] of arrays.triangle_member.entries()) {
++    check(bridge.memberAt(id,{faceIndex})===parts[owner].id,'FACE_OWNER');
++  }
++  const sizes = Object.fromEntries(names.map(k=>[k,arrays[k].byteLength]));
++  return {arrays,summary:{bytes:sizes,sha256:computed,displaySha256:display(bridge,id,arrays,partIds)}};
++}
++
++export function difference(left,right) {
++  return Object.fromEntries(names.map(k=>{
++    const a = bytes(left[k]), b = bytes(right[k]);
++    check(a.length===b.length,'SIZE_DRIFT');
++    let count = 0;
++    for (let i=0;i<a.length;i++) if (a[i]!==b[i]) count++;
++    return [k,count];
++  }));
++}
+diff --git a/research/preview/editability_aba/test.mjs b/research/preview/editability_aba/test.mjs
+new file mode 100644
+index 0000000..4541226
+--- /dev/null
++++ b/research/preview/editability_aba/test.mjs
+@@ -0,0 +1,218 @@
++import assert from 'node:assert/strict';
++import {createHash} from 'node:crypto';
++import {REVISION} from 'three';
++import {bakeSector} from '../../../web/tw-buildings/city/bake.mjs';
++import {createPreview,plannedRecipe} from '../preview.mjs';
++import {describeFace,runABA} from './editability_aba.mjs';
++import {faultRunner} from './faults.mjs';
++
++const clock = performance.now(), cpu = process.cpuUsage();
++const cases = {P:new Set(),N:new Set(),JP:new Set(),JN:new Set()};
++function test(group,name,fn) {
++  fn();
++  if (!cases[group].has(name)) console.log(group,name);
++  cases[group].add(name);
++}
++const sha = a => createHash('sha256').update(a).digest('hex');
++const colors = [[0.1,0.7,0.3],[0.9,0.23,0.4]];
++const plan = [11,1,0,'all'], choice = describeFace(...plan,3);
++const args = [...plan,choice,...colors];
++
++function exercise(seed,count,index,lod,face,rgb) {
++  const input = [seed,count,index,lod];
++  const selection = describeFace(...input,face);
++  const result = runABA(...input,selection,...rgb);
++  const {recipe,stages,changedBytesA1B:delta,changedBytesA1A2:restored} = result;
++  assert.equal(result.status,'STATIC_COLOR_ABA_OK');
++  const [a,b,c] = stages;
++  test('P','ordered three stages with distinct generations',()=>{
++    assert.deepEqual(stages.map(x=>x.stage),['A1','B','A2']);
++    assert.equal(new Set(stages.map(x=>x.generation)).size,3);
++  });
++  test('P','each stage writes from the same pristine base',()=>{
++    for (const s of stages) {
++      assert.deepEqual(s.before,a.before);
++      assert.deepEqual(s.receipt.before,a.receipt.before);
++      assert.equal(s.receipt.status,'APPLIED');
++      assert.equal(s.rev,2);
++      assert.equal(s.version,1);
++    }
++  });
++  test('P','B changes display color only',()=>{
++    assert.ok(delta.color>0);
++    assert.deepEqual(Object.keys(delta).filter(k=>delta[k]),['color']);
++    assert.notEqual(a.after.sha256.color,b.after.sha256.color);
++  });
++  test('P','A2 reproduces all seven outputs',()=>{
++    assert.equal(Object.keys(restored).length,7);
++    assert.ok(Object.values(restored).every(n=>n===0));
++    assert.deepEqual(c.after,a.after);
++  });
++  test('P','explicit selection retains source index, role, range and tier',()=>{
++    for (const s of stages) {
++      assert.deepEqual(s.location,a.location);
++      assert.deepEqual(JSON.parse(selection),[...input,face,recipe.lotId,s.location.memberId,
++        s.location.role,s.location.lod,s.sourceIndex,s.start,s.end]);
++    }
++  });
++  test('P','exact requested RGB rounded once to Float32',()=>{
++    for (const [i,s] of stages.entries()) {
++      assert.deepEqual(s.actual,rgb[i%2].map(Math.fround));
++      assert.deepEqual(s.receipt.value,rgb[i%2]);
++    }
++  });
++  test('JP','Three publication reads back all arrays before and after',()=>{
++    assert.equal(result.three,'180');
++    for (const s of stages) for (const copy of [s.before,s.after]) {
++      assert.deepEqual(copy.displaySha256,copy.sha256);
++    }
++  });
++  test('JP','new local command ledger binds a distinct live address',()=>{
++    assert.equal(new Set(stages.map(s=>s.receipt.address)).size,3);
++    for (const s of stages) assert.equal(s.receipt.baseRev,1);
++  });
++  test('JN','previous live keys rejected by lookup and submit',()=>{
++    for (const s of [b,c]) assert.deepEqual(s.rejected.A1,['FOREIGN_KEY','INVALID_TARGET']);
++    assert.deepEqual(c.rejected.B,c.rejected.A1);
++  });
++
++  // Independent oracle using direct tier lists, no runner comparison helpers.
++  const preview = createPreview();
++  const saved = plannedRecipe(...input.slice(0,3));
++  const {bridge} = preview.load(saved.json,lod), id = recipe.lotId;
++  const record = bridge.getHost(id).current;
++  const {building} = record;
++  const ref = bakeSector(building.parts,{owner:id,keyColors:building.paletteColors});
++  try {
++    const tiers = lod==='all' ? ['macro','detail'] : [lod];
++    const indices = new Uint32Array(tiers.flatMap(t=>ref.lists[t]));
++    const owner = new Uint32Array(indices.length/3);
++    let base = 0;
++    for (const tier of tiers) {
++      for (const [i,r] of ref.ranges.entries()) if (r.tier===tier) owner.fill(i,(base+r.start)/3,(base+r.end)/3);
++      base += ref.lists[tier].length;
++    }
++    const r = ref.ranges[owner[face]];
++    const vertices = new Set(ref.lists[r.tier].slice(r.start,r.end));
++    const before = bridge.readBuffers(id).arrays;
++    test('JP','saved recipe and real HOST tags identify the selected hit',()=>{
++      assert.deepEqual(recipe,saved.recipe);
++      const tag = record.tags[owner[face]];
++      assert.equal(tag.owner,id);
++      assert.equal(tag.memberId,bridge.memberAt(id,{faceIndex:face}));
++      assert.equal(tag.memberId,a.location.memberId);
++      assert.equal(tag.role,a.location.role);
++      assert.equal(tag.lod,a.location.lod);
++    });
++    test('JP','direct tier lists reconstruct active index and every triangle owner',()=>{
++      assert.equal(sha(indices),a.after.sha256.index);
++      assert.equal(sha(owner),a.after.sha256.triangle_member);
++      assert.equal(a.triangles,owner.length);
++    });
++    test('P','full attribute lengths including vertices hidden by LOD',()=>{
++      for (const [k,v] of Object.entries(before)) {
++        assert.equal(a.before.bytes[k],v.byteLength);
++        assert.equal(a.before.sha256[k],sha(v));
++        for (const s of stages) assert.equal(s.after.bytes[k],v.byteLength);
++      }
++      assert.equal(a.after.bytes.color,ref.geometry.attributes.aCol.array.byteLength);
++    });
++    test('JP','non-color attributes match independent bakeSector storage',()=>{
++      const g = ref.geometry.attributes;
++      for (const [k,attr] of Object.entries({position:g.position,normal:g.normal,uv:g.aUv,aSem:g.aSem})) {
++        for (const s of stages) assert.equal(sha(attr.array),s.after.sha256[k]);
++      }
++    });
++    test('JP','actual tier vertex set and preservation of every unselected component',()=>{
++      for (const [i,s] of stages.entries()) {
++        const expected = ref.geometry.attributes.aCol.array.slice();
++        for (const v of vertices) expected.set(rgb[i%2],v*3);
++        assert.equal(s.updatedVertices,vertices.size);
++        assert.equal(sha(expected),s.after.sha256.color);
++      }
++    });
++    test('P','changed byte counts from independent typed views',()=>{
++      const raw = rgb.map(value=>new Uint8Array(new Float32Array(value).buffer));
++      assert.equal(delta.color,vertices.size*raw[0].filter((v,i)=>v!==raw[1][i]).length);
++    });
++    test('JP','LOD-local offsets exclude hidden tiers and offset combined detail once',()=>{
++      const offset = lod==='all' && r.tier==='detail' ? ref.lists.macro.length : 0;
++      assert.deepEqual([a.start,a.end],[offset+r.start,offset+r.end]);
++      assert.equal(a.rangeCount,ref.ranges.filter(r=>tiers.includes(r.tier)).length);
++    });
++    if (index>0) test('P','non-first district lot and endpoint RGB',()=>{
++      assert.notEqual(id,plannedRecipe(seed,count).recipe.lotId);
++      assert.deepEqual(a.actual,[0,1,0]);
++    });
++  } finally { ref.geometry.dispose(); preview.dispose(); }
++  console.log(JSON.stringify(result));
++}
++
++assert.equal(REVISION,'180');
++for (const seed of [11,17,23]) for (const lod of ['all','macro','detail']) {
++  exercise(seed,1,0,lod,lod==='all'?171:11,colors);
++}
++exercise(31,2,1,'all',0,[[0,1,0],[1,0,1]]);
++exercise(11,1,0,'all',2461,colors);
++
++function reject(group,name,fn,reason) {
++  test(group,name,()=>assert.throws(fn,{message:reason}));
++}
++const bad = (name,params,reason)=>reject('N',name,()=>runABA(...params),reason);
++bad('extra capture token',[...args,'second'],'EXPECTED_PLAN_PICK_AND_COLORS');
++bad('hash object instead of pick',[...plan,{sha256:'abc'},...colors],'EXPECTED_PLAN_PICK_AND_COLORS');
++bad('unsupported view',[11,1,0,'hidden',choice,...colors],'INVALID_LOD');
++bad('invalid lot index',[11,1,1,'all',choice,...colors],'INVALID_PLAN_OR_FACE');
++bad('invalid seed',[0,1,0,'all',choice,...colors],'INVALID_PLAN_OR_FACE');
++bad('unselected face',[...plan,choice.replace(',3,',',9999999,'),...colors],'INVALID_FACE');
++bad('fake role',[...plan,choice.replace('cladding','glass'),...colors],'SELECTION_MISMATCH');
++bad('same-name wrong tier',[...plan,choice.replace('macro','detail'),...colors],'SELECTION_MISMATCH');
++bad('range relabelled',[...plan,choice.replace(',36]',',33]'),...colors],'SELECTION_MISMATCH');
++bad('extra field in RGB',[...args.slice(0,5),Object.assign([...colors[0]],{field:'height'}),colors[1]],'INVALID_RGB');
++bad('negative zero',[...args.slice(0,5),[0,-0,0],colors[1]],'INVALID_RGB');
++bad('NaN in B',[...args.slice(0,6),[1,NaN,1]],'INVALID_RGB');
++bad('out of gamut',[...args.slice(0,5),[2,0,0],colors[1]],'INVALID_RGB');
++bad('no B difference after Float32 rounding',[...args.slice(0,6),[0.1+1e-12,0.7,0.3]],'INVALID_B_DELTA');
++const getter = [0,0,0];
++Object.defineProperty(getter,1,{get(){throw Error('getter executed');}});
++bad('accessor not invoked',[...args.slice(0,5),getter,colors[1]],'INVALID_RGB');
++
++const p = createPreview(), other = createPreview();
++try {
++  const {bridge,recipe:{lotId:id}} = p.load(plannedRecipe(11).json);
++  const b = other.load(plannedRecipe(17).json).bridge;
++  const host = bridge.getHost(id), record = host.current;
++  const old = bridge.localEdits(id,record), target = old.source.memberAt(3);
++  const copy = {building:structuredClone(record.building),arrays:structuredClone(bridge.readBuffers(id)),
++    captureId:'second',captureToken:'different'};
++  reject('JN','real copied A2 and changed token are not inputs',()=>runABA({
++    A1:record,B:b.getRecord(id),A2:copy}),'EXPECTED_PLAN_PICK_AND_COLORS');
++  assert.equal(bridge.memberAt(id,{faceIndex:3}),b.memberAt(id,{faceIndex:3}));
++  reject('JN','different real seed with same named hit',()=>runABA(17,...args.slice(1)),'SELECTION_MISMATCH');
++  const original = [...bridge.readBuffers(id).arrays.color.slice(0,3)];
++  reject('JN','B command equals original color',()=>runABA(...args.slice(0,6),original),'NO_WRITE:B');
++  const cmd = {cmdId:'test',target,field:'color',intent:'exact',baseRev:1,value:colors[0]};
++  host.edit({mode:'set_floors',floors:3});
++  const restored = host.edit(null);
++  const next = bridge.previewCurrent(id,restored);
++  const edits = next.localEdits(id,restored);
++  test('JN','wrong generation on a live HOST after restore',()=>{
++    assert.equal(old.submit(cmd).code,'STALE_SOURCE');
++    assert.equal(edits.submit(cmd).code,'INVALID_TARGET');
++    assert.equal(edits.submit({...cmd,target:{...edits.source.memberAt(3),address:target.address}}).code,'INVALID_TARGET');
++    assert.equal(edits.state().receipts.length,0);
++  });
++} finally { p.dispose(); other.dispose(); }
++
++const inject = await faultRunner();
++assert.equal(inject('control',...args).status,'STATIC_COLOR_ABA_OK');
++for (const k of ['index','position','normal','color','uv','aSem','triangle_member']) {
++  reject('JN','damaged real A2 readback with recomputed digest '+k,()=>inject(k,...args),'A2.after:'+k);
++}
++reject('JN','interior face lies about its owner',()=>inject('face',...args),'FACE_OWNER');
++reject('JN','additional unselected B vertex',()=>inject('unselected',...args),'B.after:color');
++reject('JN','publication differs from bridge',()=>inject('display',...args),'DISPLAY:color');
++const counts = Object.fromEntries(Object.entries(cases).map(([k,v])=>[k,v.size]));
++assert.ok(counts.P>=8 && counts.N>=12 && counts.JP>=6 && counts.JN>=8);
++console.log('PASS',JSON.stringify({counts,node:process.version,three:REVISION,
++  cpuUs:process.cpuUsage(cpu),wallMs:performance.now()-clock}));
+diff --git a/research/preview/index.mjs b/research/preview/index.mjs
+new file mode 100644
+index 0000000..1539703
+--- /dev/null
++++ b/research/preview/index.mjs
+@@ -0,0 +1,24 @@
++// Static Node entry only. No shared state, automatic generation or implicit editor.
++import {createMemberBridge} from './vw573_member_bridge/member_bridge.mjs';
++import {createPreview, plannedRecipe, saveRecipe} from './preview.mjs';
++import {decodeExactLocator} from './semantic_source/exact_locator.mjs';
++import {ManualPartTransactionPort} from '../vw_636/manualPartTransaction.mjs';
++import {ManualWallOpeningSession} from '../vw_657/manualWallOpeningAdapter.mjs';
++import {createPartWithOptionalDefaults, previewMaterialChange, applyMaterialChange,
++  previewThicknessChange, applyThicknessChange} from '../vw_659/manualMaterialThicknessConsumer.mjs';
++import {createEditInput} from '../../tools/edit_input/index.mjs';
++import {attachEditorGesture} from '../../tools/editor_gesture/index.mjs';
++import {openVariants} from './variant_role/variants.mjs';
++import {openInstance} from './instance_appearance/instance.mjs';
++import {openLayout} from './layout_edit/session.mjs';
++import {openOrnament} from './ornament_plan/session.mjs';
++import {openSeam} from './seam_plan/session.mjs';
++import {createDisplayResources, createSharedResourceRegistry, createConfigPublisher} from './display_resource.mjs';
++
++export const source = Object.freeze({createMemberBridge, createPreview, plannedRecipe, saveRecipe, decodeExactLocator});
++export const freebuild = Object.freeze({ManualPartTransactionPort, ManualWallOpeningSession,
++  createPartWithOptionalDefaults, previewMaterialChange, applyMaterialChange,
++  previewThicknessChange, applyThicknessChange, createEditInput, attachEditorGesture});
++export const style = Object.freeze({openVariants, openInstance});
++export const constraints = Object.freeze({openLayout, openOrnament, openSeam});
++export const display = Object.freeze({createDisplayResources, createSharedResourceRegistry, createConfigPublisher});
+diff --git a/research/preview/instance_appearance/instance.mjs b/research/preview/instance_appearance/instance.mjs
+new file mode 100644
+index 0000000..15352f9
+--- /dev/null
++++ b/research/preview/instance_appearance/instance.mjs
+@@ -0,0 +1,110 @@
++// VW-568. Each instance uses a fresh HOST child. Each loan owns an independent
++// display copy. The mutable Mesh is never an input to a color command.
++import {Mesh,MeshBasicMaterial} from 'three';
++import {isDeepStrictEqual} from 'node:util';
++import {isMemberBridge} from '../vw573_member_bridge/member_bridge.mjs';
++import {createDisplayResources} from '../display_resource.mjs';
++import {hashes} from '../buffers.mjs';
++import {openVariants} from '../variant_role/variants.mjs';
++
++function inspect(sector,state,expected) {
++  const {geometry:g,material,triangle_member,partIds} = sector;
++  const mesh = new Mesh(g,material);
++  const {position,normal,color,uv,aSem} = g.attributes;
++  const attributes = [position,normal,color,uv,aSem,g.index];
++  const arrays = {position:position.array,normal:normal.array,color:color.array,
++    uv:uv.array,aSem:aSem.array,index:g.index.array,triangle_member};
++  const storage = Object.values(arrays);
++  const view = Object.freeze({mesh,state,triangle_member,partIds:Object.freeze(partIds)});
++  let invalid = false;
++  const invalidate = ()=>{ invalid = true; };
++  g.addEventListener('dispose',invalidate);
++  material.addEventListener('dispose',invalidate);
++
++  function read() {
++    const a = g.attributes;
++    const live = [a.position,a.normal,a.color,a.uv,a.aSem,g.index];
++    if (invalid || mesh.geometry!==g || mesh.material!==material ||
++        !material.vertexColors || material.version!==0 || material.map!==null ||
++        !material.color.toArray().every(v=>v===1) ||
++        a.aCol!==color || a.aUv!==uv || Object.keys(a).length!==7 ||
++        g.drawRange.start!==0 || g.drawRange.count!==arrays.index.length ||
++        live.some((attr,i)=>attr!==attributes[i] || attr.array!==storage[i] ||
++          attr.version!==0 || attr.normalized || attr.itemSize!==[3,3,3,2,4,1][i] ||
++          attr.count!==attr.array.length/attr.itemSize) ||
++        !isDeepStrictEqual(partIds,expected.partIds) ||
++        !isDeepStrictEqual(hashes(arrays),expected.hashes)) {
++      invalid = true;
++      throw Error('INVALID_DISPLAY');
++    }
++    return view;
++  }
++  return read;
++}
++
++export function openInstance(root,id,record) {
++  if (arguments.length!==3 || !isMemberBridge(root)) throw Error('EXPECTED_ROOT_ID_RECORD');
++  const child = root.previewCurrent(id,record);
++  let editor;
++  try { editor = openVariants(child,id,record); }
++  catch (error) { child.dispose(); throw error; }
++  const {history} = editor;
++  let current = null, closed = false;
++
++  function check() {
++    if (closed) throw Error('CLOSED');
++    if (child.getRecord(id)!==record) throw Error('STALE_SOURCE');
++    current?.read();
++  }
++  function edit(fn,args) {
++    check();
++    const result = fn(...args);
++    if (result.ok) current = null; // withdraw, but the borrower still holds the old resources
++    return result;
++  }
++  function borrow() {
++    check();
++    if (current) throw Error('ALREADY_BORROWED');
++    const state = history.state();
++    const {hashes:expected,partIds} = child.readBuffers(id);
++    const resources = createDisplayResources();
++    const material = new MeshBasicMaterial({vertexColors:true});
++    const publication = resources.swap({bridge:child,id,material});
++    if (!publication.ok) {
++      material.dispose();
++      throw Error(publication.reason);
++    }
++    const reader = resources.acquireReader(publication.id);
++    // Retire immediately. VW-565 / VW-582 keep geometry and material until release.
++    resources.dispose();
++    if (!reader.ok) throw Error(reader.reason);
++    try {
++      let read = inspect(reader.read().sector,state,{hashes:expected,partIds});
++      read();
++      const loan = Object.freeze({
++        read() {
++          if (!reader.read() || current!==loan || state!==history.state()) throw Error('STALE_LOAN');
++          if (child.getRecord(id)!==record) throw Error('STALE_SOURCE');
++          return read();
++        },
++        release() {
++          if (current===loan) current = null;
++          const result = reader.release();
++          read = null;
++          if (result.ok && resources.getStats().cleanupErrors) throw Error('DISPOSE_FAILED');
++          return result;
++        },
++      });
++      current = loan;
++      return loan;
++    } catch (error) { reader.release(); throw error; }
++  }
++  return Object.freeze({
++    preview(...args) { check(); return editor.preview(...args); },
++    apply(...args) { return edit(editor.apply,args); },
++    undo(...args) { return edit(history.undo,args); },
++    redo(...args) { return edit(history.redo,args); },
++    borrow,
++    close() { closed = true; current = null; child.dispose(); },
++  });
++}
+diff --git a/research/preview/instance_appearance/test.mjs b/research/preview/instance_appearance/test.mjs
+new file mode 100644
+index 0000000..974dc3f
+--- /dev/null
++++ b/research/preview/instance_appearance/test.mjs
+@@ -0,0 +1,369 @@
++import assert from 'node:assert/strict';
++import {REVISION,Mesh,Scene,Box3,BufferAttribute} from 'three';
++import {createMemberBridge} from '../vw573_member_bridge/member_bridge.mjs';
++import {createPreview,plannedRecipe} from '../preview.mjs';
++import {createSharedResourceRegistry} from '../display_resource.mjs';
++import {hashes} from '../buffers.mjs';
++import {reference,difference} from '../editability_aba/readback.mjs';
++import {openInstance} from './instance.mjs';
++
++assert.equal(REVISION,'180');
++const cases = {P:new Set(),N:new Set(),JP:new Set(),JN:new Set()};
++function test(group,name,fn) {
++  fn();
++  if (!cases[group].has(name)) console.log(group,name);
++  cases[group].add(name);
++}
++const warm = 'warm_terracotta', cool = 'cool_slate';
++const colors = {
++  [warm]:{cladding:0xc28a6b,mullion:0x5c3e32,frame:0x3b2a24},
++  [cool]:{cladding:0x7b8b9c,mullion:0x41505e,frame:0x26323d},
++};
++function draw({mesh,triangle_member}) {
++  const g = mesh.geometry;
++  const {position,normal,aCol,aUv,aSem,color,uv} = g.attributes;
++  assert.ok(mesh instanceof Mesh && g.isBufferGeometry && mesh.material.vertexColors);
++  assert.equal(aCol,color);
++  assert.equal(aUv,uv);
++  const attrs = [position,normal,color,uv,aSem,g.index];
++  assert.ok(attrs.every(a=>a instanceof BufferAttribute && !a.normalized));
++  assert.deepEqual(attrs.map(a=>a.itemSize),[3,3,3,2,4,1]);
++  assert.deepEqual(g.drawRange,{start:0,count:triangle_member.length*3});
++  return {position:position.array,normal:normal.array,color:color.array,uv:uv.array,
++    aSem:aSem.array,index:g.index.array,triangle_member};
++}
++function verify(loan,expected,root,id) {
++  const v = loan.read(), actual = draw(v);
++  assert.deepEqual(actual,expected);
++  assert.deepEqual(hashes(actual),hashes(expected));
++  assert.deepEqual(v.partIds,root.getRecord(id).building.parts.map(p=>p.id));
++  for (const [faceIndex,index] of actual.triangle_member.entries()) {
++    assert.equal(root.memberAt(id,{faceIndex}),v.partIds[index]);
++  }
++  return actual;
++}
++function watch(loan) {
++  const {mesh} = loan.read();
++  const counts = [0,0];
++  [mesh.geometry,mesh.material].forEach((r,i)=>{
++    r.addEventListener('dispose',e=>{ if (e.target===r) counts[i]++; });
++  });
++  return n=>{ assert.deepEqual(counts,[n,n]); return [...counts]; };
++}
++function cost(va,vb) {
++  const a = draw(va), b = draw(vb);
++  const bytes = Object.fromEntries(Object.entries(a).map(([k,v])=>[k,v.byteLength]));
++  const total = Object.values(bytes).reduce((x,y)=>x+y);
++  const buffers = new Set(), attrs = new Set();
++  for (const view of [va,vb]) {
++    const g = view.mesh.geometry;
++    for (const attr of [...Object.values(g.attributes),g.index]) attrs.add(attr);
++    for (const x of Object.values(draw(view))) buffers.add(x.buffer);
++  }
++  assert.equal(buffers.size,14);
++  assert.equal(attrs.size,12);
++  for (const k of Object.keys(a)) assert.equal(bytes[k],b[k].byteLength);
++  const unique = [...buffers].reduce((s,b)=>s+b.byteLength,0);
++  assert.equal(unique,2*total);
++  return {bytes,perMesh:total,uniqueBytes:unique,sharedBytes:2*total-unique,
++    buffers:buffers.size,attributes:attrs.size};
++}
++const pair = plan=>plan.candidates.slice(0,2);
++const no = (result,code)=>assert.deepEqual(result,{ok:false,code});
++function matrix(seed,lod,firstA) {
++  const root = createMemberBridge({seed,lod,districtCount:2});
++  const [id,other] = root.buildingIds;
++  const record = root.getRecord(id), {building} = record;
++  const initial = root.readBuffers(id), neighbor = root.readBuffers(other);
++  const copy = structuredClone(record);
++  const rows = root.semanticSource(id,record).audit().members;
++  const base = reference(record,lod,rows);
++  const A = openInstance(root,id,record), B = openInstance(root,id,record);
++  const pa = A.preview(warm), pb = B.preview(cool);
++  const selected = pair(pa), ids = selected.map(m=>m.memberId);
++  function rebake(name) {
++    const parts = building.parts.map(p=>ids.includes(p.id)?{...p,color:colors[name][p.role]}:p);
++    return reference({building:{...building,parts}},lod,rows);
++  }
++  const hot = rebake(warm), cold = rebake(cool);
++  const a0 = A.borrow(), b0 = B.borrow(), old = watch(a0);
++  test('P','independent Mesh geometry material and seven buffers',()=>{
++    const a = a0.read().mesh, b = b0.read().mesh;
++    assert.ok(a!==b && a.geometry!==b.geometry && a.material!==b.material);
++    cost(a0.read(),b0.read());
++  });
++  test('JP','unchanged current source and every active triangle owner',()=>{
++    assert.equal(pa.active,pb.active);
++    assert.equal(selected.length,2);
++    assert.deepEqual(pair(pb).map(m=>m.memberId),ids);
++    assert.deepEqual(base,initial.arrays);
++    verify(a0,base,root,id);
++    verify(b0,base,root,id);
++  });
++  test('N','one current borrower per instance',()=>assert.throws(A.borrow,/ALREADY_BORROWED/));
++  test('JN','peer plan',()=>no(A.apply(pb,'x',pair(pb)),'INVALID_PLAN'));
++  test('JN','peer locator with equal member address',()=>{
++    assert.equal(selected[0].target.address,pair(pb)[0].target.address);
++    no(A.apply(pa,'x',pair(pb)),'NOT_IN_ACTIVE_PLAN');
++  });
++  test('JN','group too small',()=>no(A.apply(pa,'x',selected.slice(0,1)),'TOO_FEW_MEMBERS'));
++  test('JN','duplicate member',()=>no(A.apply(pa,'x',[selected[0],selected[0]]),'DUPLICATE_MEMBER'));
++  test('P','failed edits preserve both versions and displays',()=>{
++    assert.equal(a0.read().state,pa.base);
++    assert.equal(b0.read().state,pb.base);
++    verify(a0,base,root,id);
++    verify(b0,base,root,id);
++  });
++  const applied = A.apply(pa,'same',selected);
++  assert.equal(applied.status,'APPLIED');
++  test('N','withdraw old publication on commit',()=>assert.throws(a0.read,/STALE_LOAN/));
++  const a1 = A.borrow();
++  test('P','old loan drains without retiring replacement',()=>{
++    old(0);
++    assert.ok(a0.release().ok);
++    old(1);
++    assert.equal(a1.read().state,applied.state);
++  });
++  test('N','double return cannot release replacement',()=>{
++    assert.equal(a0.release().reason,'READER_NOT_HELD');
++    old(1);
++  });
++  const delta = difference(base,hot);
++  let observed;
++  test('JP','warm A changes exactly selected vertices while B remains original',()=>{
++    const actual = verify(a1,hot,root,id);
++    const unedited = verify(b0,base,root,id);
++    const i = base.index[selected[0].start]*3;
++    const sample = a=>[...a.color.subarray(i,i+3)];
++    observed = {vertex:i/3,before:sample(base),a:sample(actual),b:sample(unedited),
++      aColor:hashes(actual).color,bColor:hashes(unedited).color};
++    assert.deepEqual(Object.keys(delta).filter(k=>delta[k]),['color']);
++    const changed = new Set(), wanted = new Set();
++    for (const item of selected) {
++      const r = rows.find(row=>row.memberId===item.memberId);
++      assert.deepEqual([item.start,item.end],[r.start,r.end]);
++      for (const v of base.index.subarray(r.start,r.end)) {
++        wanted.add(v);
++        assert.deepEqual([...actual.color.subarray(3*v,3*v+3)],item.linear);
++      }
++    }
++    actual.color.forEach((n,i)=>{ if (n!==base.color[i]) changed.add(Math.floor(i/3)); });
++    assert.deepEqual(changed,wanted);
++    assert.equal(applied.updatedVertices,changed.size);
++  });
++  const second = B.apply(pb,'same',pair(pb));
++  assert.equal(second.status,'APPLIED');
++  assert.ok(b0.release().ok);
++  const b1 = B.borrow();
++  test('JP','cool B and warm A match separate city reference bakes',()=>{
++    verify(b1,cold,root,id);
++    verify(a1,hot,root,id);
++    assert.notEqual(hashes(hot).color,hashes(cold).color);
++    assert.deepEqual(second.state,applied.state);
++    assert.notEqual(second.state,applied.state);
++  });
++  test('JN','foreign history state at equal revision',()=>no(A.undo(second.state,'same'),'STALE_REVISION'));
++  test('JN','replayed stale plan',()=>no(A.apply(pa,'x',selected),'STALE_REVISION'));
++  const undo = A.undo(applied.state,'same');
++  assert.equal(undo.status,'UNDONE');
++  assert.ok(a1.release().ok);
++  const a2 = A.borrow();
++  test('JP','A undo full seven with B still cool',()=>{
++    verify(a2,base,root,id);
++    verify(b1,cold,root,id);
++  });
++  const redo = A.redo(undo.state,'same');
++  assert.equal(redo.status,'REDONE');
++  assert.ok(a2.release().ok);
++  const a3 = A.borrow();
++  test('JP','A redo with B intact and source unchanged',()=>{
++    verify(a3,hot,root,id);
++    verify(b1,cold,root,id);
++    assert.deepEqual(root.getRecord(id),copy);
++    assert.deepEqual(root.readBuffers(id),initial);
++    assert.deepEqual(root.readBuffers(other),neighbor);
++    assert.equal(root.getColorVersion(id),0);
++  });
++  const va = a3.read(), vb = b1.read();
++  test('P','two distinct nonoverlapping CPU scene objects',()=>{
++    const scene = new Scene(), a = va.mesh, b = vb.mesh;
++    const box = new Box3().setFromObject(a);
++    b.position.x = box.max.x-box.min.x+2;
++    scene.add(a,b);
++    scene.updateMatrixWorld(true);
++    assert.equal(scene.children.length,2);
++    assert.ok(a.visible && b.visible && !box.intersectsBox(new Box3().setFromObject(b)));
++    scene.remove(a,b);
++  });
++  const log = {seed,id,lod,first:firstA?'A':'B',active:pa.active,ids,
++    observed,actual:[initial.hashes,hashes(draw(va)),hashes(draw(vb))],delta,
++    updatedVertices:applied.updatedVertices,stagedBytes:applied.stagedBytes,
++    versions:[va.state.colorVersion,vb.state.colorVersion],display:cost(va,vb)};
++  const [first,last,l1,l2,left] = firstA?[A,B,a3,b1,cold]:[B,A,b1,a3,hot];
++  const f = watch(l1), s = watch(l2);
++  test('P','close twice retains outstanding geometry and material',()=>{
++    first.close(); first.close();
++    f(0); s(0);
++  });
++  test('N','read after close',()=>assert.throws(l1.read,/STALE_LOAN/));
++  test('N','borrow after close',()=>assert.throws(first.borrow,/CLOSED/));
++  test('P','release first after close and edit survivor',()=>{
++    assert.ok(l1.release().ok);
++    f(1); s(0);
++    verify(l2,left,root,id);
++    assert.equal(last.undo(l2.read().state,'same').status,'UNDONE');
++  });
++  test('P','release withdrawn loan before closing survivor',()=>{
++    assert.ok(l2.release().ok);
++    s(1);
++    const fresh = last.borrow(), count = watch(fresh);
++    verify(fresh,base,root,id);
++    assert.ok(fresh.release().ok);
++    count(1);
++    last.close();
++    f(1); s(1); count(1);
++  });
++  test('P','root outlives both children',()=>{
++    assert.equal(root.getRecord(id),record);
++    assert.deepEqual(root.readBuffers(id),initial);
++  });
++  log.disposeEvents = {first:f(1),last:s(1)};
++  root.dispose();
++  console.log('MATRIX',JSON.stringify(log));
++}
++for (const seed of [11,17,23]) for (const lod of ['macro','detail','all']) {
++  for (const first of [true,false]) matrix(seed,lod,first);
++}
++
++const root = createMemberBridge({seed:11,districtCount:2,lod:'all'});
++const [id,other] = root.buildingIds, record = root.getRecord(id);
++const A = openInstance(root,id,record), B = openInstance(root,id,record);
++const before = root.readBuffers(id), peer = B.borrow(), plan = A.preview(warm);
++function tamper(name,mutate) {
++  test('N',name,()=>{
++    const loan = A.borrow(), v = loan.read(), count = watch(loan);
++    mutate(v);
++    assert.throws(()=>A.apply(plan,'blocked',pair(plan)),/INVALID_DISPLAY/);
++    assert.throws(loan.read,/INVALID_DISPLAY/);
++    assert.ok(loan.release().ok);
++    count(1);
++    assert.equal(A.preview(warm).base,plan.base);
++    verify(peer,before.arrays,root,id);
++    assert.deepEqual(root.readBuffers(id),before);
++    const again = A.borrow();
++    verify(again,before.arrays,root,id);
++    assert.ok(again.release().ok);
++  });
++}
++for (const name of ['position','normal','color','uv','aSem','index','triangle_member']) {
++  tamper('raw array edit '+name,v=>{ draw(v)[name][0]+=1; });
++}
++tamper('replaced normal with byte-equal copy',v=>{
++  const a = v.mesh.geometry.attributes.normal;
++  a.array = a.array.slice();
++});
++tamper('changed version only',v=>{ v.mesh.geometry.attributes.aCol.needsUpdate=true; });
++tamper('broken UV alias',v=>{ v.mesh.geometry.attributes.aUv=v.mesh.geometry.attributes.uv.clone(); });
++tamper('redirected geometry to peer',v=>{ v.mesh.geometry=peer.read().mesh.geometry; });
++tamper('wrong index span',v=>{ v.mesh.geometry.drawRange.count-=3; });
++tamper('normalization',v=>{ v.mesh.geometry.attributes.position.normalized=true; });
++tamper('disabled material colors',v=>{ v.mesh.material.vertexColors=false; });
++tamper('external material disposal',v=>{ v.mesh.material.dispose(); });
++tamper('external geometry disposal',v=>{ v.mesh.geometry.dispose(); });
++test('N','frozen member directory',()=>{
++  assert.throws(()=>{ peer.read().partIds[0]='unknown'; },TypeError);
++});
++test('N','no resurrected loan even at identical state',()=>{
++  const x = A.borrow(), data = draw(x.read());
++  assert.ok(x.release().ok);
++  const y = A.borrow();
++  data.color[0]++;
++  assert.throws(x.read,/STALE_LOAN/);
++  assert.equal(x.release().reason,'READER_NOT_HELD');
++  verify(y,before.arrays,root,id);
++  y.release();
++});
++test('JP','additional legitimate VW-582 owners defer each dispose separately',()=>{
++  const loan = A.borrow(), {mesh} = loan.read();
++  const reg = createSharedResourceRegistry();
++  const events = [];
++  for (const kind of ['material','geometry']) {
++    mesh[kind].addEventListener('dispose',()=>events.push(kind));
++    assert.equal(reg.register(kind,mesh[kind],kind).refCount,1);
++    assert.equal(reg.acquire('observer',kind).refCount,2);
++    assert.equal(reg.release('stranger',kind).code,'OWNER_NOT_HOLDER');
++  }
++  assert.ok(loan.release().ok);
++  assert.deepEqual(events,[]);
++  assert.equal(reg.release('observer','geometry').disposedNow,true);
++  assert.deepEqual(events,['geometry']);
++  assert.equal(reg.release('observer','material').disposedNow,true);
++  assert.deepEqual(events,['geometry','material']);
++  assert.equal(reg.acquire('observer','geometry').code,'ALREADY_DISPOSED');
++  verify(peer,before.arrays,root,id);
++});
++test('JN','false bridge facade and extra options',()=>{
++  assert.throws(()=>openInstance({...root},id,record),/EXPECTED_ROOT_ID_RECORD/);
++  assert.throws(()=>openInstance(root,id,record,'macro'),/EXPECTED_ROOT_ID_RECORD/);
++});
++test('JN','other real building',()=>{
++  assert.throws(()=>openInstance(root,id,root.getRecord(other)),/FOREIGN_RECORD/);
++});
++for (const seed of [11,17]) test('JN','foreign HOST record seed '+seed,()=>{
++  const foreign = createMemberBridge({seed,districtCount:2,lod:'all'});
++  assert.throws(()=>openInstance(root,id,foreign.getRecord(id)),/FOREIGN_RECORD/);
++  foreign.dispose();
++});
++test('JN','hidden tier and different LOD plan',()=>{
++  const macro = createMemberBridge({seed:11,districtCount:2,lod:'macro'});
++  const instance = openInstance(macro,id,macro.getRecord(id));
++  const p = instance.preview(warm);
++  const hidden = plan.candidates.find(c=>record.building.parts.find(m=>m.id===c.memberId).lod==='detail');
++  assert.ok(hidden);
++  no(instance.apply(plan,'x',pair(plan)),'INVALID_PLAN');
++  no(instance.apply(p,'x',[hidden,p.candidates[0]]),'NOT_IN_ACTIVE_PLAN');
++  instance.close(); macro.dispose();
++});
++test('JN','ABA withdraws loan and edits despite same geometry',()=>{
++  const current = root.getHost(id).edit(null);
++  assert.equal(current.geomRev,record.geomRev);
++  assert.notEqual(current.objectRev,record.objectRev);
++  assert.throws(peer.read,/STALE_SOURCE/);
++  assert.throws(()=>A.apply(plan,'x',pair(plan)),/STALE_SOURCE/);
++  assert.throws(()=>openInstance(root,id,record),/FOREIGN_RECORD/);
++  const fresh = openInstance(root,id,current);
++  no(fresh.apply(plan,'x',pair(plan)),'INVALID_PLAN');
++  const p = fresh.preview(warm);
++  assert.ok(fresh.apply(p,'x',pair(p)).ok);
++  fresh.close();
++});
++assert.ok(peer.release().ok);
++A.close(); B.close(); root.dispose();
++
++const preview = createPreview();
++const recipe = JSON.parse(plannedRecipe(11).json);
++recipe.paletteOverride = {glass:0x123456};
++const json = JSON.stringify(recipe);
++const {bridge} = preview.load(json);
++const inst = openInstance(bridge,id,bridge.getRecord(id));
++const pending = inst.borrow(), held = watch(pending);
++test('JP','real PREVIEW recipe palette preserved in child',()=>{
++  const input = bridge.readBuffers(id).arrays;
++  assert.notEqual(hashes(input).color,before.hashes.color);
++  verify(pending,input,bridge,id);
++});
++test('JN','PREVIEW reload withdraws child without early dispose',()=>{
++  const p = inst.preview(warm);
++  assert.ok(preview.load(json).ok);
++  assert.throws(pending.read,/STALE_SOURCE/);
++  assert.throws(inst.borrow,/STALE_SOURCE/);
++  assert.throws(()=>inst.apply(p,'x',pair(p)),/STALE_SOURCE/);
++  held(0);
++  assert.ok(pending.release().ok);
++  held(1);
++});
++inst.close(); preview.dispose();
++
++const counts = Object.fromEntries(Object.entries(cases).map(([k,v])=>[k,v.size]));
++for (const [k,min] of Object.entries({P:8,N:12,JP:6,JN:8})) assert.ok(counts[k]>=min);
++console.log(JSON.stringify({status:'PASS',node:process.version,three:REVISION,...counts}));
+diff --git a/research/preview/layout_edit/example.mjs b/research/preview/layout_edit/example.mjs
+new file mode 100644
+index 0000000..8f7d274
+--- /dev/null
++++ b/research/preview/layout_edit/example.mjs
+@@ -0,0 +1,49 @@
++import {source as inputs, constraints} from '../index.mjs';
++// Text guide only. No draw, buffer writes or generation overrides.
++
++const [seed=11,count=5,left=1.25,right=.5] = process.argv.slice(2).map(Number);
++const preview = inputs.createPreview();
++function take(result) {
++  if (!result.ok) throw Error(result.reason);
++  return result.state;
++}
++function show(label,s) {
++  const {frame,values:v,bays} = s.pending?.plan??s.plan;
++  const ruler = Array(72).fill('·');
++  for (const {index,start,end} of bays) {
++    const col = x=>Math.round(72*(x-frame.x0)/v.totalWidth);
++    ruler.fill(index%2?'░':'▓',col(start),col(end));
++  }
++  const f = n=>n.toFixed(4);
++  console.log(label,'v'+s.version,frame.buildingId,frame.face,'PLAN_ONLY');
++  console.log('|'+ruler.join('')+'|');
++  console.log(f(v.leftMargin),' + ',v.bayCount,'×',f(v.bayWidth),' + ',f(v.rightMargin),' = ',f(v.totalWidth));
++  console.log('Local X [start, center, end]',bays.map(b=>[b.start,b.center,b.end].map(f).join(' / ')).join('   '));
++}
++try {
++  const loaded = preview.load(inputs.plannedRecipe(seed).json,'all');
++  if (!loaded.ok) throw Error(loaded.code);
++  const {bridge,recipe:{lotId:id}} = loaded;
++  const session = constraints.openLayout(bridge,id,bridge.getRecord(id));
++  const request = {bayCount:count,required:[
++    {key:'leftMargin',op:'==',value:left},{key:'rightMargin',op:'==',value:right}
++  ],soft:[{key:'rightMargin',value:left,weight:1}]};
++  const initial = session.read();
++  show('Initial',initial);
++  const candidate = take(session.preview(initial,request));
++  show('Preview',candidate);
++  console.log('Dropped',candidate.pending.droppedSoft);
++  const back = take(session.cancel(candidate));
++  show('Canceled',back);
++  const next = take(session.preview(back,request));
++  if (Object.keys(next.plan.values).some(k=>next.plan.values[k]!==next.pending.plan.values[k])) {
++    const saved = take(session.confirm(next));
++    show('Confirmed',saved);
++    const locked = take(session.lock(saved,'leftMargin'));
++    console.log('Left margin locked',locked.locks);
++    const unlocked = take(session.unlock(locked,'leftMargin'));
++    const undo = take(session.undo(unlocked));
++    show('Undone',undo);
++    show('Redone',take(session.redo(undo)));
++  } else take(session.cancel(next));
++} finally { preview.dispose(); }
+diff --git a/research/preview/layout_edit/layout.mjs b/research/preview/layout_edit/layout.mjs
+new file mode 100644
+index 0000000..5da8ce3
+--- /dev/null
++++ b/research/preview/layout_edit/layout.mjs
+@@ -0,0 +1,95 @@
++// VW-576. One equal-pitch row, fixed envelope and count. No geometry writes.
++const fields = ['leftMargin','rightMargin','bayWidth'];
++const keys = ['totalWidth','bayCount',...fields];
++const freeze = Object.freeze;
++const fail = reason => ({ok:false,reason});
++const eq = (key,value) => ({key,value,op:'=='});
++const clamp = (x,[lo,hi]) => Math.max(lo,Math.min(hi,x));
++const match = (x,op,y) => op==='==' ? x===y : op==='>=' ? x>=y : x<=y;
++
++export function plain(o,allowed) {
++  return !!o && typeof o==='object' && Object.getPrototypeOf(o)===Object.prototype &&
++    Reflect.ownKeys(o).every(k=>allowed.includes(k) && Object.prototype.propertyIsEnumerable.call(o,k) && Object.hasOwn(Object.getOwnPropertyDescriptor(o,k),'value'));
++}
++
++// A proposal may have free variables. Imported states must already be complete.
++export function validateLayout(v) {
++  if (!plain(v,keys) || !keys.every(k=>Object.hasOwn(v,k) && Number.isFinite(v[k]))) return fail('INVALID_LAYOUT');
++  const {totalWidth:w,bayCount:n,leftMargin:l,rightMargin:r,bayWidth:b} = v;
++  if (!(w>0 && Number.isSafeInteger(n) && n>0 && l>=0 && r>=0 && b>0)) return fail('INVALID_DOMAIN');
++  if (n>4096) return fail('PLAN_LIMIT');
++  const error = l+r+n*b-w;
++  if (!(l+r<w && Math.abs(error)<=8*Number.EPSILON*w)) return fail('WIDTH_CONFLICT');
++  // Check the actual displayed coordinate system too. Reject a collapsed pitch.
++  let x = l-w/2;
++  for (let i=1;i<=n;i++) {
++    const next = i===n ? w/2-r : l-w/2+i*b;
++    if (!(next>x) || !(x+b/2>x && x+b/2<next)) return fail('INSUFFICIENT_PRECISION');
++    x = next;
++  }
++  return {ok:true};
++}
++
++// Intersect scalar intervals first. Fill with pitch up to its ceiling, then
++// right margin, then left. There is just one coupled equation, all signs +.
++function fit(w,n,rules) {
++  const bounds = Object.fromEntries(fields.map(k=>[k,[0,w]]));
++  for (const {key,op,value} of rules) {
++    if (key==='totalWidth' || key==='bayCount') {
++      if (!match(key==='totalWidth'?w:n,op,value)) return fail('FIXED_CONFLICT:'+key);
++      continue;
++    }
++    const range = bounds[key];
++    if (op!=='<=') range[0] = Math.max(range[0],value);
++    if (op!=='>=') range[1] = Math.min(range[1],value);
++    if (range[0]>range[1]) return fail('REQUIRED_CONFLICT:'+key);
++  }
++  const {leftMargin:L,rightMargin:R,bayWidth:B} = bounds;
++  if (L[0]+R[0]>=w || B[1]<=0) return fail('WIDTH_CONFLICT');
++  const b = clamp((w-L[0]-R[0])/n,B);
++  const r = b===B[1] ? clamp(w-L[0]-n*b,R) : R[0];
++  const l = r===R[1] ? clamp(w-r-n*b,L) : L[0];
++  if (b>0 && l+r>=w) return fail('INSUFFICIENT_PRECISION');
++  const values = freeze({totalWidth:w,bayCount:n,leftMargin:l,rightMargin:r,bayWidth:b});
++  const check = validateLayout(values);
++  return check.ok ? {ok:true,values} : check;
++}
++
++export function solveLinearLayout(totalWidth,request) {
++  if (!plain(request,['bayCount','required','soft'])) return fail('INVALID_REQUEST');
++  const {bayCount,required=[],soft=[]} = request;
++  if (!Number.isFinite(totalWidth) || totalWidth<=0) return fail('INVALID_WIDTH');
++  if (!Number.isSafeInteger(bayCount) || bayCount<=0) return fail('INVALID_COUNT');
++  if (bayCount>4096) return fail('PLAN_LIMIT');
++  if (!Array.isArray(required) || !Array.isArray(soft)) return fail('INVALID_CONSTRAINT_LIST');
++  const valid = (c,extra) => plain(c,['key','value',extra]) && keys.includes(c.key) && Number.isFinite(c.value);
++  const hard = [];
++  for (const c of required) {
++    if (!valid(c,'op') || !['==','>=','<='].includes(c.op)) return fail('INVALID_REQUIRED');
++    hard.push({key:c.key,value:c.value,op:c.op});
++  }
++  const prefs = [];
++  for (const s of soft) {
++    if (!valid(s,'weight') || (Object.hasOwn(s,'weight') && (!Number.isFinite(s.weight) || s.weight<0))) {
++      return fail('INVALID_SOFT');
++    }
++    prefs.push(freeze({key:s.key,value:s.value,weight:s.weight??1,index:prefs.length}));
++  }
++  const fitRow = rules => fit(totalWidth,bayCount,rules);
++  let result = fitRow(hard);
++  if (!result.ok) return result;
++  const accepted = [...hard], appliedSoft = [], droppedSoft = [];
++  for (const pref of prefs.sort((a,b)=>b.weight-a.weight || a.index-b.index)) {
++    const rule = eq(pref.key,pref.value);
++    const next = fitRow([...accepted,rule]);
++    if (!next.ok) {
++      const alone = fitRow([...hard,rule]);
++      droppedSoft.push(freeze({...pref,reason:alone.ok?'SUPERSEDED_BY_SOFT':'VIOLATES_REQUIRED',detail:next.reason}));
++      continue;
++    }
++    accepted.push(rule);
++    appliedSoft.push(pref);
++    result = next;
++  }
++  return freeze({...result,appliedSoft:freeze(appliedSoft),droppedSoft:freeze(droppedSoft)});
++}
+diff --git a/research/preview/layout_edit/session.mjs b/research/preview/layout_edit/session.mjs
+new file mode 100644
+index 0000000..f73da9a
+--- /dev/null
++++ b/research/preview/layout_edit/session.mjs
+@@ -0,0 +1,153 @@
++// VW-577. A planning session owns its history only. The host stays read-only.
++import { isMemberBridge } from '../vw573_member_bridge/member_bridge.mjs';
++import { createEditHistoryCursor } from '../appearance_history/history_cursor.mjs';
++import { localToWorld } from '../../../web/tw-buildings/city/grammar.mjs';
++import { plain, solveLinearLayout, validateLayout } from './layout.mjs';
++
++const freeze = Object.freeze;
++const fields = ['bayCount','leftMargin','rightMargin','bayWidth'];
++const eq = (key,value) => ({key,op:'==',value});
++const same = (a,b) => fields.every(k=>a[k]===b[k]);
++
++// See grammar.buildFacade('front', ..., 'main'). Read tagged source parts
++// even if the draw LOD hides the macro pilasters. Never infer from a lot.
++function front(a,record) {
++  const {parts} = record.building, id = a.lotId;
++  const main = parts.filter((p,i)=>{
++    const tag = record.tags[i];
++    return tag.tier==='main' && tag.facadeName==='front' && tag.memberId===p.id;
++  });
++  const corner = side => main.find(p=>p.id===id+'/main/front/corner'+side);
++  const left = corner('L'), right = corner('R');
++  if (!left || !right) throw Error('UNSUPPORTED_FRONT');
++  const x0 = left.poly[0][0], x1 = right.poly[1][0], z = left.z[1];
++  const w = x1-x0, y = left.poly[0][1], {origin,yaw} = left;
++  if (w!==a.width || x0!==-w/2 || z!==a.depth/2 || right.z[1]!==z ||
++      right.yaw!==yaw || right.origin.some((v,i)=>v!==origin[i])) throw Error('FRONT_MISMATCH');
++  const panes = main.filter(p=>p.id.startsWith(id+'/gf/front/glass'));
++  if (!panes.length || panes.some((p,i)=>p.id!==id+'/gf/front/glass'+i)) throw Error('UNSUPPORTED_ROW');
++  const leftMargin = left.poly[1][0]-x0, rightMargin = x1-right.poly[0][0];
++  const initial = {totalWidth:w,leftMargin,rightMargin,bayCount:panes.length,
++    bayWidth:(w-leftMargin-rightMargin)/panes.length};
++  const frame = freeze({buildingId:id,seed:a.seed,lod:a.lod,objectRev:a.objectRev,geomRev:a.geomRev,
++    sourceVersion:a.sourceVersion,face:'main/front',left:left.id,right:right.id,
++    x0,x1,y,z,origin:freeze([...origin]),yaw});
++  return {initial,frame};
++}
++
++function plan(frame,values) {
++  const {leftMargin:l,rightMargin:r,bayCount:n,bayWidth:b} = values;
++  const edge = i => i===n ? frame.x1-r : frame.x0+l+i*b;
++  const bays = Array.from({length:n},(_,i)=>{
++    const start = edge(i), end = edge(i+1), center = start+b/2;
++    return freeze({index:i,start,end,center,width:b,
++      worldBase:freeze(localToWorld(frame.origin,frame.yaw,center,frame.y,frame.z))});
++  });
++  return freeze({kind:'PLAN_ONLY',writeback:'UNSUPPORTED',frame,values,bays:freeze(bays)});
++}
++
++// A dependent planner can pin an exact layout snapshot without accepting
++// a caller-supplied read function, version number or same-valued plan.
++const owners = new WeakMap();
++export function requireLayoutState(bridge,id,record,session,expected) {
++  const owner = owners.get(session);
++  if (!owner || owner.bridge!==bridge || owner.id!==id || owner.record!==record) throw Error('FOREIGN_LAYOUT');
++  if (session.read()!==expected) throw Error('STALE_LAYOUT');
++  if (expected.pending) throw Error('PENDING_LAYOUT');
++}
++
++export function openLayout(bridge,id,record,initial) {
++  if (!isMemberBridge(bridge)) throw Error('FOREIGN_BRIDGE');
++  const source = bridge.semanticSource(id,record);
++  const row = front(source.audit(),record);
++  const v = initial===undefined ? row.initial : initial;
++  const check = validateLayout(v);
++  if (!check.ok) throw Error(check.reason);
++  if (v.totalWidth!==row.initial.totalWidth) throw Error('FOREIGN_WIDTH');
++  const start = plan(row.frame,freeze({...v}));
++  let history = createEditHistoryCursor(), version = 0, state, busy = false;
++  const locks = new Set();
++  function publish(pending=null) {
++    state = freeze({version:version++,plan:history.previous??start,pending,locks:freeze([...locks]),
++      cursor:history.cursor,length:history.length});
++    return {ok:true,state};
++  }
++  publish();
++  function reject(reason) { return {ok:false,reason,state}; }
++  function run(expected,action) {
++    source.audit();
++    if (busy) return reject('BUSY');
++    if (state!==expected) return reject('STALE_VERSION');
++    busy = true;
++    try { return action(); } finally { busy = false; }
++  }
++  function preview(expected,request) {
++    return run(expected,()=>{
++      // A fresh invalid drag withdraws its predecessor, never an older client's command.
++      function invalid(reason) {
++        if (state.pending) publish();
++        return reject(reason);
++      }
++      if (!plain(request,['bayCount','required','soft'])) return invalid('INVALID_REQUEST');
++      const {bayCount,required=[],soft=[]} = request;
++      if (!Array.isArray(required)) return invalid('INVALID_CONSTRAINT_LIST');
++      const v = state.plan.values;
++      const hard = [...required,...Array.from(locks,k=>eq(k,v[k]))];
++      let solved = solveLinearLayout(v.totalWidth,{bayCount,required:hard,soft});
++      source.audit();
++      if (!solved.ok) return invalid(solved.reason);
++      // Keep existing margins when possible, below every explicit preference.
++      const pins = [...hard,...solved.appliedSoft.map(c=>eq(c.key,c.value))];
++      for (const k of ['leftMargin','rightMargin']) {
++        const stay = eq(k,v[k]);
++        const next = solveLinearLayout(v.totalWidth,{bayCount,required:[...pins,stay]});
++        if (next.ok) {
++          pins.push(stay);
++          solved = {...solved,values:next.values};
++        }
++      }
++      const {values,appliedSoft,droppedSoft} = solved;
++      return publish(freeze({plan:plan(row.frame,values),appliedSoft,droppedSoft}));
++    });
++  }
++  function move(expected,op) {
++    return run(expected,()=>{
++      if (state.pending) return reject('PENDING');
++      const next = history[op]();
++      if (!next) return reject(op==='undo'?'EMPTY_UNDO':'EMPTY_REDO');
++      const target = next.previous??start;
++      for (const k of locks) {
++        if (target.values[k]!==state.plan.values[k]) return reject('LOCKED_HISTORY_CONFLICT:'+k);
++      }
++      history = next;
++      return publish();
++    });
++  }
++  function setLock(expected,k,on) {
++    return run(expected,()=>{
++      if (!fields.includes(k)) return reject('UNKNOWN_FIELD');
++      if (on===locks.has(k)) return reject('UNCHANGED_LOCK');
++      if (on) locks.add(k); else locks.delete(k);
++      return publish();
++    });
++  }
++  const session = freeze({
++    read() { source.audit(); return state; },
++    preview,
++    confirm:expected=>run(expected,()=>{
++      if (!state.pending) return reject('NO_PENDING');
++      const target = state.pending.plan;
++      if (same(target.values,state.plan.values)) return reject('NO_CHANGE');
++      if (history.cursor>=63) return reject('HISTORY_LIMIT');
++      history = history.apply(target);
++      return publish();
++    }),
++    cancel:expected=>run(expected,()=>state.pending ? publish() : reject('NO_PENDING')),
++    lock:(expected,k)=>setLock(expected,k,true),
++    unlock:(expected,k)=>setLock(expected,k,false),
++    undo:expected=>move(expected,'undo'),
++    redo:expected=>move(expected,'redo'),
++  });
++  owners.set(session,{bridge,id,record});
++  return session;
++}
+diff --git a/research/preview/layout_edit/test.mjs b/research/preview/layout_edit/test.mjs
+new file mode 100644
+index 0000000..90e4071
+--- /dev/null
++++ b/research/preview/layout_edit/test.mjs
+@@ -0,0 +1,349 @@
++import assert from 'node:assert/strict';
++import { REVISION } from 'three';
++import { createMemberBridge } from '../vw573_member_bridge/member_bridge.mjs';
++import { createPreview, plannedRecipe } from '../preview.mjs';
++import { generateBuilding } from '../../../web/tw-buildings/city/grammar.mjs';
++import { solveLinearLayout as solve, validateLayout } from './layout.mjs';
++import { openLayout } from './session.mjs';
++
++assert.equal(REVISION,'180');
++const counts = {P:0,N:0,SP:0,SN:0,JP:0,JN:0};
++function test(group,name,check) {
++  check();
++  counts[group]++;
++  console.log(group,name);
++}
++function ok(r) { assert.equal(r.ok,true,r.reason); return r.state??r.values; }
++function no(r,reason) { assert.equal(r.ok,false); assert.equal(r.reason,reason); }
++function close(x,y,w) { assert.ok(Math.abs(x-y)<=16*Number.EPSILON*w,[x,y].join(' != ')); }
++const rule = (key,value,op='==')=>({key,value,op});
++const L='leftMargin', R='rightMargin', B='bayWidth', N='bayCount', W='totalWidth';
++const request = (bayCount,...required)=>({bayCount,required});
++const row = (...rules)=>solve(10,request(2,...rules));
++const pref = (key,value,weight=1)=>({key,value,weight});
++const style = (...soft)=>solve(10,{bayCount:2,soft});
++test('P','zero margins',()=>assert.equal(ok(row()).bayWidth,5));
++test('P','single bay',()=>assert.equal(ok(solve(10,request(1))).bayWidth,10));
++test('P','pitch ceiling spills to right then left',()=>{
++  assert.deepEqual(ok(row(rule(B,2,'<='),rule(R,3,'<='))),{totalWidth:10,bayCount:2,bayWidth:2,leftMargin:3,rightMargin:3});
++});
++test('P','bounds plus equality',()=>assert.equal(ok(row(rule(L,2,'>='),rule(R,1))).bayWidth,3.5));
++test('P','redundant required equations',()=>assert.equal(ok(row(rule(B,3),rule(B,3),rule(W,10),rule(N,2))).rightMargin,4));
++test('P','scale and decimal roundoff',()=>{
++  for(const w of [.3,1e-100,1e100]) {
++    const b = w===.3?.1:w/3;
++    assert.equal(ok(solve(w,request(3,rule(B,b),rule(L,0),rule(R,0)))).bayWidth,b);
++  }
++});
++test('P','priority across distinct variables',()=>{
++  const r=style(pref(R,6),pref(L,5,2),pref(B,2,3));
++  assert.equal(ok(r).leftMargin,5);
++  assert.deepEqual(r.appliedSoft.map(s=>s.index),[2,1]);
++  assert.equal(r.droppedSoft[0].reason,'SUPERSEDED_BY_SOFT');
++});
++test('P','stable ties',()=>assert.equal(ok(style(pref(L,3),pref(L,1))).leftMargin,3));
++test('P','hard wins over style',()=>{
++  const r=solve(10,{...request(2,rule(L,4,'>=')),soft:[pref(B,4,100)]});
++  assert.equal(ok(r).leftMargin,4);
++  assert.equal(r.droppedSoft[0].reason,'VIOLATES_REQUIRED');
++});
++test('P','integer interval sweep against independent existence inequalities',()=>{
++  let trials=0;
++  for(let w=1;w<=12;w++) for(let n=1;n<=5;n++) for(let l=0;l<5;l++)
++    for(let r=0;r<5;r++) for(let b=1;b<=4;b++) {
++      const rules = [[L,l],[R,r],[B,b]].flatMap(([key,x])=>[rule(key,x,'>='),rule(key,x+1,'<=')]);
++      const result=solve(w,request(n,...rules));
++      assert.equal(result.ok,l+r+n*b<=w && w<=l+r+2+n*(b+1));
++      if (result.ok) {
++        const v=result.values;
++        close(v.leftMargin+v.rightMargin+n*v.bayWidth,w,w);
++        for(const c of rules) assert.ok(c.op==='>='?v[c.key]>=c.value:v[c.key]<=c.value);
++      }
++      trials++;
++    }
++  console.log('interval trials',trials);
++});
++for (const [name,call,reason] of [
++  ['missing count',()=>solve(10,{}),'INVALID_COUNT'],
++  ['fractional count',()=>solve(10,request(2.5)),'INVALID_COUNT'],
++  ['zero count',()=>solve(10,request(0)),'INVALID_COUNT'],
++  ['over output limit',()=>solve(10,request(4097)),'PLAN_LIMIT'],
++  ['infinite width',()=>solve(Infinity,request(1)),'INVALID_WIDTH'],
++  ['negative margin',()=>row(rule(L,-1)),'REQUIRED_CONFLICT:'+L],
++  ['zero pitch',()=>row(rule(B,0)),'WIDTH_CONFLICT'],
++  ['overfull row',()=>row(rule(B,4),rule(R,3)),'WIDTH_CONFLICT'],
++  ['underfull fixed row',()=>row(rule(B,1),rule(L,2),rule(R,3)),'WIDTH_CONFLICT'],
++  ['margins exhaust span',()=>row(rule(L,6),rule(R,4)),'WIDTH_CONFLICT'],
++  ['inconsistent interval',()=>row(rule(L,4,'>='),rule(L,3,'<=')),'REQUIRED_CONFLICT:'+L],
++  ['tiny contradictory equalities',()=>row(rule(L,1),rule(L,1+Number.EPSILON)),'REQUIRED_CONFLICT:'+L],
++  ['wrong count equation',()=>row(rule(N,1)),'FIXED_CONFLICT:'+N],
++  ['unrepresentable coordinates',()=>row(rule(B,1e-30)),'INSUFFICIENT_PRECISION'],
++  ['unknown key',()=>row(rule('depth',1)),'INVALID_REQUIRED'],
++  ['invalid operator',()=>row(rule(B,1,'!=')),'INVALID_REQUIRED'],
++  ['NaN',()=>row(rule(L,NaN)),'INVALID_REQUIRED'],
++  ['missing value',()=>row({key:R,op:'==' }),'INVALID_REQUIRED'],
++  ['bad priority',()=>style(pref(B,1,NaN)),'INVALID_SOFT'],
++  ['sparse preference list',()=>solve(10,{bayCount:1,soft:Array(1)}),'INVALID_SOFT'],
++  ['wrong list',()=>solve(10,{bayCount:1,required:null}),'INVALID_CONSTRAINT_LIST'],
++]) test('N',name,()=>no(call(),reason));
++
++const loaded = createPreview(), recipe = plannedRecipe(11).json;
++const {bridge,recipe:{lotId:id}} = loaded.load(recipe);
++const rec=bridge.getRecord(id), open = initial=>openLayout(bridge,id,rec,initial);
++const s=open(), a=s.read(), v=a.plan.values;
++const change=request(5,rule(L,1.25),rule(R,.5));
++const proposed=ok(s.preview(a,change));
++test('SP','preview is separate',()=>{
++  assert.equal(proposed.plan,a.plan);
++  assert.equal(proposed.pending.plan.values.leftMargin,1.25);
++  assert.equal(proposed.length,0);
++});
++test('SN','copied versions rejected',()=>no(s.confirm({...proposed}),'STALE_VERSION'));
++test('SN','undo during preview',()=>no(s.undo(proposed),'PENDING'));
++test('SN','cannot mutate plan',()=>assert.throws(()=>{proposed.pending.plan.bays[0].center=6;},TypeError));
++const back=ok(s.cancel(proposed));
++test('SP','cancel preserves exact plan',()=>assert.equal(back.plan,a.plan));
++test('SN','canceled preview cannot commit',()=>no(s.confirm(proposed),'STALE_VERSION'));
++test('SN','empty undo after cancel',()=>no(s.undo(back),'EMPTY_UNDO'));
++const p=ok(s.preview(back,change));
++const bad=s.preview(p,request(5,rule(L,-1)));
++test('SN','invalid drag withdraws pending',()=>{
++  no(bad,'REQUIRED_CONFLICT:'+L);
++  assert.equal(s.read().pending,null);
++  assert.equal(s.read().plan,a.plan);
++  no(s.confirm(p),'STALE_VERSION');
++});
++const p2=ok(s.preview(s.read(),change)), lock=ok(s.lock(p2,L));
++test('SN','lock expires preview',()=>{
++  assert.equal(lock.pending,null);
++  no(s.confirm(p2),'STALE_VERSION');
++  no(s.preview(lock,change),'REQUIRED_CONFLICT:'+L);
++});
++test('SP','soft preference cannot force locked edit',()=>{
++  const q=ok(s.preview(lock,{bayCount:5,soft:[pref(L,7)]}));
++  assert.equal(q.pending.plan.values.leftMargin,v.leftMargin);
++  assert.equal(q.pending.droppedSoft[0].reason,'VIOLATES_REQUIRED');
++});
++const unlocked=ok(s.unlock(s.read(),L));
++test('SP','unlock clears pending',()=>assert.equal(unlocked.pending,null));
++const fresh=ok(s.preview(unlocked,change)), saved=ok(s.confirm(fresh));
++test('SP','confirm publishes exact preview',()=>assert.equal(saved.plan,fresh.pending.plan));
++test('SN','repeated confirm',()=>no(s.confirm(fresh),'STALE_VERSION'));
++test('SN','unknown lock',()=>no(s.lock(saved,'yaw'),'UNKNOWN_FIELD'));
++const guarded=ok(s.lock(saved,L));
++test('SN','locked undo stays put',()=>{
++  no(s.undo(guarded),'LOCKED_HISTORY_CONFLICT:'+L);
++  assert.equal(s.read(),guarded);
++});
++const undone=ok(s.undo(ok(s.unlock(guarded,L))));
++test('SP','undo restores original plan',()=>assert.equal(undone.plan,a.plan));
++const guard2=ok(s.lock(undone,B));
++test('SN','locked redo stays put',()=>{
++  no(s.redo(guard2),'LOCKED_HISTORY_CONFLICT:'+B);
++  assert.equal(s.read(),guard2);
++});
++const redone=ok(s.redo(ok(s.unlock(guard2,B))));
++test('SP','redo restores exact saved plan',()=>assert.equal(redone.plan,saved.plan));
++test('SN','same values do not revive old version',()=>no(s.undo(saved),'STALE_VERSION'));
++test('SP','new branch discards redo',()=>{
++  const branch=ok(s.confirm(ok(s.preview(ok(s.undo(redone)),request(7)))));
++  assert.equal(branch.length,1);
++  no(s.redo(branch),'EMPTY_REDO');
++});
++test('SP','custom complete state has no aesthetic minimum',()=>{
++  const custom={totalWidth:v.totalWidth,bayCount:1,bayWidth:v.totalWidth,leftMargin:0,rightMargin:0};
++  assert.deepEqual(open(custom).read().plan.values,custom);
++});
++test('SN','missing rightMargin',()=>{
++  const partial={...v}; delete partial.rightMargin;
++  assert.throws(()=>open(partial),/INVALID_LAYOUT/);
++});
++test('SN','invalid initial geometry',()=>assert.throws(()=>open({...v,bayWidth:1}),/WIDTH_CONFLICT/));
++test('SN','self consistent wrong building width',()=>assert.throws(()=>open({
++  totalWidth:10,leftMargin:1,rightMargin:1,bayCount:2,bayWidth:4
++}),/FOREIGN_WIDTH/));
++test('SN','nonfinite or missing initial fields',()=>{
++  for(const k of Object.keys(v)) {
++    assert.throws(()=>open({...v,[k]:NaN}),/INVALID_LAYOUT/);
++    const copy={...v}; delete copy[k];
++    no(validateLayout(copy),'INVALID_LAYOUT');
++  }
++});
++test('SN','count lock blocks change',()=>{
++  const t=open();
++  no(t.preview(ok(t.lock(t.read(),N)),change),'FIXED_CONFLICT:'+N);
++});
++test('SN','full history rejects without eviction',()=>{
++  const t=open();
++  for(let i=0;i<64;i++) ok(t.confirm(ok(t.preview(t.read(),request(5+i%2)))));
++  const full=ok(t.preview(t.read(),request(9)));
++  no(t.confirm(full),'HISTORY_LIMIT');
++  assert.equal(t.read(),full);
++  assert.equal(ok(t.undo(ok(t.cancel(full)))).cursor,62);
++});
++test('JN','reload invalidates session',()=>{
++  loaded.load(recipe);
++  assert.throws(()=>s.read(),/STALE_SOURCE/);
++  loaded.dispose();
++});
++
++function verify(plan,b) {
++  const {frame:f,bays,values:v}=plan, w=b.spec.w;
++  assert.equal(plan.writeback,'UNSUPPORTED');
++  assert.equal(f.buildingId,b.id);
++  assert.equal(v.totalWidth,w);
++  close(v.leftMargin+v.rightMargin+v.bayCount*v.bayWidth,w,w);
++  assert.equal(bays.length,v.bayCount);
++  const left=b.parts.find(p=>p.id===b.id+'/main/front/cornerL');
++  const right=b.parts.find(p=>p.id===b.id+'/main/front/cornerR');
++  assert.equal(f.x0,left.poly[0][0]);
++  assert.equal(f.x1,right.poly[1][0]);
++  assert.equal(f.z,left.z[1]);
++  assert.equal(f.y,left.poly[0][1]);
++  const [ox,oz]=left.origin, co=Math.cos(left.yaw), si=Math.sin(left.yaw);
++  for(const [i,bay] of bays.entries()) {
++    const {start,end,center,worldBase:[x,y,z]}=bay;
++    assert.ok(start<center && center<end);
++    if(i) assert.equal(start,bays[i-1].end);
++    close(start,-w/2+v.leftMargin+i*v.bayWidth,w);
++    close(end-start,v.bayWidth,w);
++    close(center,(start+end)/2,w);
++    close((x-ox)*co-(z-oz)*si,center,w);
++    close((x-ox)*si+(z-oz)*co,b.spec.d/2,w);
++    assert.equal(y,f.y);
++  }
++  close(bays.at(-1).end,w/2-v.rightMargin,w);
++}
++const groups={JP:new Set(),JN:new Set()};
++function joint(kind,name,fn) {
++  fn();
++  if(!groups[kind].has(name)) test(kind,name,()=>groups[kind].add(name));
++}
++const yes=(name,fn)=>joint('JP',name,fn), reject=(name,fn)=>joint('JN',name,fn);
++for (const seed of [11,17,23]) {
++  const root=createMemberBridge({seed,districtCount:2,lod:'macro'});
++  const [first,second]=root.buildingIds;
++  const peer=createMemberBridge({seed,districtCount:2,lod:'macro'});
++  try {
++    const firstRecord=root.getRecord(first), otherRecord=root.getRecord(second);
++    reject('other building record',()=>assert.throws(()=>openLayout(root,first,otherRecord),/FOREIGN_RECORD/));
++    reject('counterfeit bridge',()=>assert.throws(()=>openLayout({...root},first,firstRecord),/FOREIGN_BRIDGE/));
++    reject('same seed independent host',()=>{
++      const foreign=peer.getRecord(first);
++      assert.equal(foreign.geomRev,firstRecord.geomRev);
++      assert.throws(()=>openLayout(root,first,foreign),/FOREIGN_RECORD/);
++    });
++    reject('display-only replacement',()=>{
++      const h=root.getHost(first), view=h.preview(firstRecord,firstRecord.building.parts.find(p=>p.id.endsWith('/lintel')));
++      const display=root.consumeDisplay(view);
++      try { assert.throws(()=>openLayout(display,view.display.id,firstRecord),/WAIT_INPUT/); }
++      finally { display.dispose(); h.rollback(view); }
++    });
++    const t1=openLayout(root,first,firstRecord), t2=openLayout(root,second,otherRecord);
++    const one=ok(t1.preview(t1.read(),change)), two=ok(t2.preview(t2.read(),change));
++    reject('cross-building confirm',()=>{
++      no(t2.confirm(one),'STALE_VERSION');
++      assert.equal(t2.read(),two);
++    });
++    yes('second building pending survives first commit',()=>{
++      ok(t1.confirm(one));
++      assert.equal(t2.read(),two);
++    });
++    for(const id of root.buildingIds) {
++      const host=root.getHost(id), r=host.current;
++      const detail=root.previewCurrent(id,r,'detail');
++      const independent=generateBuilding(r.lot,seed);
++      const w=independent.spec.w;
++      let reference;
++      for(const b of [root,detail]) {
++        const t=openLayout(b,id,r), start=t.read(), before=b.readBuffers(id).hashes;
++        const semantic=b.semanticSource(id,r).audit();
++        yes('initial frame and pitch from independent grammar',()=>{
++          verify(start.plan,independent);
++          const inner=w-2*Math.max(.42,Math.min(.85,.055*w));
++          assert.equal(start.plan.values.bayCount,Math.max(2,Math.round(inner/independent.spec.bayW)));
++          close(start.plan.values.bayWidth,inner/start.plan.bays.length,w);
++          assert.equal(start.plan.frame.objectRev,r.objectRev);
++          assert.equal(start.plan.frame.lod,b.lod);
++          assert.equal(semantic.members.some(m=>m.memberId===start.plan.frame.left),b===root);
++        });
++        const bad=request(start.plan.values.bayCount,rule(W,w),rule(L,.6*w),rule(R,.6*w));
++        reject('original width counterexample plus explicit count',()=>{
++          no(t.preview(start,bad),'WIDTH_CONFLICT');
++          assert.equal(t.read(),start);
++        });
++        const edit={...request(5,rule(L,1.25)),soft:[pref(R,.5,9),pref(B,3,1)]};
++        const candidate=ok(t.preview(start,edit));
++        yes('new candidate without publication',()=>{
++          assert.equal(t.read().plan,start.plan);
++          assert.equal(candidate.pending.appliedSoft[0].key,R);
++          assert.equal(candidate.pending.droppedSoft[0].key,B);
++          verify(candidate.pending.plan,independent);
++        });
++        reject('invalid drag then stale commit',()=>{
++          no(t.preview(candidate,bad),'WIDTH_CONFLICT');
++          no(t.confirm(candidate),'STALE_VERSION');
++          assert.equal(t.read().plan,start.plan);
++          assert.equal(t.read().length,0);
++        });
++        const recovered=ok(t.preview(t.read(),edit)), cancel=ok(t.cancel(recovered));
++        yes('recovered preview and cancel',()=>{
++          assert.deepEqual(recovered.pending,candidate.pending);
++          assert.equal(cancel.plan,start.plan);
++          assert.equal(cancel.pending,null);
++        });
++        const confirmed=ok(t.confirm(ok(t.preview(cancel,edit))));
++        const restored=ok(t.undo(confirmed)), replayed=ok(t.redo(restored));
++        yes('confirmed undo redo positions',()=>{
++          assert.equal(restored.plan,start.plan);
++          assert.equal(replayed.plan,confirmed.plan);
++          verify(replayed.plan,independent);
++          assert.equal(replayed.plan.values.leftMargin,1.25);
++          assert.equal(replayed.plan.values.rightMargin,.5);
++        });
++        yes('same row in different draw lods',()=>{
++          if (reference) assert.deepEqual(reference,replayed.plan.bays);
++          reference=replayed.plan.bays;
++        });
++        const after=b.readBuffers(id).hashes;
++        yes('source and all buffer hashes unchanged',()=>{
++          assert.equal(host.current,r);
++          assert.deepEqual(after,before);
++          assert.deepEqual(generateBuilding(r.lot,seed),independent);
++        });
++        console.log('MATRIX',JSON.stringify({seed,id,lod:b.lod,active:semantic.members.length,
++          initial:start.plan,edit,result:replayed.plan,dropped:recovered.pending.droppedSoft,
++          versions:[start,candidate,recovered,cancel,confirmed,restored,replayed].map(s=>s.version),before,after}));
++      }
++      const past=openLayout(detail,id,r), old=ok(past.preview(past.read(),change));
++      const high=host.edit({mode:'fixed_floors_floor_h',groundH:8});
++      const elevated=root.previewCurrent(id,high);
++      const raised=openLayout(elevated,id,high);
++      yes('new height generation opens on current child',()=>{
++        assert.notEqual(high.geomRev,r.geomRev);
++        assert.equal(raised.read().plan.frame.objectRev,high.objectRev);
++      });
++      reject('previous generation operations',()=>{
++        for(const op of ['confirm','cancel','undo','redo','preview','lock','unlock','read']) {
++          assert.throws(()=>past[op](old,L),/STALE_SOURCE/);
++        }
++      });
++      const back=host.edit(null), fresh=root.previewCurrent(id,back);
++      const now=openLayout(fresh,id,back);
++      yes('same geometry fresh identity',()=>{
++        assert.equal(back.geomRev,r.geomRev);
++        assert.notEqual(back.objectRev,r.objectRev);
++        assert.deepEqual(now.read().plan.bays,old.plan.bays);
++      });
++      reject('ABA stale record and preview',()=>{
++        assert.throws(()=>openLayout(fresh,id,r),/FOREIGN_RECORD/);
++        assert.throws(()=>raised.read(),/STALE_SOURCE/);
++        assert.throws(()=>past.confirm(old),/STALE_SOURCE/);
++        no(now.confirm(old),'STALE_VERSION');
++      });
++      detail.dispose(); elevated.dispose(); fresh.dispose();
++      reject('disposed child',()=>assert.throws(()=>now.read(),/STALE_SOURCE/));
++    }
++  } finally { peer.dispose(); root.dispose(); }
++}
++console.log(JSON.stringify({node:process.version,three:REVISION,counts}));
+diff --git a/research/preview/local_edit_command/README.md b/research/preview/local_edit_command/README.md
+new file mode 100644
+index 0000000..6a14337
+--- /dev/null
++++ b/research/preview/local_edit_command/README.md
+@@ -0,0 +1,40 @@
++# LOCAL-EDIT-COMMAND-1 · VW-461 / VW-463
++
++离线静态显示。适用于 SEMANTIC-SOURCE-1 树 2f3891cb807c142bbf6e3f28dbca3c50e3dbba2d，Node 24，仓内 Three r180。仓根执行以下命令。
++
++```sh
++node --no-warnings --loader ./tools/vw138_three_loader.mjs research/preview/local_edit_command/example.mjs 11 all
++node --no-warnings --loader ./tools/vw138_three_loader.mjs research/preview/local_edit_command/test.mjs
++```
++
++[完整示例](example.mjs) 从 createPreview().load 开始，选中一个实际三角形对应的构件，写色后发布独立 DISPLAY-RESOURCE 快照并用 Three Mesh 读回，最后恢复原色。参数为正整数 seed 和 all、macro 或 detail。已有桥时，使用当前 lotId 和实际拾取的 faceIndex。
++
++```js
++const host = bridge.getHost(lotId);
++if (!host) throw Error('WAIT_INPUT');
++const edit = bridge.localEdits(lotId,host.current);
++const {source} = edit;
++const hit = source.memberAt(faceIndex);
++const part = source.resolve(hit).sourcePart;
++const target = source.locate(part);
++const cmd = {cmdId:'paint-1',target,baseRev:edit.state().rev,
++  intent:'exact',field:'color',value:[0.12,0.44,0.73]};
++const result = edit.submit(cmd);
++if (!result.ok) throw Error(result.code);
++const retry = edit.submit(cmd);
++if (retry.status !== 'REPLAY') throw Error('retry failed');
++// 在没有其他变更时立即恢复这一件。若期间有新编辑，原 baseRev 会失效。
++if (result.status === 'APPLIED') {
++  const restore = edit.submit({...cmd,cmdId:'restore-1',baseRev:result.rev,value:result.receipt.before});
++  if (!restore.ok) throw Error(restore.code);
++}
++```
++
++## 契约
++
++- 唯一绑定入口为真实 bridge.localEdits(id,host.current)。每栋每份烘焙一次，重复取回同一会话。多栋可用 createMemberBridge。先前已调用裸写者的存储拒绝打开，需从根桥 previewCurrent(id,host.current,lod) 建立全新视图。开启后仅本会话能调同一份 PREVIEW setMemberColor。裸写和整栋 restoreBuildingColors 返回 EDIT_SESSION_ACTIVE。未开启的楼保持原有接口。无跨写者同步，不在同一存储使用 ENGINE 写者。结束在 finally 释放所属 preview 或 bridge。已有快照保持独立，展示新状态须重新 swap。
++- source 为 [A1](../semantic_source/README.md) 活来源。可先 select 查询，由调用者明确选定实际 member 后 locate。拒绝自动取中心、多目标、数组和额外字段。target 只含 key 和 address。每次提交含重试都经 A1 resolve，核对 HOST 当前记录、版本、实际原件、标签和活动键。对活动索引另检顶点独占。源变更后重开视图，恢复同一内容也须重选。地址、ID、复制键、旧回执和自报 revision 都不能授权。
++- submit 仅接受一个包含示例中全部六字段的普通 JS 数据对象。cmdId 为无首尾空白的非空有效字符串，最多 128 个 UTF-16 码元。baseRev 为正安全整数。intent 和 field 仅支持 exact 和 color。value 只接收三个有限的 0 到 1 线性 RGB 分量，含端点，拒绝负零、hex、稀疏或附加属性数组、代理和访问器。无 JSON 命令入口。解析 JSON 后已被上游覆盖的重复键无法辨认，外部解析必须先拒绝重复键。
++- state() 返回冻结的 {rev,limit,receipts}。楼内编辑版本从 1 开始，独立于 HOST 代次、颜色属性版本 getColorVersion(id) 和回执数量。每栋最多 256 个成功 ID，满额拒绝新 ID，旧回执仍可重试。同桥各楼禁止复用已成功 ID，各独立桥可用同一 ID 加当前新选择。回执仅存描述、原色、请求值和版本，不能用作活键。底层两个模块只处理数据，不能签发身份或写桥。
++- 成功返回 {ok:true,status,rev,updatedVertices,receipt}。APPLIED 仅写一件并推进一次版本。与实际 Float32 颜色相等时 UNCHANGED 记录新 ID，版本与缓冲不动。同 ID、目标、原 baseRev 和原数值完全相同返回 REPLAY，携带当前 rev 与当时的 receipt，永远不重写。即使两个合法值舍入后相同，换请求值仍为 CMD_ID_PAYLOAD_CONFLICT。失败返回 {ok:false,code}，例如 STALE_REVISION、STALE_SOURCE、INVALID_TARGET、UNSUPPORTED_INTENT、LEDGER_FULL。失败不占 ID。绑定和 A1 查询错误抛异常。
++- 仅支持可信进程内、单线程、当前可见且原色均匀可恢复的静态构件。恢复是一次新命令，需留有回执容量。也可释放视图并从原配方重建，从而放弃整份改动。无完整撤销栈、持久键、跨代迁移、批量原子操作、任意材质或几何编辑。改宽深、派生显示壳、固定源 R3/VW-425、屏幕、GPU、实战与网络均 WAIT。回退代码用同包 reverse.incremental.patch 回到 A1，或在累计路径用 reverse.patch 回到 c24d267 的索引树。
+diff --git a/research/preview/local_edit_command/command_ledger.mjs b/research/preview/local_edit_command/command_ledger.mjs
+new file mode 100644
+index 0000000..35e3282
+--- /dev/null
++++ b/research/preview/local_edit_command/command_ledger.mjs
+@@ -0,0 +1,59 @@
++// Data only. No host, member lookup, scope declarations or write capability.
++// Only VW-573 can bind a ledger to the current audited source and storage.
++import {types} from 'node:util';
++
++const limit = 256;
++const fields = ['cmdId','baseRev','target','intent','field','value'];
++export function shape(obj, names, proto = Object.prototype) {
++  if (!obj || typeof obj !== 'object' || types.isProxy(obj) ||
++      Object.getPrototypeOf(obj) !== proto || Reflect.ownKeys(obj).length !== names.length) return false;
++  return names.every(k => {
++    const d = Object.getOwnPropertyDescriptor(obj,k);
++    return d && Object.hasOwn(d,'value') && d.enumerable === (k !== 'length');
++  });
++}
++
++export function validateCommand(cmd) {
++  if (!shape(cmd,fields)) return 'INVALID_COMMAND';
++  const {cmdId,baseRev,intent,field,target,value} = cmd;
++  if (typeof cmdId !== 'string' || !cmdId || cmdId.length > 128 ||
++      cmdId.trim() !== cmdId || !cmdId.isWellFormed()) return 'INVALID_CMD_ID';
++  if (!Number.isSafeInteger(baseRev) || baseRev < 1) return 'INVALID_BASE_REV';
++  if (intent !== 'exact') return 'UNSUPPORTED_INTENT';
++  if (field !== 'color') return 'DISALLOWED_FIELD';
++  if (!shape(target,['key','address'])) return 'INVALID_TARGET';
++  if (types.isProxy(value) || !Array.isArray(value) || value.length !== 3 ||
++      !shape(value,['0','1','2','length'],Array.prototype) ||
++      !value.every(c => Number.isFinite(c) && c >= 0 && c <= 1 && !Object.is(c,-0))) return 'INVALID_RGB';
++  return null;
++}
++
++// Keep exact input precision for conflicts, even for two values rounding to
++// the same display Float32. Never evict a successful ID behind the caller.
++export function createLedger() {
++  let rev = 1;
++  const seen = new Map();
++  return {
++    has: id => seen.has(id),
++    state: () => Object.freeze({rev,limit,receipts:Object.freeze([...seen.values()])}),
++    check({cmdId,target,baseRev,value}) {
++      const prior = seen.get(cmdId);
++      if (prior) {
++        if (prior.address !== target.address || prior.baseRev !== baseRev ||
++            !prior.value.every((v,i) => v === value[i])) return {ok:false,code:'CMD_ID_PAYLOAD_CONFLICT'};
++        return {ok:true,status:'REPLAY',rev,updatedVertices:0,receipt:prior};
++      }
++      if (baseRev !== rev) return {ok:false,code:'STALE_REVISION'};
++      if (seen.size >= limit) return {ok:false,code:'LEDGER_FULL'};
++      return null;
++    },
++    record({cmdId,target,baseRev,intent,field,value},before,updatedVertices) {
++      const status = updatedVertices ? 'APPLIED' : 'UNCHANGED';
++      if (updatedVertices) rev++;
++      const receipt = Object.freeze({cmdId,address:target.address,baseRev,intent,field,
++        value:Object.freeze(value.slice()),before,rev,status});
++      seen.set(cmdId,receipt);
++      return {ok:true,status,rev,updatedVertices,receipt};
++    },
++  };
++}
+diff --git a/research/preview/local_edit_command/example.mjs b/research/preview/local_edit_command/example.mjs
+new file mode 100644
+index 0000000..0c1d5fa
+--- /dev/null
++++ b/research/preview/local_edit_command/example.mjs
+@@ -0,0 +1,42 @@
++import {Mesh,MeshBasicMaterial} from 'three';
++import {createDisplayResources} from '../display_resource.mjs';
++import {digest} from '../buffers.mjs';
++import {createPreview,plannedRecipe} from '../preview.mjs';
++
++const seed = Number(process.argv[2] ?? 11), lod = process.argv[3] ?? 'all';
++const session = createPreview(), resources = createDisplayResources();
++try {
++  const load = session.load(plannedRecipe(seed).json,lod);
++  if (!load.ok) throw Error(load.code);
++  const {bridge,recipe:{lotId:id}} = load;
++  const edits = bridge.localEdits(id,bridge.getHost(id).current);
++  const {source} = edits;
++  const choices = source.select({floor:1,facade:'front'});
++  // Explicit selection by hit. A query returning many results is never a command.
++  const hit = source.memberAt(choices[0].start/3);
++  const member = source.resolve(hit);
++  const target = source.locate(member.sourcePart);
++  const cmd = {cmdId:'paint',baseRev:edits.state().rev,intent:'exact',target,field:'color',value:[0.1,0.7,0.3]};
++  const before = bridge.readBuffers(id).hashes;
++  const result = edits.submit(cmd);
++  if (!result.ok) throw Error(result.code);
++  const after = bridge.readBuffers(id).hashes;
++  const publication = resources.swap({bridge,id,material:new MeshBasicMaterial({vertexColors:true})});
++  if (!publication.ok) throw Error(publication.reason);
++  const reader = resources.acquireReader(publication.id);
++  if (!reader.ok) throw Error(reader.reason);
++  try {
++    const {geometry,material} = reader.read().sector;
++    const mesh = new Mesh(geometry,material);
++    if (digest(mesh.geometry.attributes.color.array)!==after.color) throw Error('display mismatch');
++  } finally { reader.release(); }
++  const retry = edits.submit(cmd);
++  if (!retry.ok || retry.updatedVertices) throw Error('retry failed');
++  const restore = edits.submit({...cmd,cmdId:'restore',baseRev:result.rev,value:result.receipt.before});
++  if (!restore.ok) throw Error(restore.code);
++  const restored = bridge.readBuffers(id).hashes;
++  if (Object.keys(before).some(k=>before[k]!==restored[k])) throw Error('restore failed');
++  console.log(JSON.stringify({seed,lod,id,memberId:member.memberId,start:member.start,end:member.end,
++    before,after,restored,updatedVertices:result.updatedVertices,retry:retry.status,
++    restore:restore.status,rev:edits.state().rev,colorVersion:bridge.getColorVersion(id)}));
++} finally { resources.dispose(); session.dispose(); }
+diff --git a/research/preview/local_edit_command/local_overrides.mjs b/research/preview/local_edit_command/local_overrides.mjs
+new file mode 100644
+index 0000000..338d20c
+--- /dev/null
++++ b/research/preview/local_edit_command/local_overrides.mjs
+@@ -0,0 +1,30 @@
++// VW-461. Only support uniform, exclusive RGB on one active member.
++// Reject shared vertices even if two parts have identical positions or roles.
++export function checkOwnership({index,triangle_member},members) {
++  const owners = new Map();
++  for (const {start,end,sourceIndex} of members) {
++    for (let i=start; i<end; i++) {
++      const v = index[i];
++      if (triangle_member[Math.floor(i/3)] !== sourceIndex ||
++          (owners.has(v) && owners.get(v) !== sourceIndex)) throw Error('UNSAFE_VERTEX_OWNERSHIP');
++      owners.set(v,sourceIndex);
++    }
++  }
++}
++
++export function readColor({index,color},{start,end}) {
++  const offset = 3*index[start];
++  const rgb = [color[offset],color[offset+1],color[offset+2]];
++  if (!rgb.every(c => Number.isFinite(c) && c >= 0 && c <= 1 && !Object.is(c,-0))) return null;
++  for (let i=start; i<end; i++) {
++    if (!rgb.every((c,k) => Object.is(c,color[3*index[i]+k]))) return null;
++  }
++  return Object.freeze(rgb);
++}
++
++// Both the single writer and private transaction staging use the same offsets.
++export function paintMember({index,color},{start,end},rgb) {
++  const vertices = new Set(index.subarray(start,end));
++  for (const v of vertices) color.set(rgb,v*3);
++  return vertices.size;
++}
+diff --git a/research/preview/local_edit_command/test.mjs b/research/preview/local_edit_command/test.mjs
+new file mode 100644
+index 0000000..6e635b5
+--- /dev/null
++++ b/research/preview/local_edit_command/test.mjs
+@@ -0,0 +1,459 @@
++// Exercise only the public bridge. Count a property once across all seeds and views.
++import assert from 'node:assert/strict';
++import {REVISION,Mesh,MeshBasicMaterial} from 'three';
++import {createDisplayResources} from '../display_resource.mjs';
++import {createPreview,plannedRecipe,saveRecipe} from '../preview.mjs';
++import {createMemberBridge} from '../vw573_member_bridge/member_bridge.mjs';
++import {bakeSector} from '../../../web/tw-buildings/city/bake.mjs';
++import {generateBuilding} from '../../../web/tw-buildings/city/grammar.mjs';
++import {hashes} from '../buffers.mjs';
++
++assert.equal(REVISION,'180');
++const start = performance.now(), cpu = process.cpuUsage();
++const groups = {P:new Set(),N:new Set(),JP:new Set(),JN:new Set()};
++function test(group,name,fn) {
++  fn();
++  if (!groups[group].has(name)) console.log(group,name);
++  groups[group].add(name);
++}
++const rgb = [0.11,0.32,0.87];
++const command = (target,cmdId='paint',baseRev=1,value=rgb) =>
++  ({cmdId,baseRev,target,field:'color',intent:'exact',value});
++const refused = (result,code) => assert.deepEqual(result,{ok:false,code});
++const locate = (s,row) => s.locate(row.member);
++const open = (bridge,id) => bridge.localEdits(id,bridge.getHost(id).current);
++function snapshot(b,id,e) {
++  return {buffers:b.readBuffers(id),version:b.getColorVersion(id),ledger:e.state()};
++}
++function apply(e,cmd) {
++  const r = e.submit(cmd);
++  assert.equal(r.status,'APPLIED',JSON.stringify(r));
++  assert.equal(r.rev,cmd.baseRev+1);
++  return r;
++}
++
++// Independent tier-list oracle. Check all color bytes (including hidden and
++// unselected vertices) and every other array, not just the first triangle.
++function verify(b,id,before,row,value,result) {
++  const building = b.getRecord(id).building;
++  const ref = bakeSector(building.parts,{owner:id,keyColors:building.paletteColors});
++  try {
++    const range = ref.ranges[row.sourceIndex];
++    assert.equal(range.id,row.memberId);
++    const vertices = new Set(ref.lists[range.tier].slice(range.start,range.end));
++    assert.deepEqual(vertices,new Set(before.arrays.index.slice(row.start,row.end)));
++    assert.equal(result.updatedVertices,vertices.size);
++    const expected = structuredClone(before.arrays);
++    for (const v of vertices) expected.color.set(value,3*v);
++    const after = b.readBuffers(id);
++    assert.equal(Object.keys(after.arrays).length,7);
++    assert.deepEqual(after,{arrays:expected,hashes:hashes(expected),partIds:before.partIds});
++    assert.notEqual(after.hashes.color,before.hashes.color);
++    return after;
++  } finally { ref.geometry.dispose(); }
++}
++
++for (const seed of [11,17,23]) for (const lod of ['all','macro','detail']) {
++  const session = createPreview(), saved = plannedRecipe(seed);
++  const {bridge:b,recipe:{lotId:id}} = session.load(saved.json,lod);
++  try {
++    const host = b.getHost(id), record = host.current, src = structuredClone(record);
++    const e = open(b,id), s = e.source, original = b.readBuffers(id);
++    const rows = s.select({floor:1,facade:'front'});
++    assert.ok(rows.length>1);
++    const row = lod==='all' ? s.audit().members.find(m=>m.memberId.endsWith('/lintel')) : rows[0];
++    const target = locate(s,row), alternative = locate(s,rows.find(m=>m!==row));
++    const cmd = command(target);
++    const version = () => b.getColorVersion(id);
++    function unchanged(group,name,fn) {
++      test(group,name,()=>{
++        const pre = snapshot(b,id,e);
++        fn();
++        assert.deepEqual(snapshot(b,id,e),pre);
++      });
++    }
++    function bad(name,patch,code) {
++      unchanged('N',name,()=>refused(e.submit({...cmd,...patch}),code));
++    }
++    test('JP','public load, HOST, pick and resolve identify one part',()=>{
++      assert.equal(s.memberAt(row.end/3-1).key,target.key);
++      assert.equal(s.resolve(target).tag,record.tags[row.sourceIndex]);
++      assert.equal(s.anchors(target).member,row.member);
++      assert.equal(e,open(b,id));
++      assert.equal(version(),0);
++    });
++    unchanged('N','unknown intent on first submission',()=>{
++      refused(e.submit({...cmd,intent:'unknown_intent'}),'UNSUPPORTED_INTENT');
++    });
++    const t = process.cpuUsage();
++    const first = apply(e,cmd);
++    const used = process.cpuUsage(t);
++    const after = verify(b,id,original,row,rgb,first);
++    test('P','uniform linear color on exact active vertices',()=>{
++      assert.equal(first.updatedVertices,24);
++      assert.equal(version(),1);
++      assert.equal(first.receipt.address,target.address);
++      const i = 3*original.arrays.index[row.start];
++      assert.deepEqual(first.receipt.before,[...original.arrays.color.slice(i,i+3)]);
++    });
++    test('JP','capture request reads the edited PREVIEW and retains original provenance',()=>{
++      const request = session.requestCapture('B');
++      assert.equal(request.status,'WAIT_INPUT');
++      assert.deepEqual(request.baseHashes,original.hashes);
++      assert.deepEqual(request.displayHashes,after.hashes);
++    });
++    unchanged('P','same command with a new locator wrapper replays without upload',()=>{
++      const r = e.submit({...cmd,target:s.memberAt(row.start/3),value:[...rgb]});
++      assert.equal(r.status,'REPLAY');
++      assert.equal(r.updatedVertices,0);
++      assert.equal(r.receipt,first.receipt);
++    });
++    test('P','new ID with equal float32 color reserves ID but no edit',()=>{
++      const value = rgb.map(Math.fround);
++      const r = e.submit(command(target,'same',2,value));
++      assert.equal(r.status,'UNCHANGED');
++      assert.equal(r.updatedVertices,0);
++      assert.equal(r.rev,2);
++      assert.equal(version(),1);
++      value[1] = 0;
++      assert.deepEqual(r.receipt.value,rgb.map(Math.fround));
++      assert.deepEqual(b.readBuffers(id),after);
++    });
++    unchanged('P','immutable detached receipt, no live key persisted',()=>{
++      assert.throws(()=>e.state().receipts.pop(),TypeError);
++      assert.throws(()=>{first.receipt.value[0] = 1;},TypeError);
++      assert.throws(()=>{first.receipt.before[0] = 1;},TypeError);
++      assert.ok(!JSON.stringify(e.state()).includes('"key"'));
++    });
++    bad('same ID other legal RGB',{value:[0,1,0]},'CMD_ID_PAYLOAD_CONFLICT');
++    bad('different doubles with same float32 bytes conflict',{value:rgb.map(Math.fround)},'CMD_ID_PAYLOAD_CONFLICT');
++    bad('same ID other current member',{target:alternative},'CMD_ID_PAYLOAD_CONFLICT');
++    bad('same ID changed revision',{baseRev:2},'CMD_ID_PAYLOAD_CONFLICT');
++    bad('other ID from competing base revision',{cmdId:'race'},'STALE_REVISION');
++    bad('unknown intent on real member before replay',{intent:'unknown_intent'},'UNSUPPORTED_INTENT');
++    bad('unimplemented center',{intent:'semantic_center'},'UNSUPPORTED_INTENT');
++    bad('multi selection',{target:rows},'INVALID_TARGET');
++    bad('duplicate override list',{value:[rgb,rgb]},'INVALID_RGB');
++    bad('extra payload field',{scope:id},'INVALID_COMMAND');
++    bad('fake tag in locator',{target:{...target,tag:{...row.tag}}},'INVALID_TARGET');
++    bad('copied key',{target:{...target,key:{...target.key}}},'INVALID_TARGET');
++    bad('address swapped',{target:{...target,address:alternative.address}},'INVALID_TARGET');
++    bad('address text alone',{target:target.address},'INVALID_TARGET');
++    bad('key wrapped by proxy',{target:{...target,key:new Proxy(target.key,{})}},'INVALID_TARGET');
++    bad('hidden command field',{value:Object.defineProperty([...rgb],'x',{value:2})},'INVALID_RGB');
++    const trailingHole = [...rgb];
++    trailingHole.length = 4;
++    bad('trailing hole on an otherwise equal color',{cmdId:'invalid',baseRev:2,value:trailingHole},'INVALID_RGB');
++    bad('sparse RGB',{value:[1,,0]},'INVALID_RGB');
++    bad('hex is not linear RGB',{value:0x123456},'INVALID_RGB');
++    unchanged('N','wrong field including geometry and additional appearance fields',()=>{
++      for (const field of ['','id','role','lod','poly','visible','emis','material','member_id']) {
++        refused(e.submit({...cmd,field}),'DISALLOWED_FIELD');
++      }
++    });
++    unchanged('N','nonfinite, out of range and wrong channel types',()=>{
++      for (const c of [NaN,Infinity,-Infinity,-1,1.01,'0',false,null,-0]) {
++        refused(e.submit({...cmd,value:[0,c,1]}),'INVALID_RGB');
++      }
++    });
++    unchanged('N','unsafe or invalid version',()=>{
++      for (const baseRev of [true,0,-1,NaN,0.5,2**53]) refused(e.submit({...cmd,baseRev}),'INVALID_BASE_REV');
++    });
++    unchanged('N','blank or oversized ID',()=>{
++      for (const cmdId of ['',' ','a'.repeat(129)]) refused(e.submit({...cmd,cmdId}),'INVALID_CMD_ID');
++    });
++    unchanged('N','empty, duplicate arguments and serialized commands',()=>{
++      for (const input of [null,{},[cmd,cmd],JSON.stringify(cmd)]) refused(e.submit(input),'INVALID_COMMAND');
++      refused(e.submit(cmd,cmd),'INVALID_COMMAND');
++      refused(e.submit(structuredClone(cmd)),'INVALID_TARGET');
++    });
++    unchanged('N','accessor, symbol or non-data command',()=>{
++      let calls = 0;
++      const getter = {...cmd,get target(){ calls++; return target; }};
++      for (const item of [getter,{...cmd,[Symbol()]:1},new Proxy(cmd,{}),Object.create(cmd)]) {
++        refused(e.submit(item),'INVALID_COMMAND');
++      }
++      assert.equal(calls,0);
++    });
++    unchanged('JN','duplicate source member and forged tag stream',()=>{
++      const duplicate = {...record.building,parts:[...record.building.parts,row.member]};
++      const tags = record.tags.slice();
++      tags[row.sourceIndex] = {...row.tag};
++      for (const fake of [{...record,building:duplicate},{...record,tags}]) {
++        assert.throws(()=>b.localEdits(id,fake),/FOREIGN_RECORD/);
++      }
++      assert.throws(()=>b.localEdits(id,record,{validTargets:true}),/EXPECTED_ID_AND_RECORD/);
++    });
++    unchanged('JN','raw PREVIEW write and whole-building restore are locked',()=>{
++      refused(b.setMemberColor(target.key,[1,0,0]),'EDIT_SESSION_ACTIVE');
++      refused(b.restoreBuildingColors(id),'EDIT_SESSION_ACTIVE');
++    });
++    test('P','corrected rejected ID can set boundary RGB',()=>{
++      const r = apply(e,command(target,'race',2,[0,1,0]));
++      verify(b,id,after,row,[0,1,0],r);
++      assert.deepEqual(r.receipt.before,rgb.map(Math.fround));
++    });
++    unchanged('P','delayed retry cannot revert intervening work',()=>{
++      const r = e.submit(cmd);
++      assert.equal(r.status,'REPLAY');
++      assert.equal(r.rev,3);
++      assert.equal(r.receipt.rev,2);
++    });
++    test('P','explicit compensating color command restores all seven buffers',()=>{
++      apply(e,command(target,'restore',3,first.receipt.before));
++      assert.deepEqual(b.readBuffers(id),original);
++      assert.equal(version(),3);
++      assert.deepEqual(e.state().receipts.map(r=>r.cmdId),['paint','same','race','restore']);
++    });
++    test('JP','source, generation, ownership and tags unchanged',()=>{
++      assert.equal(host.current,record);
++      assert.deepEqual(record,src);
++      assert.equal(s.resolve(target).sourcePart,row.member);
++      assert.equal(s.locate(row.member).key,target.key);
++    });
++    test('P','second target edit and individual restoration preserve the first',()=>{
++      const other = rows.find(m=>m!==row);
++      verify(b,id,original,row,rgb,apply(e,command(target,'one',4)));
++      const blue = [0,0,1];
++      const second = apply(e,command(alternative,'two',5,blue));
++      verify(b,id,after,other,blue,second);
++      apply(e,command(alternative,'restore-two',6,second.receipt.before));
++      assert.deepEqual(b.readBuffers(id),after);
++      apply(e,command(target,'restore-one',7,first.receipt.before));
++      assert.deepEqual(b.readBuffers(id),original);
++    });
++    console.log(JSON.stringify({seed,lod,id,member:row.memberId,start:row.start,end:row.end,
++      bytes:Object.values(original.arrays).reduce((n,a)=>n+a.byteLength,0),vertices:first.updatedVertices,
++      before:original.hashes,after:after.hashes,submitCpuUs:used.user+used.system}));
++  } finally { session.dispose(); }
++}
++
++function intact(group,name,contexts,fn) {
++  const read = () => contexts.map(args=>snapshot(...args));
++  test(group,name,()=>{
++    const before = read();
++    fn();
++    assert.deepEqual(read(),before);
++  });
++}
++for (const seed of [11,17,23,29]) {
++  const b = createMemberBridge({seed,lod:'all',districtCount:2});
++  const [id,other] = b.buildingIds;
++  const e = open(b,id), f = open(b,other), s = e.source;
++  const base = b.readBuffers(id), second = snapshot(b,other,f);
++  const row = s.audit().members.find(m=>m.memberId.endsWith('/lintel'));
++  const target = locate(s,row), cmd = command(target);
++  const otherRow = f.source.select({floor:1,facade:'front'})[0];
++  const otherTarget = locate(f.source,otherRow);
++  const both = [[b,id,e],[b,other,f]];
++  try {
++    test('JP','district edit preserves other storage and ledger',()=>{
++      verify(b,id,base,row,rgb,apply(e,cmd));
++      assert.deepEqual(snapshot(b,other,f),second);
++    });
++    intact('JN','cross-lot target even with correct local revision',both,()=>{
++      refused(f.submit(command(target,'independent')),'INVALID_TARGET');
++      refused(e.submit(command(otherTarget,'second',2)),'INVALID_TARGET');
++    });
++    intact('JN','same command ID other legal lot in one bridge',both,()=>{
++      refused(f.submit(command(otherTarget)),'CMD_ID_CROSS_SCOPE_CONFLICT');
++    });
++    test('JP','second building has its own version and selection',()=>{
++      const before = snapshot(b,id,e);
++      verify(b,other,second.buffers,otherRow,rgb,apply(f,command(otherTarget,'second')));
++      assert.deepEqual(snapshot(b,id,e),before);
++      console.log('district',seed,id,other,row.memberId,otherRow.memberId);
++    });
++    const host = b.getHost(id), rec = host.current;
++    const parallel = b.previewCurrent(id,rec), same = open(parallel,id);
++    const hidden = b.previewCurrent(id,rec,'detail'), detail = open(hidden,id);
++    intact('JN','identical generation and address, different storage',[[parallel,id,same],...both],()=>{
++      const local = same.source.locate(row.member);
++      assert.equal(local.address,target.address);
++      assert.notEqual(local.key,target.key);
++      refused(same.submit(cmd),'INVALID_TARGET');
++    });
++    intact('JN','hidden LOD with a real current part',[[hidden,id,detail],...both],()=>{
++      assert.throws(()=>detail.source.locate(row.member),/HIDDEN_MEMBER/);
++      refused(detail.submit(cmd),'INVALID_TARGET');
++    });
++    test('JP','same ID in independent session with explicit pick',()=>{
++      const here = same.source.memberAt(row.start/3);
++      assert.deepEqual(parallel.readBuffers(id),base);
++      verify(parallel,id,base,row,rgb,apply(same,command(here)));
++      assert.deepEqual(parallel.readBuffers(id),b.readBuffers(id));
++    });
++    const dirty = b.previewCurrent(id,rec);
++    assert.ok(dirty.setMemberColor(dirty.getMemberKey(id,row.memberId),rgb).ok);
++    test('JN','raw writer already used storage',()=>{
++      const before = dirty.readBuffers(id);
++      assert.throws(()=>open(dirty,id),/fresh storage/);
++      assert.deepEqual(dirty.readBuffers(id),before);
++    });
++    const h = host.edit({mode:'fixed_floors_floor_h',groundH:8});
++    const high = b.previewCurrent(id,h), g = open(high,id);
++    const highRow = g.source.select({memberId:row.memberId})[0];
++    const highCmd = command(locate(g.source,highRow));
++    intact('JN','height edit revokes root, child and their successful retries',
++      [...both,[high,id,g],[parallel,id,same]],()=>{
++        refused(e.submit(cmd),'STALE_SOURCE');
++        refused(same.submit(cmd),'STALE_SOURCE');
++        refused(g.submit(cmd),'INVALID_TARGET');
++        assert.equal(b.readBuffers(id),null);
++      });
++    test('JP','new generation explicit pick writes only new range',()=>{
++      assert.notEqual(h.geomRev,rec.geomRev);
++      verify(high,id,high.readBuffers(id),highRow,rgb,apply(g,highCmd));
++    });
++    const back = host.edit(null), restored = b.previewCurrent(id,back), fresh = open(restored,id);
++    const current = fresh.source.select({memberId:row.memberId})[0];
++    const next = locate(fresh.source,current);
++    intact('JN','restored content rejects previous commands and patched address',
++      [...both,[restored,id,fresh],[high,id,g]],()=>{
++        assert.equal(back.geomRev,rec.geomRev);
++        assert.notEqual(back.objectRev,rec.objectRev);
++        assert.deepEqual(restored.readBuffers(id),base);
++        assert.throws(()=>fresh.source.locate(row.member),/FOREIGN_MEMBER/);
++        refused(e.submit(cmd),'STALE_SOURCE');
++        refused(g.submit(highCmd),'STALE_SOURCE');
++        refused(fresh.submit(cmd),'INVALID_TARGET');
++        refused(fresh.submit(highCmd),'INVALID_TARGET');
++        refused(fresh.submit(command({...next,address:target.address})),'INVALID_TARGET');
++        refused(fresh.submit(command({...target,address:next.address})),'INVALID_TARGET');
++      });
++    test('JP','reselect after restoring source and reuse detached color data',()=>{
++      const saved = JSON.parse(JSON.stringify(e.state().receipts[0]));
++      verify(restored,id,base,current,saved.value,apply(fresh,command(next,'reselected',1,saved.value)));
++    });
++    b.dispose();
++    intact('JN','disposal withdraws all write and replay permissions',[[restored,id,fresh],[b,other,f]],()=>{
++      refused(fresh.submit(command(next,'reselected')),'STALE_SOURCE');
++      refused(f.submit(command(otherTarget,'second')),'STALE_SOURCE');
++      assert.equal(restored.readBuffers(id),null);
++    });
++  } finally { b.dispose(); }
++}
++
++for (const seed of [11,17,23]) {
++  const session = createPreview(), peer = createPreview(), saved = plannedRecipe(seed);
++  try {
++    const {bridge:b,recipe:{lotId:id}} = session.load(saved.json);
++    const e = open(b,id), s = e.source, base = b.readBuffers(id);
++    const row = s.audit().members.find(m=>m.memberId.endsWith('/lintel'));
++    const cmd = command(locate(s,row));
++    const p = peer.load(plannedRecipe(seed+6).json).bridge, wrong = open(p,id);
++    intact('JN','same named lintel across seeds',[[b,id,e],[p,id,wrong]],()=>{
++      assert.equal(wrong.source.select({memberId:row.memberId}).length,1);
++      refused(wrong.submit(cmd),'INVALID_TARGET');
++      assert.throws(()=>wrong.source.locate(row.member),/FOREIGN_MEMBER/);
++    });
++    const win = s.audit().members.find(m=>m.memberId.endsWith('/f1/front/win1'));
++    const oldWindow = command(locate(s,win),'window');
++    for (const delta of [2,6]) {
++      const wide = saveRecipe({...saved.recipe,frontageW:saved.recipe.frontageW+delta});
++      const load = peer.load(wide.json), w = load.bridge;
++      const generated = generateBuilding({...b.getRecord(id).lot,frontageW:wide.recipe.frontageW},seed);
++      const center = m=>m.poly.reduce((n,[x])=>n+x,0)/m.poly.length;
++      const moved = generated.parts.find(m=>m.id===win.memberId);
++      test('JN','resized recipe has no current HOST even with same window ID',()=>{
++        const before = w.readBuffers(id), old = snapshot(b,id,e);
++        assert.ok(Math.abs(center(win.member)-center(moved))>0.05);
++        assert.equal(load.sourceStatus,'UNVERIFIED');
++        assert.equal(w.getHost(id),null);
++        assert.throws(()=>w.localEdits(id,null),/WAIT_INPUT/);
++        assert.throws(()=>w.localEdits(id,b.getRecord(id)),/FOREIGN_RECORD/);
++        const key = w.getMemberKey(id,win.memberId);
++        assert.ok(key);
++        refused(e.submit({...oldWindow,target:{...oldWindow.target,key},baseRev:2}),'INVALID_TARGET');
++        if (seed===11 && delta===2) {
++          const xs = generated.parts.filter(m=>/\/main\/f1\/front\/win\d+$/.test(m.id)).map(center);
++          const dist = Math.min(...xs.map(Math.abs));
++          assert.equal(xs.filter(x=>Math.abs(Math.abs(x)-dist)<1e-4).length,2);
++          refused(e.submit({...oldWindow,intent:'semantic_center'}),'UNSUPPORTED_INTENT');
++        }
++        assert.deepEqual(w.readBuffers(id),before);
++        assert.deepEqual(snapshot(b,id,e),old);
++        console.log('shift',seed,delta,win.memberId,center(win.member),center(moved),load.sourceStatus);
++      });
++    }
++    apply(e,cmd);
++    const reload = session.load(saved.json).bridge, n = open(reload,id);
++    intact('JN','same recipe reload invalidates successful command',[[b,id,e],[reload,id,n]],()=>{
++      assert.deepEqual(reload.readBuffers(id),base);
++      refused(e.submit(cmd),'STALE_SOURCE');
++      refused(n.submit(cmd),'INVALID_TARGET');
++      assert.throws(()=>n.source.locate(row.member),/FOREIGN_MEMBER/);
++    });
++    test('JP','explicit fresh selection after reload',()=>{

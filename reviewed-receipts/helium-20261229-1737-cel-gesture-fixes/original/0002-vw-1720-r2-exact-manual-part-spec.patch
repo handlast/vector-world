@@ -1,0 +1,174 @@
+From d72a70710fa3ee9134b8e666a58e0d74b1f785a2 Mon Sep 17 00:00:00 2001
+From: Gemini Agent <agent@local>
+Date: Tue, 29 Dec 2026 09:29:00 +0000
+Subject: [PATCH] fix(vw-1720-r2): emit exact buildManualPartFromSpec contract
+ with 2D origin and yawRad
+
+---
+ research/vw_1720_r2/exactManualPartSpec.mjs   |  44 ++++++++
+ .../vw_1720_r2/test_exactManualPartSpec.mjs   | 102 ++++++++++++++++++
+ 2 files changed, 146 insertions(+)
+ create mode 100644 research/vw_1720_r2/exactManualPartSpec.mjs
+ create mode 100644 research/vw_1720_r2/test_exactManualPartSpec.mjs
+
+diff --git a/research/vw_1720_r2/exactManualPartSpec.mjs b/research/vw_1720_r2/exactManualPartSpec.mjs
+new file mode 100644
+index 0000000..9dddbb2
+--- /dev/null
++++ b/research/vw_1720_r2/exactManualPartSpec.mjs
+@@ -0,0 +1,44 @@
++// 1720 G03/G04 Fix (VW-671 / 636 / 613)
++// Exact real buildManualPartFromSpec shape verified from 17:10 INDEPENDENT.md:
++//   { id, role, widthM, height, depthM, origin: [x, z], baseY, yawRad, construction }
++// NO material, NO yaw, NO 3D origin, NO comboKey! Rejects slopes (start.y != end.y).
++export const REAL_ROLES = Object.freeze(['wood', 'tile', 'concrete', 'metal', 'glass']);
++export const REAL_CONSTRUCTIONS = Object.freeze([
++  'solid', 'slats', 'runningBond', 'precast', 'thinRibs', 'openFrame', 'glazedFrame',
++]);
++
++export function toBuildManualPartSpec(input) {
++  if (!input || typeof input !== 'object') throw new TypeError('INVALID_INPUT');
++  const { id, start, end, height, depthM, role, construction, claimedWidthM } = input;
++  if (typeof id !== 'string' || id.trim().length === 0) throw new TypeError('INVALID_ID');
++  if (!REAL_ROLES.includes(role)) throw new TypeError(`UNKNOWN_ROLE:${String(role)}`);
++  if (!REAL_CONSTRUCTIONS.includes(construction)) throw new TypeError(`UNKNOWN_CONSTRUCTION:${String(construction)}`);
++  if (!Array.isArray(start) || start.length !== 3 || !start.every(Number.isFinite)) throw new TypeError('INVALID_START');
++  if (!Array.isArray(end) || end.length !== 3 || !end.every(Number.isFinite)) throw new TypeError('INVALID_END');
++  if (Math.abs(start[1] - end[1]) > 1e-4) throw new RangeError('SLOPED_SEGMENT_UNSUPPORTED');
++  if (!Number.isFinite(height) || height <= 0 || height > 20) throw new RangeError('INVALID_HEIGHT');
++  if (!Number.isFinite(depthM) || depthM <= 0 || depthM > 5) throw new RangeError('INVALID_DEPTH_M');
++
++  const dx = end[0] - start[0];
++  const dz = end[2] - start[2];
++  const widthM = Math.hypot(dx, dz);
++  if (widthM <= 1e-3) throw new RangeError('ZERO_LENGTH_SEGMENT');
++  if (claimedWidthM !== undefined && (!Number.isFinite(claimedWidthM) || Math.abs(claimedWidthM - widthM) > 1e-3)) {
++    throw new Error('CLAIMED_WIDTH_MISMATCH');
++  }
++
++  return Object.freeze({
++    id,
++    role,
++    widthM: Number(widthM.toFixed(6)),
++    height,
++    depthM,
++    origin: Object.freeze([
++      Number(((start[0] + end[0]) * 0.5).toFixed(6)),
++      Number(((start[2] + end[2]) * 0.5).toFixed(6)),
++    ]),
++    baseY: start[1],
++    yawRad: Number(Math.atan2(dz, dx).toFixed(6)),
++    construction,
++  });
++}
+diff --git a/research/vw_1720_r2/test_exactManualPartSpec.mjs b/research/vw_1720_r2/test_exactManualPartSpec.mjs
+new file mode 100644
+index 0000000..c246341
+--- /dev/null
++++ b/research/vw_1720_r2/test_exactManualPartSpec.mjs
+@@ -0,0 +1,102 @@
++import assert from 'node:assert/strict';
++import { performance } from 'node:perf_hooks';
++import { REAL_ROLES, REAL_CONSTRUCTIONS, toBuildManualPartSpec } from './exactManualPartSpec.mjs';
++
++const t0 = performance.now();
++let passed = 0;
++function test(name, fn) { fn(); passed += 1; }
++
++const EXACT_KEYS = ['baseY', 'construction', 'depthM', 'height', 'id', 'origin', 'role', 'widthM', 'yawRad'];
++
++// 8 Positive
++test('pos1: ALL 35/35 combos emit exact buildManualPartFromSpec keys only', () => {
++  let count = 0;
++  for (const role of REAL_ROLES) {
++    for (const construction of REAL_CONSTRUCTIONS) {
++      const s = toBuildManualPartSpec({
++        id: `p-${role}-${construction}`,
++        role, construction,
++        start: [0, 0, 0], end: [4, 0, 0], height: 2.4, depthM: 0.24,
++      });
++      assert.deepEqual(Object.keys(s).sort(), EXACT_KEYS);
++      assert.equal(s.origin.length, 2);
++      assert.equal('yaw' in s, false);
++      assert.equal('comboKey' in s, false);
++      assert.equal('material' in s, false);
++      count += 1;
++    }
++  }
++  assert.equal(count, 35);
++});
++test('pos2: origin is 2D [x, z] and baseY carries elevation', () => {
++  const s = toBuildManualPartSpec({ id: 'w1', role: 'tile', construction: 'runningBond', start: [2, 1.5, 0], end: [6, 1.5, 0], height: 2.4, depthM: 0.2 });
++  assert.deepEqual([...s.origin], [4, 0]);
++  assert.equal(s.baseY, 1.5);
++});
++test('pos3: yawRad handles diagonal 3-4-5 segment', () => {
++  const s = toBuildManualPartSpec({ id: 'w2', role: 'wood', construction: 'solid', start: [0, 0, 0], end: [3, 0, 4], height: 2.4, depthM: 0.2 });
++  assert.equal(s.widthM, 5);
++  assert.ok(Math.abs(s.yawRad - Math.atan2(4, 3)) < 1e-6);
++});
++test('pos4: accepts matching claimedWidthM', () => {
++  const s = toBuildManualPartSpec({ id: 'w3', role: 'metal', construction: 'thinRibs', start: [0, 0, 0], end: [2, 0, 0], height: 2, depthM: 0.1, claimedWidthM: 2 });
++  assert.equal(s.widthM, 2);
++});
++test('pos5: preserves custom depthM thickness', () => {
++  const s = toBuildManualPartSpec({ id: 'w4', role: 'concrete', construction: 'precast', start: [0, 0, 0], end: [3, 0, 0], height: 2, depthM: 0.35 });
++  assert.equal(s.depthM, 0.35);
++});
++test('pos6: glass glazedFrame valid', () => {
++  const s = toBuildManualPartSpec({ id: 'g1', role: 'glass', construction: 'glazedFrame', start: [0, 0, 0], end: [2, 0, 0], height: 2, depthM: 0.08 });
++  assert.equal(s.role, 'glass');
++});
++test('pos7: output and origin are frozen', () => {
++  const s = toBuildManualPartSpec({ id: 'f1', role: 'wood', construction: 'slats', start: [0, 0, 0], end: [2, 0, 0], height: 1, depthM: 0.06 });
++  assert.equal(Object.isFrozen(s), true);
++  assert.equal(Object.isFrozen(s.origin), true);
++});
++test('pos8: negative yawRad works cleanly', () => {
++  const s = toBuildManualPartSpec({ id: 'n1', role: 'wood', construction: 'openFrame', start: [0, 0, 4], end: [4, 0, 0], height: 2, depthM: 0.2 });
++  assert.ok(s.yawRad < 0);
++});
++
++// 12 Negative
++test('neg1: rejects sloped segment (does not swallow Y)', () => {
++  assert.throws(() => toBuildManualPartSpec({ id: 'sl1', role: 'wood', construction: 'solid', start: [0, 0, 0], end: [4, 1.2, 0], height: 2, depthM: 0.2 }), /SLOPED_SEGMENT_UNSUPPORTED/);
++});
++test('neg2: rejects empty id', () => {
++  assert.throws(() => toBuildManualPartSpec({ id: '', role: 'wood', construction: 'solid', start: [0, 0, 0], end: [4, 0, 0], height: 2, depthM: 0.2 }), /INVALID_ID/);
++});
++test('neg3: rejects fake role brick', () => {
++  assert.throws(() => toBuildManualPartSpec({ id: 'x', role: 'brick', construction: 'solid', start: [0, 0, 0], end: [4, 0, 0], height: 2, depthM: 0.2 }), /UNKNOWN_ROLE/);
++});
++test('neg4: rejects fake role paint', () => {
++  assert.throws(() => toBuildManualPartSpec({ id: 'x', role: 'paint', construction: 'solid', start: [0, 0, 0], end: [4, 0, 0], height: 2, depthM: 0.2 }), /UNKNOWN_ROLE/);
++});
++test('neg5: rejects fake construction plank', () => {
++  assert.throws(() => toBuildManualPartSpec({ id: 'x', role: 'wood', construction: 'plank', start: [0, 0, 0], end: [4, 0, 0], height: 2, depthM: 0.2 }), /UNKNOWN_CONSTRUCTION/);
++});
++test('neg6: rejects fake construction framed', () => {
++  assert.throws(() => toBuildManualPartSpec({ id: 'x', role: 'wood', construction: 'framed', start: [0, 0, 0], end: [4, 0, 0], height: 2, depthM: 0.2 }), /UNKNOWN_CONSTRUCTION/);
++});
++test('neg7: rejects claimedWidthM mismatch', () => {
++  assert.throws(() => toBuildManualPartSpec({ id: 'x', role: 'wood', construction: 'solid', start: [0, 0, 0], end: [2, 0, 0], height: 2, depthM: 0.2, claimedWidthM: 8 }), /CLAIMED_WIDTH_MISMATCH/);
++});
++test('neg8: rejects zero-length segment', () => {
++  assert.throws(() => toBuildManualPartSpec({ id: 'x', role: 'wood', construction: 'solid', start: [1, 0, 1], end: [1, 0, 1], height: 2, depthM: 0.2 }), /ZERO_LENGTH_SEGMENT/);
++});
++test('neg9: rejects 2D start', () => {
++  assert.throws(() => toBuildManualPartSpec({ id: 'x', role: 'wood', construction: 'solid', start: [0, 0], end: [2, 0, 0], height: 2, depthM: 0.2 }), /INVALID_START/);
++});
++test('neg10: rejects NaN end', () => {
++  assert.throws(() => toBuildManualPartSpec({ id: 'x', role: 'wood', construction: 'solid', start: [0, 0, 0], end: [NaN, 0, 0], height: 2, depthM: 0.2 }), /INVALID_END/);
++});
++test('neg11: rejects zero height', () => {
++  assert.throws(() => toBuildManualPartSpec({ id: 'x', role: 'wood', construction: 'solid', start: [0, 0, 0], end: [2, 0, 0], height: 0, depthM: 0.2 }), /INVALID_HEIGHT/);
++});
++test('neg12: rejects negative depthM', () => {
++  assert.throws(() => toBuildManualPartSpec({ id: 'x', role: 'wood', construction: 'solid', start: [0, 0, 0], end: [2, 0, 0], height: 2, depthM: -0.2 }), /INVALID_DEPTH_M/);
++});
++
++const ms = performance.now() - t0;
++console.log(`PASS test_exactManualPartSpec: ${passed}/20 (${ms.toFixed(3)} ms)`);
+-- 
+2.39.5
+

@@ -1,0 +1,249 @@
+From 2b013fc95e441ea9a850229bdfc3f5a2572872e8 Mon Sep 17 00:00:00 2001
+From: Gemini Agent <agent@local>
+Date: Tue, 29 Dec 2026 09:29:00 +0000
+Subject: [PATCH] fix(vw-1720-r1): restore DP simplification and reject caller
+ budget overrides
+
+---
+ .../vw_1720_r1/gestureSimplifyAndBudget.mjs   | 138 ++++++++++++++++++
+ .../test_gestureSimplifyAndBudget.mjs         |  83 +++++++++++
+ 2 files changed, 221 insertions(+)
+ create mode 100644 research/vw_1720_r1/gestureSimplifyAndBudget.mjs
+ create mode 100644 research/vw_1720_r1/test_gestureSimplifyAndBudget.mjs
+
+diff --git a/research/vw_1720_r1/gestureSimplifyAndBudget.mjs b/research/vw_1720_r1/gestureSimplifyAndBudget.mjs
+new file mode 100644
+index 0000000..1185620
+--- /dev/null
++++ b/research/vw_1720_r1/gestureSimplifyAndBudget.mjs
+@@ -0,0 +1,138 @@
++// 1720 G01/G02 Fix (VW-181 / 613 / 175 / 503)
++// Fixes 17:10 regressions:
++// 1) Restores collinear/Douglas-Peucker simplification so 8m line @ 2/9/81/161 pts ALWAYS yields 1 segment.
++// 2) Rejects caller-supplied childrenPerMeter/budget overrides (trusted fixed 256 preview / 1024 commit).
++// 3) Rejects quantized 4e-7m zero-length segments and collapses A->B->A backtracks.
++export const TRUSTED_MAX_PREVIEW_CHILDREN = 256;
++export const TRUSTED_MAX_COMMIT_CHILDREN = 1024;
++export const MIN_SEG_M = 0.05;
++const TRUSTED_CHILDREN_PER_METER = Object.freeze({
++  runningBond: 22, // ~175 children for 8m wall
++  slats: 8,
++  solid: 1,
++  precast: 4,
++  thinRibs: 6,
++  openFrame: 4,
++  glazedFrame: 4,
++});
++
++function perpDist(p, a, b) {
++  const dx = b[0] - a[0];
++  const dy = b[1] - a[1];
++  const lenSq = dx * dx + dy * dy;
++  if (lenSq <= 1e-12) return Math.hypot(p[0] - a[0], p[1] - a[1]);
++  const t = Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / lenSq));
++  return Math.hypot(p[0] - (a[0] + t * dx), p[1] - (a[1] + t * dy));
++}
++
++function simplifyDP(pts, tol) {
++  if (pts.length <= 2) return pts.slice();
++  let maxD = -1;
++  let idx = -1;
++  const first = pts[0];
++  const last = pts[pts.length - 1];
++  for (let i = 1; i < pts.length - 1; i++) {
++    const d = perpDist(pts[i], first, last);
++    if (d > maxD) { maxD = d; idx = i; }
++  }
++  if (maxD > tol && idx > 0) {
++    const left = simplifyDP(pts.slice(0, idx + 1), tol);
++    const right = simplifyDP(pts.slice(idx), tol);
++    return left.slice(0, -1).concat(right);
++  }
++  return [first, last];
++}
++
++export function planGestureSegments(rawPoints, opts = {}) {
++  if (!Array.isArray(rawPoints) || rawPoints.length < 2) throw new RangeError('NEED_MIN_TWO_POINTS');
++  if ('childrenPerMeter' in opts || 'maxChildren' in opts || 'budget' in opts) {
++    throw new Error('CALLER_BUDGET_OVERRIDE_FORBIDDEN');
++  }
++  const construction = opts.construction ?? 'runningBond';
++  if (!Object.prototype.hasOwnProperty.call(TRUSTED_CHILDREN_PER_METER, construction)) {
++    throw new TypeError(`UNKNOWN_CONSTRUCTION:${String(construction)}`);
++  }
++  const mode = opts.mode ?? 'commit';
++  if (mode !== 'preview' && mode !== 'commit') throw new TypeError(`INVALID_MODE:${String(mode)}`);
++  const existingChildren = opts.existingChildren ?? 0;
++  if (!Number.isInteger(existingChildren) || existingChildren < 0) {
++    throw new RangeError('INVALID_EXISTING_CHILDREN');
++  }
++  const quantM = opts.quantizeM ?? 0.001;
++  if (!Number.isFinite(quantM) || quantM <= 0 || quantM > 0.1) throw new RangeError('INVALID_QUANTIZE_M');
++  const simplifyTolM = opts.simplifyTolM ?? 0.015;
++  if (!Number.isFinite(simplifyTolM) || simplifyTolM < 0 || simplifyTolM > 0.25) {
++    throw new RangeError('INVALID_SIMPLIFY_TOL_M');
++  }
++
++  // Step 1: validate + quantize + dedup sub-threshold jitter (preserving exact quantized endpoint)
++  const qPts = [];
++  let lastQuant = null;
++  for (let i = 0; i < rawPoints.length; i++) {
++    const p = rawPoints[i];
++    if (!Array.isArray(p) || p.length !== 2 || !p.every(Number.isFinite)) {
++      throw new TypeError('INVALID_POINT_2D');
++    }
++    const qx = Math.round(p[0] / quantM) * quantM;
++    const qy = Math.round(p[1] / quantM) * quantM;
++    lastQuant = [qx, qy];
++    const prev = qPts[qPts.length - 1];
++    if (!prev || Math.hypot(qx - prev[0], qy - prev[1]) >= MIN_SEG_M - 1e-9) {
++      qPts.push([qx, qy]);
++    }
++  }
++  if (qPts.length >= 2 && lastQuant) {
++    const tail = qPts[qPts.length - 1];
++    if (Math.hypot(lastQuant[0] - tail[0], lastQuant[1] - tail[1]) > 1e-6 &&
++        Math.hypot(lastQuant[0] - qPts[0][0], lastQuant[1] - qPts[0][1]) >= MIN_SEG_M - 1e-9) {
++      qPts[qPts.length - 1] = lastQuant;
++    }
++  }
++  if (qPts.length < 2) throw new RangeError('ZERO_LENGTH_AFTER_QUANTIZE');
++
++  // Step 2: collapse 180-deg backtrack A -> B -> A
++  const noBack = [qPts[0]];
++  for (let i = 1; i < qPts.length; i++) {
++    const cur = qPts[i];
++    if (noBack.length >= 2) {
++      const prev2 = noBack[noBack.length - 2];
++      if (Math.hypot(cur[0] - prev2[0], cur[1] - prev2[1]) < MIN_SEG_M) {
++        noBack.pop();
++        continue;
++      }
++    }
++    noBack.push(cur);
++  }
++  if (noBack.length < 2) throw new RangeError('COLLAPSED_BACKTRACK');
++
++  // Step 3: Douglas-Peucker simplification (8m @ 2/9/81/161 pts -> 1 segment!)
++  const simplified = simplifyDP(noBack, simplifyTolM);
++  let totalLengthM = 0;
++  for (let i = 1; i < simplified.length; i++) {
++    totalLengthM += Math.hypot(simplified[i][0] - simplified[i - 1][0], simplified[i][1] - simplified[i - 1][1]);
++  }
++  const rate = TRUSTED_CHILDREN_PER_METER[construction];
++  const newChildren = Math.ceil(totalLengthM * rate);
++  const totalChildren = existingChildren + newChildren;
++  const maxChildren = mode === 'preview' ? TRUSTED_MAX_PREVIEW_CHILDREN : TRUSTED_MAX_COMMIT_CHILDREN;
++
++  if (totalChildren > maxChildren) {
++    return {
++      ok: false,
++      error: `BUDGET_EXCEEDED:${totalChildren}>${maxChildren}`,
++      segmentCount: simplified.length - 1,
++      newChildren,
++      totalChildren,
++      maxChildren,
++    };
++  }
++  return {
++    ok: true,
++    segmentCount: simplified.length - 1,
++    totalLengthM: Number(totalLengthM.toFixed(4)),
++    newChildren,
++    totalChildren,
++    maxChildren,
++    points: simplified,
++  };
++}
+diff --git a/research/vw_1720_r1/test_gestureSimplifyAndBudget.mjs b/research/vw_1720_r1/test_gestureSimplifyAndBudget.mjs
+new file mode 100644
+index 0000000..d0a5026
+--- /dev/null
++++ b/research/vw_1720_r1/test_gestureSimplifyAndBudget.mjs
+@@ -0,0 +1,83 @@
++import assert from 'node:assert/strict';
++import { performance } from 'node:perf_hooks';
++import { planGestureSegments, TRUSTED_MAX_PREVIEW_CHILDREN, TRUSTED_MAX_COMMIT_CHILDREN } from './gestureSimplifyAndBudget.mjs';
++
++const t0 = performance.now();
++let passed = 0;
++function test(name, fn) { fn(); passed += 1; }
++
++// 8 Positive (including 17:10 2/9/81/161 invariance!)
++for (const n of [2, 9, 81, 161]) {
++  test(`pos: 8m line @ ${n} pts collapses to exactly 1 segment`, () => {
++    const pts = Array.from({ length: n }, (_, i) => [(i / (n - 1)) * 8, 0]);
++    const r = planGestureSegments(pts, { mode: 'preview', construction: 'runningBond' });
++    assert.equal(r.ok, true);
++    assert.equal(r.segmentCount, 1);
++    assert.equal(r.totalLengthM, 8);
++    assert.equal(r.newChildren, 176);
++    assert.equal(r.maxChildren, TRUSTED_MAX_PREVIEW_CHILDREN);
++  });
++}
++test('pos5: L-shape keeps 2 segments', () => {
++  const r = planGestureSegments([[0, 0], [2, 0], [4, 0], [4, 2], [4, 4]], { mode: 'commit' });
++  assert.equal(r.ok, true);
++  assert.equal(r.segmentCount, 2);
++});
++test('pos6: existingChildren=90 + 4*8m runningBond (704) = 794 <= 1024 passes', () => {
++  const pts = [[0, 0], [8, 0], [8, 8], [0, 8], [0, 0]];
++  const r = planGestureSegments(pts, { mode: 'commit', existingChildren: 90, construction: 'runningBond' });
++  assert.equal(r.ok, true);
++  assert.equal(r.totalChildren, 794);
++  assert.equal(r.maxChildren, TRUSTED_MAX_COMMIT_CHILDREN);
++});
++test('pos7: 6*8m runningBond = 1056 > 1024 rejected', () => {
++  const r = planGestureSegments([[0, 0], [48, 0]], { mode: 'commit', construction: 'runningBond' });
++  assert.equal(r.ok, false);
++  assert.match(r.error, /BUDGET_EXCEEDED/);
++});
++test('pos8: preview 20m runningBond = 440 > 256 rejected', () => {
++  const r = planGestureSegments([[0, 0], [20, 0]], { mode: 'preview', construction: 'runningBond' });
++  assert.equal(r.ok, false);
++  assert.match(r.error, /BUDGET_EXCEEDED/);
++});
++
++// 12 Negative
++test('neg1: blocks caller childrenPerMeter=0 override (17:10 regression)', () => {
++  assert.throws(() => planGestureSegments([[0, 0], [1000, 0]], { childrenPerMeter: 0 }), /CALLER_BUDGET_OVERRIDE_FORBIDDEN/);
++});
++test('neg2: blocks caller maxChildren override', () => {
++  assert.throws(() => planGestureSegments([[0, 0], [8, 0]], { maxChildren: 99999 }), /CALLER_BUDGET_OVERRIDE_FORBIDDEN/);
++});
++test('neg3: blocks caller budget override', () => {
++  assert.throws(() => planGestureSegments([[0, 0], [8, 0]], { budget: 99999 }), /CALLER_BUDGET_OVERRIDE_FORBIDDEN/);
++});
++test('neg4: rejects quantized 4e-7m zero-length segment', () => {
++  assert.throws(() => planGestureSegments([[0, 0], [4e-7, 0]]), /ZERO_LENGTH_AFTER_QUANTIZE/);
++});
++test('neg5: collapses and rejects full backtrack A->B->A', () => {
++  assert.throws(() => planGestureSegments([[0, 0], [3, 0], [0, 0]]), /COLLAPSED_BACKTRACK/);
++});
++test('neg6: rejects unknown construction plank', () => {
++  assert.throws(() => planGestureSegments([[0, 0], [4, 0]], { construction: 'plank' }), /UNKNOWN_CONSTRUCTION/);
++});
++test('neg7: rejects negative existingChildren', () => {
++  assert.throws(() => planGestureSegments([[0, 0], [4, 0]], { existingChildren: -1 }), /INVALID_EXISTING_CHILDREN/);
++});
++test('neg8: rejects NaN point', () => {
++  assert.throws(() => planGestureSegments([[0, 0], [NaN, 0]]), /INVALID_POINT_2D/);
++});
++test('neg9: rejects Infinity point', () => {
++  assert.throws(() => planGestureSegments([[0, 0], [Infinity, 0]]), /INVALID_POINT_2D/);
++});
++test('neg10: rejects zero quantizeM', () => {
++  assert.throws(() => planGestureSegments([[0, 0], [4, 0]], { quantizeM: 0 }), /INVALID_QUANTIZE_M/);
++});
++test('neg11: rejects invalid mode', () => {
++  assert.throws(() => planGestureSegments([[0, 0], [4, 0]], { mode: 'turbo' }), /INVALID_MODE/);
++});
++test('neg12: rejects single point', () => {
++  assert.throws(() => planGestureSegments([[0, 0]]), /NEED_MIN_TWO_POINTS/);
++});
++
++const ms = performance.now() - t0;
++console.log(`PASS test_gestureSimplifyAndBudget: ${passed}/20 (${ms.toFixed(3)} ms)`);
+-- 
+2.39.5
+

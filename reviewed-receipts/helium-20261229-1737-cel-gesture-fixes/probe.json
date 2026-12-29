@@ -1,0 +1,433 @@
+{
+  "combos": [
+    {
+      "role": "wood",
+      "construction": "solid",
+      "r": {
+        "ok": true,
+        "v": 1
+      }
+    },
+    {
+      "role": "wood",
+      "construction": "slats",
+      "r": {
+        "ok": true,
+        "v": 7
+      }
+    },
+    {
+      "role": "wood",
+      "construction": "runningBond",
+      "r": {
+        "ok": true,
+        "v": 50
+      }
+    },
+    {
+      "role": "wood",
+      "construction": "precast",
+      "r": {
+        "ok": true,
+        "v": 6
+      }
+    },
+    {
+      "role": "wood",
+      "construction": "thinRibs",
+      "r": {
+        "ok": true,
+        "v": 8
+      }
+    },
+    {
+      "role": "wood",
+      "construction": "openFrame",
+      "r": {
+        "ok": true,
+        "v": 36
+      }
+    },
+    {
+      "role": "wood",
+      "construction": "glazedFrame",
+      "r": {
+        "ok": true,
+        "v": 45
+      }
+    },
+    {
+      "role": "tile",
+      "construction": "solid",
+      "r": {
+        "ok": true,
+        "v": 1
+      }
+    },
+    {
+      "role": "tile",
+      "construction": "slats",
+      "r": {
+        "ok": true,
+        "v": 7
+      }
+    },
+    {
+      "role": "tile",
+      "construction": "runningBond",
+      "r": {
+        "ok": true,
+        "v": 50
+      }
+    },
+    {
+      "role": "tile",
+      "construction": "precast",
+      "r": {
+        "ok": true,
+        "v": 6
+      }
+    },
+    {
+      "role": "tile",
+      "construction": "thinRibs",
+      "r": {
+        "ok": true,
+        "v": 8
+      }
+    },
+    {
+      "role": "tile",
+      "construction": "openFrame",
+      "r": {
+        "ok": true,
+        "v": 36
+      }
+    },
+    {
+      "role": "tile",
+      "construction": "glazedFrame",
+      "r": {
+        "ok": true,
+        "v": 45
+      }
+    },
+    {
+      "role": "concrete",
+      "construction": "solid",
+      "r": {
+        "ok": true,
+        "v": 1
+      }
+    },
+    {
+      "role": "concrete",
+      "construction": "slats",
+      "r": {
+        "ok": true,
+        "v": 7
+      }
+    },
+    {
+      "role": "concrete",
+      "construction": "runningBond",
+      "r": {
+        "ok": true,
+        "v": 50
+      }
+    },
+    {
+      "role": "concrete",
+      "construction": "precast",
+      "r": {
+        "ok": true,
+        "v": 6
+      }
+    },
+    {
+      "role": "concrete",
+      "construction": "thinRibs",
+      "r": {
+        "ok": true,
+        "v": 8
+      }
+    },
+    {
+      "role": "concrete",
+      "construction": "openFrame",
+      "r": {
+        "ok": true,
+        "v": 36
+      }
+    },
+    {
+      "role": "concrete",
+      "construction": "glazedFrame",
+      "r": {
+        "ok": true,
+        "v": 45
+      }
+    },
+    {
+      "role": "metal",
+      "construction": "solid",
+      "r": {
+        "ok": true,
+        "v": 1
+      }
+    },
+    {
+      "role": "metal",
+      "construction": "slats",
+      "r": {
+        "ok": true,
+        "v": 7
+      }
+    },
+    {
+      "role": "metal",
+      "construction": "runningBond",
+      "r": {
+        "ok": true,
+        "v": 50
+      }
+    },
+    {
+      "role": "metal",
+      "construction": "precast",
+      "r": {
+        "ok": true,
+        "v": 6
+      }
+    },
+    {
+      "role": "metal",
+      "construction": "thinRibs",
+      "r": {
+        "ok": true,
+        "v": 8
+      }
+    },
+    {
+      "role": "metal",
+      "construction": "openFrame",
+      "r": {
+        "ok": true,
+        "v": 36
+      }
+    },
+    {
+      "role": "metal",
+      "construction": "glazedFrame",
+      "r": {
+        "ok": true,
+        "v": 45
+      }
+    },
+    {
+      "role": "glass",
+      "construction": "solid",
+      "r": {
+        "ok": true,
+        "v": 1
+      }
+    },
+    {
+      "role": "glass",
+      "construction": "slats",
+      "r": {
+        "ok": true,
+        "v": 7
+      }
+    },
+    {
+      "role": "glass",
+      "construction": "runningBond",
+      "r": {
+        "ok": true,
+        "v": 50
+      }
+    },
+    {
+      "role": "glass",
+      "construction": "precast",
+      "r": {
+        "ok": true,
+        "v": 6
+      }
+    },
+    {
+      "role": "glass",
+      "construction": "thinRibs",
+      "r": {
+        "ok": true,
+        "v": 8
+      }
+    },
+    {
+      "role": "glass",
+      "construction": "openFrame",
+      "r": {
+        "ok": true,
+        "v": 36
+      }
+    },
+    {
+      "role": "glass",
+      "construction": "glazedFrame",
+      "r": {
+        "ok": true,
+        "v": 45
+      }
+    }
+  ],
+  "straight": [
+    {
+      "n": 2,
+      "segments": 1,
+      "estimate": 176,
+      "children": 175,
+      "triangles": 2100
+    },
+    {
+      "n": 9,
+      "segments": 1,
+      "estimate": 176,
+      "children": 175,
+      "triangles": 2100
+    },
+    {
+      "n": 81,
+      "segments": 1,
+      "estimate": 176,
+      "children": 175,
+      "triangles": 2100
+    },
+    {
+      "n": 161,
+      "segments": 1,
+      "estimate": 176,
+      "children": 175,
+      "triangles": 2100
+    }
+  ],
+  "rotations": [
+    {
+      "angle": 0,
+      "yaw": 0,
+      "maxPerp": 0.05999999865889549,
+      "expected": 0.06
+    },
+    {
+      "angle": 0.37,
+      "yaw": 0.37,
+      "maxPerp": 0.7185962878914463,
+      "expected": 0.06
+    },
+    {
+      "angle": 1.5707963267948966,
+      "yaw": 1.570796,
+      "maxPerp": 0.06000032648444188,
+      "expected": 0.06
+    },
+    {
+      "angle": -0.37,
+      "yaw": -0.37,
+      "maxPerp": 0.7185962878914463,
+      "expected": 0.06
+    }
+  ],
+  "actualWoodMeta": {
+    "yawRad": 0,
+    "widthM": 2,
+    "depthM": 0.12,
+    "height": 2.4,
+    "baseY": 0,
+    "origin": [
+      1,
+      0
+    ],
+    "construction": "solid",
+    "grainAxis": "y"
+  },
+  "woodAxis": {
+    "ok": false,
+    "reason": "WOOD_AXIS_REQUIRED_SELECT_GRAIN_AXIS"
+  },
+  "woodPolicy": {
+    "ok": true,
+    "v": {
+      "axis": [
+        1,
+        0,
+        0
+      ],
+      "source": "legacy_default_policy"
+    }
+  },
+  "overBudget": {
+    "ok": true,
+    "segmentCount": 5,
+    "totalLengthM": 40,
+    "newChildren": 880,
+    "totalChildren": 880,
+    "maxChildren": 1024,
+    "points": [
+      [
+        0,
+        0
+      ],
+      [
+        8,
+        0
+      ],
+      [
+        8,
+        8
+      ],
+      [
+        16,
+        8
+      ],
+      [
+        16,
+        16
+      ],
+      [
+        24,
+        16
+      ]
+    ]
+  },
+  "realTallChildren": 245,
+  "tallTotal": 1225,
+  "tiny": {
+    "ok": false,
+    "reason": "ZERO_LENGTH_AFTER_QUANTIZE"
+  },
+  "forgedBudget": {
+    "ok": false,
+    "reason": "CALLER_BUDGET_OVERRIDE_FORBIDDEN"
+  },
+  "fakeGl": {
+    "ok": true,
+    "mode": "cel_soft",
+    "w": 1,
+    "compileStatus": "COMPILED_WEBGL2",
+    "compiled": true
+  },
+  "signed": {
+    "role": "metal",
+    "brushDir": "x",
+    "footprint": 0.0065,
+    "attenPrimary": 0.642406,
+    "attenSecondary": 0.999915,
+    "streakGain": 0.778259
+  },
+  "seam": {
+    "childId": "a",
+    "classification": "surface_face",
+    "mortarAllowed": false,
+    "pointToNeighborDistM": 1.01
+  }
+}

@@ -1,0 +1,3753 @@
+', () => {
++  const b = pair(), pending = b.previewMove(other, { dxM: .25 });
++  for (const attempt of [
++    pending.commit, pending.cancel, () => b.undo(), () => b.remove(other),
++    () => b.create({ ...spec, id: 'test/c' }), () => b.copy(other, 'test/c'),
++    () => b.dispatch({ op: 'undo' }), () => b.resize(other, taller),
++    () => b.applyControlledEdit(other, { transform: p => p }),
++  ]) {
++    unchanged(b, () => b.applyControlledEdit(wall, { transform: p => {
++      assert.throws(attempt, /REENTRANT_EDIT/);
++      return moveManualMember(p, { dzM: 2 });
++    } }), /REENTRANT_EDIT/);
++  }
++  unchanged(b, () => b.applyControlledEdit(wall, {
++    transform: p => ({ ...p, get id() { b.undo(); return wall; } }),
++  }), /REENTRANT_EDIT/);
++  unchanged(b, () => b.applyControlledEdit(wall, { transform() { throw new Error('abort'); } }), /abort/);
++  assert.equal(pending.commit().part.origin[0], .25);
++  assert.equal(b.historyDepth, 3);
++});
++
++for (const Board of [ManualParts, Port]) {
++  test(Board.name + ' never consumes a neighbor resize as the session undo', () => {
++    const b = pair(Board);
++    const s = new Session({ board: b, ...windowSpec });
++    const initial = hashes(s.current.sector);
++    const resized = s.applyResize(grow);
++    const head = b.historyHead;
++    const neighbor = b.resize(other, taller);
++    const live = () => bakeManualWallWithOpenings({ board: b, ...windowSpec, openings: resized.openings });
++    const before = live();
++    unchanged(b, () => s.undo(), /STALE_SESSION_HISTORY/);
++    const after = live();
++    assert.deepEqual(hashes(after.sector), hashes(before.sector));
++    before.dispose();
++    after.dispose();
++    assert.equal(s.current, resized);
++    assert.equal(b.revision, 4);
++    assert.equal(b.get(other), neighbor);
++    assert.equal(neighbor.part.meta.height, 4);
++    assert.equal(b.get(wall).part.meta.widthM, 6);
++    assert.equal(b.undo().instanceId, other);
++    if (Board === Port) {
++      assert.equal(b.historyHead, head);
++      const restored = s.undo({ expectedRevision: b.revision });
++      assert.equal(restored.frame.width, 4);
++      assert.equal(b.get(other).part.meta.height, 3);
++      assert.deepEqual(hashes(restored.sector), initial);
++      assert.equal(s.undo(), null);
++    } else {
++      unchanged(b, () => s.undo(), /STALE_SESSION_HISTORY/);
++      assert.equal(b.undo().instanceId, wall);
++    }
++    s.dispose();
++  });
++}
++
++test('external undo and later same-size edit never impersonate the session', () => {
++  const b = pair(), s = new Session({ board: b, ...windowSpec });
++  s.applyResize(grow);
++  b.undo();
++  b.resize(wall, grow);
++  unchanged(b, () => s.undo(), /STALE_SESSION_SNAPSHOT/);
++  unchanged(b, () => s.applyResize(grow), /STALE_SESSION_SNAPSHOT/);
++  s.dispose();
++});
++
++test('invalid anchor, finish budget, cancellation and stale session leave a usable stack', () => {
++  const b = pair(), s = new Session({ board: b, ...windowSpec,
++    inner: { role: 'wood', thickness: .15 }, outer: { role: 'concrete', thickness: .15 } });
++  const a = hashes(s.current.sector);
++  const cancel = b.previewResize(wall, grow);
++  cancel.cancel();
++  unchanged(b, cancel.commit, /STALE_PREVIEW/);
++  s.applyResize(grow);
++  const snapshot = s.current;
++  const buffers = hashes(snapshot.sector);
++  unchanged(b, () => s.applyResize({ ...grow, deltaM: -5.5 }), /IMPOSSIBLE_OPENING_ANCHOR/);
++  unchanged(b, () => s.applyResize({ axis: 'z', deltaM: -.2, anchor: 'min' }), /budget/);
++  unchanged(b, () => s.applyResize({ ...grow, anchor: 'max' }), /INVALID_ANCHOR/);
++  unchanged(b, () => s.undo({ expectedRevision: 2 }), /STALE_BOARD_REVISION/);
++  unchanged(b, () => s.applyResize(grow, { anchorOptions: { mode: 'proportional' } }), /OPT_IN/);
++  assert.equal(s.current, snapshot);
++  assert.deepEqual(hashes(s.current.sector), buffers);
++  s.applyResize(taller);
++  assert.deepEqual(hashes(s.undo().sector), buffers);
++  assert.deepEqual(hashes(s.undo().sector), a);
++  assert.equal(s.undo(), null);
++  s.dispose();
++});
++
++// Inverse-project *sector* vertices. For a rectangular front/back face the
++// two triangles span the same axis-aligned rectangle in local XY.
++function checkGeometry(b, snap, expectedCenter, zMin, zMax) {
++  const rec = b.get(wall), { origin, yaw } = rec.part;
++  const { sector, memberMetaById } = snap;
++  const c = Math.cos(yaw), s = Math.sin(yaw);
++  const pos = sector.geometry.getAttribute('position');
++  const touched = new Set();
++  const coverage = [false, false, false];
++  const xs = [], zs = [];
++  for (let i = 0; i < sector.tris(); i++) {
++    const id = sector.memberAt({ faceIndex: i });
++    if (id === other) continue;
++    const meta = memberMetaById.get(id);
++    assert.ok(meta);
++    assert.equal(meta.sourceId, other);
++    assert.equal(meta.sourceInstanceId, wall);
++    assert.equal(meta.sourceGeneration, rec.generation);
++    assert.equal(meta.sourceRevision, b.revision);
++    assert.equal(meta.sourceVersion, rec.version);
++    touched.add(id);
++    const x = [], y = [], z = [];
++    for (let j = 0; j < 3; j++) {
++      const k = sector.geometry.index.getX(3*i+j);
++      const dx = pos.getX(k)-origin[0], dz = pos.getZ(k)-origin[1];
++      x.push(dx*c-dz*s);
++      y.push(pos.getY(k));
++      z.push(dx*s+dz*c);
++    }
++    xs.push(...x);
++    zs.push(...z);
++    if (Math.max(...z)-Math.min(...z) > 2e-6 || Math.min(...y) >= 1.5 || Math.max(...y) <= 1.5) continue;
++    for (const [k, point] of [expectedCenter-.75, expectedCenter, expectedCenter+.75].entries()) {
++      if (point > Math.min(...x) && point < Math.max(...x)) coverage[k] = true;
++    }
++  }
++  assert.equal(touched.size, memberMetaById.size);
++  assert.ok(touched.size > 0);
++  assert.deepEqual(coverage, [true, false, true]);
++  const errors = [
++    Math.abs(Math.min(...xs)-rec.part.poly[0][0]), Math.abs(Math.max(...xs)-rec.part.poly[1][0]),
++    Math.abs(Math.min(...zs)-zMin), Math.abs(Math.max(...zs)-zMax),
++  ];
++  assert.ok(Math.max(...errors) < 2e-6);
++  return Math.max(...errors);
++}
++
++test('25 shared-board resize + undo cases, real layered sector and local z bounds', () => {
++  assert.equal(REVISION, '180');
++  let count = 0, maxErrorM = 0;
++  for (const yawRad of [0, .37, Math.PI/2, Math.PI, 3*Math.PI/2]) {
++    for (const [change, anchorOptions, u0, localX, z0, z1] of [
++      [grow, { mode: 'fixed_center' }, 2.5, 0, -.2, .2],
++      [{ ...grow, anchor: 'min' }, { mode: 'fixed_edge', edge: 'left' }, 1.5, 0, -.2, .2],
++      [{ ...grow, anchor: 'min' }, { mode: 'fixed_edge', edge: 'right' }, 3.5, 2, -.2, .2],
++      [{ axis: 'z', deltaM: .2, anchor: 'min' }, { mode: 'fixed_center' }, 1.5, 0, -.2, .4],
++      [{ axis: 'z', deltaM: .2, anchor: 'center' }, { mode: 'fixed_center' }, 1.5, 0, -.3, .3],
++    ]) {
++      const b = new Port('test');
++      const neighbor = b.create({ ...spec, id: other, yawRad, origin: [-6, 3] });
++      const original = b.copy(other, wall, [10, 0]);
++      const session = new Session({ board: b, ...windowSpec, anchorOptions });
++      const a = hashes(session.current.sector);
++      const n = hashes(session.current.sector, other);
++      const boardA = state(b);
++      const competingDraft = b.previewMove(other, { dxM: 1 });
++      const next = session.applyResize(change, { expectedRevision: 2, expectedVersion: 2 });
++      assert.throws(competingDraft.commit, /STALE_PREVIEW/);
++      assert.equal(b.historyDepth, 3);
++      assert.equal(b.get(wall).version, 3);
++      assert.equal(b.get(wall).generation, 2);
++      assert.equal(b.get(wall).sourceId, other);
++      assert.equal(b.get(other), neighbor);
++      const middle = hashes(next.sector);
++      assert.notEqual(middle.position, a.position);
++      assert.deepEqual(hashes(next.sector, other), n);
++      assert.deepEqual(next.openings, [{ id: 'w', u0, u1: u0+1, v0: 1, v1: 2 }]);
++      maxErrorM = Math.max(maxErrorM, checkGeometry(b, next, localX, z0, z1));
++      const restored = session.undo();
++      const a2 = hashes(restored.sector);
++      assert.deepEqual(a2, a);
++      assert.deepEqual(hashes(restored.sector, other), n);
++      assert.equal(b.get(wall), original);
++      assert.equal(b.get(other), neighbor);
++      assert.equal(b.revision, 4);
++      assert.equal(b.historyHead, boardA.head);
++      assert.equal(b.historyDepth, 2);
++      assert.deepEqual(state(b).buffers, boardA.buffers);
++      assert.deepEqual(restored.openings, windowSpec.openings);
++      maxErrorM = Math.max(maxErrorM, checkGeometry(b, restored, 0, -.2, .2));
++      if (yawRad === .37 && change === grow) console.log(JSON.stringify({ a, middle, a2, neighbor: n }));
++      session.dispose();
++      count++;
++    }
++  }
++  assert.equal(count, 25);
++  console.log(JSON.stringify({ count, maxErrorM }));
++});
++
++test('two sessions on one host keep distinct undo receipts, including a nested undo attempt', () => {
++  const b = pair(), first = new Session({ board: b, ...windowSpec });
++  const a = hashes(first.current.sector);
++  const middle = first.applyResize(grow);
++  const second = new Session({ board: b, ...windowSpec, openings: middle.openings });
++  second.applyResize(taller);
++  unchanged(b, () => first.undo(), /STALE_SESSION_SNAPSHOT/);
++  unchanged(b, () => b.applyControlledEdit(other, {
++    expectedRevision: b.revision, transform: p => { second.undo(); return p; },
++  }), /REENTRANT_EDIT/);
++  const restored = second.undo();
++  assert.deepEqual(hashes(restored.sector), hashes(first.current.sector));
++  assert.equal(second.undo(), null);
++  assert.deepEqual(hashes(first.undo().sector), a);
++  assert.equal(b.historyDepth, 2);
++  assert.equal(b.revision, 6);
++  first.dispose();
++  second.dispose();
++});
+diff --git a/research/vw_657/test_vw_657_manual_wall_opening.mjs b/research/vw_657/test_vw_657_manual_wall_opening.mjs
+new file mode 100644
+index 0000000..8fe510c
+--- /dev/null
++++ b/research/vw_657/test_vw_657_manual_wall_opening.mjs
+@@ -0,0 +1,511 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import crypto from 'node:crypto';
++import { performance } from 'node:perf_hooks';
++import * as THREE from 'three';
++
++import { ManualParts } from '../vw_633_635_r5/manualParts.mjs';
++import { bakeLayeredWall } from '../../web/tw-buildings/city/profile-opening/layeredWallOpening.mjs';
++import {
++  VW657_ADAPTER_VERSION,
++  ORTHO_LIMIT_NOTICE,
++  extractManualWallFrame,
++  reanchorOpening,
++  bakeManualWallWithOpenings,
++  ManualWallOpeningSession,
++} from './manualWallOpeningAdapter.mjs';
++
++const YAWS = [0, 0.37, Math.PI / 2, Math.PI, (3 * Math.PI) / 2];
++const THICKNESSES = [0.02, 0.4, 0.6];
++const FINISHES = {
++  inner: { role: 'wood', color: 0xbb895c },
++  outer: { role: 'concrete', color: 0xb6b6b2 },
++  core: { role: 'wood' },
++};
++
++function bufferHashes(geometry) {
++  const names = ['position', 'normal', 'aCol', 'aUv', 'aSem'];
++  const out = {};
++  for (const name of names) {
++    const attr = geometry.getAttribute(name);
++    assert.ok(attr, `missing attribute ${name}`);
++    out[name] = crypto.createHash('sha256')
++      .update(Buffer.from(attr.array.buffer, attr.array.byteOffset, attr.array.byteLength))
++      .digest('hex');
++  }
++  const idx = geometry.getIndex();
++  assert.ok(idx, 'missing index');
++  out.index = crypto.createHash('sha256')
++    .update(Buffer.from(idx.array.buffer, idx.array.byteOffset, idx.array.byteLength))
++    .digest('hex');
++  return out;
++}
++
++function memberBufferSignature(baked, targetId) {
++  const pos = baked.geometry.getAttribute('position');
++  const nor = baked.geometry.getAttribute('normal');
++  const col = baked.geometry.getAttribute('aCol');
++  const uv = baked.geometry.getAttribute('aUv');
++  const sem = baked.geometry.getAttribute('aSem');
++  const h = crypto.createHash('sha256');
++  let triCount = 0;
++  for (let f = 0; f < baked.tris(); f++) {
++    if (baked.memberAt({ faceIndex: f }) !== targetId) continue;
++    triCount++;
++    const idx = baked.geometry.getIndex();
++    for (let k = 0; k < 3; k++) {
++      const vi = idx.getX(f * 3 + k);
++      h.update(Buffer.from(Float32Array.from([
++        pos.getX(vi), pos.getY(vi), pos.getZ(vi),
++        nor.getX(vi), nor.getY(vi), nor.getZ(vi),
++        col.getX(vi), col.getY(vi), col.getZ(vi),
++        uv.getX(vi), uv.getY(vi),
++        sem.getX(vi), sem.getY(vi), sem.getZ(vi), sem.getW(vi),
++      ]).buffer));
++    }
++  }
++  return { triCount, sha256: h.digest('hex') };
++}
++
++function worldToLocalManual(part, wx, wy, wz) {
++  const co = Math.cos(part.yaw);
++  const si = Math.sin(part.yaw);
++  const dx = wx - part.origin[0];
++  const dz = wz - part.origin[1];
++  return [
++    co * dx - si * dz,
++    wy,
++    si * dx + co * dz,
++  ];
++}
++
++function maxLocalZError(part, geometry) {
++  const pos = geometry.getAttribute('position');
++  let minZ = Infinity;
++  let maxZ = -Infinity;
++  for (let i = 0; i < pos.count; i++) {
++    const [, , lz] = worldToLocalManual(part, pos.getX(i), pos.getY(i), pos.getZ(i));
++    if (lz < minZ) minZ = lz;
++    if (lz > maxZ) maxZ = lz;
++  }
++  return Math.max(Math.abs(minZ - part.z[0]), Math.abs(maxZ - part.z[1]));
++}
++
++function countNormalRayHits(baked, origin, dir) {
++  const mesh = new THREE.Mesh(baked.geometry, new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }));
++  const raycaster = new THREE.Raycaster(
++    new THREE.Vector3(...origin),
++    new THREE.Vector3(...dir).normalize(),
++    0,
++    100,
++  );
++  const hits = raycaster.intersectObject(mesh, false);
++  mesh.material.dispose();
++  return hits.length;
++}
++
++function worldPointOnWall(frame, u, v, dRel) {
++  const co = Math.cos(frame.yaw);
++  const si = Math.sin(frame.yaw);
++  const lx = frame.xCenter + (u - frame.width * 0.5);
++  const lz = frame.zStart + dRel;
++  return [
++    frame.origin[0] + co * lx + si * lz,
++    frame.baseY + v,
++    frame.origin[1] - si * lx + co * lz,
++  ];
++}
++
++test('VW-657 regression 1: 15 cases (5 yaws x 3 thicknesses) naive origin vs unified part.z[0] frame', () => {
++  const t0 = performance.now();
++  let maxNaiveErr = 0;
++  let maxUnifiedErr = 0;
++
++  for (const yawRad of YAWS) {
++    for (const depthM of THICKNESSES) {
++      const board = new ManualParts('reg1');
++      const rec = board.create({
++        id: 'reg1/wall',
++        widthM: 4,
++        height: 3,
++        depthM,
++        baseY: 2,
++        origin: [7, 4],
++        yawRad,
++        lod: 'detail',
++      });
++
++      // Naive path: reusing manual part origin directly in WALL-OPENING-1 panel mode
++      const naive = bakeLayeredWall({
++        source: {
++          kind: 'panel',
++          hostId: rec.id,
++          width: 4,
++          height: 3,
++          origin: [...rec.part.origin],
++          yaw: yawRad,
++          baseY: 2,
++          lod: 'detail',
++        },
++        hostId: rec.id,
++        thickness: depthM,
++        openings: [{ id: 'w', u0: 1.5, u1: 2.5, v0: 1, v1: 2 }],
++        ...FINISHES,
++      });
++      maxNaiveErr = Math.max(maxNaiveErr, maxLocalZError(rec.part, naive.baked.geometry));
++      naive.baked.geometry.dispose();
++
++      // Unified adapter path: uses part.z[0]/z[1] and xCenter
++      const adapted = bakeManualWallWithOpenings({
++        board,
++        hostId: rec.id,
++        openings: [{ id: 'w', u0: 1.5, u1: 2.5, v0: 1, v1: 2 }],
++        ...FINISHES,
++      });
++      maxUnifiedErr = Math.max(maxUnifiedErr, maxLocalZError(rec.part, adapted.wall.baked.geometry));
++      assert.equal(adapted.frame.geometryLimit, ORTHO_LIMIT_NOTICE);
++      assert.equal(adapted.adapterVersion, VW657_ADAPTER_VERSION);
++      adapted.dispose();
++    }
++  }
++
++  const elapsedMs = performance.now() - t0;
++  console.log(JSON.stringify({
++    case: 'regression_15_yaw_thickness',
++    cases: YAWS.length * THICKNESSES.length,
++    maxNaiveErrM: Number(maxNaiveErr.toFixed(9)),
++    maxUnifiedErrM: Number(maxUnifiedErr.toExponential(4)),
++    elapsed_ms: Number(elapsedMs.toFixed(2)),
++  }));
++  assert.ok(maxNaiveErr > 0.29, `expected naive origin error ~0.3m, got ${maxNaiveErr}`);
++  assert.ok(maxUnifiedErr < 1e-5, `expected unified error < 1e-5m, got ${maxUnifiedErr}`);
++});
++
++test('VW-657 regression 2: 4->6 center resize old window shift hits wall vs fixed_center stays open', () => {
++  const t0 = performance.now();
++  const board = new ManualParts('reg2');
++  const rec = board.create({
++    id: 'reg2/wall',
++    widthM: 4,
++    height: 3,
++    depthM: 0.4,
++    baseY: 2,
++    origin: [7, 4],
++    yawRad: 0.37,
++    lod: 'detail',
++  });
++  const initFrame = extractManualWallFrame(rec.part);
++  const origWin = { id: 'win0', u0: 1.5, u1: 2.5, v0: 1, v1: 2 };
++  const rayDir = [-Math.sin(initFrame.yaw), 0, -Math.cos(initFrame.yaw)];
++  const origWinCenter = worldPointOnWall(initFrame, 2.0, 1.5, 2.0);
++  const leftWallPt = worldPointOnWall(initFrame, 0.5, 1.5, 2.0);
++  const rightWallPt = worldPointOnWall(initFrame, 3.5, 1.5, 2.0);
++
++  // Old broken path: resize 4 -> 6 with center anchor, keep raw u=[1.5, 2.5]
++  const brokenBoard = new ManualParts('reg2b');
++  const bRec = brokenBoard.create({
++    id: 'reg2b/wall',
++    widthM: 4,
++    height: 3,
++    depthM: 0.4,
++    baseY: 2,
++    origin: [7, 4],
++    yawRad: 0.37,
++    lod: 'detail',
++  });
++  brokenBoard.resize(bRec.id, { axis: 'x', deltaM: 2, anchor: 'center' });
++  const broken = bakeManualWallWithOpenings({
++    board: brokenBoard,
++    hostId: bRec.id,
++    openings: [origWin],
++    ...FINISHES,
++  });
++  const brokenCenterHits = countNormalRayHits(broken.wall.baked, origWinCenter, rayDir);
++  broken.dispose();
++
++  // Fixed path: session re-anchors with fixed_center
++  const session = new ManualWallOpeningSession({
++    board,
++    hostId: rec.id,
++    openings: [origWin],
++    ...FINISHES,
++    anchorOptions: { mode: 'fixed_center' },
++  });
++  const after = session.applyResize({ axis: 'x', deltaM: 2, anchor: 'center' });
++  const fixedCenterHits = countNormalRayHits(after.wall.baked, origWinCenter, rayDir);
++  const leftSolidHits = countNormalRayHits(after.wall.baked, leftWallPt, rayDir);
++  const rightSolidHits = countNormalRayHits(after.wall.baked, rightWallPt, rayDir);
++  assert.deepEqual(after.openings[0], { id: 'win0', u0: 2.5, u1: 3.5, v0: 1, v1: 2 });
++  assert.ok(brokenCenterHits >= 2, `old un-anchored window should block original center (got ${brokenCenterHits})`);
++  assert.equal(fixedCenterHits, 0, 're-anchored window center must have 0 hits');
++  assert.ok(leftSolidHits >= 2, 'non-window left wall must still exist');
++  assert.ok(rightSolidHits >= 2, 'non-window right wall must still exist');
++  session.dispose();
++
++  const elapsedMs = performance.now() - t0;
++  console.log(JSON.stringify({
++    case: 'regression_4_to_6_window_shift',
++    brokenCenterHits,
++    fixedCenterHits,
++    leftSolidHits,
++    rightSolidHits,
++    elapsed_ms: Number(elapsedMs.toFixed(2)),
++  }));
++});
++
++test('VW-657 positive: z min/center anchors across 5 yaws x 2 thickness endpoints, fixed_edge & explicit proportional', () => {
++  const t0 = performance.now();
++  let cases = 0;
++
++  for (const yawRad of YAWS) {
++    for (const anchor of ['min', 'center']) {
++      for (const targetDepth of [0.02, 0.6]) {
++        const board = new ManualParts('zanc');
++        const rec = board.create({
++          id: 'zanc/w',
++          widthM: 4,
++          height: 3,
++          depthM: 0.4,
++          baseY: 1,
++          origin: [3, -2],
++          yawRad,
++          lod: 'detail',
++        });
++        const oldZ0 = rec.part.z[0];
++        const deltaM = targetDepth - 0.4;
++        const session = new ManualWallOpeningSession({
++          board,
++          hostId: rec.id,
++          openings: [{ id: 'w1', u0: 1.5, u1: 2.5, v0: 1, v1: 2 }],
++          ...FINISHES,
++          anchorOptions: { mode: 'fixed_center' },
++        });
++        const next = session.applyResize({ axis: 'z', deltaM, anchor });
++        const expectedZ0 = anchor === 'min' ? oldZ0 : oldZ0 - deltaM / 2;
++        assert.ok(Math.abs(next.frame.zStart - expectedZ0) < 1e-12);
++        assert.ok(maxLocalZError(board.get(rec.id).part, next.wall.baked.geometry) < 1e-5);
++        session.dispose();
++        cases++;
++      }
++    }
++  }
++
++  // fixed_edge left/right and explicit proportional
++  const b2 = new ManualParts('edge');
++  const r2 = b2.create({ id: 'edge/w', widthM: 4, height: 3, depthM: 0.4, origin: [0, 0], yawRad: Math.PI / 2 });
++  const prevF = extractManualWallFrame(r2.part);
++  b2.resize(r2.id, { axis: 'x', deltaM: 2, anchor: 'min' });
++  const nextF = extractManualWallFrame(b2.get(r2.id).part);
++
++  assert.deepEqual(
++    reanchorOpening({ id: 'o', u0: 1.5, u1: 2.5, v0: 1, v1: 2 }, prevF, nextF, { mode: 'fixed_edge', edge: 'left' }),
++    { id: 'o', u0: 1.5, u1: 2.5, v0: 1, v1: 2 },
++  );
++  assert.deepEqual(
++    reanchorOpening({ id: 'o', u0: 1.5, u1: 2.5, v0: 1, v1: 2 }, prevF, nextF, { mode: 'fixed_edge', edge: 'right' }),
++    { id: 'o', u0: 3.5, u1: 4.5, v0: 1, v1: 2 },
++  );
++  assert.deepEqual(
++    reanchorOpening({ id: 'o', u0: 1.5, u1: 2.5, v0: 1, v1: 2 }, prevF, nextF, { mode: 'fixed_center' }),
++    { id: 'o', u0: 1.5, u1: 2.5, v0: 1, v1: 2 },
++  );
++  assert.deepEqual(
++    reanchorOpening({ id: 'o', u0: 1, u1: 3, v0: 1, v1: 2 }, prevF, nextF, { mode: 'proportional', allowProportional: true }),
++    { id: 'o', u0: 1.5, u1: 4.5, v0: 1, v1: 2 },
++  );
++
++  const elapsedMs = performance.now() - t0;
++  console.log(JSON.stringify({
++    case: 'positive_z_anchors_and_edge_modes',
++    cases,
++    elapsed_ms: Number(elapsedMs.toFixed(2)),
++  }));
++});
++
++test('VW-657 A1/B/A2: unselected neighbor untouched, undo restores exact 6 buffers & source metadata', () => {
++  const t0 = performance.now();
++  const board = new ManualParts('aba');
++  const wallRec = board.create({
++    id: 'aba/wall',
++    widthM: 4,
++    height: 3,
++    depthM: 0.4,
++    baseY: 0,
++    origin: [7, 4],
++    yawRad: 0.37,
++    lod: 'detail',
++  });
++  const neighborRec = board.create({
++    id: 'aba/neighbor',
++    role: 'metal',
++    widthM: 2,
++    height: 1.5,
++    depthM: 0.5,
++    origin: [-5, 3],
++    yawRad: 0,
++    lod: 'macro',
++  });
++
++  const session = new ManualWallOpeningSession({
++    board,
++    hostId: wallRec.id,
++    openings: [{ id: 'door', u0: 1.5, u1: 2.5, v0: 0, v1: 2 }],
++    ...FINISHES,
++    anchorOptions: { mode: 'fixed_center' },
++  });
++
++  // A1 snapshot
++  const a1Hashes = bufferHashes(session.current.sector.geometry);
++  const a1Neighbor = memberBufferSignature(session.current.sector, neighborRec.id);
++  const a1Version = session.current.source.version;
++  const a1Rev = session.current.source.revision;
++  assert.ok(session.current.memberMetaById.size > 0);
++  for (const meta of session.current.memberMetaById.values()) {
++    assert.equal(meta.sourceId, wallRec.sourceId);
++    assert.equal(meta.sourceInstanceId, wallRec.id);
++    assert.equal(meta.sourceVersion, a1Version);
++    assert.equal(meta.sourceGeneration, wallRec.generation);
++    assert.equal(meta.sourceRevision, a1Rev);
++    assert.deepEqual(meta.openingIds, ['door']);
++  }
++
++  // Preview cancel does not alter revision/buffers
++  const cancelledDraft = board.preview(wallRec.id, { axis: 'x', deltaM: 2, anchor: 'center' });
++  cancelledDraft.cancel();
++  assert.equal(board.revision, a1Rev);
++  assert.equal(board.get(wallRec.id).version, a1Version);
++
++  // B: resize 4 -> 6 center
++  const b = session.applyResize({ axis: 'x', deltaM: 2, anchor: 'center' });
++  const bHashes = bufferHashes(b.sector.geometry);
++  const bNeighbor = memberBufferSignature(b.sector, neighborRec.id);
++  assert.notEqual(bHashes.position, a1Hashes.position);
++  assert.deepEqual(bNeighbor, a1Neighbor, 'unselected neighbor must remain bit-identical in B');
++  assert.equal(b.source.revision, a1Rev + 1);
++
++  // A2: undo restores exact 6 buffers and neighbor
++  const a2 = session.undo();
++  const a2Hashes = bufferHashes(a2.sector.geometry);
++  const a2Neighbor = memberBufferSignature(a2.sector, neighborRec.id);
++  assert.deepEqual(a2Hashes, a1Hashes, 'undo must restore all 6 buffers bit-for-bit');
++  assert.deepEqual(a2Neighbor, a1Neighbor, 'unselected neighbor must remain bit-identical in A2');
++  assert.deepEqual(a2.openings, [{ id: 'door', u0: 1.5, u1: 2.5, v0: 0, v1: 2 }]);
++  session.dispose();
++
++  const elapsedMs = performance.now() - t0;
++  console.log(JSON.stringify({
++    case: 'A1_B_A2_undo_6buffers',
++    a1Tris: a1Neighbor.triCount,
++    elapsed_ms: Number(elapsedMs.toFixed(2)),
++  }));
++});
++
++test('VW-657 negatives: reject tilt, stale version/rev, wrong host, depth conflict, OOB, impossible anchor, dup ID, implicit proportional, NaN', () => {
++  const t0 = performance.now();
++  const board = new ManualParts('neg');
++  const wallRec = board.create({
++    id: 'neg/wall',
++    widthM: 4,
++    height: 3,
++    depthM: 0.4,
++    origin: [0, 0],
++    yawRad: 0,
++  });
++  const tiltedRec = board.create({
++    id: 'neg/tilted',
++    widthM: 4,
++    height: 3,
++    depthM: 0.4,
++    tiltRad: Math.PI / 6,
++    origin: [10, 0],
++  });
++
++  // N1: tilted rect rejected
++  assert.throws(() => extractManualWallFrame(tiltedRec.part), /TILTED_PART_UNSUPPORTED/);
++
++  // N2: stale host version
++  assert.throws(() => bakeManualWallWithOpenings({
++    board, hostId: wallRec.id, expectedVersion: wallRec.version + 99,
++    openings: [], ...FINISHES,
++  }), /STALE_HOST_VERSION/);
++
++  // N3: stale board revision
++  assert.throws(() => bakeManualWallWithOpenings({
++    board, hostId: wallRec.id, expectedRevision: board.revision + 99,
++    openings: [], ...FINISHES,
++  }), /STALE_BOARD_REVISION/);
++
++  // N4: wrong host ID / unknown host
++  assert.throws(() => bakeManualWallWithOpenings({
++    board, hostId: wallRec.id, openingHostId: 'neg/other',
++    openings: [], ...FINISHES,
++  }), /WRONG_HOST_ID/);
++  assert.throws(() => bakeManualWallWithOpenings({
++    board, hostId: 'neg/missing', openings: [], ...FINISHES,
++  }), /UNKNOWN_INSTANCE/);
++
++  // N5: depth conflict
++  assert.throws(() => bakeManualWallWithOpenings({
++    board, hostId: wallRec.id, openings: [],
++    inner: { role: 'wood', thickness: 0.3 },
++    outer: { role: 'concrete', thickness: 0.3 },
++  }), /finish budget exceeds total thickness/);
++
++  // N6: opening out of bounds
++  assert.throws(() => bakeManualWallWithOpenings({
++    board, hostId: wallRec.id,
++    openings: [{ id: 'oob', u0: 3.5, u1: 4.5, v0: 1, v1: 2 }],
++    ...FINISHES,
++  }), /opening out of bounds/);
++
++  // N7: impossible anchor after shrink keeps previous snapshot untouched
++  const session = new ManualWallOpeningSession({
++    board,
++    hostId: wallRec.id,
++    openings: [{ id: 'wide_win', u0: 0.5, u1: 3.5, v0: 1, v1: 2 }],
++    ...FINISHES,
++    anchorOptions: { mode: 'fixed_center' },
++  });
++  const beforeHashes = bufferHashes(session.current.sector.geometry);
++  const beforeRev = board.revision;
++  const beforeVer = board.get(wallRec.id).version;
++  assert.throws(() => session.applyResize({ axis: 'x', deltaM: -2, anchor: 'center' }), /IMPOSSIBLE_OPENING_ANCHOR/);
++  assert.equal(board.revision, beforeRev, 'failed resize must not bump board revision');
++  assert.equal(board.get(wallRec.id).version, beforeVer, 'failed resize must not bump host version');
++  assert.deepEqual(bufferHashes(session.current.sector.geometry), beforeHashes, 'failed resize must preserve snapshot');
++  session.dispose();
++
++  // N8: duplicate opening ID
++  assert.throws(() => bakeManualWallWithOpenings({
++    board, hostId: wallRec.id,
++    openings: [
++      { id: 'dup', u0: 0.5, u1: 1.0, v0: 1, v1: 2 },
++      { id: 'dup', u0: 2.0, u1: 2.5, v0: 1, v1: 2 },
++    ],
++    ...FINISHES,
++  }), /DUPLICATE_OPENING_ID/);
++
++  // N9: implicit proportional rejected
++  const f = extractManualWallFrame(wallRec.part);
++  assert.throws(() => reanchorOpening(
++    { id: 'w', u0: 1, u1: 2, v0: 1, v1: 2 }, f, f, { mode: 'proportional' },
++  ), /PROPORTIONAL_OPT_IN_REQUIRED/);
++
++  // N10: NaN opening rejected
++  assert.throws(() => bakeManualWallWithOpenings({
++    board, hostId: wallRec.id,
++    openings: [{ id: 'nan', u0: Number.NaN, u1: 2, v0: 1, v1: 2 }],
++    ...FINISHES,
++  }), /NON_FINITE_OPENING/);
++
++  // N11: skewed non-orthogonal quad rejected
++  const skewed = { ...wallRec.part, poly: [[0, 0], [4, 0], [3.5, 3], [0, 3]] };
++  assert.throws(() => extractManualWallFrame(skewed), /NON_ORTHOGONAL_RECT/);
++
++  const elapsedMs = performance.now() - t0;
++  console.log(JSON.stringify({
++    case: 'negatives_11_checks',
++    rejectedCount: 11,
++    elapsed_ms: Number(elapsedMs.toFixed(2)),
++  }));
++});
+diff --git a/research/vw_659/manualMaterialThicknessConsumer.mjs b/research/vw_659/manualMaterialThicknessConsumer.mjs
+new file mode 100644
+index 0000000..a4177a7
+--- /dev/null
++++ b/research/vw_659/manualMaterialThicknessConsumer.mjs
+@@ -0,0 +1,189 @@
++// VW-659: Independent material role and geometric thickness consumer.
++// Reuses FREE-BUILD-CLOSURE-1's ManualPartTransactionPort (previewControlledEdit /
++// applyControlledEdit) without modifying ledger, shared transactions, or wall openings.
++import { CITY_ROLE_SEM } from '../../web/tw-buildings/city/palette.mjs';
++import { MAX_DIM_M } from '../vw_633_635_r5/manualVectorPartPort.mjs';
++import { resizeManualMemberAxis } from '../vw_633_635_r5/manualMemberAxisResize.mjs';
++
++// Interaction-only defaults used ONLY when a caller omits explicit depthM / color.
++// Never overwrites an explicit player thickness or an existing member's z range.
++export const DEFAULT_ROLE_THICKNESS_M = Object.freeze({
++  concrete: 0.2,
++  precast: 0.2,
++  parapet: 0.2,
++  cladding: 0.08,
++  tile: 0.03,
++  stone: 0.25,
++  metal: 0.02,
++  mullion: 0.04,
++  railing: 0.04,
++  frame: 0.05,
++  glass: 0.02,
++  storefront: 0.03,
++  spandrel: 0.1,
++  roof: 0.15,
++  wood: 0.04,
++});
++
++export const DEFAULT_ROLE_COLOR = Object.freeze({
++  concrete: 0x9aa2aa,
++  precast: 0xaab0b6,
++  parapet: 0x969da4,
++  cladding: 0xb9b1a5,
++  tile: 0xc2b9ac,
++  stone: 0x9c968d,
++  metal: 0x6f7780,
++  mullion: 0x4f565e,
++  railing: 0x525a62,
++  frame: 0x4c5259,
++  glass: 0x7ca2bd,
++  storefront: 0x7499b5,
++  spandrel: 0x5b646d,
++  roof: 0x6d7074,
++  wood: 0x9c7248,
++});
++
++const VALID_ANCHORS = new Set(['min', 'center']);
++const MATERIAL_CHANGE_FIELDS = new Set(['role', 'color']);
++const THICKNESS_CHANGE_FIELDS = new Set(['depthM', 'anchor']);
++
++function assertAllowedFields(obj, allowlist, errPrefix) {
++  for (const key of Object.keys(obj)) {
++    if (!allowlist.has(key)) {
++      throw new Error(`${errPrefix}:${key}`);
++    }
++  }
++}
++
++function assertRole(role) {
++  if (typeof role !== 'string' || !Object.prototype.hasOwnProperty.call(CITY_ROLE_SEM, role)) {
++    throw new Error(`UNKNOWN_ROLE:${String(role)}`);
++  }
++}
++
++function assertColor(color) {
++  if (typeof color !== 'number' || !Number.isFinite(color) || !Number.isInteger(color) ||
++      color < 0 || color > 0xffffff) {
++    throw new Error(`INVALID_COLOR:${String(color)}`);
++  }
++}
++
++function assertDepthM(depthM) {
++  if (typeof depthM !== 'number' || !Number.isFinite(depthM)) {
++    throw new Error(`NON_FINITE_INPUT:depthM=${String(depthM)}`);
++  }
++  if (depthM <= 0 || depthM > MAX_DIM_M) {
++    throw new Error(`INVALID_THICKNESS:depthM=${depthM}`);
++  }
++}
++
++function assertAnchor(anchor) {
++  if (!VALID_ANCHORS.has(anchor)) {
++    throw new Error(`INVALID_ANCHOR:${String(anchor)}`);
++  }
++}
++
++function assertTxPort(board) {
++  if (!board || typeof board.previewControlledEdit !== 'function') {
++    throw new Error('INVALID_TRANSACTION_PORT');
++  }
++}
++
++/**
++ * Create a manual part using interaction defaults ONLY when depthM/color are omitted.
++ * Explicit player values are never overwritten by material defaults.
++ */
++export function createPartWithOptionalDefaults(board, rawSpec, opts = {}) {
++  assertTxPort(board);
++  if (!rawSpec || typeof rawSpec !== 'object' || Array.isArray(rawSpec)) {
++    throw new Error('INVALID_SPEC');
++  }
++  const role = rawSpec.role ?? 'concrete';
++  assertRole(role);
++  const spec = { ...rawSpec, role };
++  if (spec.depthM === undefined) {
++    spec.depthM = DEFAULT_ROLE_THICKNESS_M[role] ?? 0.2;
++  }
++  if (spec.color === undefined) {
++    spec.color = DEFAULT_ROLE_COLOR[role] ?? 0x9aa2aa;
++  }
++  assertDepthM(spec.depthM);
++  assertColor(spec.color);
++  return board.create(spec, opts);
++}
++
++/**
++ * Preview a material role/color change on an existing member without changing geometry.
++ * Position, poly, z, origin, yaw, lod, seedVal, and id remain bit-for-bit identical.
++ */
++export function previewMaterialChange(board, id, change = {}, opts = {}) {
++  assertTxPort(board);
++  if (!change || typeof change !== 'object' || Array.isArray(change)) {
++    throw new Error('INVALID_MATERIAL_CHANGE');
++  }
++  assertAllowedFields(change, MATERIAL_CHANGE_FIELDS, 'UNKNOWN_MATERIAL_FIELD');
++  const { role, color } = change;
++  if (role === undefined && color === undefined) {
++    throw new Error('EMPTY_MATERIAL_CHANGE');
++  }
++  if (role !== undefined) assertRole(role);
++  if (color !== undefined) assertColor(color);
++  const { expectedRevision, expectedVersion } = opts;
++  return board.previewControlledEdit(id, {
++    op: 'set_material',
++    expectedRevision,
++    expectedVersion,
++    transform: (part) => {
++      const nextRole = role ?? part.role;
++      const nextColor = color !== undefined
++        ? color
++        : (role !== undefined && role !== part.role && DEFAULT_ROLE_COLOR[role] !== undefined
++          ? DEFAULT_ROLE_COLOR[role]
++          : part.color);
++      return {
++        ...part,
++        role: nextRole,
++        color: nextColor,
++      };
++    },
++  });
++}
++
++export function applyMaterialChange(board, id, change, opts) {
++  return previewMaterialChange(board, id, change, opts).commit();
++}
++
++/**
++ * Preview an independent geometric thickness change on an existing member.
++ * Preserves role, color, lod, seedVal, and id bit-for-bit.
++ */
++export function previewThicknessChange(board, id, change = {}, opts = {}) {
++  assertTxPort(board);
++  if (!change || typeof change !== 'object' || Array.isArray(change)) {
++    throw new Error('INVALID_THICKNESS_CHANGE');
++  }
++  assertAllowedFields(change, THICKNESS_CHANGE_FIELDS, 'UNKNOWN_THICKNESS_FIELD');
++  const { depthM, anchor = 'center' } = change;
++  assertDepthM(depthM);
++  assertAnchor(anchor);
++  const { expectedRevision, expectedVersion } = opts;
++  return board.previewControlledEdit(id, {
++    op: 'set_thickness',
++    expectedRevision,
++    expectedVersion,
++    transform: (part) => {
++      const curDepth = part.z[1] - part.z[0];
++      const deltaM = depthM - curDepth;
++      const resized = resizeManualMemberAxis(part, { axis: 'z', deltaM, anchor });
++      return {
++        ...resized,
++        role: part.role,
++        color: part.color,
++      };
++    },
++  });
++}
++
++export function applyThicknessChange(board, id, change, opts) {
++  return previewThicknessChange(board, id, change, opts).commit();
++}
+diff --git a/research/vw_659/test_vw659.mjs b/research/vw_659/test_vw659.mjs
+new file mode 100644
+index 0000000..bca36fa
+--- /dev/null
++++ b/research/vw_659/test_vw659.mjs
+@@ -0,0 +1,247 @@
++// VW-659 standalone verification test suite.
++// Uses real ManualPartTransactionPort, bakeSector, and CITY_ROLE_SEM.
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import { CITY_ROLE_SEM } from '../../web/tw-buildings/city/palette.mjs';
++import { ManualPartTransactionPort } from '../vw_636/manualPartTransaction.mjs';
++import {
++  DEFAULT_ROLE_COLOR,
++  DEFAULT_ROLE_THICKNESS_M,
++  createPartWithOptionalDefaults,
++  previewMaterialChange,
++  applyMaterialChange,
++  previewThicknessChange,
++  applyThicknessChange,
++} from './manualMaterialThicknessConsumer.mjs';
++
++function snapshotBuffers(board) {
++  const baked = board.bake();
++  try {
++    const out = {};
++    for (const name of ['position', 'normal', 'aCol', 'aUv', 'aSem']) {
++      out[name] = new Float32Array(baked.geometry.getAttribute(name).array);
++    }
++    const idx = baked.geometry.getIndex();
++    out.index = new Uint32Array(idx.array);
++    out.memberMetaCount = baked.memberMeta?.length ?? 0;
++    return out;
++  } finally {
++    baked.geometry.dispose();
++  }
++}
++
++function assertTypedEqual(a, b, label) {
++  assert.equal(a.length, b.length, `${label} length mismatch`);
++  for (let i = 0; i < a.length; i++) {
++    assert.equal(a[i], b[i], `${label}[${i}] mismatch: ${a[i]} !== ${b[i]}`);
++  }
++}
++
++function assertTypedDiffers(a, b, label) {
++  assert.equal(a.length, b.length, `${label} length mismatch`);
++  let diffs = 0;
++  for (let i = 0; i < a.length; i++) {
++    if (a[i] !== b[i]) diffs++;
++  }
++  assert.ok(diffs > 0, `${label} expected to differ`);
++  return diffs;
++}
++
++test('VW-659: explicit thickness overrides defaults; defaults only apply when omitted', () => {
++  const board = new ManualPartTransactionPort('m');
++  // Explicit 0.60m wood and 0.02m concrete (both rotated 30 deg, 2m x 3m)
++  const yaw = Math.PI / 6;
++  const rWood = createPartWithOptionalDefaults(board, {
++    id: 'm/wood_thick', role: 'wood', widthM: 2, height: 3, depthM: 0.6, yawRad: yaw, origin: [0, 0],
++  });
++  const rConc = createPartWithOptionalDefaults(board, {
++    id: 'm/conc_thin', role: 'concrete', widthM: 2, height: 3, depthM: 0.02, yawRad: yaw, origin: [5, 0],
++  });
++  const rDef = createPartWithOptionalDefaults(board, {
++    id: 'm/wood_def', role: 'wood', widthM: 2, height: 3, yawRad: 0, origin: [10, 0],
++  });
++  assert.ok(Math.abs((rWood.part.z[1] - rWood.part.z[0]) - 0.6) < 1e-12);
++  assert.ok(Math.abs((rConc.part.z[1] - rConc.part.z[0]) - 0.02) < 1e-12);
++  assert.ok(Math.abs((rDef.part.z[1] - rDef.part.z[0]) - DEFAULT_ROLE_THICKNESS_M.wood) < 1e-12);
++  assert.equal(rDef.part.color, DEFAULT_ROLE_COLOR.wood);
++});
++
++test('VW-659: material change updates aCol/aSem only; position/normal/index invariant', () => {
++  const board = new ManualPartTransactionPort('m');
++  const yaw = Math.PI / 6;
++  const rA = createPartWithOptionalDefaults(board, {
++    id: 'm/wall', role: 'wood', widthM: 2, height: 3, depthM: 0.02, yawRad: yaw, origin: [1, 2],
++  });
++  const rNeighbor = createPartWithOptionalDefaults(board, {
++    id: 'm/keep', role: 'metal', widthM: 1, height: 2, depthM: 0.1, yawRad: 0, origin: [8, 0],
++  });
++  const before = snapshotBuffers(board);
++  const neighborBefore = board.get('m/keep').part.z;
++  const updated = applyMaterialChange(
++    board,
++    'm/wall',
++    { role: 'concrete', color: 0x8a929a },
++    { expectedRevision: board.revision, expectedVersion: rA.version },
++  );
++  const after = snapshotBuffers(board);
++  assert.equal(updated.id, rA.id);
++  assert.equal(updated.sourceId, rA.sourceId);
++  assert.equal(updated.generation, rA.generation);
++  assert.equal(updated.part.role, 'concrete');
++  assert.ok(Math.abs((updated.part.z[1] - updated.part.z[0]) - 0.02) < 1e-12);
++  assertTypedEqual(before.position, after.position, 'position');
++  assertTypedEqual(before.normal, after.normal, 'normal');
++  assertTypedEqual(before.index, after.index, 'index');
++  assertTypedDiffers(before.aCol, after.aCol, 'aCol');
++  assertTypedDiffers(before.aSem, after.aSem, 'aSem');
++  assert.deepEqual(board.get('m/keep').part.z, neighborBefore);
++  assert.equal(board.get('m/keep').version, rNeighbor.version);
++});
++
++test('VW-659: thickness change updates position/z only; preserves role/color and anchors', () => {
++  const board = new ManualPartTransactionPort('m');
++  const r0 = createPartWithOptionalDefaults(board, {
++    id: 'm/panel', role: 'wood', color: 0x7a5533, widthM: 2, height: 3, depthM: 0.02,
++    yawRad: Math.PI / 6, origin: [0, 0],
++  });
++  const z0Before = r0.part.z[0];
++  const before = snapshotBuffers(board);
++
++  // Min anchor keeps z[0] fixed
++  const rMin = applyThicknessChange(
++    board, 'm/panel', { depthM: 0.6, anchor: 'min' },
++    { expectedRevision: board.revision, expectedVersion: r0.version },
++  );
++  assert.equal(rMin.part.role, 'wood');
++  assert.equal(rMin.part.color, 0x7a5533);
++  assert.ok(Math.abs(rMin.part.z[0] - z0Before) < 1e-12);
++  assert.ok(Math.abs((rMin.part.z[1] - rMin.part.z[0]) - 0.6) < 1e-12);
++  const afterMin = snapshotBuffers(board);
++  assertTypedDiffers(before.position, afterMin.position, 'position');
++  assertTypedEqual(before.aSem, afterMin.aSem, 'aSem');
++
++  // Undo restores exact 6 buffers
++  const entry = board.undo();
++  assert.ok(entry);
++  const restored = snapshotBuffers(board);
++  assertTypedEqual(before.position, restored.position, 'undo position');
++  assertTypedEqual(before.normal, restored.normal, 'undo normal');
++  assertTypedEqual(before.aCol, restored.aCol, 'undo aCol');
++  assertTypedEqual(before.aUv, restored.aUv, 'undo aUv');
++  assertTypedEqual(before.aSem, restored.aSem, 'undo aSem');
++  assertTypedEqual(before.index, restored.index, 'undo index');
++});
++
++test('VW-659: order commutativity (material then thickness === thickness then material)', () => {
++  const b1 = new ManualPartTransactionPort('m');
++  const b2 = new ManualPartTransactionPort('m');
++  const spec = { id: 'm/p', role: 'wood', widthM: 2, height: 3, depthM: 0.02, yawRad: Math.PI / 6, origin: [2, 3] };
++  const r1 = createPartWithOptionalDefaults(b1, spec);
++  const r2 = createPartWithOptionalDefaults(b2, spec);
++
++  // Order 1: material -> thickness
++  const r1a = applyMaterialChange(b1, 'm/p', { role: 'concrete', color: 0x99a0a8 },
++    { expectedRevision: b1.revision, expectedVersion: r1.version });
++  const r1b = applyThicknessChange(b1, 'm/p', { depthM: 0.6, anchor: 'center' },
++    { expectedRevision: b1.revision, expectedVersion: r1a.version });
++
++  // Order 2: thickness -> material
++  const r2a = applyThicknessChange(b2, 'm/p', { depthM: 0.6, anchor: 'center' },
++    { expectedRevision: b2.revision, expectedVersion: r2.version });
++  const r2b = applyMaterialChange(b2, 'm/p', { role: 'concrete', color: 0x99a0a8 },
++    { expectedRevision: b2.revision, expectedVersion: r2a.version });
++
++  assert.equal(r1b.part.role, r2b.part.role);
++  assert.equal(r1b.part.color, r2b.part.color);
++  assert.deepEqual(r1b.part.z, r2b.part.z);
++  const s1 = snapshotBuffers(b1);
++  const s2 = snapshotBuffers(b2);
++  for (const k of ['position', 'normal', 'aCol', 'aUv', 'aSem', 'index']) {
++    assertTypedEqual(s1[k], s2[k], `commute ${k}`);
++  }
++});
++
++test('VW-659: negative cases, preview cancel, stale revision/epoch, and rollback', () => {
++  const board = new ManualPartTransactionPort('m');
++  const r0 = createPartWithOptionalDefaults(board, {
++    id: 'm/p', role: 'concrete', widthM: 2, height: 3, depthM: 0.2, yawRad: 0, origin: [0, 0],
++  });
++  const rev0 = board.revision;
++  const buf0 = snapshotBuffers(board);
++
++  // Negative 1: invalid role
++  assert.throws(() => applyMaterialChange(board, 'm/p', { role: 'unobtanium' }, { expectedRevision: rev0 }), /UNKNOWN_ROLE/);
++  // Negative 2: zero / negative / NaN / excessive thickness
++  assert.throws(() => applyThicknessChange(board, 'm/p', { depthM: 0 }, { expectedRevision: rev0 }), /INVALID_THICKNESS/);
++  assert.throws(() => applyThicknessChange(board, 'm/p', { depthM: -0.1 }, { expectedRevision: rev0 }), /INVALID_THICKNESS/);
++  assert.throws(() => applyThicknessChange(board, 'm/p', { depthM: NaN }, { expectedRevision: rev0 }), /NON_FINITE_INPUT/);
++  assert.throws(() => applyThicknessChange(board, 'm/p', { depthM: 5000 }, { expectedRevision: rev0 }), /INVALID_THICKNESS/);
++  // Negative 3: invalid color / anchor / empty material change
++  assert.throws(() => applyMaterialChange(board, 'm/p', { color: -1 }, { expectedRevision: rev0 }), /INVALID_COLOR/);
++  assert.throws(() => applyMaterialChange(board, 'm/p', {}, { expectedRevision: rev0 }), /EMPTY_MATERIAL_CHANGE/);
++  assert.throws(() => applyThicknessChange(board, 'm/p', { depthM: 0.3, anchor: 'max' }, { expectedRevision: rev0 }), /INVALID_ANCHOR/);
++
++  // Preview cancel does not mutate board
++  const draft = previewThicknessChange(board, 'm/p', { depthM: 0.5, anchor: 'min' }, { expectedRevision: rev0 });
++  draft.cancel();
++  assert.throws(() => draft.commit(), /STALE_PREVIEW/);
++  assert.equal(board.revision, rev0);
++
++  // Stale revision rejected
++  const r1 = applyMaterialChange(board, 'm/p', { role: 'wood' },
++    { expectedRevision: rev0, expectedVersion: r0.version });
++  assert.throws(() => applyThicknessChange(board, 'm/p', { depthM: 0.4 },
++    { expectedRevision: rev0, expectedVersion: r1.version }), /STALE_REVISION/);
++
++  // Stale restored version without expectedRevision rejected
++  board.undo();
++  assert.throws(() => applyThicknessChange(board, 'm/p', { depthM: 0.4 },
++    { expectedVersion: r0.version }), /STALE_VERSION:EXPECTED_REVISION_REQUIRED/);
++
++  // Buffers match original after undo
++  const bufFinal = snapshotBuffers(board);
++  for (const k of ['position', 'normal', 'aCol', 'aUv', 'aSem', 'index']) {
++    assertTypedEqual(buf0[k], bufFinal[k], `rollback ${k}`);
++  }
++  // Confirm semantic value matches CITY_ROLE_SEM
++  assert.equal(CITY_ROLE_SEM.wood, 13);
++  assert.equal(CITY_ROLE_SEM.concrete, 0);
++});
++
++test('VW-659-R2: reject cross-domain and unknown fields without mutating state or history', () => {
++  const board = new ManualPartTransactionPort('m');
++  const r0 = createPartWithOptionalDefaults(board, {
++    id: 'm/panel', role: 'wood', widthM: 2, height: 3, depthM: 0.02, yawRad: 0, origin: [0, 0],
++  });
++  const rev0 = board.revision;
++  const depth0 = board.historyDepth;
++  const buf0 = snapshotBuffers(board);
++
++  // Dot's exact two mixed-field regressions:
++  assert.throws(
++    () => applyMaterialChange(board, 'm/panel', { role: 'concrete', depthM: 0.6 }, { expectedRevision: rev0, expectedVersion: r0.version }),
++    /UNKNOWN_MATERIAL_FIELD:depthM/,
++  );
++  assert.throws(
++    () => applyThicknessChange(board, 'm/panel', { depthM: 0.6, role: 'metal' }, { expectedRevision: rev0, expectedVersion: r0.version }),
++    /UNKNOWN_THICKNESS_FIELD:role/,
++  );
++  assert.throws(
++    () => previewMaterialChange(board, 'm/panel', { color: 0x112233, anchor: 'min' }, { expectedRevision: rev0 }),
++    /UNKNOWN_MATERIAL_FIELD:anchor/,
++  );
++  assert.throws(
++    () => previewThicknessChange(board, 'm/panel', { depthM: 0.3, bogus: 1 }, { expectedRevision: rev0 }),
++    /UNKNOWN_THICKNESS_FIELD:bogus/,
++  );
++
++  assert.equal(board.revision, rev0);
++  assert.equal(board.historyDepth, depth0);
++  assert.equal(board.get('m/panel').version, r0.version);
++  assert.equal(board.get('m/panel').part.role, 'wood');
++  assert.ok(Math.abs((board.get('m/panel').part.z[1] - board.get('m/panel').part.z[0]) - 0.02) < 1e-12);
++  const bufAfter = snapshotBuffers(board);
++  for (const k of ['position', 'normal', 'aCol', 'aUv', 'aSem', 'index']) {
++    assertTypedEqual(buf0[k], bufAfter[k], `rejected ${k}`);
++  }
++});
+diff --git a/tests/profile-opening/test_layered_wall_opening.mjs b/tests/profile-opening/test_layered_wall_opening.mjs
+new file mode 100644
+index 0000000..e0da082
+--- /dev/null
++++ b/tests/profile-opening/test_layered_wall_opening.mjs
+@@ -0,0 +1,280 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import { createHash } from 'node:crypto';
++import * as T from 'three';
++import { planDistrict } from '../../web/tw-buildings/city/district.mjs';
++import { generateBuilding, localToWorld } from '../../web/tw-buildings/city/grammar.mjs';
++import { CITY_ROLE_SEM, urbanAlbedoFor } from '../../web/tw-buildings/city/palette.mjs';
++import { bakeSector } from '../../web/tw-buildings/city/bake.mjs';
++import { bakeWallWithOpenings } from '../../web/tw-buildings/city/profile-opening/wallRectOpeningPartition.mjs';
++import { buildWallFinishLayers } from '../../web/tw-buildings/city/profile-opening/wallFinishLayers.mjs';
++import { bakeLayeredWall } from '../../web/tw-buildings/city/profile-opening/layeredWallOpening.mjs';
++
++const source = { kind:'panel', hostId:'probe', width:4, height:3 };
++const win = { id:'window', u0:1.5, u1:2.5, v0:1, v1:2 };
++const base = { source, hostId:source.hostId, thickness:0.4, openings:[win],
++  inner:{ role:'wood', thickness:0.05 }, outer:{ role:'concrete', thickness:0.05 } };
++const attrs = ['position','normal','aCol','aUv','aSem'];
++const bytes = a => Buffer.from(a.buffer, a.byteOffset, a.byteLength);
++const arrays = b => [...attrs.map(k => b.geometry.attributes[k].array), b.geometry.index.array].map(bytes);
++const digest = b => arrays(b).map(a => createHash('sha256').update(a).digest('hex'));
++const near = (a,b,eps=1e-5) => assert.ok(Math.abs(a-b) < eps, a + ' vs ' + b);
++const vertex = (attr,i) => new T.Vector3().fromBufferAttribute(attr,i);
++
++function cast(b, point, outward, side=1) {
++  const material = new T.MeshBasicMaterial({ side:T.DoubleSide });
++  const mesh = new T.Mesh(b.geometry, material);
++  const ray = new T.Raycaster(point.clone().addScaledVector(outward, side*3), outward.clone().multiplyScalar(-side));
++  const hits = ray.intersectObject(mesh,false).map(h => b.memberAt(h));
++  material.dispose();
++  return hits;
++}
++
++function ownership(b, parts) {
++  const expected = parts.filter(p => p.lod !== 'detail').concat(parts.filter(p => p.lod === 'detail'));
++  assert.equal(new Set(parts.map(p => p.id)).size, parts.length);
++  assert.equal(b.geometry.drawRange.count, parts.length*36);
++  const ids = Array.from({length:b.tris()}, (_,faceIndex) => b.memberAt({faceIndex}));
++  assert.deepEqual(ids, expected.flatMap(p => Array(12).fill(p.id)));
++  return ids;
++}
++
++// Integrate actual indexed triangle caps and oriented tetrahedra. Check
++// every sampled channel against the stock palette and every triangle ID.
++function audit(w, point, outward, area, t) {
++  const b = w.baked, g = b.geometry, { position, normal, aSem, aCol } = g.attributes;
++  const ids = ownership(b, w.parts);
++  const depths = [];
++  let volume = 0, front = 0, back = 0;
++  for (const [f,id] of ids.entries()) {
++    const part = w.parts[Math.floor(f/12)];
++    assert.equal(id, part.pieceId + '__layer_' + part.layer);
++    const [a,c,d] = [0,1,2].map(j => {
++      const i = g.index.getX(f*3+j);
++      assert.equal(aSem.getX(i), CITY_ROLE_SEM[part.role]);
++      assert.deepEqual(vertex(aCol,i).toArray(), urbanAlbedoFor(part.role,part.color).map(Math.fround));
++      const v = vertex(position,i).sub(point);
++      const z = v.dot(outward);
++      near(z, part.z[(Math.abs(z-part.z[0]) < Math.abs(z-part.z[1]) ? 0 : 1)]);
++      depths.push(z);
++      return v;
++    });
++    const cross = c.clone().sub(a).cross(d.clone().sub(a));
++    assert.ok(cross.dot(vertex(normal,g.index.getX(f*3))) > 0);
++    volume += a.dot(c.clone().cross(d))/6;
++    const projected = cross.dot(outward)/2;
++    if (part.layer === 'outer' && projected > 0) front += projected;
++    if (part.layer === 'inner' && projected < 0) back -= projected;
++  }
++  near(Math.min(...depths),0);
++  near(Math.max(...depths),t);
++  near(front,area,3e-5); near(back,area,3e-5);
++  near(volume,area*t,3e-5);
++  near(w.solidArea,area); near(w.solidVolume,area*t);
++  return { front,back,volume,z:[Math.min(...depths),Math.max(...depths)],tris:ids.length,
++    bytes:b.vertexBytes+b.indexBytes, interfaces:w.sharedInterfaces.length };
++}
++
++const axis = new T.Vector3(0,0,1);
++const center = new T.Vector3(0,1.5,0);
++const solid = new T.Vector3(-1.1,1.5,0);
++test('stock 617 → naive +621 → one shared domain', () => {
++  const panel = { ...source, thickness:0.4 };
++  const a = bakeWallWithOpenings(panel,[win]);
++  const naive = bakeSector([...a.parts,...buildWallFinishLayers(panel,base).parts]);
++  const w = bakeLayeredWall(base);
++  const stages = [a.baked,naive,w.baked];
++  const hits = stages.map(b => cast(b,center,axis));
++  assert.deepEqual(hits.map(h => h.length),[0,12,0]);
++  for (const layer of ['inner','core','outer']) assert.equal(hits[1].filter(id => id.endsWith(layer)).length,4);
++  const nonWindow = stages.map(b => cast(b,solid,axis).length);
++  assert.deepEqual(nonWindow,[2,8,6]);
++  assert.equal(w.openingArea,1);
++  assert.equal(w.parts.length,12);
++  assert.equal(w.zeroCoincidentFaces,false);
++  assert.equal(w.sharedInterfaces.length,20);
++  assert.equal(w.sharedInterfaces.filter(i => i.axis === 'z').length,8);
++  near(w.sharedInterfaces.reduce((s,i) => s+i.area,0),22 + 6*0.4);
++  console.log({hits,nonWindow,...audit(w,center,axis,11,0.4)});
++  for (const b of stages) b.geometry.dispose();
++});
++
++function real(lotId) {
++  const seed = 11, count = 10;
++  const lot = planDistrict(seed,count).lots.find(l => l.id === lotId);
++  const { parts } = generateBuilding(lot,seed);
++  const hostId = lotId + '/gf/back/wall0';
++  const member = parts.find(p => p.id === hostId);
++  const [[left,y],[right], [,top]] = member.poly;
++  const world = (u,v) => new T.Vector3(...localToWorld(member.origin,member.yaw,right-u,y+v,member.z[1]));
++  const outward = new T.Vector3(-Math.sin(member.yaw),0,-Math.cos(member.yaw));
++  const opening = lotId === 'nw_01' ? win : {id:'door',u0:0.6,u1:1.9,v0:0,v1:2.2};
++  const hole = (opening.u1-opening.u0)*(opening.v1-opening.v0);
++  return { parts, member, world, outward, area:(right-left)*(top-y)-hole,
++    input:{ source:{kind:'city',seed,count,lotId,member}, hostId, openings:[opening] } };
++}
++
++function edit(lotId,t,role) {
++  const ctx = real(lotId);
++  const { world,outward,area,input } = ctx;
++  const outer = role === 'wood' ? 'concrete' : 'wood';
++  const args = { ...input, thickness:t, inner:{role}, outer:{role:outer}, core:{role} };
++  const before = structuredClone(args);
++  const w = bakeLayeredWall(args);
++  assert.deepEqual(args,before);
++  const o = input.openings[0];
++  for (const s of [-1,1]) {
++    for (const u of [o.u0+0.01,(o.u0+o.u1)/2,o.u1-0.01]) {
++      for (const v of [o.v0+0.01,(o.v0+o.v1)/2,o.v1-0.01])
++        assert.deepEqual(cast(w.baked,world(u,v),outward,s),[]);
++    }
++    const hits = cast(w.baked,world(0.31,1.37),outward,s);
++    assert.equal(hits.length,6);
++    assert.ok(hits[0].endsWith(s === 1 ? '__layer_outer' : '__layer_inner'));
++  }
++  for (const part of w.parts) assert.equal(part.role,part.layer === 'outer' ? outer : role);
++  const metrics = audit(w,world(0,0),outward,area,t);
++  console.log(JSON.stringify({host:input.hostId, yaw:w.panel.yaw, t, role, ...metrics, sha256:digest(w.baked)}));
++  return w;
++}
++
++function full(lotId, replacement) {
++  const { parts,member } = real(lotId);
++  const list = replacement ? parts.flatMap(p => p === member ? replacement : [p]) : parts;
++  const b = bakeSector(list);
++  const ids = ownership(b,list);
++  return { b, ids, list };
++}
++
++// Compare individual members across reindexing. The global index is
++// compared byte-for-byte separately on rollback and same-layout edits.
++function byMember({ b,list }) {
++  const g = b.geometry, byId = new Map();
++  for (const [i,p] of list.entries()) {
++    const range = b.ranges[i];
++    const offset = range.tier === 'macro' ? 0 : b.lists.macro.length;
++    const idx = g.index.array.slice(offset+range.start,offset+range.end);
++    const start = Math.min(...idx);
++    assert.equal(start,i*24);
++    byId.set(p.id,[...attrs.map(key => {
++      const { array,itemSize:n } = g.attributes[key];
++      return bytes(array.subarray(start*n,(start+24)*n));
++    }),bytes(idx.map(v => v-start))]);
++  }
++  return byId;
++}
++
++for (const lotId of ['nw_01','nw_03']) {
++  test(lotId + ' source, layer swap, thickness, independent A1/B/A2', () => {
++    const first = full(lotId);
++    const a = edit(lotId,0.02,'wood');
++    const b = edit(lotId,0.02,'concrete');
++    const c = edit(lotId,0.6,'wood');
++    const d = edit(lotId,0.6,'concrete');
++    for (const [l,r] of [[a,b],[c,d]]) {
++      const x = arrays(l.baked), y = arrays(r.baked);
++      for (const i of [0,1,5]) assert.deepEqual(x[i],y[i]);
++      for (const i of [2,3,4]) assert.notDeepEqual(x[i],y[i]); // wood uses stock LONG_AXIS
++      const sem = l.baked.geometry.attributes.aSem.array;
++      const next = r.baked.geometry.attributes.aSem.array;
++      for (let i=0; i<sem.length; i++) if (i%4) assert.equal(sem[i],next[i]);
++    }
++    for (const [l,r] of [[a,c],[b,d]]) {
++      assert.notDeepEqual(arrays(l.baked)[0],arrays(r.baked)[0]);
++      assert.deepEqual(l.parts.map(p => [p.id,p.role,p.poly]),r.parts.map(p => [p.id,p.role,p.poly]));
++    }
++    const changed = full(lotId,d.parts);
++    const original = byMember(first), edited = byMember(changed);
++    assert.equal(edited.has(d.hostId),false);
++    original.delete(d.hostId);
++    for (const [id,data] of original) assert.deepEqual(edited.get(id),data,id);
++    assert.notDeepEqual(digest(first.b),digest(changed.b));
++    const again = edit(lotId,0.02,'wood');
++    assert.deepEqual(arrays(a.baked),arrays(again.baked));
++    assert.deepEqual(a.parts,again.parts);
++    const restored = full(lotId);
++    assert.deepEqual(arrays(first.b), arrays(restored.b));
++    assert.deepEqual(first.ids,restored.ids);
++    assert.deepEqual(first.list,restored.list);
++    console.log(JSON.stringify({lotId, untouched:original.size,
++      tris:[first,changed,restored].map(v => v.ids.length), fullSHA:[first,changed,restored].map(v => digest(v.b))}));
++    for (const w of [a,b,c,d,again]) w.baked.geometry.dispose();
++    for (const v of [first,changed,restored]) v.b.geometry.dispose();
++  });
++}
++
++test('touching openings, input order, no core, uncut panel, rotated local frame', () => {
++  const two = { ...base, thickness:0.1, source:{...source, origin:[8,-6], yaw:0.47, baseY:2},
++    openings:[win,{id:'adjacent',u0:2.5,u1:3,v0:0,v1:2}] };
++  const x = bakeLayeredWall(two), y = bakeLayeredWall({...two, openings:two.openings.toReversed()});
++  assert.deepEqual(arrays(x.baked),arrays(y.baked));
++  assert.ok(x.parts.every(p => p.layer !== 'core'));
++  const dir = new T.Vector3(Math.sin(0.47),0,Math.cos(0.47));
++  const point = new T.Vector3(8,3.5,-6);
++  assert.deepEqual(cast(x.baked,point,dir),[]);
++  audit(x,point,dir,10,0.1);
++  const z = bakeLayeredWall({...base, openings:[]});
++  assert.equal(z.parts.length,3);
++  assert.ok(cast(z.baked,center,axis).length > 0);
++  for (const w of [x,y,z]) w.baked.geometry.dispose();
++});
++
++test('reject invalid, stale, ambiguous or unrepresentable edits', () => {
++  const {input} = real('nw_01');
++  const stale = real('nw_03').input.source.member;
++  const cases = [
++    [{thickness:0}, /total thickness/], [{thickness:-1}, /total thickness/],
++    [{thickness:NaN}, /total thickness/], [{thickness:Infinity}, /total thickness/],
++    [{thickness:0.02}, /budget/], [{thickness:0.10000001}, /remainder/],
++    [{thickness:0.1,core:{role:'wood'}}, /room for core/],
++    [{core:{role:'wood',thickness:0.3}}, /unsupported core/],
++    [{inner:{role:'bad'}}, /role/], [{outer:{role:'constructor'}}, /role/],
++    [{core:{role:'toString'}}, /role/], [{outer:{role:'wood',side:'inner'}}, /swapped/],
++    [{outer:{role:'wood',thickness:NaN}}, /finish thickness/],
++    [{inner:{role:'wood',thickness:-1}}, /finish thickness/],
++    [{core:{role:'wood',color:NaN}}, /color/], [{top:{}}, /unsupported/],
++    [{source:{...source,origin:[NaN,0]}}, /non-finite/],
++    [{source:{...source,origin:[0,1e9]}}, /degenerate/],
++    [{source:{...source,width:0}}, /bounds|positive/],
++    [{source:{...source,yaw:Infinity}}, /non-finite/],
++    [{hostId:'wrong'}, /source mismatch/],
++    [{...input,source:{...input.source,seed:17}}, /source/],
++    [{...input,source:{...input.source,member:stale}}, /source/],
++    [{...input,source:{...input.source,count:0}}, /source/],
++    [{...input,source:{...input.source,member:{...input.source.member,yaw:NaN}}}, /source/],
++    [{openings:[{...win,u0:-1e-9}]}, /bounds/],
++    [{openings:[{...win,v0:NaN}]}, /non-finite/],
++    [{openings:[{...win,u1:1.5}]}, /zero or negative/],
++    [{openings:[{...win,u0:0,u1:4,v0:0,v1:3}]}, /empty/],
++    [{openings:[win,{...win,id:'w2',u0:2.5-1e-9,u1:3}]}, /overlap/],
++    [{openings:[win,{...win,u0:3,u1:4}]}, /duplicate/],
++    [{source:{...source,origin:[1e6,0]},openings:[{...win,u0:2,u1:2.001}]}, /Float32 opening/],
++  ];
++  for (const [change,pattern] of cases) assert.throws(() => bakeLayeredWall({...base,...change}),pattern);
++  console.log('rejected edits',cases.length);
++});
++
++test('617 ordinals are local to one partition, even when adding a distant door', () => {
++  const panel = { ...source, width:6 };
++  const windowA = { ...win, id:'windowA', u0:3.5, u1:4.5 };
++  const doorB = { id:'doorB', u0:0.5, u1:1.5, v0:0, v1:2.2 };
++  const run = openings => bakeLayeredWall({ ...base, source:panel, openings });
++  const a = run([windowA]), b = run([windowA,doorB]), rev = run([doorB,windowA]), restored = run([windowA]);
++  const inner = w => w.parts.filter(p => p.layer === 'inner');
++  assert.equal(inner(a).length,4);
++  for (const [i,p] of inner(a).entries()) {
++    assert.notDeepEqual(p.poly,inner(b)[i].poly);
++    assert.notEqual(p.id,inner(b)[i].id);
++  }
++  assert.deepEqual(inner(a)[2].poly,inner(b)[3].poly);
++  assert.equal(inner(a)[2].id,inner(b)[3].id);
++  assert.deepEqual(b.parts,rev.parts);
++  assert.deepEqual(arrays(b.baked),arrays(rev.baked));
++  assert.deepEqual(a.parts,restored.parts);
++  assert.deepEqual(arrays(a.baked),arrays(restored.baked));
++  console.log('617 shifted rectangle',inner(a)[2].id,inner(a)[2].partitionIndex,inner(b)[3].partitionIndex);
++  for (const w of [a,b,rev,restored]) {
++    ownership(w.baked,w.parts);
++    w.baked.geometry.dispose();
++  }
++});
+diff --git a/tests/profile-opening/test_vw_617_wall_opening.mjs b/tests/profile-opening/test_vw_617_wall_opening.mjs
+new file mode 100644
+index 0000000..c51f35d
+--- /dev/null
++++ b/tests/profile-opening/test_vw_617_wall_opening.mjs
+@@ -0,0 +1,117 @@
++// Standalone verification for VW-617 (city-wall-rect-opening-partition)
++import assert from 'node:assert/strict';
++import { createHash } from 'node:crypto';
++import * as THREE from 'three';
++import { planDistrict } from '../../web/tw-buildings/city/district.mjs';
++import { deriveBuildingSpec } from '../../web/tw-buildings/city/grammar.mjs';
++import { partitionWallRectOpenings, bakeWallWithOpenings } from '../../web/tw-buildings/city/profile-opening/wallRectOpeningPartition.mjs';
++
++function isRectCCW(poly) {
++  if (!Array.isArray(poly) || poly.length !== 4) return false;
++  let s = 0;
++  for (let i = 0; i < 4; i++) { const a = poly[i], b = poly[(i + 1) % 4]; s += a[0] * b[1] - b[0] * a[1]; }
++  return s > 0;
++}
++
++const t0 = performance.now();
++
++function hashGeom(geo) {
++  const h = createHash('sha256');
++  for (const name of ['position', 'normal', 'aCol', 'aUv', 'aSem']) {
++    const arr = geo.getAttribute(name).array;
++    h.update(Buffer.from(arr.buffer, arr.byteOffset, arr.byteLength));
++  }
++  const idx = geo.getIndex().array;
++  h.update(Buffer.from(idx.buffer, idx.byteOffset, idx.byteLength));
++  return h.digest('hex');
++}
++
++// Positive 1: seed 11 nw_01 front panel with 1 edge-touching door + 2 interior windows.
++const lot11 = planDistrict(10, 11).lots.find(l => l.id === 'nw_01');
++const spec11 = deriveBuildingSpec(lot11, 11);
++const panel11 = {
++  hostId: 'nw_01/gf/front/panel',
++  width: spec11.w,
++  height: spec11.groundH,
++  thickness: 0.32,
++  role: spec11.wallRole,
++  color: spec11.pal.wall,
++  origin: [0, 0],
++  yaw: 0,
++  baseY: 0,
++};
++const baseline = bakeWallWithOpenings(panel11, []);
++const baseHash = hashGeom(baseline.baked.geometry);
++
++const ops = [
++  { id: 'door_0', u0: 1.5, u1: 3.1, v0: 0, v1: 2.6 },
++  { id: 'win_0', u0: 5.0, u1: 7.2, v0: 1.2, v1: 3.4 },
++  { id: 'win_1', u0: 9.0, u1: 11.4, v0: 1.2, v1: 3.4 },
++];
++const res11 = bakeWallWithOpenings(panel11, ops);
++assert.ok(res11.areaDelta < 1e-6, `Area delta ${res11.areaDelta} too large`);
++assert.ok(Math.abs(res11.solidVolume - res11.expectedSolidArea * panel11.thickness) < 1e-6);
++for (const part of res11.parts) {
++  assert.ok(isRectCCW(part.poly), 'Partitioned piece must be CCW convex rect');
++}
++
++// Raycast verification: every opening center passes through (0 hits); solid region hits 2 faces (front + back).
++const mesh = new THREE.Mesh(res11.baked.geometry, new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }));
++mesh.updateMatrixWorld();
++for (const op of ops) {
++  const ux = (op.u0 + op.u1) * 0.5 - panel11.width * 0.5;
++  const vy = (op.v0 + op.v1) * 0.5;
++  const hits = new THREE.Raycaster(new THREE.Vector3(ux, vy, 5), new THREE.Vector3(0, 0, -1)).intersectObject(mesh, false);
++  assert.equal(hits.length, 0, `Opening ${op.id} center must have 0 hits, got ${hits.length}`);
++}
++const solidHits = new THREE.Raycaster(new THREE.Vector3(-panel11.width * 0.5 + 0.5, 2.5, 5), new THREE.Vector3(0, 0, -1)).intersectObject(mesh, false);
++assert.equal(solidHits.length, 2, `Solid panel point must hit front+back (2), got ${solidHits.length}`);
++
++// Cancel/restore restores exact original 7-buffer hash.
++const restored = bakeWallWithOpenings(panel11, []);
++assert.equal(hashGeom(restored.baked.geometry), baseHash, 'Restored panel must match exact original buffer hash');
++
++baseline.baked.geometry.dispose();
++res11.baked.geometry.dispose();
++restored.baked.geometry.dispose();
++
++// Positive 2: seed 17 nw_01 panel with 1 interior window.
++const lot17 = planDistrict(10, 17).lots.find(l => l.id === 'nw_01');
++const spec17 = deriveBuildingSpec(lot17, 17);
++const res17 = partitionWallRectOpenings(
++  { hostId: 'nw_01_s17/f1/panel', width: spec17.w, height: spec17.floorH, thickness: 0.28 },
++  [{ id: 'w1', u0: 2.0, u1: 5.5, v0: 0.8, v1: 2.8 }]
++);
++assert.ok(res17.areaDelta < 1e-6);
++
++// Independent negative cases (>= 5):
++assert.throws(() => partitionWallRectOpenings(panel11, [{ id: 'oob', u0: -0.5, u1: 2, v0: 0, v1: 2 }]), /exceeds wall bounds/);
++assert.throws(() => partitionWallRectOpenings(panel11, [{ id: 'zero', u0: 2, u1: 2, v0: 1, v1: 2 }]), /zero or negative/);
++assert.throws(() => partitionWallRectOpenings(panel11, [
++  { id: 'a', u0: 1, u1: 3, v0: 1, v1: 3 },
++  { id: 'b', u0: 2.5, u1: 4, v0: 2, v1: 3.5 },
++]), /overlap/);
++assert.throws(() => partitionWallRectOpenings(panel11, [
++  { id: 'dup', u0: 1, u1: 2, v0: 1, v1: 2 },
++  { id: 'dup', u0: 4, u1: 5, v0: 1, v1: 2 },
++]), /duplicate/);
++assert.throws(() => partitionWallRectOpenings(panel11, [{ id: 'nan', u0: NaN, u1: 2, v0: 0, v1: 2 }]), /non-finite/);
++// (f) R2 counterexample: valid 4x3x0.4 wall with origin=[NaN, 0] must throw before baking
++assert.throws(() => bakeWallWithOpenings({ hostId: 'w_nan', width: 4, height: 3, thickness: 0.4, origin: [NaN, 0] }, [{ id: 'd1', u0: 1, u1: 2, v0: 0, v1: 2 }]), /non-finite number for origin/);
++// (g) Unknown role / invalid color / invalid lod
++assert.throws(() => partitionWallRectOpenings({ hostId: 'w_role', width: 4, height: 3, thickness: 0.4, role: 'fake_role' }, []), /invalid or unknown role/);
++assert.throws(() => partitionWallRectOpenings({ hostId: 'w_col', width: 4, height: 3, thickness: 0.4, color: NaN }, []), /color must be a finite/);
++assert.throws(() => partitionWallRectOpenings({ hostId: 'w_lod', width: 4, height: 3, thickness: 0.4, lod: 'ultra' }, []), /invalid lod/);
++
++const elapsedMs = Number((performance.now() - t0).toFixed(3));
++console.log(JSON.stringify({
++  task: 'VW-617',
++  status: 'SELF_CHECK_PASS',
++  seed11Pieces: res11.parts.length,
++  seed11AreaDelta: res11.areaDelta,
++  seed11SolidVolume: Number(res11.solidVolume.toFixed(6)),
++  seed17Pieces: res17.parts.length,
++  restoreHashMatch: true,
++  negativeCasesPassed: 9,
++  elapsed_ms: elapsedMs,
++}, null, 2));
+diff --git a/tests/profile-opening/test_vw_619_aperture_frame.mjs b/tests/profile-opening/test_vw_619_aperture_frame.mjs
+new file mode 100644
+index 0000000..84112f6
+--- /dev/null
++++ b/tests/profile-opening/test_vw_619_aperture_frame.mjs
+@@ -0,0 +1,202 @@
++// Standalone verification for VW-619 (city-aperture-real-host-local-frame)
++import assert from 'node:assert/strict';
++import { planDistrict } from '../../web/tw-buildings/city/district.mjs';
++import { deriveBuildingSpec, generateBuilding } from '../../web/tw-buildings/city/grammar.mjs';
++import { extractApertureHostFrame } from '../../web/tw-buildings/city/profile-opening/apertureHostFrame.mjs';
++
++const t0 = performance.now();
++
++const lot11 = planDistrict(10, 11).lots.find(l => l.id === 'nw_01');
++const lot17 = planDistrict(10, 17).lots.find(l => l.id === 'nw_01');
++
++// 1. Positive: real doorTransom, doorStile, plinth, lintel on seed 11 nw_01
++const frames11 = [];
++for (const memberId of ['nw_01/gf/front/doorTransom', 'nw_01/gf/front/doorStile', 'nw_01/gf/front/plinth', 'nw_01/gf/front/lintel']) {
++  const f = extractApertureHostFrame({ lot: lot11, seed: 11, hostId: 'nw_01', memberId, expectedFace: 'front' });
++  assert.equal(f.coreBlocksOpening, true);
++  assert.equal(f.editMode, 'authoritative');
++  assert.ok(f.coreMembersPresent.includes('nw_01/core/main'));
++  // Local <-> world round-trip check
++  const sampleLocal = [0.75, -0.3, 0.12];
++  const roundTrip = f.worldToLocal(f.localToWorld(sampleLocal));
++  for (let i = 0; i < 3; i++) {
++    assert.ok(Math.abs(roundTrip[i] - sampleLocal[i]) < 1e-9);
++  }
++  frames11.push({ memberId, sourceRev: f.sourceRev, localSize: f.localSize.map(v => Number(v.toFixed(4))) });
++}
++
++// 2. Positive: rotated face (left) matches actual left normal, seed 17 nw_01
++const leftFrame = extractApertureHostFrame({
++  lot: lot17,
++  seed: 17,
++  hostId: 'nw_01',
++  memberId: 'nw_01/gf/left/doorTransom',
++  expectedFace: 'left',
++});
++assert.equal(leftFrame.coreBlocksOpening, true);
++assert.equal(leftFrame.editMode, 'authoritative');
++
++// 3. Positive: real untagged generateBuilding(lot11, 11) matches authoritative (lot11, 11)
++const built11SameLot = generateBuilding(lot11, 11);
++const built17SameLot = generateBuilding(lot11, 17);
++const verified11 = extractApertureHostFrame({
++  lot: lot11,
++  seed: 11,
++  hostId: 'nw_01',
++  memberId: 'nw_01/gf/front/doorTransom',
++  building: built11SameLot,
++});
++assert.equal(verified11.sourceRev, frames11[0].sourceRev);
++
++// 4. Positive (R4 fix for 13:40 root review): legitimate VW-588 height-edited building (groundH=8) lintel MUST succeed
++const spec11Base = deriveBuildingSpec(lot11, 11);
++const deltaG = 8 - spec11Base.groundH;
++const built11EditedShifted = {
++  ...built11SameLot,
++  spec: { ...spec11Base, groundH: 8 },
++  parts: built11SameLot.parts.map(p => {
++    if (p.id === 'nw_01/gf/front/lintel') {
++      return { ...p, poly: p.poly.map(([x, y]) => [x, y + deltaG]) };
++    }
++    if (p.id === 'nw_01/core/main') {
++      return { ...p, poly: p.poly.map(([x, y]) => [x, y > lot11.baseY + 0.1 ? y + deltaG : y]) };
++    }
++    return p;
++  }),
++};
++const editedLintelFrame = extractApertureHostFrame({
++  lot: lot11,
++  seed: 11,
++  hostId: 'nw_01',
++  memberId: 'nw_01/gf/front/lintel',
++  expectedFace: 'front',
++  building: built11EditedShifted,
++});
++assert.equal(editedLintelFrame.editMode, 'edited_height');
++assert.ok(editedLintelFrame.changedHeightFields.includes('groundH'));
++assert.notEqual(editedLintelFrame.sourceRev, frames11[3].sourceRev);
++assert.ok(Math.abs(editedLintelFrame.localBounds.hi[1] - (lot11.baseY + 8)) < 1e-6);
++
++// Also accept proportional grammar lintel [baseY + groundH*0.8, baseY + groundH]
++const built11EditedGrammar = {
++  ...built11SameLot,
++  spec: { ...spec11Base, groundH: 8 },
++  parts: built11SameLot.parts.map(p => {
++    if (p.id === 'nw_01/gf/front/lintel') {
++      const xs = p.poly.map(([x]) => x);
++      const x0 = Math.min(...xs), x1 = Math.max(...xs);
++      const y0 = lot11.baseY + 8 * 0.8;
++      const y1 = lot11.baseY + 8;
++      return { ...p, poly: [[x0, y0], [x1, y0], [x1, y1], [x0, y1]] };
++    }
++    return p;
++  }),
++};
++const editedGrammarFrame = extractApertureHostFrame({
++  lot: lot11,
++  seed: 11,
++  hostId: 'nw_01',
++  memberId: 'nw_01/gf/front/lintel',
++  expectedFace: 'front',
++  building: built11EditedGrammar,
++});
++assert.equal(editedGrammarFrame.editMode, 'edited_height');
++assert.ok(Math.abs(editedGrammarFrame.localBounds.hi[1] - (lot11.baseY + 8)) < 1e-6);
++
++// 5. Independent negative cases (13):
++let negPassed = 0;
++const expectThrows = (fn, check) => { assert.throws(fn, check); negPassed++; };
++
++// (a) Wrong expectedFace vs real geometry normal
++expectThrows(
++  () => extractApertureHostFrame({ lot: lot11, seed: 11, hostId: 'nw_01', memberId: 'nw_01/gf/left/doorTransom', expectedFace: 'front' }),
++  /does not match expectedFace/
++);
++// (b) Forged hostId != lot.id
++expectThrows(
++  () => extractApertureHostFrame({ lot: lot11, seed: 11, hostId: 'fake_host', memberId: 'nw_01/gf/front/lintel' }),
++  /forged or mismatched/
++);
++// (c) Stale sourceRev after resizing lot width
++const resizedLot11 = { ...lot11, frontageW: lot11.frontageW + 2.0 };
++const origRev = frames11[0].sourceRev;
++expectThrows(
++  () => extractApertureHostFrame({ lot: resizedLot11, seed: 11, hostId: 'nw_01', memberId: 'nw_01/gf/front/doorTransom', expectedRev: origRev }),
++  /stale sourceRev/
++);
++// (d) Missing memberId
++expectThrows(
++  () => extractApertureHostFrame({ lot: lot11, seed: 11, hostId: 'nw_01', memberId: 'nw_01/gf/front/nonexistent' }),
++  /not found/
++);
++// (e) Non-finite point passed into localToWorld
++const f0 = extractApertureHostFrame({ lot: lot11, seed: 11, hostId: 'nw_01', memberId: 'nw_01/gf/front/lintel' });
++expectThrows(() => f0.localToWorld([NaN, 0, 0]), /non-finite/);
++// (f) Cross-building ne_01 member under lot/hostId nw_01 must throw OWNER_MISMATCH
++const ne01 = planDistrict(10, 11).lots.find(l => l.id === 'ne_01');
++const neBuilt = generateBuilding(ne01, 11);
++const neMember = neBuilt.parts.find(p => p.id.endsWith('/gf/front/doorTransom')) || neBuilt.parts.find(p => p.id.includes('/gf/front/'));
++expectThrows(
++  () => extractApertureHostFrame({ lot: lot11, seed: 11, hostId: 'nw_01', memberId: neMember.id, building: neBuilt }),
++  (err) => err.code === 'OWNER_MISMATCH' && /cross-building member ownership mismatch/.test(err.message)
++);
++// (g) Foreign part renamed to nw_01/ rejected by origin/yaw check
++const spoofedBuilt = { ...neBuilt, parts: neBuilt.parts.map(p => p.id === neMember.id ? { ...p, id: 'nw_01/gf/front/doorTransom' } : p) };
++expectThrows(
++  () => extractApertureHostFrame({ lot: lot11, seed: 11, hostId: 'nw_01', memberId: 'nw_01/gf/front/doorTransom', building: spoofedBuilt }),
++  (err) => err.code === 'OWNER_MISMATCH'
++);
++// (h) Same lot nw_01, generateBuilding(lot11, 17) passed as seed 11 must throw VERSION_MISMATCH
++expectThrows(
++  () => extractApertureHostFrame({ lot: lot11, seed: 11, hostId: 'nw_01', memberId: 'nw_01/gf/front/doorTransom', building: built17SameLot }),
++  (err) => err.code === 'VERSION_MISMATCH'
++);
++// (i) Hybrid building (seed 11 spec + seed 17 parts) rejected
++const hybridBuilt = { ...built11SameLot, parts: built17SameLot.parts };
++expectThrows(
++  () => extractApertureHostFrame({ lot: lot11, seed: 11, hostId: 'nw_01', memberId: 'nw_01/gf/front/doorTransom', building: hybridBuilt }),
++  (err) => err.code === 'VERSION_MISMATCH'
++);
++// (j) Building missing spec identity rejected
++const noSpecBuilt = { ...built11SameLot, spec: undefined };
++expectThrows(
++  () => extractApertureHostFrame({ lot: lot11, seed: 11, hostId: 'nw_01', memberId: 'nw_01/gf/front/doorTransom', building: noSpecBuilt }),
++  (err) => err.code === 'VERSION_MISMATCH'
++);
++// (k) R4 regression (13:40 root review): duplicate member ID translated +5m MUST throw DUPLICATE_MEMBER_ID
++const origDoor = built11SameLot.parts.find(p => p.id === 'nw_01/gf/front/doorTransom');
++const dupDoor = { ...origDoor, poly: origDoor.poly.map(([x, y]) => [x + 5, y]) };
++const dupBuilt = { ...built11SameLot, parts: [...built11SameLot.parts, dupDoor] };
++expectThrows(
++  () => extractApertureHostFrame({ lot: lot11, seed: 11, hostId: 'nw_01', memberId: 'nw_01/gf/front/doorTransom', building: dupBuilt }),
++  (err) => err.code === 'DUPLICATE_MEMBER_ID'
++);
++// (l) Edited height spec (groundH=8) with tampered +5m X-shifted lintel rejected
++const badXEdited = {
++  ...built11SameLot,
++  spec: { ...spec11Base, groundH: 8 },
++  parts: built11SameLot.parts.map(p => p.id === 'nw_01/gf/front/lintel' ? { ...p, poly: p.poly.map(([x, y]) => [x + 5, y + deltaG]) } : p),
++};
++expectThrows(
++  () => extractApertureHostFrame({ lot: lot11, seed: 11, hostId: 'nw_01', memberId: 'nw_01/gf/front/lintel', building: badXEdited }),
++  (err) => err.code === 'VERSION_MISMATCH'
++);
++// (m) Non-finite groundH in spec rejected
++const nanSpecBuilt = { ...built11SameLot, spec: { ...spec11Base, groundH: NaN } };
++expectThrows(
++  () => extractApertureHostFrame({ lot: lot11, seed: 11, hostId: 'nw_01', memberId: 'nw_01/gf/front/lintel', building: nanSpecBuilt }),
++  (err) => err.code === 'INVALID_SPEC'
++);
++
++const elapsedMs = Number((performance.now() - t0).toFixed(3));
++console.log(JSON.stringify({
++  task: 'VW-619',
++  status: 'SELF_CHECK_PASS',
++  seed11Frames: frames11,
++  seed17LeftFrameRev: leftFrame.sourceRev,
++  editedLintelRev: editedLintelFrame.sourceRev,
++  editedGrammarLintelRev: editedGrammarFrame.sourceRev,
++  positiveCasesPassed: 7,
++  negativeCasesPassed: negPassed,
++  elapsed_ms: elapsedMs,
++}, null, 2));
+diff --git a/tests/profile-opening/test_vw_620_core_shell.mjs b/tests/profile-opening/test_vw_620_core_shell.mjs
+new file mode 100644
+index 0000000..bc88649
+--- /dev/null
++++ b/tests/profile-opening/test_vw_620_core_shell.mjs
+@@ -0,0 +1,148 @@
++// Standalone verification for VW-620 (city-core-shell-preview-adapter)
++import assert from 'node:assert/strict';
++import { createHash } from 'node:crypto';
++import * as THREE from 'three';
++import { planDistrict } from '../../web/tw-buildings/city/district.mjs';
++import { deriveBuildingSpec, generateBuilding } from '../../web/tw-buildings/city/grammar.mjs';
++import { buildCoreShellPreview } from '../../web/tw-buildings/city/profile-opening/coreShellAdapter.mjs';
++
++const t0 = performance.now();
++
++function hashGeom(geo) {
++  const h = createHash('sha256');
++  for (const name of ['position', 'normal', 'aCol', 'aUv', 'aSem']) {
++    const arr = geo.getAttribute(name).array;
++    h.update(Buffer.from(arr.buffer, arr.byteOffset, arr.byteLength));
++  }
++  const idx = geo.getIndex().array;
++  h.update(Buffer.from(idx.buffer, idx.byteOffset, idx.byteLength));
++  return h.digest('hex');
++}
++
++const results = [];
++for (const seed of [11, 17]) {
++  const lot = planDistrict(10, seed).lots.find(l => l.id === 'nw_01');
++  const shell = buildCoreShellPreview({ lot, seed, wallThickness: 0.35, slabThickness: 0.25 });
++  assert.equal(shell.mode, 'SHELL_PREVIEW_ONLY');
++  assert.equal(shell.editMode, 'authoritative');
++  assert.equal(shell.collidable, false);
++  assert.equal(shell.originalCorePreserved, true);
++
++  for (const fm of shell.floorMeta) {
++    assert.ok(fm.volumeDelta < 1e-6, `Floor ${fm.floor} volume conservation delta ${fm.volumeDelta}`);
++    assert.ok(fm.innerVoidVol > 0, `Floor ${fm.floor} interior void must be positive`);
++  }
++
++  // Real Three.js raycast inside floor 0 center: hits exterior wall shell at ~halfW-wallThickness, NEVER at 0!
++  const bakedShell = shell.bakeShellOnly();
++  const mesh = new THREE.Mesh(bakedShell.geometry, new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }));
++  mesh.updateMatrixWorld();
++  const f0 = shell.floorMeta[0];
++  const centerY = (f0.innerY0 + f0.innerY1) * 0.5;
++  const co = Math.cos(lot.frontYaw), si = Math.sin(lot.frontYaw);
++  const rayDir = new THREE.Vector3(co, 0, -si).normalize();
++  const origin = new THREE.Vector3(lot.cx, centerY, lot.cz);
++  const hits = new THREE.Raycaster(origin, rayDir).intersectObject(mesh, false);
++  assert.ok(hits.length >= 1, 'Ray from interior center must hit shell wall on exit');
++  const expectedInnerDist = shell.footprint.width * 0.5 - shell.wallThickness;
++  assert.ok(Math.abs(hits[0].distance - expectedInnerDist) < 1e-4, `Expected interior clearance ${expectedInnerDist}, got ${hits[0].distance}`);
++
++  // Exact rollback hash preservation
++  const bakedOrig = shell.bakeOriginal();
++  const bakedRollback = shell.bakeOriginal();
++  assert.equal(hashGeom(bakedOrig.geometry), hashGeom(bakedRollback.geometry));
++
++  results.push({
++    seed,
++    floors: shell.floorMeta.length,
++    shellParts: shell.shellParts.length,
++    interiorClearanceM: Number(hits[0].distance.toFixed(4)),
++    floor0InnerVoidM3: Number(f0.innerVoidVol.toFixed(3)),
++  });
++  bakedShell.geometry.dispose();
++  bakedOrig.geometry.dispose();
++  bakedRollback.geometry.dispose();
++}
++
++// Positive: VW-588 height-edited building (groundH=8) with matching spec MUST succeed
++const lot11 = planDistrict(10, 11).lots.find(l => l.id === 'nw_01');
++const spec11Base = deriveBuildingSpec(lot11, 11);
++const built11Base = generateBuilding(lot11, 11);
++const deltaG = 8 - spec11Base.groundH;
++const built11Tall = {
++  ...built11Base,
++  parts: built11Base.parts.map(p => {
++    if (p.id === 'nw_01/core/main') {
++      return { ...p, poly: p.poly.map(([x, y]) => [x, y > lot11.baseY + 0.1 ? y + deltaG : y]) };
++    }
++    return p;
++  }),
++};
++const built11TallWithSpec = { ...built11Tall, spec: { ...spec11Base, groundH: 8 } };
++const shellTall = buildCoreShellPreview({ lot: lot11, seed: 11, building: built11TallWithSpec });
++assert.ok(Math.abs(shellTall.floorMeta[0].y1 - (lot11.baseY + 8)) < 1e-6);
++assert.equal(shellTall.specSource, 'building.spec');
++assert.equal(shellTall.editMode, 'edited_height');
++assert.ok(shellTall.changedHeightFields.includes('groundH'));
++assert.equal(shellTall.collidable, false);
++
++// Independent negative cases (11):
++let negPassed = 0;
++const expectThrows = (fn, check) => { assert.throws(fn, check); negPassed++; };
++
++expectThrows(() => buildCoreShellPreview({ lot: lot11, seed: 11, wallThickness: 50.0 }), /exceeds core half-extent/);
++expectThrows(() => buildCoreShellPreview({ lot: lot11, seed: 11, wallThickness: -0.2 }), /positive finite/);
++expectThrows(() => buildCoreShellPreview({ lot: lot11, seed: 11, slabThickness: 3.0 }), /no interior height/);
++expectThrows(() => buildCoreShellPreview({ lot: lot11, seed: 11, floorIndices: [99] }), /invalid floor index/);
++// (e) VW-588 building with groundH=8 passed without matching spec must throw SPEC_GEOMETRY_MISMATCH
++expectThrows(
++  () => buildCoreShellPreview({ lot: lot11, seed: 11, building: built11Tall }),
++  (err) => err.code === 'SPEC_GEOMETRY_MISMATCH'
++);
++// (f) Explicit spec with NaN groundH must throw INVALID_SPEC
++expectThrows(
++  () => buildCoreShellPreview({ lot: lot11, seed: 11, building: built11Base, spec: { ...built11Base.spec, groundH: NaN } }),
++  (err) => err.code === 'INVALID_SPEC'
++);
++// (g) Explicit spec with Infinity floorH must throw INVALID_SPEC
++expectThrows(
++  () => buildCoreShellPreview({ lot: lot11, seed: 11, building: built11Base, spec: { ...built11Base.spec, floorH: Infinity } }),
++  (err) => err.code === 'INVALID_SPEC'
++);
++// (h) Explicit spec with negative width must throw INVALID_SPEC
++expectThrows(
++  () => buildCoreShellPreview({ lot: lot11, seed: 11, building: built11Base, spec: { ...built11Base.spec, w: -5 } }),
++  (err) => err.code === 'INVALID_SPEC'
++);
++// (i) R4 regression (13:40 root review): real same-lot seed 17 building masquerading as seed 11 MUST throw VERSION_MISMATCH
++const built17SameLot = generateBuilding(lot11, 17);
++expectThrows(
++  () => buildCoreShellPreview({ lot: lot11, seed: 11, building: built17SameLot }),
++  (err) => err.code === 'VERSION_MISMATCH'
++);
++// (j) Duplicate member ID in building.parts MUST throw DUPLICATE_MEMBER_ID
++const coreMain = built11Base.parts.find(p => p.id === 'nw_01/core/main');
++const dupBuilt = { ...built11Base, parts: [...built11Base.parts, { ...coreMain }] };
++expectThrows(
++  () => buildCoreShellPreview({ lot: lot11, seed: 11, building: dupBuilt }),
++  (err) => err.code === 'DUPLICATE_MEMBER_ID'
++);
++// (k) Missing paletteColors with no explicit keyColors must throw MISSING_KEY_COLORS (zero silent [1,1,1] fallback)
++const noPaletteBuilt = { ...built11Base, paletteColors: undefined };
++const shellNoPal = buildCoreShellPreview({ lot: lot11, seed: 11, building: noPaletteBuilt });
++expectThrows(
++  () => shellNoPal.bakeShellOnly(),
++  (err) => err.code === 'MISSING_KEY_COLORS'
++);
++
++const elapsedMs = Number((performance.now() - t0).toFixed(3));
++console.log(JSON.stringify({
++  task: 'VW-620',
++  status: 'SELF_CHECK_PASS',
++  results,
++  editedGroundH8Floor0Y1: Number(shellTall.floorMeta[0].y1.toFixed(4)),
++  editedShellParts: shellTall.shellParts.length,
++  positiveCasesPassed: 3,
++  negativeCasesPassed: negPassed,
++  elapsed_ms: elapsedMs,
++}, null, 2));
+diff --git a/tests/profile-opening/test_vw_621_wall_finish_layers.mjs b/tests/profile-opening/test_vw_621_wall_finish_layers.mjs
+new file mode 100644
+index 0000000..6296a31
+--- /dev/null
++++ b/tests/profile-opening/test_vw_621_wall_finish_layers.mjs
+@@ -0,0 +1,112 @@
++// Standalone verification for VW-621 (city-wall-inner-outer-finish-layers)
++import assert from 'node:assert/strict';
++import { buildWallFinishLayers } from '../../web/tw-buildings/city/profile-opening/wallFinishLayers.mjs';
++import { CITY_ROLE_SEM } from '../../web/tw-buildings/city/palette.mjs';
++
++const t0 = performance.now();
++
++const panel = {
++  hostId: 'nw_01/f1/front_wall',
++  width: 6.0,
++  height: 3.2,
++  thickness: 0.36,
++  origin: [0, 0],
++  yaw: 0,
++  baseY: 5.0,
++  role: 'concrete',
++  color: 0x8f8a82,
++};
++
++const layered = buildWallFinishLayers(panel, {
++  outer: { role: 'tile', color: 0xb8a99a, thickness: 0.06, side: 'outer' },
++  inner: { role: 'precast', color: 0xd8d3c8, thickness: 0.05, side: 'inner' },
++  top: { role: 'parapet', color: 0x5c5b57, thickness: 0.08 },
++});
++
++assert.equal(layered.hasCore, true);
++assert.equal(layered.parts.length, 4);
++
++const baked = layered.bake();
++const aCol = baked.geometry.getAttribute('aCol');
++const aSem = baked.geometry.getAttribute('aSem');
++const pos = baked.geometry.getAttribute('position');
++
++const rangeOf = (id) => baked.ranges.find(r => r.id === id);
++const checkRangeSem = (suffix, expectedSem, expectedAlb) => {
++  const r = rangeOf(`${panel.hostId}__layer_${suffix}`);
++  assert.ok(r, `Missing range for ${suffix}`);
++  const idx = baked.geometry.getIndex();
++  const vIdx = idx.getX(r.start);
++  assert.equal(aSem.getX(vIdx), expectedSem, `${suffix} semantic mismatch`);
++  for (let c = 0; c < 3; c++) {
++    const val = [aCol.getX(vIdx), aCol.getY(vIdx), aCol.getZ(vIdx)][c];
++    assert.ok(Math.abs(val - expectedAlb[c]) < 1e-5, `${suffix} color channel ${c} mismatch`);
++  }
++  return pos.getZ(vIdx);
++};
++
++checkRangeSem('inner', CITY_ROLE_SEM.precast, layered.expectedAlbedos.inner);
++checkRangeSem('outer', CITY_ROLE_SEM.tile, layered.expectedAlbedos.outer);
++checkRangeSem('top', CITY_ROLE_SEM.parapet, layered.expectedAlbedos.top);
++
++// Verify zero overlapping z-intervals between inner, core, and outer.
++const [pIn, pCore, pOut] = layered.parts;
++assert.ok(Math.abs(pIn.z[1] - pCore.z[0]) < 1e-9);
++assert.ok(Math.abs(pCore.z[1] - pOut.z[0]) < 1e-9);
++assert.ok(Math.abs(pOut.z[1] - panel.thickness) < 1e-9);
++
++// Rollback restores original single-role part.
++const rb = layered.rollback();
++assert.equal(rb.length, 1);
++assert.equal(rb[0].id, panel.hostId);
++assert.equal(rb[0].role, 'concrete');
++
++baked.geometry.dispose();
++
++// Independent negative cases (>= 5):
++assert.throws(() => buildWallFinishLayers(panel, {
++  outer: { role: 'fake_role', thickness: 0.05 },
++  inner: { role: 'precast', thickness: 0.05 },
++}), /unknown or invalid/);
++assert.throws(() => buildWallFinishLayers(panel, {
++  outer: { role: 'tile', thickness: 0.25 },
++  inner: { role: 'precast', thickness: 0.20 },
++}), /exceeds total wall thickness/);
++assert.throws(() => buildWallFinishLayers(panel, {
++  outer: { role: 'tile', thickness: 0.05, side: 'inner' },
++  inner: { role: 'precast', thickness: 0.05 },
++}), /swapped side/);
++assert.throws(() => buildWallFinishLayers(panel, {
++  outer: { role: 'tile', thickness: 0.05 },
++  inner: { role: 'precast', thickness: 0.05 },
++  top: { role: 'parapet', thickness: 4.0 },
++}), /must be less than wall height/);
++assert.throws(() => buildWallFinishLayers(panel, {
++  outer: { role: 'tile', thickness: NaN },
++  inner: { role: 'precast', thickness: 0.05 },
++}), /non-finite/);
++// (f) R2 counterexample: origin=[NaN, 0] must be rejected before producing non-finite parts
++assert.throws(() => buildWallFinishLayers({ ...panel, origin: [NaN, 0] }, {
++  outer: { role: 'tile', thickness: 0.05 },
++  inner: { role: 'precast', thickness: 0.05 },
++}), /origin must be a finite/);
++// (g) Shared internal coplanar boundary audit: closed prisms are volume-disjoint, NOT zero-coincident-face
++assert.equal(layered.volumeDisjoint, true);
++assert.equal(layered.zeroCoincidentFaces, false);
++assert.ok(Array.isArray(layered.sharedInterfaces) && layered.sharedInterfaces.length >= 2);
++assert.ok(layered.sharedInterfaces.every(i => i.kind === 'internal_coplanar_shared_face' && i.area > 0));
++// (h) Invalid color must be rejected
++assert.throws(() => buildWallFinishLayers(panel, {
++  outer: { role: 'tile', thickness: 0.05, color: NaN },
++  inner: { role: 'precast', thickness: 0.05 },
++}), /outer\.color must be a finite/);
++
++const elapsedMs = Number((performance.now() - t0).toFixed(3));
++console.log(JSON.stringify({
++  task: 'VW-621',
++  status: 'SELF_CHECK_PASS',
++  layerCount: layered.parts.length,
++  layerOrder: layered.layerOrder,
++  negativeCasesPassed: 7,
++  elapsed_ms: elapsedMs,
++}, null, 2));
+diff --git a/tools/creative_corner/README.md b/tools/creative_corner/README.md
+new file mode 100644
+index 0000000..09ada73
+--- /dev/null
++++ b/tools/creative_corner/README.md
+@@ -0,0 +1,143 @@
++# 街角工坊 · 连续虚影搭建
++双击独立 HTML 即可离线试玩（新版桌面浏览器，WebGL 2 + import maps）。仓内运行另可在仓根执行 `python -m http.server 8618 --bind 127.0.0.1`，打开 http://127.0.0.1:8618/tools/creative_corner/。
++
++## 操作
++- 鼠标点选手建构件；右键也可选。拖动空白处旋转视角，滚轮缩放。
++- 构件旁的三个圆形手柄分别控制宽、高、厚。沿对应方向拖动可预览真实构件的金色轮廓；松开才提交一次事务（宽和厚居中、高固定下沿）。Esc 或失焦取消。正对镜头的方向需稍转视角。手柄的 screen Jacobian 用开始拖动时的 1 米投影测量，拖动方向是近似投影映射；实时预览是原事务 draft.part 的真实烘焙。
++- 底部是选择、放置墙板、材质圆色色板与撤销。点放置墙板进入连续建造；鼠标移向画布后，真实半透明墙板虚影跟随连续坐标，无网格、无吸附。色板在该模式只修改下一个墙板的预览材料，不改已选旧构件。有效平台或手建构件水平顶面命中可点击提交一件，随后保持工具开启；红色虚影代表不可提交，鼠标离开画布则隐藏。Esc 或选择工具退出。以最近真实命中的顶面作为中心点准入，不等于支持地形自由放置或全场构件碰撞检测。
++- 顶部右侧「街区」收起种子/生成与街面、全景；左侧「精确尺寸」打开备用构件选择和三项精确输入。按按钮或 Ctrl/⌘+Z 撤销，刷新重置。
++- 种子只更新既有城市生成器的街景，不改手建板。可以任意合法组合材质，不套审美强制规则。当前四种渲染色使用 aCol，不是完整 PBR。
++
++## 已知范围与复验
++虚影由原 createManualVectorPart → resizeManualMemberAxis → bakeSector 构造，跟 board.create 的同一 canonical 路径，指针悬停不写入任何构件或账本。原合装基线和旧街角工坊真实数据接口保留：ManualPartTransactionPort、previewResize、previewThicknessChange、bakeSector、原城市 createCity，未引入新的账本、未改变部件几何函数。直接拖动只限现有轴对齐矩形柱体构件、0.02–500 米；超出范围拒绝并保留旧构件。实际精确输入继续由原接口校验。未实现任意轮廓、碰撞、开洞、保存、重做、角色或第一人称自由移动；允许重叠。未做原生 GPU、触屏与真人体验验收。
++
++独立 Chromium 验收脚本 `browser_check_direct.py` 需要本机 Playwright、Pillow（截图可选）与 Chromium：``CHROME=/path/to/chromium CORNER_HTML=/path/to/Vector-World-Corner.html EVIDENCE=/tmp/corner-direct python tools/creative_corner/browser_check_direct.py``。打开独立文件，不依赖本地 HTTP 服务；此轮不宣称旧验收中的硬编码页面坐标仍适用。
++
++连续虚影专项复跑：
++
++```sh
++CHROME=/path/to/chromium CORNER_HTML=/path/to/Vector-World-Ghost.html EVIDENCE=/tmp/corner-ghost python tools/creative_corner/browser_check_ghost.py
++```
++
++### Feedback iteration: visible cursor, touch confirmation, placement sound
++
++Placement remains a real, continuous wall piece, not grid snapping. The translucent
++body uses the canonical baked color; 12 edges with dark backing and bright yellow
++tubes mark allowable placement, while red marks rejected ray hits (see current surface policy below). The outline is screen-overlay-style and intentionally not hidden by
++other surfaces. It is not evidence of collision testing.
++
++On touch devices, touch/drag the platform to move the wall preview, then use
++**建造** to commit one piece or **取消** to leave. Touch release never adds a piece.
++Desktop mouse motion/left click still previews/places. Escape exits both modes.
++Portrait uses wider view so playable ground isn't cropped to the stall.
++
++A valid placement plays a short original synthesized non-musical thump through
++Web Audio (browser-gesture activated, sound switch in 街区). Unsupported audio is
++indicated; muted or invalid placement makes no sound. A decorative affine vertical
++growth of the isolated newly committed piece uses the same city shader; the old
++manual mesh stays displayed until the animation finishes and is then replaced by
++the exact canonical board bake. No extra board, no duplicated part after settle.
++Undo, seed change, selection and new placement finalize any in-flight visual.
++Browser checks are in `browser_check_feedback.py`; true Android performance,
++hardware GPU and audible speaker output remain unverified.
++
++
++### 在真实板面上建造 / surface-host placement
++
++选择任一底部构件类型，在已有手建地/顶板或其他水平顶面瞄准，
++桌面移动指针，手机触摸/拖动，虚影直接落在该顶面。手机仍显式点
++「建造」才提交。顶部支持不是按材质、目录名字或预设高度决定：
++从实际最前方 ray hit 读取原烘焙三角的 memberAt 和当前 VectorPart
++身份/版本，验证朝上且三角顶点高度对应源构件的最高 y，首层平台仍
++沿用其真实顶面。新构件 baseY 直接取权威源坐标，避免 Float32
++射线误差引入缝隙/穿透，预览和单笔创建事务使用同一规格。
++
++角度/材质/视角切换保留同一世界锚点、宿主身份和高度并复核当前命中；
++原顶面被遮挡、变更、侧面、背景市区或无宿主不得提交。桌面关闭角度面板
++引起的 DOM pointerenter 不会偷偷改变世界锚点。支持有意挑出板边，
++仅保证新构件下沿不穿入该真实顶面；不是承重、全物件碰撞、悬空禁止、
++斜面、已建子件随宿主搬动或动态连接系统。
++
++真实离线浏览器复验：`browser_check_surface.py` 验证平台→地板→柱、
++撤销、多高度、旋转后新角落、阻挡侧面和手机显式确认；旧测试的屋顶
++已变为可用真实顶面，负例须选垂直侧面而非旧屋顶。
++
++### 虚影本体拖转与局部几何建议
++
++选构件并出现合法黄色虚影后，虚影旁边直接出现「拖转」角度手柄，不必
++先建造或切去工具栏。鼠标/手指左右拖动，以 1°/CSS 像素变更真实 yaw，
++精度到 0.1°；松开只保留虚影角度，不提交构件。点击手柄可打开备用精确
++角度条；「复原」撤销此次虚影拖转，拖动被取消则恢复原角，Esc 退出。
++拖动期间锁住同一真实宿主、版本、高度与世界锚点，不抢相机指针。
++桌面普通鼠标移动仍为自由预览；短暂停顿后向附近手柄移动可进入手柄，
++不会一直追着鼠标跑。
++
++「建议开」展示真实附近矩形边、端部、转角或宿主板边的可选对齐提案，
++给出偏移厘米与角度，原黄色虚影完全不自动吸附。「采纳建议」会重新
++检查来源身份、版本、代际、当前宿主和真实射线，只改变虚影，仍要点
++建造；取消建议恢复原自由虚影。自由拖转会退出已采纳建议，保留当前
++世界点，角度完全由玩家控制。「建议关」随时停用。建议是局部几何关系，
++不是完整审美评分、全局风格判定、碰撞或结构保证。
++
++复验：`placement_suggestion.test.mjs` 为独立纯模块与真实烘焙 ray 检查；
++`browser_check_preview_handle.py` 为独立 HTML 实际桌面与触屏操作。
++
++### 虚影大小、水平旋转与局部纵面倾斜
++
++虚影旁的「宽 ↔／高 ↕／厚 ↔」分别拖动源构件局部宽高厚，手指或
++鼠标松开仅保留虚影；轻点任一尺寸控制打开三个精确米制输入，可独立
++输入，取消恢复此前完整虚影，零/无效尺寸不能保留。尺寸与材质完全
++独立，当前工具下一件继承尺寸；切新构件类型重置为其默认尺寸。
++拖动局部方向按当前真实局部轴投影求屏幕比例，宽/厚左右拖、高上下拖，
++不改变本次真实支承点、宿主版本或账本。精确输入用原构件校验，
++不添加外部尺寸特例。建议在尺寸变更后失效或重新计算，从不强制。
++
++虚影旁另有两个独立角度拖动：水平旋转（左右拖）和局部纵面倾斜
++（上下拖），均可轻点精确角度。实际 XY 源矩形倾斜后沿本地 Z 拉伸，
++不是只转显示模型；水平 yaw 与倾斜可以组合。板面锚点取真实最低边/
++面的中心，调整宽高厚后重新求 canonical source spec；虚影与最终
++board.create 使用统一真实源工厂。已放构件也可用「倾斜」预览事务，
++应用一次、撤销恢复；保持最低世界高度，但不新增子件跟随/承重逻辑。
++非零倾斜时暂停仅支持平面矩形的几何建议，回到零角恢复。另一绕宽轴
++翻滚当前 Z 拉伸契约不能表达，未实现、未冒充完整三轴旋转。
++
++复跑：`browser_check_preview_size.py`、`browser_check_preview_tilt.py`，
++核心真实倾斜单测 `manual_tilt.test.mjs`。浏览器试验只用普通创作入口。
++
++### 已放构件直接控制（CREATIVE-SELECTED-CONTROLS-1）
++选择真实构件后，画面上显示宽、高、厚三个独立米制拖柄，以及单独的
++水平旋转、局部纵面倾斜。窄/薄构件的重叠屏幕投影自动分开并以引线
++指向真实局部轴，不改变几何；屏幕端视时沿明确标识的方向拖动。
++旋转/倾斜拖动只预览，释放后明确应用或取消，应用产生一次同成员
++事务且不播放放置声，撤销恢复原六缓冲。点击角度柄亦可精确输入。
++当前保持实际最低世界高度，不支持第三轴或自动移动其上子件。
++用 `browser_check_selected_controls.py` 验证真实桌面与模拟触屏入口。
++
++### Creative material constructions
++The compact 构法 selector is separate from material and blueprint. Newly selected wall-panel tools offer a material-specific *default suggestion* (wood bars, staggered brick, concrete panels, open metal frame, framed glazing); choosing another recipe explicitly keeps it when changing the blueprint material. Other blueprint shapes default to an exact solid prism. Existing solid parts stay solid until the player chooses otherwise. All recipes can be used with all legal materials; no forced style or hidden geometry correction.
++
++One canonical authored parent remains in the existing transaction ledger, including optional declarative recipe ID in its metadata. Preview, committed render, rotation/tilt/resize previews and appearance animation use the same real derivative geometry path. Each rectangular child has actual baked triangles and parent/source mapping; nearest visible triangle selects the authored parent, and placing onto another part revalidates the actual child's horizontal top/identity. Geometry uses true local vertical tilt basis; unrelated third-axis roll remains unsupported. Invalid/too-large derivations reject before edit commit; explicit solid shape always remains available. Child limits: 256 per parent, 1024 total. Existing parent dimensions, role, stable identity, transaction revision, undo and seed changes govern the derived geometry.
++
++Opaque pieces borrow the existing city material shader. Actual glass pane triangles use a separate creative-only alpha-blended material in the same mesh; panes can be visible through, with opaque frame strips. This is not optical refraction/transmission or production shader support. Rendering/selection only: no change to world physics, gameplay collision, damage, load-bearing claims or production generator. Reversible offline candidate only.
++
++Run standalone acceptance with local Chromium: CORNER_HTML=/path/to/HTML CHROME=/path/to/chromium EVIDENCE=/tmp/material-editor python tools/creative_corner/browser_check_material_editor.py. Node geometry tests in material_panel_family.test.mjs, framed_panel_family.test.mjs and creative_material_consumer.test.mjs use repository Three.js with no external downloads.
++
++### 街区光照预览（仅编辑器显示）
++
++右上角「街区」→「光照」。默认「原版」保留旧白天和原平台灯位。选择「中性晴日」「温暖斜阳」「白天」「黄昏」「东京夜景」时，平台投影方向和玻璃用光跟随城市。切换种子保留光照与手建，刷新重置。灯光不占撤销记录。
++城市与不透明构件共享实际材质，新两档沿用 LOOKDEV 的解析天空反射。玻璃仍为原透明预览，平台阴影和城市体块影图各自独立。无新增物理折射、邻楼镜像或手建写回城市影图。
++在仓根用 Node 24 运行 `node --test web/tests/tw-city-lookdev.test.mjs` 复测光照事务。浏览器验收需另用同机位原版与新档对照。
++
++### 放置音效（仅离线创作入口）
++
++「街区」中的「声音」控制总开关。「材质声音」默认关，使用原有 120 ms 三角波。打开后按新件材质播放短促的原木、陶砖、水泥、金属或玻璃音，关闭即恢复原声。刷新重置开关。不加载外部声音文件。
++
++仅 commitPlacement 创建成功后将账本回执交给 placement_sound.mjs。回执 version 是本次递增修订号，也作为音色微调种子。只有当前回执能触发，预览、撤销及编辑不触发。同一音频上下文共用限幅输出，最多同时保留 16 个短音，满时释放最早的。静音释放上下文，关闭入口后永久停用。浏览器暂停时仅由真实手势尝试恢复，150 ms 超时释放，没有等待播放的事务。未运行期间的建造仍有效。getAppearanceFeedback 的 audioPlays 只计运行中已成功安排的短音，不能据此证明扬声器出声。
++
++在仓根运行 `node --test tools/creative_corner/placement_sound.test.mjs` 检查实际账本回执、重复触发与故障隔离。此单测使用音频替身。真实 Web Audio 波形和设备听感需分别验收。
++
++### 移动已选构件
++
++先点选一个构件，再点底栏「移动」。按住这个构件的可见表面拖动，沿抓取点所在的水平面预览，松开应用一次。原地松开、拖回原位、移出工作区或按 Esc 取消。未抓住时可再点「移动」退出。旋转面板打开时请先应用或取消旋转。普通选择模式仍可拖动观察。
++
++高度和倾斜不变，以构件最低边或底面中心的水平投影是否仍在平台内为准，允许局部悬出和有意重叠。只移动这一个父件及其构法子件，其他构件不会跟随。未检查承重、连接或碰撞。移动高处构件后可能悬空，可用撤销恢复。
+diff --git a/tools/creative_corner/app.mjs b/tools/creative_corner/app.mjs
+new file mode 100644
+index 0000000..77e5662
+--- /dev/null
++++ b/tools/creative_corner/app.mjs
+@@ -0,0 +1,1283 @@
++import * as T from 'three';
++import {bindSelectedMove} from './selected_move.mjs';
++import {bindButtonActions} from './button_action.mjs';
++import {createPlacementSound} from './placement_sound.mjs';
++import {OrbitControls} from '../../web/vendor/three/examples/jsm/controls/OrbitControls.js';
++import {bakeCreativeParts,validateCreativeCandidate,constructionOf,defaultConstruction,CONSTRUCTION_LABELS,MAX_BOARD_CHILDREN} from './creative_material_consumer.mjs';
++import {copyPartWithMaterialAnchor,restoreMaterialAnchorBatch} from './material_anchor.mjs';
++import {listSurfaceFinishes,surfaceFinishOf,defaultSurfaceFinish,previewSurfaceFinishChange,previewCreativeMaterialChange} from './material_realism.mjs';
++import {syncGlassPaneGroup} from './glass_sort.mjs';
++import {CREATIVE_GLASS_VS,CREATIVE_GLASS_FS} from '../../web/tw-buildings/city/shaders.mjs';
++import {previewPreset} from '../../web/tw-buildings/city/preview.mjs';
++import {createPreviewCity} from '../../web/tw-buildings/city/render.mjs';
++import {parseOff} from '../../web/tw-buildings/city/flags.mjs';
++import {catalog,mountCatalog} from './catalog.mjs';
++import {suggestPlacement} from './placement_suggestion.mjs';
++import {ManualPartTransactionPort,buildManualPartFromSpec} from '../../research/vw_636/manualPartTransaction.mjs';
++import {prepareTiltPlacement,manualTiltFrame,tiltExistingPart} from './manual_tilt.mjs';
++import {MAX_DIM_M} from '../../research/vw_633_635_r5/manualVectorPartPort.mjs';
++import {createPartWithOptionalDefaults, previewMaterialChange, previewThicknessChange}
++  from '../../research/vw_659/manualMaterialThicknessConsumer.mjs';
++
++const $ = id => document.getElementById(id);
++const canvas = document.querySelector('canvas'), status = document.querySelector('footer');
++function tell(text, error=false) {
++  status.textContent = text;
++  status.dataset.level = error ? 'error' : 'info';
++}
++if (!canvas.getContext('webgl2',{antialias:true})) {
++  tell('无法启动，请使用支持 WebGL 2 的浏览器并开启图形加速。',true);
++  throw Error('WebGL2 unavailable');
++}
++const renderer = new T.WebGLRenderer({canvas,antialias:true});
++renderer.shadowMap.enabled = true;
++renderer.shadowMap.type = T.PCFSoftShadowMap;
++const scene = new T.Scene();
++const camera = new T.PerspectiveCamera(52,1,.045,480);
++// Only this view owns camera input. Replace the OrbitControls binding when VW-680 is ready.
++const controls = new OrbitControls(camera,canvas);
++controls.enablePan = false;
++controls.minDistance = 2.8;
++controls.maxDistance = 11;
++controls.minPolarAngle = .12;
++controls.maxPolarAngle = Math.PI/2-.035;
++const light = new T.DirectionalLight(0xfff2d9,2.15);
++light.position.set(5,9,4);
++light.castShadow = true;
++Object.assign(light.shadow.camera,{left:-8,right:8,top:8,bottom:-8,near:.1,far:32});
++light.shadow.camera.updateProjectionMatrix();
++light.shadow.normalBias = .015;
++light.shadow.mapSize.set(1024,1024);
++const fill = new T.HemisphereLight(0xe6f6ff,0xffe8d0,1.55);
++scene.add(light,fill);
++// The original platform rig is not the city day rig. Restore it exactly on opt-out.
++const original = {
++  position:light.position.clone(), sun:light.color.clone(), direct:light.intensity,
++  sky:fill.color.clone(), ground:fill.groundColor.clone(), ambient:fill.intensity
++};
++const lighting=$('lighting');
++let look='original';
++const cityKey = key => key==='original' ? 'day' : key;
++for (const key of ['neutral_clear_day','warm_oblique_dusk','day','dusk','night'])
++  lighting.add(new Option(previewPreset(key).label,key));
++lighting.value=look;
++
++function changeLighting(key) {
++  // The city owns the bake, uniforms and opaque parts. StandardMaterial glass and
++  // platform use the same linear light values through the existing Three lights.
++  const preset=cityKey(key), p=previewPreset(preset);
++  const result=city.state.preset===preset ? null : city.setPreset(preset);
++  if (key==='original') {
++    light.position.copy(original.position);
++    light.color.copy(original.sun); light.intensity=original.direct;
++    fill.color.copy(original.sky); fill.groundColor.copy(original.ground); fill.intensity=original.ambient;
++  } else {
++    light.position.fromArray(p.sunDir).multiplyScalar(original.position.length());
++    light.color.fromArray(p.sunCol); light.intensity=1;
++    fill.color.fromArray(p.skyCol); fill.groundColor.fromArray(p.gndCol); fill.intensity=p.ambI;
++  }
++  look=key;
++  return result;
++}
++const floorY=.18;
++const platform = new T.Mesh(new T.BoxGeometry(10,floorY,10),new T.MeshStandardMaterial({color:0xe9e3d2}));
++platform.position.y = floorY/2;
++platform.receiveShadow = true;
++const grid = new T.GridHelper(10,20,0x79918b,0x97a89f);
++grid.position.y = floorY+.002;
++grid.material.transparent = true;
++grid.material.opacity = .28;
++grid.visible=false;
++scene.add(platform,grid);
++let city,seed;
++function loadDistrict(value) {
++  if (!/^[1-9]\d*$/.test(value) || !Number.isSafeInteger(+value)) {
++    tell('请输入不带前导零的正整数种子。街景未变。',true);
++    return;
++  }
++  if (+value === seed) return tell('已是当前街区');
++  // Existing city pipeline owns planDistrict, generateBuilding, bakeSector and all its resources.
++  const next = createPreviewCity({seed:+value,count:6,presetKey:cityKey(look),on:parseOff(''),shadowSize:512});
++  // World-space baked manual geometry uses the same aCol/aUv/aSem contract as a city block.
++  // Borrow the exact static ShaderMaterial, including its current city-owned uniforms.
++  const surface = next.blockBatches[0]?.mesh.material;
++  if (!surface?.isShaderMaterial || surface.uniforms !== next.uniforms) {
++    next.dispose();
++    throw Error('City static surface unavailable');
++  }
++  creativeGlass.uniforms = next.uniforms;
++  manual.material = baked?.hasGlass?[surface,hiddenGlassSlot]:surface; // detach before old city disposal
++  if (city) { scene.remove(city.group); city.dispose(); }
++  city = next;
++  scene.add(city.group);
++  seed=+value;
++  tell('已生成街区 '+seed+' · 手建构件已保留');
++}
++const finishes = new Map([
++  ['wood',['原木',0xd28a49]],['tile',['陶砖',0xdc6041]],
++  ['metal',['金属',0x287c7a]],['concrete',['水泥',0xe0ddd2]],
++  ['glass',['玻璃',0x7ca2bd]]
++]);
++const dimensions = [['widthM','宽度','x'],['height','高度','y'],['depthM','厚度','z']];
++const board = new ManualPartTransactionPort('corner');
++function partSpec(name,x,z,w,h,d,base,role,yawRad=0) {
++  return {id:'corner/'+name,origin:[x,z],baseY:floorY+base,widthM:w,height:h,depthM:d,
++    role,color:finishes.get(role)[1],yawRad};
++}
++function add(name,x,z,w,h,d,base,role,rev) {
++  return createPartWithOptionalDefaults(board,partSpec(name,x,z,w,h,d,base,role),{expectedRevision:rev});
++}
++// A small editable street stall. All starter parts belong to the very same real board.
++add('背板',0,-.95,3.2,2.45,.16,0,'metal',board.revision);
++for (const x of [-1.51,1.51]) add(x<0?'左柱':'右柱',x,.68,.18,2.45,.18,0,'wood',board.revision);
++add('顶棚',0,-.1,3.84,.16,2.42,2.45,'concrete',board.revision);
++add('檐板',0,1.07,3.84,.27,.12,2.23,'tile',board.revision);
++add('台面',0,.56,3.46,.12,.84,.93,'wood',board.revision);
++add('柜台',0,.56,2.84,.93,.52,0,'wood',board.revision);
++const initialHead=board.historyHead;
++let selected='corner/柜台', baked, revision, head, placing=false, pointer, closed=false;
++let legacyManualUv=false, lastGlassStats={paneCount:0,triangleCount:0,intersections:{supported:true,status:'SUPPORTED_NON_INTERSECTING',intersectingPairs:[]}};
++const manual = new T.Mesh(new T.BufferGeometry(),null); // bound by loadDistrict before first draw
++// One shared Fresnel glass ShaderMaterial across ALL independent glass panes (0 per-pane full Material objects).
++const creativeGlass=new T.ShaderMaterial({vertexShader:CREATIVE_GLASS_VS,fragmentShader:CREATIVE_GLASS_FS,uniforms:{},transparent:true,depthWrite:false,side:T.FrontSide});
++creativeGlass.opacity=.30;
++// Invisible slot keeps manual.geometry === baked.geometry for raycasting/move while glassGroup renders depth-sorted panes.
++const hiddenGlassSlot=new T.MeshBasicMaterial({visible:false});
++const glassGroup=new T.Group(); glassGroup.name='creative_glass_panes';
++function materialFor(result){const cityMaterial=city.blockBatches[0].mesh.material;return result.hasGlass?[cityMaterial,hiddenGlassSlot]:cityMaterial;}
++function materialForAppearance(result){const cityMaterial=city.blockBatches[0].mesh.material;return result.hasGlass?[cityMaterial,creativeGlass]:cityMaterial;}
++function syncDisplayGlass(result){lastGlassStats=syncGlassPaneGroup(glassGroup,result,creativeGlass);}
++function bakeCandidate(part,owner='corner'){const result=bakeCreativeParts([part],{owner,legacyManualUv});if(baked&&baked.totalChildren-(baked.counts.get(part.id)??0)+result.totalChildren>MAX_BOARD_CHILDREN){result.geometry.dispose();throw Error('CREATIVE_BOARD_CHILD_BUDGET');}return result;}
++function commitChecked(draft){try{validateCreativeCandidate(draft.part,baked);return draft.commit();}catch(err){draft.cancel();throw err;}}
++manual.castShadow=manual.receiveShadow=true;
++const outline = new T.Box3Helper(new T.Box3(),0xffdaad);
++// Placement shows the exact canonical vector part that would be committed, in world coordinates.
++// No temporary transaction board; only a transient immutable candidate and its baked geometry.
++let blueprint=catalog[0];
++const dimsFrom=item=>({widthM:item.widthM,height:item.height,depthM:item.depthM});
++let blueprintDims=dimsFrom(blueprint);
++let blueprintConstruction=defaultConstruction(blueprint.id,blueprint.role),blueprintConstructionExplicit=false;
++let blueprintSurfaceFinish=null,blueprintColor=null;
++const previewGood=new T.MeshBasicMaterial({color:0xffffff,vertexColors:true,transparent:true,opacity:.65,depthWrite:false,depthTest:false});
++const previewBad=new T.MeshBasicMaterial({color:0xe24c49,transparent:true,opacity:.56,depthWrite:false,depthTest:false});
++const marker = new T.Mesh(new T.BufferGeometry(),previewGood);
++marker.name='placement_preview'; marker.visible=false; marker.renderOrder=8;
++const markerOutline=new T.Box3Helper(new T.Box3(),0x77b08b);
++markerOutline.name='placement_preview_outline'; markerOutline.visible=false;
++// Dark tube underlay and luminous edge tubes remain legible on sky, glass and ground.
++const edgeDark=new T.MeshBasicMaterial({color:0x241d19,transparent:true,depthTest:false,depthWrite:false});
++const edgeBright=new T.MeshBasicMaterial({color:0xffdf49,transparent:true,depthTest:false,depthWrite:false});
++const strongOutline=new T.Group(); strongOutline.name='placement_high_contrast_outline'; strongOutline.visible=false;
++scene.add(strongOutline);
++const edgeGeometry=new T.CylinderGeometry(1,1,1,8);
++for(let i=0;i<12;i++)for(const [mat,order] of [[edgeDark,12],[edgeBright,13]]){const mesh=new T.Mesh(edgeGeometry,mat);mesh.renderOrder=order;strongOutline.add(mesh);}
++function clearEdges(){strongOutline.visible=false;}
++function frameVector(v){return new T.Vector3(...v);}
++function yawExistingPart(part,yaw){
++  const center=manualTiltFrame(part).center,x=(part.poly[0][0]+part.poly[2][0])/2,z=(part.z[0]+part.z[1])/2,c=Math.cos(yaw),sn=Math.sin(yaw);
++  const origin=x===0&&z===0?[...part.origin]:[center[0]-c*x-sn*z,center[2]+sn*x-c*z];
++  return {...part,origin,yaw,meta:{...part.meta,origin:[...origin],yawRad:yaw}};
++}
++function drawEdges(part,valid){
++  clearEdges();
++  edgeBright.color.setHex(valid?0xffe15b:0xff4844);
++  const points=manualTiltFrame(part).corners.map(frameVector);
++  let index=0;
++  for(let i=0;i<8;i++)for(const bit of [1,2,4]){const j=i^bit;if(j<i)continue;
++    const a=points[i],b=points[j],axis=b.clone().sub(a),len=axis.length();
++    for(const radius of [.032,.017]){
++      const mesh=strongOutline.children[index++];mesh.scale.set(radius,len+.025,radius);
++      mesh.position.copy(a).lerp(b,.5);mesh.quaternion.setFromUnitVectors(new T.Vector3(0,1,0),axis.normalize());
++    }
++  }strongOutline.visible=true;
++}
++markerOutline.material.depthTest=false; markerOutline.renderOrder=9;
++let blueprintRole='tile', blueprintAngle=0, blueprintTilt=0, placement=null, lastPlacement=null, hover=null, touchPlacement=false, touchId=null, cameraMode=false;
++let rotationOpen=false,rotationDraft=null,rotationOriginal=0,rotationKind='yaw';
++let selectedGesture=null,selectedLayout=null;
++let lastScreenPointer=null,overlayExitGuard=null;
++let directRotation=null,directReset=null,tiltReset=null,ghostToolPosition=null,approachingGhostTools=false,lastGhostMotion=0;
++let directSize=null,sizeReset=null,sizePanelState=null;
++let suggestionEnabled=true,suggestion=null,adoptedSuggestion=null;
++const suggestionProvider=suggestPlacement;
++const suggestionLabels={NEIGHBOR_EDGE_ALIGNMENT:'贴齐邻近构件边',NEIGHBOR_ENDPOINT_ALIGNMENT:'对齐邻近构件端部',NEIGHBOR_CORNER_CONTINUATION:'延续邻近构件转角',HOST_EDGE_ALIGNMENT:'贴齐宿主板边',HOST_CORNER_ALIGNMENT:'对齐宿主板角'};
++const suggestionLabel=s=>{if(!s)return '';const d=Math.round(s.distanceM*100),a=Math.abs(s.angleDeltaRad*180/Math.PI).toFixed(1);return (suggestionLabels[s.reason]??'附近几何对齐')+' · '+d+' cm / '+a+'°';};
++function overlayPointer(e){if(!overlayExitGuard)return false;if(Math.hypot(e.clientX-overlayExitGuard.x,e.clientY-overlayExitGuard.y)<1)return true;overlayExitGuard=null;return false;}
++const wrapAngle=n=>((n+180)%360+360)%360-180;
++const deg=rad=>wrapAngle(rad*180/Math.PI);
++const rad=angle=>angle*Math.PI/180;
++const blueprintRotation=kind=>kind==='tilt'?blueprintTilt:blueprintAngle;
++function setBlueprintRotation(kind,angle){if(kind==='tilt')blueprintTilt=angle;else blueprintAngle=angle;}
++const partRotation=(part,kind)=>deg(kind==='tilt'?manualTiltFrame(part).angleRad:part.yaw);
++const resetRotation=kind=>kind==='tilt'?tiltReset:directReset;
++function setResetRotation(kind,value){if(kind==='tilt')tiltReset=value;else directReset=value;}
++const rotationName=kind=>kind==='tilt'?'倾斜':'水平旋转';
++function rotationUi(){
++  $('rotate').setAttribute('aria-pressed',String(rotationOpen&&rotationKind==='yaw'));$('tilt').setAttribute('aria-pressed',String(rotationOpen&&rotationKind==='tilt'));$('rotation-panel').hidden=!rotationOpen||!!selectedGesture;
++  $('camera-tool').hidden=!placing;$('camera-tool').setAttribute('aria-pressed',String(cameraMode));
++  $('camera-tool').querySelector('small').textContent=cameraMode?'回建造':'转视角';
++  if(rotationOpen){const angle=placing?blueprintRotation(rotationKind):rotationDraft?partRotation(rotationDraft.part,rotationKind):rotationOriginal;
++    $('rotation-kind-label').textContent=rotationKind==='tilt'?'局部纵面倾斜':'水平旋转';$('tilt-limit-note').hidden=rotationKind!=='tilt';
++    $('rotation-angle').value=String(angle);$('angle-readout').textContent=Number(angle.toFixed(1))+'°';
++    $('rotation-apply').textContent=placing?'完成':'应用旋转';
++    $('rotation-apply').disabled=!placing&&!rotationDraft;
++  }
++  $('touch-actions').hidden=!(placing&&(touchPlacement||adoptedSuggestion));$('confirm-placement').disabled=cameraMode||!placement?.valid||!!directRotation||!!directSize||!!sizePanelState;
++  $('preview-size-panel').hidden=!sizePanelState;
++  $('suggest-mode').hidden=!placing;$('suggest-mode').setAttribute('aria-pressed',String(suggestionEnabled));$('suggest-mode').querySelector('small').textContent=!suggestionEnabled?'建议关':Math.abs(blueprintTilt)>1e-9?'建议暂停':'建议开';
++}
++function closeRotation(commit=false){
++  if(selectedGesture)releaseSelectedGesture();
++  if(!rotationOpen)return;
++  if(placing){if(!commit){setBlueprintRotation(rotationKind,rotationOriginal);restorePlacementAnchor();}overlayExitGuard=lastScreenPointer;rotationOpen=false;refreshSuggestion();rotationUi();return;}
++  const draft=rotationDraft;rotationDraft=null;rotationOpen=false;ghost.visible=ghostOutline.visible=false;clearEdges();
++  ghost.geometry.dispose();ghost.geometry=new T.BufferGeometry();outline.visible=true;
++  try{if(draft){if(commit){commitChecked(draft);refresh();tell('已'+rotationName(rotationKind)+'构件 · 可撤销');}else draft.cancel();}}catch{tell('旋转未应用；构件未变。',true);}
++  rotationUi();draw();
++}
++function rotatePreview(angle){
++  if(!rotationOpen||!Number.isFinite(angle))return;angle=wrapAngle(angle);
++  if(placing){releaseSuggestion();setBlueprintRotation(rotationKind,angle);restorePlacementAnchor();rotationUi();draw();return;}
++  if(rotationDraft){rotationDraft.cancel();rotationDraft=null;}
++  ghost.visible=ghostOutline.visible=false;clearEdges();
++  if(Math.abs(wrapAngle(angle-rotationOriginal))<1e-8){outline.visible=true;rotationUi();draw();return;}
++  outline.visible=false;
++  const record=board.get(selected);
++  try{const a=rad(angle);rotationDraft=board.previewControlledEdit(selected,{op:rotationKind==='tilt'?'tilt':'rotate',expectedRevision:revision,expectedVersion:record.version,transform:p=>rotationKind==='tilt'?tiltExistingPart(p,a):yawExistingPart(p,a)});
++    const result=bakeCandidate(rotationDraft.part,'creative_rotate_preview');ghost.geometry.dispose();ghost.geometry=result.geometry;ghost.visible=true;drawEdges(rotationDraft.part,true);
++  }catch{if(rotationDraft)rotationDraft.cancel();rotationDraft=null;outline.visible=true;tell('无法旋转该构件；原件未变。',true);}
++  rotationUi();draw();
++}
++export function getRotationPreview(){return {open:rotationOpen,cameraMode,blueprintAngle,blueprintTilt,kind:rotationKind,direct:!!directRotation,selectedDirect:!!selectedGesture,draft:rotationDraft?JSON.parse(JSON.stringify(rotationDraft.part)):null};}
++export function getPlacementSize(){return {dimensions:{...blueprintDims},activeAxis:directSize?.axis??null,panelOpen:!!sizePanelState};}
++export function getPlacementSuggestion(){return JSON.parse(JSON.stringify({enabled:suggestionEnabled,suggestion,adopted:!!adoptedSuggestion}));}
++let appearance=null, appearanceFrame=0;
++const sound=createPlacementSound(board,$('sound'));
++let materialSound=false;
++const appearanceMesh=new T.Mesh(new T.BufferGeometry(),null);
++appearanceMesh.name='construction_appearance';appearanceMesh.visible=false;appearanceMesh.castShadow=appearanceMesh.receiveShadow=true;appearanceMesh.frustumCulled=false;scene.add(appearanceMesh);
++function finishAppearance(){
++  if(!appearance)return;
++  cancelAnimationFrame(appearanceFrame);appearanceFrame=0;
++  manual.geometry.dispose();manual.geometry=baked.geometry;manual.material=materialFor(baked);syncDisplayGlass(baked);
++  appearanceMesh.geometry.dispose();appearanceMesh.geometry=new T.BufferGeometry();appearanceMesh.visible=false;appearanceMesh.material=null;
++  appearance=null;
++}
++function startAppearance(id){
++  const piece=board.get(id).part;
++  const result=bakeCreativeParts([piece],{owner:'corner',legacyManualUv});
++  appearanceMesh.geometry.dispose();appearanceMesh.geometry=result.geometry;appearanceMesh.material=materialForAppearance(result);appearanceMesh.visible=true;
++  const attr=result.geometry.attributes.position;const original=attr.array.slice();attr.setUsage(T.DynamicDrawUsage);
++  appearance={id,original,base:manualTiltFrame(piece).lowestY,time:0,last:performance.now(),progress:0};
++  const tick=ts=>{if(!appearance||closed)return;const a=appearance;
++    // Bounded step permits visible intermediate frames even on a slow software renderer.
++    a.time+=Math.min(65,Math.max(0,ts-a.last));a.last=ts;const p=Math.min(1,a.time/250);a.progress=p;
++    const scale=.08+.92*(1-Math.pow(1-p,3));
++    for(let i=1;i<original.length;i+=3)attr.array[i]=a.base+(original[i]-a.base)*scale;attr.needsUpdate=true;
++    if(p>=1){finishAppearance();draw();return;}draw();appearanceFrame=requestAnimationFrame(tick);
++  };
++  for(let i=1;i<original.length;i+=3)attr.array[i]=appearance.base+(original[i]-appearance.base)*.08;attr.needsUpdate=true;
++  appearanceFrame=requestAnimationFrame(tick);
++}
++export function getAppearanceFeedback(){return{active:!!appearance,id:appearance?.id??null,progress:appearance?.progress??1,...sound.feedback()};}
++const floorPlane=new T.Plane(new T.Vector3(0,1,0),-floorY);
++
++// Preview is baked from the real immutable transaction draft, never from scaling manual.geometry.
++const ghost=new T.Mesh(new T.BufferGeometry(),new T.MeshBasicMaterial({color:0xd9a34d,transparent:true,opacity:.30,depthWrite:false,depthTest:false}));
++ghost.name='resize_preview'; ghost.visible=false; ghost.renderOrder=10;
++const ghostOutline=new T.Box3Helper(new T.Box3(),0xf8be59);
++ghostOutline.visible=false; ghostOutline.material.depthTest=false; ghostOutline.renderOrder=11;
++let resizing=null;
++const handleEls=[...document.querySelectorAll('.handle')];
++scene.add(manual,glassGroup,outline,marker,markerOutline,ghost,ghostOutline);
++const ray = new T.Raycaster();
++const subscription = new AbortController();
++function on(el,type,fn,capture=false) { el.addEventListener(type,fn,{signal:subscription.signal,capture}); }
++function draw() {
++  if (closed || !city) return;
++  camera.updateMatrixWorld();
++  city.update(camera,0);
++  updateHandles();updateGhostTools();
++  renderer.render(scene,camera);
++}
++function size() {
++  const w=canvas.clientWidth, h=canvas.clientHeight;
++  renderer.setPixelRatio(Math.min(devicePixelRatio,1.5));
++  renderer.setSize(w,h,false);
++  camera.aspect=w/h;
++  // Preserve usable lateral ground in portrait rather than cropping to the stall.
++  camera.fov=camera.aspect<.8?72:52;
++  controls.maxDistance=camera.aspect<.8?14:11;
++  camera.clearViewOffset();
++  camera.updateProjectionMatrix();
++  if(selectedGesture)closeRotation(false);selectedLayout=null;stopDirectSize(false);closeSizePanel(false);stopDirectRotation(false);pointer=null;
++  hover=null; clearPlacement();
++  stopResize(false);
++  draw();
++}
++function view(low=false) {
++  camera.position.set(...(low?[2.6,1.68,5.5]:[5.2,4.15,6.45]));
++  if(camera.aspect<.8&&!low)camera.position.sub(new T.Vector3(0,1.25,0)).multiplyScalar(1.13).add(new T.Vector3(0,1.25,0));
++  controls.target.set(0,1.25,0);
++  controls.update();
++  draw();
++}
++// The new UI handles operate on the real transaction board. A fixed screen-space
++// axis Jacobian is measured at the original handle for each pointer gesture.
++function projection(point) {
++  const local=point.clone().applyMatrix4(camera.matrixWorldInverse);
++  if(local.z>=-.046)return null;
++  const v=point.clone().project(camera),r=canvas.getBoundingClientRect();
++  if(!Number.isFinite(v.x+v.y+v.z))return null;
++  return {x:r.left+(v.x+1)*r.width/2,y:r.top+(1-v.y)*r.height/2,z:v.z};
++}
++function handlePoint(part,axis){return frameVector(manualTiltFrame(part).handles[axis]);}
++function localDirection(part,axis){return frameVector(manualTiltFrame(part).axis[axis]);}
++const overlaps=(a,b,pad=6)=>a.left<b.right+pad&&a.right>b.left-pad&&a.top<b.bottom+pad&&a.bottom>b.top-pad;
++function rectAt(x,y,w,h){return {left:x-w/2,right:x+w/2,top:y-h/2,bottom:y+h/2};}
++function buttonFootprint(el){return {w:el.offsetWidth,h:el.offsetHeight};}
++function visibleRect(id){const el=$(id);if(!el||el.hidden||!el.offsetWidth||!el.offsetHeight)return null;return el.getBoundingClientRect();}
++function freeScreenSlot(preferred,w,h,occupied,optional=[]){
++  const minX=w/2+7,maxX=innerWidth-w/2-7,minY=h/2+7,maxY=innerHeight-h/2-7;
++  const clamp=([x,y])=>[Math.max(minX,Math.min(maxX,x)),Math.max(minY,Math.min(maxY,y))];
++  const candidates=preferred.map(clamp);
++  const [ox,oy]=preferred[0];
++  for(const radius of [22,38,54,72,94,120,152,190,240,300])for(let k=0;k<16;k++){
++    const theta=k*Math.PI/8;candidates.push(clamp([ox+radius*Math.cos(theta),oy+radius*Math.sin(theta)]));
++  }
++  // Fallback search across the actual visible viewport, not magic mobile offsets.
++  // Sort by nearest displacement to the actual projected geometry anchor.
++  const grid=[];
++  for(let y=minY;y<=maxY;y+=12)for(let x=minX;x<=maxX;x+=12)grid.push([x,y]);
++  grid.sort((a,b)=>Math.hypot(a[0]-ox,a[1]-oy)-Math.hypot(b[0]-ox,b[1]-oy));candidates.push(...grid);
++  function find(blockers){return candidates.find(([x,y])=>{const r=rectAt(x,y,w,h);return x>=minX&&x<=maxX&&y>=minY&&y<=maxY&&!blockers.some(b=>overlaps(r,b));});}
++  // If viewport is constrained by text, preserve access to interactive controls;
++  // noninteractive selection text may be covered only on a cramped viewport.
++  return find([...occupied,...optional])??find(occupied)??clamp([ox,oy]);
++}
++function placeElement(el,xy){el.style.left=xy[0]+'px';el.style.top=xy[1]+'px';}
++function setLeader(axis,projected,xy){
++  const group=$('leader-'+axis);
++  if(!projected||projected.z>1||projected.x<0||projected.x>innerWidth||projected.y<0||projected.y>innerHeight||Math.hypot(projected.x-xy[0],projected.y-xy[1])<12){group.style.display='none';return;}
++  group.style.display='';
++  const line=group.querySelector('line'),dot=group.querySelector('circle');
++  line.setAttribute('x1',projected.x);line.setAttribute('y1',projected.y);line.setAttribute('x2',xy[0]);line.setAttribute('y2',xy[1]);dot.setAttribute('cx',projected.x);dot.setAttribute('cy',projected.y);
++}
++function updateHandles(){
++  if(!baked)return;
++  const controlsBox=$('selected-rotation-tools'),leaders=$('selected-leaders');
++  $('move-selected').hidden=placing;
++  $('move-selected').disabled=!!(rotationOpen||resizing||selectedGesture);
++  const visible=!placing&&!move.enabled&&board.has(selected);
++  controlsBox.hidden=!visible;leaders.style.display=visible?'':'none';
++  for(const el of handleEls)el.hidden=!visible;
++  if(!visible){selectedLayout=null;$('measure').hidden=true;return;}
++  const part=resizing?.draft?.part??rotationDraft?.part??board.get(selected).part;
++  const frame=manualTiltFrame(part),center=projection(frameVector(frame.center)),top=projection(frameVector(frame.topCenter));
++  const fallback=[innerWidth/2,Math.max(100,innerHeight*.32)];
++  const c=center?[center.x,center.y]:fallback,t=top?[top.x,top.y]:c;
++  const fixed=['tools','menu','advanced','touch-actions','rotation-panel','preview-size-panel'].map(visibleRect).filter(Boolean);
++  const optional=['title','selection'].map(visibleRect).filter(Boolean);
++  const size=buttonFootprint(controlsBox);
++  const projected={};for(const el of handleEls)projected[el.dataset.axis]=projection(handlePoint(part,el.dataset.axis));
++  // Preserve spatial stability under a captured gesture. Recompute true lines
++  // to the draft, but keep the actual DOM targets fixed until release/cancel.
++  const frozen=!!(resizing||selectedGesture)&&selectedLayout?.width===innerWidth&&selectedLayout?.height===innerHeight;
++  let positions=frozen?selectedLayout.positions:{};
++  if(!frozen){
++    const occupied=[...fixed];
++    const rotatePos=freeScreenSlot([[t[0]+size.w/2+24,t[1]-size.h/2-16],[t[0]-size.w/2-24,t[1]-size.h/2-16],[t[0],t[1]-size.h-12],[c[0],c[1]-size.h-15]],size.w,size.h,occupied,optional);
++    positions.rotation=rotatePos;occupied.push(rectAt(...rotatePos,size.w,size.h));
++    for(const el of handleEls){
++      const axis=el.dataset.axis,pt=projected[axis],origin=pt?[pt.x,pt.y]:c,sz=buttonFootprint(el);
++      const xy=freeScreenSlot([origin],sz.w,sz.h,occupied,optional);
++      positions[axis]=xy;occupied.push(rectAt(...xy,sz.w,sz.h));
++    }
++    selectedLayout={width:innerWidth,height:innerHeight,positions};
++  }
++  placeElement(controlsBox,positions.rotation);
++  setLeader('rotation',top??center,positions.rotation);
++  for(const el of handleEls){
++    const axis=el.dataset.axis;placeElement(el,positions[axis]);setLeader(axis,projected[axis],positions[axis]);
++    el.disabled=rotationOpen||!!(resizing&&resizing.axis!==axis)||!!selectedGesture;
++    el.dataset.active=String(resizing?.axis===axis);
++    const entry=dimensions.find(d=>d[2]===axis);el.title=entry[1]+' '+Number(part.meta[entry[0]].toFixed(3))+'m · 拖动调整';
++  }
++  for(const [id,kind] of [['selected-rotate','yaw'],['selected-tilt','tilt']]){
++    const el=$(id);el.querySelector('output').textContent=Number(partRotation(part,kind).toFixed(1))+'°';
++    el.disabled=!!resizing||rotationOpen&&!selectedGesture||!!selectedGesture&&selectedGesture.kind!==kind;
++    el.dataset.active=String(rotationOpen&&rotationKind===kind);
++  }
++  const el=$('measure');
++  if(resizing){
++    el.hidden=false;el.style.left=Math.max(70,Math.min(innerWidth-70,resizing.lastX))+'px';el.style.top=Math.max(40,resizing.lastY-24)+'px';
++    el.textContent=resizing.invalid?'超出可用尺寸':resizing.label+' '+resizing.target.toFixed(2)+' m';
++  }else el.hidden=true;
++}
++// Directly manipulate the existing part's real controlled rotation draft.
++// Releasing the handle reveals explicit Apply/Cancel; only Apply writes.
++export function getSelectedControlsLayout(){return selectedLayout?JSON.parse(JSON.stringify(selectedLayout)):null;}
++function releaseSelectedGesture(){
++  const g=selectedGesture;if(!g)return null;
++  selectedGesture=null;controls.enabled=g.controls;pointer=null;
++  try{if(g.el.hasPointerCapture(g.id))g.el.releasePointerCapture(g.id);}catch{}
++  return g;
++}
++function beginSelectedGesture(e){
++  if(!e.isPrimary||placing||rotationOpen||resizing||selectedGesture||closed)return;
++  if(e.pointerType!=='touch'&&e.button!==0)return;
++  e.preventDefault();e.stopPropagation();finishAppearance();pointer=null;
++  const kind=e.currentTarget.id==='selected-tilt'?'tilt':'yaw',rec=board.get(selected);
++  rotationKind=kind;rotationOriginal=partRotation(rec.part,kind);rotationOpen=true;
++  selectedGesture={el:e.currentTarget,id:e.pointerId,x:e.clientX,y:e.clientY,kind,original:rotationOriginal,revision:board.revision,memberId:selected,controls:controls.enabled,moved:false};
++  controls.enabled=false;e.currentTarget.setPointerCapture(e.pointerId);outline.visible=true;rotationUi();draw();
++  tell(kind==='tilt'?'上下拖动预览倾斜 · 松开后应用或取消':'左右拖动预览水平旋转 · 松开后应用或取消');
++}
++function moveSelectedGesture(e){
++  const g=selectedGesture;if(!g||e.pointerId!==g.id)return;
++  e.preventDefault();e.stopPropagation();
++  if(board.revision!==g.revision||selected!==g.memberId){releaseSelectedGesture();closeRotation(false);return;}
++  const dx=e.clientX-g.x,dy=e.clientY-g.y;
++  if(!g.moved&&Math.hypot(dx,dy)<=3)return;g.moved=true;
++  rotatePreview(wrapAngle(Math.round((g.original+(g.kind==='tilt'?-dy:dx))*10)/10));
++}
++for(const [id,kind] of [['selected-rotate','yaw'],['selected-tilt','tilt']]){
++  const el=$(id);on(el,'pointerdown',beginSelectedGesture);on(el,'pointermove',moveSelectedGesture);
++  on(el,'pointerup',e=>{if(selectedGesture?.id===e.pointerId){moveSelectedGesture(e);const g=releaseSelectedGesture();rotationUi();draw();if(g)tell(g.moved?'预览完成 · 点应用旋转确认一次，或取消':'精确角度 · 点应用旋转确认一次');}});
++  on(el,'pointercancel',()=>{if(selectedGesture){releaseSelectedGesture();closeRotation(false);tell('已取消旋转');}});
++  on(el,'lostpointercapture',()=>{if(selectedGesture){releaseSelectedGesture();closeRotation(false);}});
++  on(el,'click',e=>{if(e.detail===0&&!placing&&!rotationOpen)openRotationKind(kind);});
++}
++// On-object preview angle control. Keep it close to the actual base or top
++// projection, never cover the pointer's placement point or the fixed toolbar.
++function updateGhostTools(){
++  const ui=$('ghost-tools'),angle=$('preview-rotate');
++  if(!placing||cameraMode||!placement?.valid||!marker.visible||rotationOpen||sizePanelState){ui.hidden=true;ghostToolPosition=null;return;}
++  ui.hidden=false;
++  angle.querySelector('output').textContent=Number(blueprintAngle.toFixed(1))+'°';
++  angle.dataset.active=String(directRotation?.kind==='yaw');
++  $('preview-tilt').querySelector('output').textContent=Number(blueprintTilt.toFixed(1))+'°';$('preview-tilt').dataset.active=String(directRotation?.kind==='tilt');
++  $('preview-angle-reset').hidden=directReset===null||!!directRotation||!!directSize;$('preview-tilt-reset').hidden=tiltReset===null||!!directRotation||!!directSize;
++  for(const [key,label,axis] of dimensions){const el=$('preview-size-'+axis);el.querySelector('output').textContent=Number(blueprintDims[key].toFixed(3))+'m';el.dataset.active=String(directSize?.axis===axis);}
++  $('preview-size-reset').hidden=!sizeReset||!!directSize||!!directRotation;
++  const suggest=$('preview-suggestion');suggest.hidden=!suggestion&&!adoptedSuggestion;
++  suggest.textContent=adoptedSuggestion?'取消建议':'采纳建议';
++  suggest.title=suggestionLabel(suggestion)||'取消已采纳的位置与角度建议';
++  $('suggest-reason').hidden=!suggestion||!!adoptedSuggestion;
++  $('suggest-reason').textContent=suggestionLabel(suggestion);
++  if((directRotation||directSize)&&ghostToolPosition)return;
++  const frame=manualTiltFrame(placement.part);
++  const base=projection(frameVector(frame.lowestCenter)),top=projection(frameVector(frame.topCenter));
++  if(!base||!top){ui.hidden=true;ghostToolPosition=null;return;}
++  const width=ui.offsetWidth,height=ui.offsetHeight,hw=width/2,hh=height/2;
++  const fixed=['tools','touch-actions','rotation-panel','menu','advanced'].map(id=>$(id)).filter(el=>!el.hidden&&el.offsetWidth).map(el=>el.getBoundingClientRect());
++  const mid={x:(base.x+top.x)/2,y:(base.y+top.y)/2};
++  const options=[[base.x+hw+14,base.y-hh-5],[base.x-hw-14,base.y-hh-5],[top.x+hw+14,top.y-hh-6],[top.x-hw-14,top.y-hh-6],[top.x,top.y-hh-18],[mid.x+hw+15,mid.y],[mid.x-hw-15,mid.y],[base.x,base.y+hh+16]];
++  const pos=options.find(([px,py])=>px-hw>=5&&px+hw<=innerWidth-5&&py-hh>=5&&py+hh<=innerHeight-5&&!fixed.some(r=>px+hw>r.left-5&&px-hw<r.right+5&&py+hh>r.top-5&&py-hh<r.bottom+5));
++  if(!pos){ui.hidden=true;ghostToolPosition=null;return;}
++  ui.style.left=pos[0]+'px';ui.style.top=pos[1]+'px';ghostToolPosition={x:pos[0],y:pos[1],base};
++}
++function towardGhostTools(e){
++  // For a mouse, allow reaching the nearby handle after a deliberate pause;
++  // without a short pause ordinary pointer-following remains continuous.
++  if(e.pointerType!=='mouse'||!ghostToolPosition||!placement?.valid||e.buttons)return false;
++  const {x,y,base}=ghostToolPosition;
++  const targets=[[x,y],...[...$('ghost-tools').querySelectorAll('button')].filter(el=>!el.hidden&&el.offsetWidth).map(el=>{const r=el.getBoundingClientRect();return [(r.left+r.right)/2,(r.top+r.bottom)/2];})];
++  const toward=targets.some(([tx,ty])=>{const dx=tx-base.x,dy=ty-base.y,len=dx*dx+dy*dy;if(len<1)return false;
++    const t=((e.clientX-base.x)*dx+(e.clientY-base.y)*dy)/len;
++    return t>.06&&t<1.4&&Math.hypot(e.clientX-(base.x+t*dx),e.clientY-(base.y+t*dy))<19;});
++  if(toward&&(approachingGhostTools||performance.now()-lastGhostMotion>140)){approachingGhostTools=true;return true;}
++  approachingGhostTools=false;return false;
++}
++function stopDirectRotation(keep,openFine=false){
++  if(!directRotation)return false;
++  const r=directRotation;directRotation=null;controls.enabled=r.controls;pointer=null;hover=null;
++  overlayExitGuard=lastScreenPointer;
++  try{if(r.el.hasPointerCapture(r.id))r.el.releasePointerCapture(r.id);}catch{}
++  if(!keep&&placing&&board.revision===r.revision){setBlueprintRotation(r.kind,r.original);setResetRotation(r.kind,r.previousReset);lastPlacement=r.anchor;restorePlacementAnchor();}
++  if(keep&&r.moved){setResetRotation(r.kind,r.original);lastPlacement=placement;refreshSuggestion();tell('预览已'+rotationName(r.kind)+' '+Number(blueprintRotation(r.kind).toFixed(1))+'° · 建造才提交，复原可撤销角度');}
++  if(openFine&&!r.moved&&placing){rotationOpen=true;rotationKind=r.kind;rotationOriginal=r.original;rotationUi();tell('精确角度 · 完成仅保留预览，不会建造');}
++  rotationUi();draw();return r.moved;
++}
++function beginDirectRotation(e){
++  if(!e.isPrimary||!placing||cameraMode||rotationOpen||directRotation||directSize||sizePanelState||!placement?.valid||board.revision!==placement.revision)return;
++  e.preventDefault();e.stopPropagation();if(e.pointerType!=='touch'&&e.button!==0)return;
++  releaseSuggestion();suggestion=null;pointer=null;hover=null;
++  const kind=e.currentTarget.id==='preview-tilt'?'tilt':'yaw';
++  directRotation={el:e.currentTarget,id:e.pointerId,x:e.clientX,y:e.clientY,kind,original:blueprintRotation(kind),previousReset:resetRotation(kind),revision:board.revision,anchor:placement,controls:controls.enabled,moved:false};
++  controls.enabled=false;e.currentTarget.setPointerCapture(e.pointerId);rotationUi();draw();
++}
++function moveDirectRotation(e){
++  const r=directRotation;if(!r||e.pointerId!==r.id)return;
++  e.preventDefault();e.stopPropagation();
++  if(board.revision!==r.revision){stopDirectRotation(false);return;}
++  const dx=e.clientX-r.x,dy=e.clientY-r.y;
++  if(!r.moved&&Math.hypot(dx,dy)<=3)return;
++  r.moved=true;
++  // One degree per CSS horizontal pixel, tenth-degree rounding. The precise
++  // slider remains available by tapping this same on-object control.
++  setBlueprintRotation(r.kind,wrapAngle(Math.round((r.original+(r.kind==='tilt'?-dy:dx))*10)/10));
++  lastPlacement=r.anchor;restorePlacementAnchor();rotationUi();draw();
++}
++for(const [id,kind] of [['preview-rotate','yaw'],['preview-tilt','tilt']]){
++  const el=$(id);
++  on(el,'pointerdown',beginDirectRotation);
++  on(el,'pointermove',moveDirectRotation);
++  on(el,'pointerup',e=>{if(directRotation?.id===e.pointerId){moveDirectRotation(e);stopDirectRotation(true,true);}});
++  on(el,'pointercancel',()=>stopDirectRotation(false));
++  on(el,'lostpointercapture',()=>{if(directRotation)stopDirectRotation(false);});
++  on(el,'click',e=>{if(e.detail===0&&placing&&placement?.valid&&!rotationOpen){rotationOpen=true;rotationKind=kind;rotationOriginal=blueprintRotation(kind);rotationUi();draw();}});
++}
++function resetPreviewRotation(kind){const prior=resetRotation(kind);if(placing&&prior!==null){overlayExitGuard=lastScreenPointer;releaseSuggestion();setBlueprintRotation(kind,prior);setResetRotation(kind,null);restorePlacementAnchor();rotationUi();draw();tell('已复原本次预览'+rotationName(kind));}}
++on($('preview-angle-reset'),'click',()=>resetPreviewRotation('yaw'));
++on($('preview-tilt-reset'),'click',()=>resetPreviewRotation('tilt'));
++// Mutable blueprint dimensions are separate from immutable catalog defaults,
++// material, yaw and the authoritative board. Every accepted pointer/numeric
++// edit renders through the SAME constructor and host revalidation as placement.
++function applyPreviewDims(next,anchor){
++  if(!placing||!anchor||anchor.revision!==board.revision)return false;
++  if(!['widthM','height','depthM'].every(k=>Number.isFinite(next[k])&&next[k]>0&&next[k]<=MAX_DIM_M))return false;
++  const prior=blueprintDims,priorPlacement=placement;
++  blueprintDims={...next};lastPlacement=anchor;
++  const rendered=restorePlacementAnchor();
++  if(!rendered?.valid){
++    blueprintDims=prior;lastPlacement=priorPlacement??anchor;restorePlacementAnchor();return false;
++  }
++  updateToolUi();return true;
++}
++function resetPreviewSize(){
++  if(!placing||!sizeReset||!placement?.valid)return;
++  overlayExitGuard=lastScreenPointer;releaseSuggestion();
++  if(applyPreviewDims(sizeReset,placement)){sizeReset=null;refreshSuggestion();tell('已复原本次预览尺寸');}
++  draw();
++}
++function openSizePanel(anchor=placement){
++  if(!placing||!anchor?.valid||cameraMode)return;
++  releaseSuggestion();suggestion=null;
++  sizePanelState={anchor,original:{...blueprintDims},oldReset:sizeReset,revision:board.revision,valid:true};
++  for(const [key] of dimensions)$('preview-input-'+key).value=String(Number(blueprintDims[key].toPrecision(13)));
++  $('preview-size-apply').disabled=false;rotationUi();draw();
++  tell('输入任意合法尺寸 · 应用只保留虚影，不会建造');
++}
++function moveSizePanel(){
++  const state=sizePanelState;if(!state)return;
++  const proposed={};
++  for(const [key] of dimensions){const raw=$('preview-input-'+key).value.trim();proposed[key]=/^(?:\d+\.?\d*|\.\d+)$/.test(raw)?Number(raw):NaN;}
++  state.valid=applyPreviewDims(proposed,state.anchor);
++  $('preview-size-apply').disabled=!state.valid;
++  tell(state.valid?'预览尺寸已更新 · 应用才保留':'请输入大于 0 且不超过 '+MAX_DIM_M+' 米的合法尺寸',!state.valid);draw();
++}
++function closeSizePanel(keep){
++  const state=sizePanelState;if(!state)return;
++  if(keep&&!state.valid)return;
++  sizePanelState=null;overlayExitGuard=lastScreenPointer;
++  if(!keep&&placing&&board.revision===state.revision){applyPreviewDims(state.original,state.anchor);sizeReset=state.oldReset;}
++  else if(keep&&dimensions.some(([key])=>blueprintDims[key]!==state.original[key]))sizeReset=state.original;
++  refreshSuggestion();rotationUi();draw();
++}
++function stopDirectSize(keep,openFine=false){
++  const r=directSize;if(!r)return false;
++  directSize=null;controls.enabled=r.controls;pointer=null;hover=null;overlayExitGuard=lastScreenPointer;
++  try{if(r.el.hasPointerCapture(r.id))r.el.releasePointerCapture(r.id);}catch{}
++  if(!keep&&placing&&board.revision===r.revision){applyPreviewDims(r.original,r.anchor);sizeReset=r.oldReset;}
++  if(keep&&r.moved){sizeReset=r.original;lastPlacement=placement;refreshSuggestion();tell('预览'+r.label+' '+Number(blueprintDims[r.key].toFixed(3))+'m · 建造才提交');}
++  if(openFine&&!r.moved&&placing)openSizePanel();
++  rotationUi();draw();return r.moved;
++}
++function beginDirectSize(e){
++  if(!e.isPrimary||!placing||cameraMode||rotationOpen||directRotation||directSize||sizePanelState||!placement?.valid||board.revision!==placement.revision)return;
++  if(e.pointerType!=='touch'&&e.button!==0)return;e.preventDefault();e.stopPropagation();
++  const axis=e.currentTarget.dataset.axis,[key,label]=dimensions.find(d=>d[2]===axis),part=placement.part;
++  const start=handlePoint(part,axis),end=start.clone().add(localDirection(part,axis)),a=projection(start),b=projection(end);
++  // Use the real local-axis projected scale; labelled width/depth handles
++  // respond to horizontal drag, height to vertical drag, independent of yaw.
++  const px=a&&b?Math.max(20,Math.hypot(b.x-a.x,b.y-a.y)):60;
++  releaseSuggestion();pointer=null;hover=null;
++  directSize={el:e.currentTarget,id:e.pointerId,x:e.clientX,y:e.clientY,axis,key,label,px,original:{...blueprintDims},oldReset:sizeReset,revision:board.revision,anchor:placement,controls:controls.enabled,moved:false};
++  controls.enabled=false;e.currentTarget.setPointerCapture(e.pointerId);rotationUi();draw();
++}
++function moveDirectSize(e){
++  const r=directSize;if(!r||e.pointerId!==r.id)return;
++  e.preventDefault();e.stopPropagation();
++  if(board.revision!==r.revision){stopDirectSize(false);return;}
++  const dx=e.clientX-r.x,dy=e.clientY-r.y;
++  if(!r.moved&&Math.hypot(dx,dy)<=3)return;
++  r.moved=true;
++  const v=r.original[r.key]+(r.axis==='y'?-dy:dx)/r.px;
++  const value=Math.max(.02,Math.min(MAX_DIM_M,Math.round(v*1000)/1000));
++  if(value===blueprintDims[r.key])return;
++  if(applyPreviewDims({...r.original,[r.key]:value},r.anchor)){
++    tell(r.label+' '+value+'m · 松开保留虚影，未建造');
++  }else tell('尺寸不可用 · 已保留上一个合法虚影',true);
++  draw();
++}
++for(const [key,label,axis] of dimensions){
++  const el=$('preview-size-'+axis);
++  on(el,'pointerdown',beginDirectSize);on(el,'pointermove',moveDirectSize);
++  on(el,'pointerup',e=>{if(directSize?.id===e.pointerId){moveDirectSize(e);stopDirectSize(true,true);}});
++  on(el,'pointercancel',()=>stopDirectSize(false));on(el,'lostpointercapture',()=>{if(directSize)stopDirectSize(false);});
++  on(el,'click',e=>{if(e.detail===0&&placing&&placement?.valid&&!sizePanelState)openSizePanel();});
++  on($('preview-input-'+key),'input',moveSizePanel);
++}
++on($('preview-size-reset'),'click',resetPreviewSize);
++on($('preview-size-apply'),'click',()=>closeSizePanel(true));
++on($('preview-size-cancel'),'click',()=>closeSizePanel(false));
++function stopResize(commit){
++  if(!resizing)return false;
++  const r=resizing; resizing=null;
++  controls.enabled=true;
++  const draft=r.draft;
++  r.draft=null;
++  ghost.visible=ghostOutline.visible=false;
++  ghost.geometry.dispose(); ghost.geometry=new T.BufferGeometry();
++  try{if(r.el.hasPointerCapture(r.pointerId))r.el.releasePointerCapture(r.pointerId);}catch{}
++  if(draft){
++    if(commit&&!r.invalid&&Math.abs(r.target-r.original)>1e-8){
++      try{commitChecked(draft); refresh(); tell(r.label+' '+r.target.toFixed(2)+' m · 已应用');return true;}
++      catch{tell('调整失败；构件未变。',true);}
++    }else{draft.cancel();}
++  }
++  updateHandles();
++  return false;
++}
++function beginResize(e){
++  const el=e.currentTarget,axis=el.dataset.axis;
++  if(!e.isPrimary||e.button!==0||placing||rotationOpen||closed||resizing)return;
++  const part=board.get(selected).part;
++  const face=handlePoint(part,axis);
++  const other=face.clone().add(localDirection(part,axis));
++  const a=projection(face),b=projection(other);
++  if(!a||!b){tell('请转动视角后再调整。',true);return;}
++  let dx=b.x-a.x,dy=b.y-a.y,den=dx*dx+dy*dy;const endOn=den<5;
++  if(endOn){dx=axis==='y'?0:60;dy=axis==='y'?-60:0;den=3600;}
++  e.preventDefault();e.stopPropagation();
++  pointer=null; marker.visible=false; controls.enabled=false;
++  const rec=board.get(selected),[key,label]=dimensions.find(d=>d[2]===axis);
++  resizing={el,axis,key,label,pointerId:e.pointerId,x:e.clientX,y:e.clientY,lastX:e.clientX,lastY:e.clientY,
++    dx,dy,den,original:rec.part.meta[key],target:rec.part.meta[key],id:selected,rev:revision,version:rec.version,draft:null,invalid:false};
++  el.setPointerCapture(e.pointerId); tell(endOn?(axis==='y'?'近乎正对镜头：上下拖动真实局部高度':'近乎正对镜头：左右拖动真实局部尺寸')+' · 松开提交':'拖动调整；松开一次提交 · Esc 取消'); draw();
++}
++function moveResize(e){
++  const r=resizing;
++  if(!r||e.pointerId!==r.pointerId)return;
++  e.preventDefault();
++  r.lastX=e.clientX;r.lastY=e.clientY;
++  const delta=((e.clientX-r.x)*r.dx+(e.clientY-r.y)*r.dy)/r.den*(r.axis==='y'?1:2);
++  const raw=r.original+delta;
++  const target=Math.round(raw*100)/100;
++  if(Math.abs(delta)<.004){if(r.draft){r.draft.cancel();r.draft=null;}r.invalid=false;r.target=r.original;ghost.visible=ghostOutline.visible=false;draw();return;}
++  if(r.target===target&&r.draft&&!r.invalid){updateHandles();return;}
++  if(r.draft){r.draft.cancel(); r.draft=null;}
++  r.target=target;r.invalid=true;ghost.visible=ghostOutline.visible=false;
++  try{
++    if(!(target>=.02&&target<=500))throw Error('out of range');
++    const opts={expectedRevision:r.rev,expectedVersion:r.version};
++    const draft=r.axis==='z'?previewThicknessChange(board,r.id,{depthM:target,anchor:'center'},opts):
++      board.previewResize(r.id,{axis:r.axis,deltaM:target-r.original,anchor:r.axis==='y'?'min':'center'},opts);
++    r.draft=draft;
++    const result=bakeCandidate(draft.part,'creative_resize_preview');
++    ghost.geometry.dispose();ghost.geometry=result.geometry;
++    const b=new T.Box3().setFromBufferAttribute(ghost.geometry.attributes.position);
++    ghostOutline.box.copy(b);ghost.visible=ghostOutline.visible=true;r.invalid=false;
++  }catch{if(r.draft){r.draft.cancel();r.draft=null;}}
++  draw();
++}
++for(const handle of handleEls){
++  on(handle,'pointerdown',beginResize);
++  on(handle,'pointermove',moveResize);
++  on(handle,'pointerup',e=>{if(resizing&&e.pointerId===resizing.pointerId){moveResize(e);if(!stopResize(true))tell('没有应用尺寸调整');draw();}});
++  on(handle,'pointercancel',()=>{stopResize(false); draw();});
++  on(handle,'lostpointercapture',()=>{if(resizing){stopResize(false);draw();}});
++}
++function cancel() {
++  move.cancel();
++  stopDirectSize(false);closeSizePanel(false);stopDirectRotation(false);closeRotation(false);cameraMode=false;lastPlacement=null;directReset=null;tiltReset=null;sizeReset=null;suggestion=null;adoptedSuggestion=null;approachingGhostTools=false;
++  finishAppearance();
++  if(touchId!==null){try{if(canvas.hasPointerCapture(touchId))canvas.releasePointerCapture(touchId);}catch{}touchId=null;}
++  touchPlacement=false; overlayExitGuard=null; controls.enabled=true;
++  stopResize(false);
++  pointer=null;
++  placing=false;
++  grid.visible=false;
++  clearPlacement();
++  outline.visible=true;
++  canvas.style.cursor='grab';
++  $('select-mode').setAttribute('aria-pressed','true');
++  updateToolUi();
++}
++function updateToolUi(){
++  const p=board.get(selected).part;
++  const n=placing?blueprintDims:p.meta;
++  const role=placing?blueprintRole:p.role;
++  const cons=placing?blueprintConstruction:constructionOf(p);
++  $('selection').textContent=(placing?blueprint.label+'预览 · '+finishes.get(role)[0]:selected.split('/')[1])+
++    ' · '+[n.widthM,n.height,n.depthM].map(v=>+v.toFixed(2)).join(' × ')+' m';
++  for(const el of $('finish').children)el.setAttribute('aria-pressed',String(el.dataset.role===role));
++  for(const el of $('catalog').children)el.setAttribute('aria-pressed',String(placing&&el.dataset.toolId===blueprint.id));
++  $('construction-select').value=cons;
++  const finishSel=$('surface-finish-select');
++  if(finishSel){
++    const opts=listSurfaceFinishes(role);
++    const curFinish=placing?(blueprintSurfaceFinish??defaultSurfaceFinish(role,cons)):surfaceFinishOf(p);
++    finishSel.replaceChildren(...opts.map(o=>new Option(o.label,o.id,false,o.id===curFinish)));
++  }
++  const colorEl=$('surface-color-input');
++  if(colorEl){
++    const hex=placing?(blueprintColor??finishes.get(role)[1]):p.color;
++    colorEl.value='#'+hex.toString(16).padStart(6,'0');
++  }
++  $('material-note').hidden=role!=='glass';
++  rotationUi();
++}
++function sync() {
++  const record=board.get(selected), p=record.part;
++  $('parts').replaceChildren(...board.list().map(r=>new Option(r.id.split('/')[1],r.id,false,r.id===selected)));
++  $('count').textContent=board.list().length+' 件';
++  $('undo').disabled=head===initialHead;
++  $('info').textContent='街区 '+seed+' · '+city.buildings.length+' 栋 · 编辑 '+revision;
++  updateToolUi();
++  for (const [key] of dimensions) $(key).value=String(+p.meta[key].toPrecision(13));
++  // Selection bounding box reads actual vertices; resize handles use rotated local axes.
++  outline.box.makeEmpty();
++  const g=baked.geometry, pos=g.attributes.position, v=new T.Vector3();
++  for (let i=0;i<g.drawRange.count;i+=3) {
++    if (baked.memberAt({faceIndex:i/3})!==selected) continue;
++    for (let j=i;j<i+3;j++) outline.box.expandByPoint(v.fromBufferAttribute(pos,g.index.getX(j)));
++  }
++  outline.box.expandByScalar(.009);
++  draw();
++}
++function refresh(animateId=null) {
++  finishAppearance();
++  baked=bakeCreativeParts(board.list().map(r=>r.part),{legacyManualUv});
++  if(animateId){startAppearance(animateId);}
++  else{manual.geometry.dispose();manual.geometry=baked.geometry;manual.material=materialFor(baked);syncDisplayGlass(baked);}
++  revision=board.revision;
++  head=board.historyHead;
++  sync();
++}
++function perform(fn) {
++  finishAppearance();
++  cancel();
++  if (revision!==board.revision || head!==board.historyHead) {
++    tell('构件已变化，请刷新后重新选择。',true);
++    draw();
++    return;
++  }
++  const record=board.get(selected);
++  try {
++    const msg=fn(record,{expectedRevision:revision,expectedVersion:record.version});
++    if (revision!==board.revision) refresh();
++    else sync();
++    tell(msg);
++  } catch (err) {
++    tell('未应用，请检查尺寸、材质或版本。',true);
++    draw();
++  }
++}
++for (const [role,[name,color]] of finishes) {
++  const button=document.createElement('button'), sample=document.createElement('i');
++  sample.style.background='#'+color.toString(16).padStart(6,'0');
++  button.append(sample,name); button.title=role==='glass'?'玻璃（创作预览可透视）':name; button.setAttribute('aria-label',name);
++  button.dataset.role=role;
++  on(button,'click',()=>{
++    if(placing){
++      releaseSuggestion();blueprintRole=role;blueprintSurfaceFinish=null;blueprintColor=null;
++      if(!blueprintConstructionExplicit)blueprintConstruction=defaultConstruction(blueprint.id,role);
++      updateToolUi();
++      const hadAnchor=!!lastPlacement;if(hadAnchor)restorePlacementAnchor();else refreshPlacement();
++      if(!placement&&!hadAnchor)tell('预览材质：'+name+' · '+(touchPlacement?'触摸真实顶面移动预览':'点击真实顶面放置，Esc 取消'));
++      draw();
++      return;
++    }
++    perform(({part},opts)=>{
++      if (part.role===role) return '已是该材质';
++      commitChecked(previewCreativeMaterialChange(board,selected,{role,color},opts));
++      return '已换为'+name+' · 尺寸保留';
++    });
++  });
++  $('finish').append(button);
++}
++// Compact, named construction choices; recipes are not bound to one role.
++for(const [id,label] of Object.entries(CONSTRUCTION_LABELS))$('construction-select').append(new Option(label,id));
++on($('construction-select'),'change',()=>{
++  const id=$('construction-select').value;
++  if(!Object.hasOwn(CONSTRUCTION_LABELS,id)){updateToolUi();return;}
++  if(placing){
++    releaseSuggestion();blueprintConstruction=id;blueprintConstructionExplicit=true;
++    updateToolUi();const hadAnchor=!!lastPlacement;if(hadAnchor)restorePlacementAnchor();else refreshPlacement();draw();
++    if(placement||!hadAnchor)tell('构法：'+CONSTRUCTION_LABELS[id]+' · 继续预览');return;
++  }
++  perform(({part},opts)=>{
++    if(constructionOf(part)===id)return '构法未变';
++    const draft=board.previewControlledEdit(selected,{...opts,op:'construction',transform:p=>({...p,meta:{...p.meta,construction:id}})});
++    commitChecked(draft);return '构法已更新 · 保留材质、尺寸和构件身份';
++  });
++});
++if($('surface-finish-select')){
++  on($('surface-finish-select'),'change',()=>{
++    const id=$('surface-finish-select').value;
++    if(placing){
++      releaseSuggestion();blueprintSurfaceFinish=id;
++      updateToolUi();const hadAnchor=!!lastPlacement;if(hadAnchor)restorePlacementAnchor();else refreshPlacement();draw();
++      return;
++    }
++    perform(({part},opts)=>{
++      if(surfaceFinishOf(part)===id)return '工艺未变';
++      commitChecked(previewSurfaceFinishChange(board,selected,id,opts));
++      return '表面工艺已更新 · 实体尺寸未变';
++    });
++  });
++}
++if($('surface-color-input')){
++  on($('surface-color-input'),'change',()=>{
++    const raw=$('surface-color-input').value;
++    if(!/^#[0-9a-fA-F]{6}$/.test(raw))return;
++    const color=parseInt(raw.slice(1),16);
++    if(placing){
++      releaseSuggestion();blueprintColor=color;
++      updateToolUi();const hadAnchor=!!lastPlacement;if(hadAnchor)restorePlacementAnchor();else refreshPlacement();draw();
++      return;
++    }
++    perform(({part},opts)=>{
++      if(part.color===color)return '颜色未变';
++      commitChecked(previewMaterialChange(board,selected,{color},opts));
++      return '基色已更新 · 实体尺寸与构法保留';
++    });
++  });
++}
++for (const [key,label,axis] of dimensions) {
++  const form=document.createElement('form');
++  form.innerHTML='<label for="'+key+'">'+label+'</label><input id="'+key+
++    '" inputmode="decimal" autocomplete="off"><button>应用</button>';
++  $('sizes').append(form);
++  on(form,'submit',event=>{
++    event.preventDefault();
++    const raw=$(key).value.trim(), n=Number(raw);
++    if (!/^(?:\d+\.?\d*|\.\d+)$/.test(raw) || !(n>0 && n<=MAX_DIM_M)) {
++      tell('请输入大于 0 且不超过 '+MAX_DIM_M+' 米的十进制数。',true);
++      return;
++    }
++    perform(({part},opts)=>{
++      const deltaM=n-part.meta[key];
++      if (n===+part.meta[key].toPrecision(13)) return '尺寸未变';
++      const draft=axis==='z'?previewThicknessChange(board,selected,{depthM:n,anchor:'center'},opts):board.previewResize(selected,{axis,deltaM,anchor:axis==='x'?'center':'min'},opts);
++      commitChecked(draft);
++      return label+'已更新 · '+$(key).value+' 米';
++    });
++  });
++}
++function undo() {
++  if (head===initialHead) return;
++  perform(()=>{
++    const entry=board.undo({expectedRevision:revision,expectedHead:head});
++    selected=board.has(entry.instanceId)?entry.instanceId:board.list().at(-1).id;
++    return '已撤销上一步';
++  });
++}
++on($('undo'),'click',undo);
++on($('parts'),'change',()=>{cancel(); selected=$('parts').value; sync(); tell('');});
++on(lighting,'change',()=>{
++  move.cancel();
++  let result;
++  try { result=changeLighting(lighting.value); }
++  catch {
++    lighting.value=look;
++    tell('未能切换光照，已保留原场景。',true);
++    return;
++  }
++  draw();
++  if (result?.cleanupError) tell('光照已切换，旧影图释放异常。',true);
++  else tell('');
++});
++on($('district'),'submit',event=>{
++  event.preventDefault();
++  finishAppearance();cancel();
++  try { loadDistrict($('seed').value); }
++  catch { tell('无法生成该街区，请换一个种子。',true); }
++  sync();
++});
++on($('street'),'click',()=>{cancel(); view(true); tell('街面观察 · 拖动旋转');});
++on($('home'),'click',()=>{cancel(); view(); tell('');});
++on($('select-mode'),'click',()=>{cancel();tell('');draw();});
++function chooseBlueprint(item){
++  move.cancel();
++  if (placing && blueprint.id===item.id) { cancel(); tell('已取消放置'); draw(); return; }
++  stopDirectSize(false);closeSizePanel(false);stopDirectRotation(false);closeRotation(false);stopResize(false);cameraMode=false;controls.enabled=true;directReset=null;tiltReset=null;sizeReset=null;suggestion=null;adoptedSuggestion=null;approachingGhostTools=false;
++  blueprint=item;blueprintDims=dimsFrom(item);
++  placing=true; touchPlacement=matchMedia('(hover: none) and (pointer: coarse)').matches;
++  outline.visible=false;
++  blueprintRole=item.role;blueprintConstruction=defaultConstruction(item.id,item.role);blueprintConstructionExplicit=false;blueprintSurfaceFinish=null;blueprintColor=null;blueprintAngle=0;blueprintTilt=0;lastPlacement=null;
++  // Continuous placement: never show or snap to a grid by default.
++  grid.visible=false;
++  canvas.style.cursor='crosshair';
++  $('select-mode').setAttribute('aria-pressed','false');
++  updateToolUi();
++  refreshPlacement();
++  draw();
++  tell(touchPlacement?'触摸地面或构件顶面预览'+item.label+'，再点「建造」确认':'移动鼠标预览'+item.label+' · 点击放置 · Esc 退出');
++}
++mountCatalog($('catalog'),chooseBlueprint,on);
++function mouseOnCanvas(e){
++  const r=canvas.getBoundingClientRect();
++  return e && e.clientX>=r.left && e.clientX<r.right &&
++    e.clientY>=r.top && e.clientY<r.bottom &&
++    document.elementFromPoint(e.clientX,e.clientY)===canvas;
++}
++function rayAt(e){
++  const r=canvas.getBoundingClientRect();
++  camera.updateMatrixWorld();
++  ray.setFromCamera({x:(e.clientX-r.left)*2/r.width-1,y:1-(e.clientY-r.top)*2/r.height},camera);
++}
++function hit(e) {
++  rayAt(e);
++  const visibleGeometry=manual.geometry,visibleMaterial=manual.material;
++  if(appearance){manual.geometry=baked.geometry;manual.material=materialFor(baked);}
++  try{return ray.intersectObjects([manual,platform,...city.blockBatches.map(b=>b.mesh)],false)[0];}
++  finally{manual.geometry=visibleGeometry;manual.material=visibleMaterial;}
++}
++// Derive support exclusively from the foremost real ray hit, its baked
++// triangle ownership, and the current authoritative VectorPart. No role/label
++// exception and no synthetic elevated platform.
++const closeY=(a,b)=>Math.abs(a-b)<=Math.max(2e-6,Math.abs(b)*2**-22);
++function surfaceFromHit(h){
++  if(!h?.face||h.face.normal.y<1-1e-6)return null;
++  if(h.object===platform&&closeY(h.point.y,floorY))return {kind:'platform',id:'platform',topY:floorY};
++  if(h.object!==manual||!baked)return null;
++  const id=baked.memberAt(h);
++  if(!id||!board.has(id))return null;
++  const record=board.get(id),child=baked.childAt(h);if(!child)return null;
++  const topY=manualTiltFrame(child.part).topY;
++  // Confirm the hit triangle itself is a horizontal upper face of that
++  // member. Positions are baked Float32; use source Y for the new base so
++  // adjacent surfaces share the same exact authoritative coordinate.
++  const pos=baked.geometry.attributes.position;
++  if(!closeY(h.point.y,topY)||![h.face.a,h.face.b,h.face.c].every(i=>Number.isInteger(i)&&i>=0&&i<pos.count&&closeY(pos.getY(i),topY)))return null;
++  return {kind:'member',id,childId:child.childId,version:record.version,generation:record.generation,topY};
++}
++function sameSurface(a,b){
++  return !!a&&!!b&&a.kind===b.kind&&a.id===b.id&&a.childId===b.childId&&a.version===b.version&&a.generation===b.generation&&a.topY===b.topY;
++}
++function makePlacementSpec(x,z,baseY){
++  const spec={...partSpec(blueprint.label.replace('/','／')+' '+(board.revision+1),x,z,blueprintDims.widthM,blueprintDims.height,blueprintDims.depthM,0,blueprintRole,rad(blueprintAngle)),baseY};
++  if(blueprintColor!==null)spec.color=blueprintColor;
++  if(blueprintConstruction!=='solid')spec.construction=blueprintConstruction;
++  if(blueprintSurfaceFinish!==null)spec.surfaceFinish=blueprintSurfaceFinish;
++  return spec;
++}
++function blockedReason(h){
++  return h?.object===manual?'请瞄准构件的水平顶面（侧面不可放置）':'须瞄准平台或手建构件的真实水平顶面';
++}
++function releaseSuggestion(){if(adoptedSuggestion){adoptedSuggestion=null;rotationUi();}suggestion=null;}
++function refreshSuggestion(){
++  suggestion=null;const raw=placement;
++  if(!suggestionEnabled||Math.abs(blueprintTilt)>1e-9||!suggestionProvider||!raw?.valid||adoptedSuggestion||directRotation||directSize||sizePanelState||cameraMode)return;
++  try{
++    const next=suggestionProvider({records:board.list(),revision:board.revision,expectedRevision:raw.revision,spec:raw.spec,support:raw.support,isAnchorLegal:spec=>anchoredSupport(raw,spec).valid});
++    // The suggestion is advisory only. Fail closed on any changed identity,
++    // shape/material/elevation or revision; no alternate geometry authority.
++    if(!next?.spec||!Number.isFinite(next.spec.yawRad)||!Array.isArray(next.spec.origin)||next.spec.origin.length!==2||!next.spec.origin.every(Number.isFinite))return;
++    if(['id','role','color','baseY','widthM','height','depthM','construction'].some(k=>next.spec[k]!==raw.spec[k]))return;
++    if(Math.abs(wrapAngle(deg(next.spec.yawRad)-deg(raw.spec.yawRad)))<1e-7&&Math.hypot(next.spec.origin[0]-raw.spec.origin[0],next.spec.origin[1]-raw.spec.origin[1])<1e-7)return;
++    suggestion=next;
++  }catch{suggestion=null;}
++}
++function acceptSuggestion(){
++  const raw=placement,next=suggestion;
++  if(!raw?.valid||!next?.spec||raw.revision!==board.revision||next.revision!==raw.revision||head!==board.historyHead)return;
++  if(!board.has(next.sourceId)){suggestion=null;draw();return;}
++  const source=board.get(next.sourceId);
++  if(source.version!==next.sourceVersion||source.generation!==next.sourceGeneration){suggestion=null;draw();tell('建议来源已改变，请重新瞄准。',true);return;}
++  if(!anchoredSupport(raw).valid){suggestion=null;draw();return;}
++  const checked=anchoredSupport(raw,next.spec);
++  if(!checked.valid||!sameSurface(checked.support,raw.support)){suggestion=null;draw();tell('建议位置已不可见，请重新瞄准。',true);return;}
++  adoptedSuggestion={raw,sourceId:next.sourceId,sourceVersion:next.sourceVersion};
++  suggestion=null;hover=null;blueprintAngle=deg(next.spec.yawRad);
++  renderPlacement({spec:next.spec,rawSpec:next.spec,valid:true,support:checked.support,reason:'',revision:raw.revision});
++  rotationUi();draw();tell('已采纳建议 · 仍是虚影，点「建造」才提交');
++}
++function cancelSuggestion(){
++  if(!adoptedSuggestion)return;
++  overlayExitGuard=lastScreenPointer;
++  const raw=adoptedSuggestion.raw;adoptedSuggestion=null;blueprintAngle=deg(raw.spec.yawRad);hover=null;
++  const verified=anchoredSupport(raw);
++  renderPlacement({...raw,...verified});rotationUi();draw();tell('已恢复自由摆放');
++}
++on($('preview-suggestion'),'click',()=>{if(adoptedSuggestion)cancelSuggestion();else acceptSuggestion();});
++on($('suggest-mode'),'click',()=>{overlayExitGuard=lastScreenPointer;suggestionEnabled=!suggestionEnabled;if(!suggestionEnabled&&adoptedSuggestion)cancelSuggestion();if(!placement&&lastPlacement&&placing)restorePlacementAnchor();refreshSuggestion();rotationUi();draw();});
++function clearPlacement(){
++  if(placement||marker.visible){
++    marker.geometry.dispose(); marker.geometry=new T.BufferGeometry();
++  }
++  placement=null;suggestion=null; marker.visible=markerOutline.visible=false;clearEdges();
++  $('confirm-placement').disabled=true;
++}
++function placementAt(e){
++  if(!mouseOnCanvas(e))return null;
++  const h=hit(e),support=surfaceFromHit(h),valid=!!support;
++  const point=valid?h.point:ray.ray.intersectPlane(floorPlane,new T.Vector3());
++  if(!point)return null;
++  const spec=makePlacementSpec(point.x,point.z,support?.topY??floorY);
++  return {spec,valid,support,reason:valid?'':blockedReason(h),revision:board.revision};
++}
++function placementHint(candidate){
++  const {valid,support,reason}=candidate;
++  $('confirm-placement').disabled=cameraMode||!valid;
++  const host=valid&&support?.kind==='member'?' · '+support.id.split('/')[1]+' 顶面':'';
++  const text=valid?(touchPlacement?'虚影已就绪 · 点「建造」确认'+host:'点击放置'+blueprint.label+host+' · Esc 退出'):'红色虚影：'+(reason||'此处不可放置');
++  if(status.textContent!==text||status.dataset.level!==(valid?'info':'error'))tell(text,!valid);
++}
++function showPlacement(e){return renderPlacement(placementAt(e));}
++function renderPlacement(candidate){
++  if(!candidate){clearPlacement();return null;}
++  const rawSpec=candidate.rawSpec??candidate.spec,tiltRad=rad(blueprintTilt);
++  const priorRaw=placement?.rawSpec??placement?.spec;
++  if(placement&&candidate.valid===placement.valid&&candidate.revision===placement.revision&&
++      candidate.reason===placement.reason&&(sameSurface(candidate.support,placement.support)||!candidate.support&&!placement.support)&&
++      placement.tiltRad===tiltRad&&rawSpec.baseY===priorRaw.baseY&&rawSpec.id===priorRaw.id&&rawSpec.role===priorRaw.role&&rawSpec.construction===priorRaw.construction&&rawSpec.yawRad===priorRaw.yawRad&&rawSpec.widthM===priorRaw.widthM&&rawSpec.height===priorRaw.height&&rawSpec.depthM===priorRaw.depthM&&rawSpec.origin.every((v,i)=>v===priorRaw.origin[i])){placementHint(placement);return placement;}
++  clearPlacement();
++  try{
++    // This helper and board.create now share the canonical builder. Keep
++    // zero-tilt spec bytes unchanged, with no display-only transform.
++    const prep=tiltRad===0?{spec:rawSpec,part:buildManualPartFromSpec(rawSpec),anchor:[rawSpec.origin[0],rawSpec.baseY,rawSpec.origin[1]]}:prepareTiltPlacement(rawSpec,tiltRad,rawSpec.baseY);
++    const part=prep.part,frame=manualTiltFrame(part);
++    const bakedPreview=bakeCandidate(part);
++    bakedPreview.geometry.setAttribute('color',bakedPreview.geometry.attributes.aCol);
++    marker.geometry.dispose();marker.geometry=bakedPreview.geometry;
++    marker.material=candidate.valid?previewGood:previewBad;
++    markerOutline.box.setFromBufferAttribute(marker.geometry.attributes.position);
++    markerOutline.material.color.setHex(candidate.valid?0x78b494:0xf65c55);
++    marker.visible=true; markerOutline.visible=false;drawEdges(part,candidate.valid);
++    placement={...candidate,spec:prep.spec,rawSpec,part,anchor:prep.anchor,tiltRad,lowestY:frame.lowestY,topY:frame.topY,childCount:bakedPreview.totalChildren};lastPlacement=placement;
++    refreshSuggestion();placementHint(placement);return placement;
++  }catch{clearPlacement();tell('此构法在当前尺寸无法生成，缩小尺寸或选择实体。原件未变。',true);return null;}
++}
++// Re-rasterize the same world anchor at its actual elevation, not floorY.
++// Used by camera/angle/palette changes and the final touch confirmation.
++function hitAnchor(x,z,y){
++  const at=projection(new T.Vector3(x,y,z)),r=canvas.getBoundingClientRect();
++  if(!at||at.z>1||at.x<r.left||at.x>=r.right||at.y<r.top||at.y>=r.bottom)return null;
++  return hit({clientX:at.x,clientY:at.y});
++}
++function anchoredSupport(candidate,rawOverride=null){
++  const raw=rawOverride??candidate.rawSpec??candidate.spec;const [x,z]=raw.origin,y=raw.baseY;
++  const h=hitAnchor(x,z,y),actual=surfaceFromHit(h);
++  const samePoint=!!actual&&Math.hypot(h.point.x-x,h.point.z-z)<.001&&closeY(y,actual.topY);
++  // A pre-existing valid anchor may never silently migrate to another member.
++  const valid=samePoint&&(!candidate.support||sameSurface(candidate.support,actual));
++  return {valid,support:valid?actual:candidate.support,reason:valid?'':blockedReason(h)};
++}
++function restorePlacementAnchor(){
++  if(!placing||!lastPlacement||lastPlacement.revision!==board.revision)return null;
++  const raw=lastPlacement.rawSpec??lastPlacement.spec;const [x,z]=raw.origin,y=raw.baseY;
++  const verified=anchoredSupport(lastPlacement);
++  const spec=makePlacementSpec(x,z,y);
++  return renderPlacement({spec,...verified,revision:board.revision});
++}
++function refreshPlacement(){
++  if(!placing)return null;
++  if(cameraMode||adoptedSuggestion||directRotation||directSize||sizePanelState)return placement;
++  if(!hover||(!touchPlacement&&hover.buttons)||!mouseOnCanvas(hover)){if(rotationOpen||touchPlacement&&lastPlacement)return restorePlacementAnchor();clearPlacement();return null;}
++  return showPlacement(hover);
++}
++// Read-only snapshot for verification; no external mutation of pending construction.
++export function getPlacementPreview(){
++  return placement?JSON.parse(JSON.stringify(placement)):null;
++}
++function updateHover(e){
++  hover=mouseOnCanvas(e)?{clientX:e.clientX,clientY:e.clientY,buttons:e.buttons}:null;
++}
++function openRotationKind(kind){
++  move.cancel();
++  if(selectedGesture)return;
++  if(rotationOpen){if(rotationKind===kind){closeRotation(true);draw();return;}closeRotation(true);}
++  if(directSize||directRotation)return;if(sizePanelState)closeSizePanel(sizePanelState.valid);
++  if(cameraMode){cameraMode=false;restorePlacementAnchor();}
++  finishAppearance();stopResize(false);rotationOpen=true;rotationKind=kind;
++  rotationOriginal=placing?blueprintRotation(kind):partRotation(board.get(selected).part,kind);
++  if(placing)restorePlacementAnchor();else outline.visible=false;
++  rotationUi();draw();
++  tell(placing?'拖动角度条预览'+rotationName(kind)+'；不会自动放置':'预览'+rotationName(kind)+'；点应用旋转确认一次');
++}
++on($('rotate'),'click',()=>openRotationKind('yaw'));
++on($('tilt'),'click',()=>openRotationKind('tilt'));
++on($('rotation-angle'),'input',e=>rotatePreview(Number(e.target.value)));
++on($('rotate-minus'),'click',()=>rotatePreview(Number($('rotation-angle').value)-15));
++on($('rotate-plus'),'click',()=>rotatePreview(Number($('rotation-angle').value)+15));
++function toggleCameraMode(){
++  if(!placing||directRotation||directSize)return;
++  if(sizePanelState)closeSizePanel(sizePanelState.valid);
++  if(rotationOpen)closeRotation(true);
++  cameraMode=!cameraMode;pointer=null;hover=null;controls.enabled=true;
++  if(cameraMode){restorePlacementAnchor();tell('视角模式 · 拖动转视角，点「回建造」继续放置');}
++  else{restorePlacementAnchor();tell('建造模式 · 继续移动构件虚影');}
++  rotationUi();draw();
++}
++const move=bindSelectedMove({
++  on,canvas,camera,controls,board,manual,platform,selectButton:$('select-mode'),button:$('move-selected'),
++  draw,tell,outline,drawEdges,clearEdges,commitChecked,refresh,onPreviewDisplay:syncDisplayGlass,
++  read:()=>({selected,baked,city,ready:!closed&&!placing&&!rotationOpen&&!resizing&&!selectedGesture&&
++    !pointer&&board.has(selected)&&revision===board.revision&&head===board.historyHead})
++});
++export function getMovePreview(){return move.preview;}
++export function setMaterialRealismLegacy(flag){
++  const next=Boolean(flag);
++  if(next===legacyManualUv)return false;
++  legacyManualUv=next;
++  refresh();
++  return true;
++}
++export function getMaterialRealismDiagnostics(){
++  const info=renderer.info;
++  let glassVertexBytes=0,glassIndexBytes=0;
++  for(const m of glassGroup.children){
++    const g=m.geometry;
++    for(const k of ['position','normal','aCol','aUv','aSem'])if(g.attributes[k])glassVertexBytes+=g.attributes[k].array.byteLength;
++    if(g.index)glassIndexBytes+=g.index.array.byteLength;
++  }
++  return {
++    legacyManualUv,
++    programs:info.programs?.length??0,
++    drawCalls:info.render.calls,
++    triangles:info.render.triangles,
++    geometries:info.memory.geometries,
++    textures:info.memory.textures,
++    manualVertexBytes:baked?.vertexBytes??0,
++    manualIndexBytes:baked?.indexBytes??0,
++    glassPaneCount:lastGlassStats.paneCount,
++    glassTriangleCount:lastGlassStats.triangleCount,
++    glassVertexBytes,
++    glassIndexBytes,
++    glassMaterialCount:1,
++    glassIntersections:lastGlassStats.intersections,
++    totalChildren:baked?.totalChildren??0,
++  };
++}
++// Hiding the rotation panel exposes canvas under a stationary cursor. That
++// DOM-induced pointerenter is not an intent to move the world anchor.
++on(document,'pointermove',e=>{if(e.pointerType!=='touch')lastScreenPointer={x:e.clientX,y:e.clientY};},true);
++on(document,'pointerdown',e=>{if(e.pointerType!=='touch')lastScreenPointer={x:e.clientX,y:e.clientY};},true);
++on(canvas,'pointerenter',e=>{if(e.pointerType==='touch'||cameraMode||directRotation||directSize||sizePanelState||adoptedSuggestion||overlayPointer(e))return;updateHover(e);if(placing){refreshPlacement();draw();}});
++on(canvas,'pointerdown',e=>{
++  overlayExitGuard=null;
++  if(cameraMode||selectedGesture||directRotation||directSize||sizePanelState){pointer=null;return;}
++  if(adoptedSuggestion){releaseSuggestion();updateHover(e);refreshPlacement();draw();if(e.pointerType!=='touch'){pointer=null;return;}}
++  if(placing&&e.pointerType==='touch'){e.preventDefault();e.stopImmediatePropagation();if(touchId!==null)return;touchPlacement=true;touchId=e.pointerId;controls.enabled=false;canvas.setPointerCapture(e.pointerId);updateHover(e);updateToolUi();refreshPlacement();draw();return;}
++  updateHover(e);
++  pointer=(e.button===0 || !placing&&e.button===2) && e.isPrimary?{id:e.pointerId,x:e.clientX,y:e.clientY,button:e.button,revision}:null;
++},true);
++on(canvas,'pointermove',e=>{
++  if(cameraMode||selectedGesture||directRotation||directSize||sizePanelState||adoptedSuggestion||e.pointerType!=='touch'&&(overlayPointer(e)||towardGhostTools(e)))return;
++  if(placing&&e.pointerType==='touch'){e.preventDefault();e.stopImmediatePropagation();if(touchId===e.pointerId){updateHover(e);refreshPlacement();draw();}return;}
++  updateHover(e);lastGhostMotion=performance.now();
++  if (pointer && Math.hypot(e.clientX-pointer.x,e.clientY-pointer.y)>4) pointer=null;
++  if(!placing)return;
++  if(e.buttons){clearPlacement();draw();return;}
++  refreshPlacement();draw();
++},true);
++// A mouse may enter the confirm button after a touch preview. Keep its anchor.
++on(canvas,'pointerleave',e=>{if(cameraMode||rotationOpen||directRotation||directSize||sizePanelState||adoptedSuggestion||e.relatedTarget?.closest?.('#ghost-tools,#suggest-mode,#touch-actions'))return;if(placing&&touchPlacement&&e.pointerType==='touch')return;hover=null;clearPlacement();draw();});
++on(canvas,'pointercancel',e=>{if(cameraMode)return;if(placing&&touchPlacement&&e.pointerType==='touch'){touchId=null;controls.enabled=true;}hover=null;pointer=null;clearPlacement();draw();});
++on(canvas,'contextmenu',e=>e.preventDefault());
++function commitPlacement(next){
++  if(cameraMode||directRotation||directSize||sizePanelState||!next?.valid||revision!==board.revision||head!==board.historyHead||next.revision!==board.revision||constructionOf(next.part)!==blueprintConstruction){tell('红色预览不可放置；请点真实水平顶面。',true);draw();return;}
++  const verified=anchoredSupport(next);
++  if(!verified.valid||!sameSurface(next.support,verified.support)){renderPlacement({...next,valid:false,reason:'原顶面已被遮挡或改变，请重新瞄准'});draw();return;}
++  try{
++    if(rotationOpen)closeRotation(true);
++    finishAppearance();
++    validateCreativeCandidate(next.part,baked);
++    const r=createPartWithOptionalDefaults(board,next.spec,{expectedRevision:next.revision});selected=r.id;
++    clearPlacement();refresh(r.id);sound.afterPlacement(r,materialSound);
++    hover=null;lastPlacement=null;directReset=null;tiltReset=null;sizeReset=null;suggestion=null;adoptedSuggestion=null;updateToolUi();
++    draw();tell(blueprint.label+(touchPlacement?'已建造 · 触摸地面或构件顶面预览下一块':'已放置 · 继续移动预览下一块，Esc 退出'));
++  }catch{clearPlacement();refreshPlacement();draw();tell('无法放置；请检查当前构件。',true);}
++}
++
++bindButtonActions({
++  on,signal:subscription.signal,board,
++  readSource:()=>[revision,head,selected,placing,placement,adoptedSuggestion,cameraMode,
++    rotationOpen,rotationKind,rotationDraft,blueprintAngle,blueprintTilt,sizePanelState],
++  actions:new Map([
++    [$('confirm-placement'),()=>{
++      if(placing&&(touchPlacement||adoptedSuggestion)&&touchId===null)commitPlacement(placement);
++    }],
++    [$('cancel-placement'),()=>{cancel();tell('已取消');draw();}],
++    [$('rotation-apply'),()=>{if(rotationOpen){closeRotation(true);draw();}}],
++    [$('rotation-cancel'),()=>{if(rotationOpen){closeRotation(false);draw();tell('已取消旋转');}}],
++    [$('move-selected'),()=>{finishAppearance();move.toggle();}],
++    [$('camera-tool'),toggleCameraMode]
++  ])
++});
++on($('sound'),'click',sound.toggle);
++on($('material-sound'),'click',()=>{
++  materialSound=!materialSound;
++  $('material-sound').textContent=materialSound?'材质声音：开':'材质声音：关';
++  $('material-sound').setAttribute('aria-pressed',String(materialSound));
++});
++on($('catalog'),'click',sound.activate,true);
++on($('confirm-placement'),'pointerdown',sound.activate,true);
++on(canvas,'pointerdown',e=>{if(placing&&e.pointerType!=='touch')sound.activate(e);},true);
++on(canvas,'pointerup',e=>{
++  if(cameraMode){pointer=null;return;}
++  if(placing&&e.pointerType==='touch'){e.preventDefault();e.stopImmediatePropagation();if(touchId===e.pointerId){touchId=null;controls.enabled=true;updateHover(e);refreshPlacement();draw();}return;}
++  const down=pointer;
++  pointer=null; updateHover(e);
++  const click=down&&down.id===e.pointerId&&down.revision===board.revision&&down.button===e.button&&
++    Math.hypot(e.clientX-down.x,e.clientY-down.y)<=4&&mouseOnCanvas(e);
++  if(!click){if(placing){refreshPlacement();draw();}return;}
++  if(placing){
++    commitPlacement(showPlacement(e));
++    return;
++  }
++  if(rotationOpen)closeRotation(false);
++  const h=hit(e);
++  if(h?.object===manual){
++    move.cancel();
++    selected=baked.memberAt(h);sync();tell('已选中'+selected.split('/')[1]);
++  }else tell('点击手建构件选中，或先选下方建造工具');
++},true);
++on(window,'keydown',e=>{
++  if (e.key==='Escape') { if(directSize){stopDirectSize(false);tell('已取消预览尺寸');return;} if(sizePanelState){closeSizePanel(false);tell('已取消精确尺寸');return;} if(directRotation){stopDirectRotation(false);tell('已取消预览旋转');return;} if(adoptedSuggestion){cancelSuggestion();return;} if(rotationOpen){closeRotation(false);tell('已取消旋转');draw();return;} cancel(); sync(); tell('已取消'); return; }
++  if (e.target.matches('input,select,textarea') || e.repeat) return;
++  if ((e.ctrlKey||e.metaKey) && !e.shiftKey && e.key.toLowerCase()==='z') {e.preventDefault();undo();}
++});
++on(window,'blur',()=>{cancel(); tell(''); draw();});
++function viewChanged(){if(placing&&!cameraMode){refreshPlacement();}draw();}
++controls.addEventListener('change',viewChanged);
++// Window resize precedes the expensive WebGL resize/render in some mobile
++// browsers; update screen layout immediately so no stale offscreen target.
++on(window,'resize',()=>{selectedLayout=null;updateHandles();});
++const observer=new ResizeObserver(size);
++observer.observe(canvas);
++export function close() {
++  if (closed) return;
++  move.close();
++  stopDirectSize(false);closeSizePanel(false);stopDirectRotation(false);closeRotation(false);finishAppearance();
++  closed=true;
++  sound.close();
++  subscription.abort();
++  observer.disconnect();
++  controls.removeEventListener('change',viewChanged);
++  controls.dispose();
++  stopResize(false);
++  city.dispose();
++  clearPlacement();
++  for (const obj of [platform,grid,manual,outline,ghost,ghostOutline,markerOutline]) {
++    obj.geometry.dispose();
++    if (obj !== manual) obj.material.dispose(); // manual shares the city-owned static shader
++  }
++  syncGlassPaneGroup(glassGroup,null,creativeGlass);
++  marker.geometry.dispose(); previewGood.dispose(); previewBad.dispose();creativeGlass.dispose();hiddenGlassSlot.dispose();clearEdges();edgeGeometry.dispose();edgeDark.dispose();edgeBright.dispose();appearanceMesh.geometry.dispose();
++  light.shadow.dispose();
++  renderer.dispose();
++}
++on(window,'pagehide',e=>{if (!e.persisted) close();});
++export {board,baked,city,camera,manual,glassGroup,renderer,selected,platform,marker as placementGhost,creativeGlass,copyPartWithMaterialAnchor,restoreMaterialAnchorBatch};
++loadDistrict('11');
++cancel();
++size();
++view();
++refresh();
++tell('选择下方构件类型开始建造；点选已有构件可拖动手柄调整。');
++setTimeout(()=>{if(status.dataset.level==='info'&&!placing&&!resizing)tell('');},6500);
+diff --git a/tools/creative_corner/browser_check.py b/tools/creative_corner/browser_check.py
+new file mode 100644
+index 0000000..014449b
+--- /dev/null
++++ b/tools/creative_corner/browser_check.py
+@@ -0,0 +1,263 @@
++"""Run from repo root. CHROME, EVIDENCE and optional CORNER_HTML select local paths."""
++import hashlib
++import io
++import json
++import os
++import shutil
++from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
++from pathlib import Path
++from threading import Thread
++
++from PIL import Image, ImageChops
++from playwright.sync_api import sync_playwright
++
++out = Path(os.environ.get("EVIDENCE", "corner-evidence"))
++out.mkdir(parents=True, exist_ok=True)
++offline = os.getenv("CORNER_HTML")
++
++class Quiet(SimpleHTTPRequestHandler):
++    def log_message(self, *args):
++        pass
++
++def run(page, url):
++    errors, requests, results = [], [], []
++    page.on("pageerror", lambda e: errors.append(str(e)[:300]))
++    page.on("console", lambda m: errors.append(m.text[:300]) if m.type == "error" else None)
++    page.on("request", lambda req: requests.append(req.url[:90]) if not req.url.startswith('data:') else None)
++    page.set_default_timeout(45000)
++    page.goto(url)
++    page.wait_for_function("document.querySelector('#parts').length===7")
++    page.evaluate("""async offline=>{
++      const name=offline?'corner/tools/creative_corner/app.mjs':'./app.mjs';
++      window.demo=await import(name);
++      window.tx=await import(offline?'corner/research/vw_659/manualMaterialThicknessConsumer.mjs':
++          '../../research/vw_659/manualMaterialThicknessConsumer.mjs');
++      window.three=await import(offline?'corner/web/vendor/three/build/three.module.min.js':'three');
++      window.events=[];
++      for (const type of ['pointerdown','pointerup','click','keydown','change','submit','blur'])
++        document.addEventListener(type,e=>events.push([type,e.target.id||e.target.tagName,e.key,
++          e.clientX,e.clientY,e.timeStamp,e.isTrusted]),true);
++      window.releases=[];
++      window.watch=(obj,key)=>obj.addEventListener('dispose',()=>releases.push(key));
++    }""", bool(offline))
++    # Independently read actual rendered geometry, every face owner and the hidden city batches.
++    def state():
++        return page.evaluate("""async()=>{
++          const {camera,manual,baked,board,city,renderer,selected}=demo;
++          const digest=async a=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',a)),
++              x=>x.toString(16).padStart(2,'0')).join('');
++          async function inspect(b,split=false){
++            const g=b.geometry, index=g.index.array.subarray(0,g.drawRange.count);
++            const attrs=['position','normal','aCol','aUv','aSem'].map(k=>g.attributes[k]);
++            const owners=new Uint32Array(index.length/3), byId={};
++            const map=new Map(b.ranges.map((r,i)=>[r.id,i]));
++            for(const faceIndex of owners.keys()){
++              const id=b.memberAt({faceIndex});
++              if(!map.has(id))throw Error('orphan face');
++              owners[faceIndex]=map.get(id);
++              if(split){
++                const part=byId[id]??=[];
++                for(const v of index.subarray(3*faceIndex,3*faceIndex+3)){
++                  part.push(v);
++                  for(const a of attrs)part.push(...a.array.subarray(v*a.itemSize,(v+1)*a.itemSize));
++                }
++              }
++            }
++            for(const id in byId)byId[id]=await digest(new Float32Array(byId[id]));
++            return {hash:await Promise.all([...attrs.map(a=>a.array),index,owners].map(digest)),byId};
++          }
++          if(manual.geometry!==baked.geometry || manual.geometry.attributes.color!==manual.geometry.attributes.aCol ||
++             !renderer.getContext().getParameter(renderer.getContext().VERSION).includes('WebGL 2'))throw Error('display');
++          const ids=board.list().map(r=>r.id), live=await inspect(baked,true);
++          if(ids.some(id=>!live.byId[id]) || ids.length!==Object.keys(live.byId).length) throw Error('binding');
++          const p=board.get(selected).part;
++          return {ids,selected,revision:board.revision,role:p.role,color:p.color,z:p.z,meta:p.meta,
++            pose:[...camera.matrixWorld.elements,...camera.projectionMatrix.elements],...live,
++            city:await Promise.all(city.blockBatches.map(async b=>{
++              if(b.mesh.geometry!==b.baked.geometry)throw Error('city mesh');
++              return (await inspect(b.baked)).hash;
++            })),seed:city.district.seed,lots:city.buildings.map(b=>b.id),
++            triangles:renderer.info.render.triangles};
++        }""")
++    def check(name,condition):
++        if not condition:
++            raise AssertionError(name)
++        results.append(name)
++        print("PASS", name, flush=True)
++    def shot(name):
++        raw=page.screenshot(path=out/(name+'.png'))
++        snap=state()
++        (out/(name+'.json')).write_text(json.dumps(snap,ensure_ascii=False,indent=2))
++        # Keep unmodified UI screenshots above. Compare a second, full-size canvas-only capture
++        # at the same pose, without the changing toast, button, text or CSS shadows.
++        if name in ('A1','B','A2','thickness'):
++            raw=page.screenshot(path=out/(name+'-canvas.png'),
++              style='header,aside,.help,footer {visibility:hidden!important}')
++            return Image.open(io.BytesIO(raw)).convert('RGB')
++    def delta(a,b):
++        diff=ImageChops.difference(a,b)
++        r,g,b=diff.split()
++        return sum(ImageChops.lighter(ImageChops.lighter(r,g),b).histogram()[1:])
++    def enter(key,value):
++        el=page.locator('#'+key)
++        el.fill(value)
++        el.press('Enter')
++    def click(selector):
++        page.locator(selector).click()
++    def trusted():
++        return page.evaluate("events")
++    def same_other(a,b):
++        return all(a['byId'][k]==b['byId'][k] for k in a['ids'] if k!=a['selected'])
++    def unchanged(a,b):
++        return all(a[k]==b[k] for k in ('revision','ids','byId','hash','city','pose','seed'))
++    info=page.evaluate("""()=>{
++      const gl=demo.renderer.getContext(), ext=gl.getExtension('WEBGL_debug_renderer_info');
++      return [three.REVISION,gl.getParameter(gl.VERSION),ext&&gl.getParameter(ext.UNMASKED_RENDERER_WEBGL)];
++    }""")
++    print(info,flush=True)
++    start=state()
++    check('P01 real district and editable stall',info[0]=='180' and len(start['lots'])==6 and
++          start['seed']==11 and start['triangles']>1000 and len(start['ids'])==7)
++    shot('start')
++    check('N01 starter history guarded',page.locator('#undo').is_disabled())
++    page.mouse.click(505,260)
++    check('P02 ray selects actual roof',state()['selected']=='corner/顶棚')
++    click('#add')
++    page.mouse.click(505,260)
++    check('N02 obstructed ground rejected',unchanged(start,state()) and
++          page.locator('footer').get_attribute('data-level')=='error')
++    page.keyboard.press('Escape')
++    page.mouse.click(770,575)
++    check('N03 Escape disarms placement',unchanged(start,state()) and
++          page.locator('#add').get_attribute('aria-pressed')=='false')
++    click('#add')
++    page.mouse.click(770,575,button='right')
++    check('N04 secondary button cannot place',unchanged(start,state()))
++    page.mouse.click(770,575)
++    a=state()
++    check('P03 real placement',len(a['ids'])==8 and a['revision']==start['revision']+1 and
++          a['selected']==a['ids'][-1] and a['role']=='tile')
++    check('J+01 add preserves old faces and district',a['city']==start['city'] and
++          all(a['byId'][k]==v for k,v in start['byId'].items()))
++    page.mouse.click(505,260)
++    page.mouse.click(770,530)
++    check('P04 repick new wall',state()['selected']==a['selected'])
++    image1=shot('A1')
++    page.evaluate("""()=>{
++      window.old=tx.previewThicknessChange(demo.board,demo.selected,{depthM:.6});
++      window.prevRev=demo.board.revision;
++      watch(demo.manual.geometry,'manual');
++    }""")
++    click('[data-role=metal]')
++    b=state()
++    image2=shot('B')
++    check('P05 metal changes baked color and semantic',b['role']=='metal' and
++          b['hash'][2]!=a['hash'][2] and b['hash'][4]!=a['hash'][4])
++    check('J+02 isolated material edit',b['z']==a['z'] and b['hash'][:2]==a['hash'][:2] and
++          b['hash'][5:]==a['hash'][5:] and same_other(a,b) and a['city']==b['city'])
++    check('J-01 stale draft refused',page.evaluate("""()=>{
++      try{old.commit()}catch(e){return e.message==='STALE_PREVIEW'}return false}""") and unchanged(b,state()))
++    click('[data-role=metal]')
++    check('N05 repeated material no write',unchanged(b,state()))
++    click('#undo')
++    c=state()
++    image3=shot('A2')
++    ab,aa=delta(image1,image2),delta(image1,image3)
++    print('pixel changes A1/B, A1/A2',ab,aa,flush=True)
++    check('P06 undo restores all seven channels',a['hash']==c['hash'] and c['revision']==b['revision']+1)
++    check('J+03 same camera pixel ABA',ab>1000 and aa==0 and a['pose']==b['pose']==c['pose'])
++    check('J-02 old revision not revived',page.evaluate("""()=>{
++      try{tx.applyMaterialChange(demo.board,demo.selected,{role:'metal'},{expectedRevision:prevRev})}
++      catch(e){return e.message==='STALE_REVISION'}return false}""") and unchanged(c,state()))
++    for name,command,message in [
++        ('J-03 invalid material',"tx.applyMaterialChange(demo.board,demo.selected,{role:'unknown'})",'UNKNOWN_ROLE'),
++        ('J-04 mixed fields',"tx.applyMaterialChange(demo.board,demo.selected,{role:'wood',depthM:1})",'UNKNOWN_MATERIAL_FIELD'),
++        ('J-05 foreign owner',"demo.board.create({id:'other/outside'})",'SCOPE'),
++        ('J-06 stale head',"demo.board.undo({expectedHead:Symbol()})",'STALE_HISTORY_HEAD'),
++        ('J-07 invalid thickness anchor',"tx.applyThicknessChange(demo.board,demo.selected,{depthM:.5,anchor:'bad'})",'INVALID_ANCHOR'),
++        ('J-08 unknown part field',"demo.board.create({id:'corner/ex',extra:1})",'UNKNOWN_FIELD')]:
++        result=page.evaluate('()=>{try{'+command+'}catch(e){return e.message}return "unexpected success"}')
++        print(name,result,flush=True)
++        check(name,message in result and unchanged(c,state()))
++    enter('depthM','.72')
++    d=state()
++    thick=shot('thickness')
++    check('P07 numerical thickness',abs(d['z'][1]-d['z'][0]-.72)<1e-9 and d['hash'][0]!=a['hash'][0])
++    check('J+04 thickness preserves finish and neighbor bytes',d['role']==a['role'] and
++          d['color']==a['color'] and d['hash'][2]==a['hash'][2] and d['hash'][4:]==a['hash'][4:] and
++          same_other(a,d) and d['city']==a['city'] and delta(image1,thick)>100)
++    enter('height','2.25')
++    enter('widthM','2.50')
++    e=state()
++    print('measured',e['meta'],flush=True)
++    check('P08 size updates',abs(e['meta']['widthM']-2.5)<1e-12 and abs(e['meta']['height']-2.25)<1e-12 and
++          e['revision']==d['revision']+2 and e['hash'][0]!=d['hash'][0] and same_other(d,e))
++    for name,key,raw in [('N06 zero','height','0'),('N07 negative','widthM','-1'),('N08 too big','depthM','1001'),
++                         ('N09 blank','depthM',''),('N10 nonfinite','height','Infinity'),
++                         ('N11 float collapse','depthM','0.00000000000000001'),('N12 trailing garbage','widthM','2m'),
++                         ('N13 fractional seed','seed','11.5'),('N14 unsafe seed','seed','9007199254740992')]:
++        enter(key,raw)
++        check(name,page.locator('footer').get_attribute('data-level')=='error' and unchanged(e,state()))
++    page.evaluate("watch(demo.city.blockBatches[0].mesh.geometry,'city')")
++    enter('seed','17')
++    f=state()
++    shot('seed17')
++    check('P09 seed regenerates real buildings',e['city']!=f['city'] and f['seed']==17)
++    check('J+05 seed leaves edits intact',e['hash']==f['hash'] and e['byId']==f['byId'] and e['revision']==f['revision'])
++    enter('seed','11')
++    check('J+06 seed back to 11 regenerates exact street',unchanged(e,state()))
++    check('J+07 old geometries disposed once',page.evaluate("releases.join(',')")== 'manual,city')
++    click('#street')
++    low=state()
++    shot('street')
++    check('P10 street observation changes real pose',low['pose']!=a['pose'] and abs(low['pose'][13]-1.68)<1e-6)
++    page.mouse.move(450,450)
++    page.mouse.down()
++    page.mouse.move(526,473,steps=3)
++    page.mouse.up()
++    rotated=state()
++    check('P11 drag changes view',rotated['pose']!=low['pose'])
++    check('N15 drag does not edit',rotated['revision']==low['revision'] and rotated['hash']==low['hash'])
++    click('#home')
++    page.keyboard.press('Control+z')
++    check('P12 keyboard undo',state()['meta']['widthM']==1.8)
++    for i in range(3):
++        click('#undo')
++    restored=state()
++    check('J+08 undo stack returns starter',restored['ids']==start['ids'] and restored['hash']==start['hash']
++          and page.locator('#undo').is_disabled())
++    check('J-09 retired id rejected',page.evaluate("""id=>{
++      try {demo.board.create({id})} catch(e){return e.message.includes('RETIRED')}return false}""",a['selected']))
++    click('[data-role=metal]')
++    check('P13 real edit before closing',state()['role']=='metal' and not page.locator('#undo').is_disabled())
++    page.locator('#seed').focus()
++    page.keyboard.press('Control+z')
++    check('N17 form shortcuts cannot undo scene',state()['role']=='metal' and not page.locator('#undo').is_disabled())
++    events=trusted()
++    check('J+09 trusted mouse and keyboard',all(any(e[0]==key and e[-1] for e in events)
++          for key in ['keydown','click','pointerdown','pointerup']))
++    page.evaluate("""()=>{
++      watch(demo.manual.geometry,'end-manual');
++      watch(demo.city.blockBatches[0].mesh.geometry,'end-city');
++      demo.close();demo.close();
++    }""")
++    check('J+10 idempotent shutdown',page.evaluate("releases.join(',')")=='manual,city,end-city,end-manual')
++    page.reload()
++    page.wait_for_function("document.query

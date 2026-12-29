@@ -1,0 +1,241 @@
+}
++
++  return Object.freeze({swap,acquireReader,releaseReader,dispose,getActive:()=>active?.view ?? null,
++    getStats:()=>({swapCount,disposedCount,failedSwaps,cleanupErrors,activeReaders:readers.size})});
++}
+diff --git a/web/tw-buildings/research/vw-565/capacity_lifecycle.test.mjs b/web/tw-buildings/research/vw-565/capacity_lifecycle.test.mjs
+new file mode 100644
+index 0000000..a2b0950
+--- /dev/null
++++ b/web/tw-buildings/research/vw-565/capacity_lifecycle.test.mjs
+@@ -0,0 +1,73 @@
++import assert from 'node:assert/strict';
++import { performance } from 'node:perf_hooks';
++import { planDistrict } from '../../city/district.mjs';
++import { generateBuilding } from '../../city/grammar.mjs';
++import { bakeSector } from '../../city/bake.mjs';
++import { createCapacityLifecycleManager } from './capacity_lifecycle.mjs';
++
++const t0 = performance.now();
++const lots = planDistrict(11, 2).lots;
++const buildReal = ({ lot, seed, fail }) => {
++  if (fail) throw new Error('INJECTED_BUILD_ERROR');
++  const b = generateBuilding(lot, seed);
++  return bakeSector(b.parts, { keyColors: b.paletteColors, owner: lot.id });
++};
++
++let pos = 0, neg = 0;
++// 8 POS
++{ const mgr = createCapacityLifecycleManager({ buildFn: buildReal });
++  const r = mgr.swap({ lot: lots[0], seed: 11 }); assert.equal(r.ok, true); assert.ok(r.vertexCount > 0); pos++; }
++{ const mgr = createCapacityLifecycleManager({ buildFn: buildReal });
++  for (let i = 0; i < 20; i++) {
++    const r = mgr.swap({ lot: lots[i % 2], seed: 11 });
++    assert.equal(r.ok, true);
++  }
++  assert.equal(mgr.getStats().swapCount, 20);
++  assert.equal(mgr.getStats().disposedCount, 19); pos++; }
++{ const mgr = createCapacityLifecycleManager({ buildFn: buildReal });
++  const r1 = mgr.swap({ lot: lots[0], seed: 11 });
++  const r2 = mgr.swap({ lot: lots[1], seed: 11 });
++  assert.notEqual(r1.vertexCount, r2.vertexCount); assert.equal(r2.prevDisposed, true); pos++; }
++{ const mgr = createCapacityLifecycleManager({ buildFn: buildReal });
++  const r1 = mgr.swap({ lot: lots[0], seed: 11 });
++  assert.equal(mgr.acquireReader(r1.id).ok, true);
++  const r2 = mgr.swap({ lot: lots[1], seed: 11 });
++  assert.equal(r2.prevDisposed, false);
++  assert.equal(mgr.releaseReader(r1.id).ok, true); pos++; }
++{ const mgr = createCapacityLifecycleManager({ buildFn: buildReal });
++  const r1 = mgr.swap({ lot: lots[0], seed: 11 });
++  assert.equal(mgr.getActive().id, r1.id); pos++; }
++{ const mgr = createCapacityLifecycleManager({ buildFn: buildReal });
++  mgr.swap({ lot: lots[0], seed: 11 });
++  const rFail = mgr.swap({ lot: lots[1], seed: 11, fail: true });
++  assert.equal(rFail.ok, false); assert.equal(mgr.getStats().failedSwaps, 1); assert.equal(mgr.getStats().disposedCount, 0); pos++; }
++{ const mgr = createCapacityLifecycleManager({ buildFn: buildReal });
++  assert.equal(mgr.getActive(), null); pos++; }
++{ const mgr = createCapacityLifecycleManager({ buildFn: buildReal });
++  mgr.swap({ lot: { ...lots[0], frontageW: lots[0].frontageW + 2 }, seed: 11 });
++  assert.ok(mgr.getActive().vertexCount > 0); pos++; }
++
++// 12 NEG
++assert.throws(() => createCapacityLifecycleManager({})); neg++;
++{ const mgr = createCapacityLifecycleManager({ buildFn: buildReal }); assert.equal(mgr.swap(null).reason, 'INVALID_CONFIG'); neg++; }
++{ const mgr = createCapacityLifecycleManager({ buildFn: buildReal }); assert.equal(mgr.swap({ fail: true }).reason, 'BUILD_FAILED'); neg++; }
++{ const mgr = createCapacityLifecycleManager({ buildFn: () => null }); assert.equal(mgr.swap({}).reason, 'INVALID_BUILT_SECTOR'); neg++; }
++{ const mgr = createCapacityLifecycleManager({ buildFn: () => ({ geometry: {} }) }); assert.equal(mgr.swap({}).reason, 'INVALID_BUILT_SECTOR'); neg++; }
++{ const mgr = createCapacityLifecycleManager({ buildFn: buildReal }); assert.equal(mgr.acquireReader('res_99').reason, 'STALE_OR_UNKNOWN_ENTRY'); neg++; }
++{ const mgr = createCapacityLifecycleManager({ buildFn: buildReal }); assert.equal(mgr.releaseReader('res_99').reason, 'READER_NOT_HELD'); neg++; }
++{ const mgr = createCapacityLifecycleManager({ buildFn: buildReal });
++  const r1 = mgr.swap({ lot: lots[0], seed: 11 }); mgr.swap({ lot: lots[1], seed: 11 });
++  assert.equal(mgr.acquireReader(r1.id).reason, 'STALE_OR_UNKNOWN_ENTRY'); neg++; }
++{ const mgr = createCapacityLifecycleManager({ buildFn: buildReal });
++  const r1 = mgr.swap({ lot: lots[0], seed: 11 }); mgr.acquireReader(r1.id); mgr.releaseReader(r1.id);
++  assert.equal(mgr.releaseReader(r1.id).reason, 'READER_NOT_HELD'); neg++; }
++{ const mgr = createCapacityLifecycleManager({ buildFn: buildReal });
++  mgr.swap({ lot: lots[0], seed: 11 }); const before = mgr.getActive().id;
++  mgr.swap({ lot: lots[1], seed: 11, fail: true });
++  assert.equal(mgr.getActive().id, before); neg++; }
++{ const mgr = createCapacityLifecycleManager({ buildFn: buildReal });
++  assert.equal(mgr.swap('bad').reason, 'INVALID_CONFIG'); neg++; }
++{ const mgr = createCapacityLifecycleManager({ buildFn: buildReal });
++  mgr.swap({ lot: lots[0], seed: 11 }); assert.equal(mgr.getStats().disposedCount, 0); neg++; }
++
++console.log(JSON.stringify({ id: 'VW-565', pos, neg, elapsedMs: +(performance.now() - t0).toFixed(2), status: 'SELF_CHECK_PASS' }));
+diff --git a/web/tw-buildings/research/vw-567/README.md b/web/tw-buildings/research/vw-567/README.md
+new file mode 100644
+index 0000000..2db7402
+--- /dev/null
++++ b/web/tw-buildings/research/vw-567/README.md
+@@ -0,0 +1,7 @@
++# VW-567
++
++- Base: `c24d267347167d932f0bc8b84139ff7ddfd53852`
++- Status: `SELF_CHECK_PASS` (offline CPU; GPU/browser `WAIT_INPUT`)
++- Test: `node --loader ./tools/vw138_three_loader.mjs web/tw-buildings/research/vw-567/override_precedence.test.mjs`
++
++[ENGINE-CONTRACT-1 共同接口及限制](../vw-564/README.md)
+diff --git a/web/tw-buildings/research/vw-567/override_precedence.mjs b/web/tw-buildings/research/vw-567/override_precedence.mjs
+new file mode 100644
+index 0000000..28f4906
+--- /dev/null
++++ b/web/tw-buildings/research/vw-567/override_precedence.mjs
+@@ -0,0 +1,68 @@
++import { CITY_ROLE_SEM } from '../../city/palette.mjs';
++import { openMemberColors, validHex } from '../vw-564/member_colors.mjs';
++
++export function createVariantPrecedenceSession({ building, sector }) {
++  if (!building || !sector) throw Error('INVALID_SESSION_INPUT');
++  const parts = new Map(building.parts.map(({ id, role, color }) => [id, { role, color }]));
++  const writer = openMemberColors(sector, building);
++  const local = new Map(), variant = new Map();
++  let rev = 1, disposed = false;
++  const reject = reason => ({ ok: false, reason, rev });
++  const effective = id => local.get(id) ?? variant.get(id) ?? parts.get(id)?.color;
++
++  function commit(changes, publish) {
++    const result = writer.write(changes);
++    if (!result.ok) return reject(result.reason);
++    publish();
++    return { ok: true, rev: ++rev, indexVersion: result.indexVersion, changed: !!result.edits.length };
++  }
++  return {
++    getRevision: () => rev,
++    isDisposed: () => disposed,
++    getEffectiveColor: id => writer.current()?.getSpan(id) ? effective(id) : undefined,
++    setVariant(map) {
++      if (disposed) return reject('SESSION_DISPOSED');
++      if (!map || typeof map !== 'object' || Array.isArray(map) ||
++          ![null, Object.prototype].includes(Object.getPrototypeOf(map))) return reject('INVALID_VARIANT');
++      const roles = new Map(Object.entries(map));
++      for (const [role, hex] of roles) {
++        if (!Object.hasOwn(CITY_ROLE_SEM, role)) return reject('UNKNOWN_ROLE:' + role);
++        if (!validHex(hex)) return reject('INVALID_COLOR');
++      }
++      const spans = writer.current();
++      if (!spans) return reject('STALE_OR_INVALID');
++      // Replace the variant for the current selection only. Never touch hidden tiers.
++      const selected = new Map(), changes = new Map();
++      for (const id of spans.getAllIds()) {
++        const hex = roles.get(parts.get(id).role);
++        if (hex === undefined && !variant.has(id)) continue;
++        selected.set(id, hex);
++        if (!local.has(id)) changes.set(id, hex ?? null);
++      }
++      return commit(changes, () => {
++        for (const [id, hex] of selected) {
++          if (hex === undefined) variant.delete(id);
++          else variant.set(id, hex);
++        }
++      });
++    },
++    setLocalOverride(id, hex) {
++      if (disposed) return reject('SESSION_DISPOSED');
++      if (!validHex(hex)) return reject('INVALID_COLOR');
++      const result = commit([[id, hex]], () => local.set(id, hex));
++      return result.ok ? { ...result, memberId: id, hex } : result;
++    },
++    clearLocalOverride(id) {
++      if (disposed) return reject('SESSION_DISPOSED');
++      if (!local.has(id)) return reject('NO_LOCAL_OVERRIDE');
++      const result = commit([[id, variant.get(id) ?? null]], () => local.delete(id));
++      return result.ok ? { ...result, effectiveColor: effective(id) } : result;
++    },
++    dispose() {
++      disposed = true;
++      local.clear();
++      variant.clear();
++      return writer.dispose();
++    },
++  };
++}
+diff --git a/web/tw-buildings/research/vw-567/override_precedence.test.mjs b/web/tw-buildings/research/vw-567/override_precedence.test.mjs
+new file mode 100644
+index 0000000..4cd6bb5
+--- /dev/null
++++ b/web/tw-buildings/research/vw-567/override_precedence.test.mjs
+@@ -0,0 +1,64 @@
++import assert from 'node:assert/strict';
++import { performance } from 'node:perf_hooks';
++import { planDistrict } from '../../city/district.mjs';
++import { generateBuilding } from '../../city/grammar.mjs';
++import { bakeSector } from '../../city/bake.mjs';
++import { createVariantPrecedenceSession } from './override_precedence.mjs';
++
++const t0 = performance.now();
++const lot0 = planDistrict(11, 1).lots[0];
++const b0 = generateBuilding(lot0, 11);
++const mk = () => {
++  const s = bakeSector(b0.parts, { keyColors: b0.paletteColors, owner: lot0.id });
++  return { s, sess: createVariantPrecedenceSession({ building: b0, sector: s }) };
++};
++const [m0, m1] = [b0.parts[0].id, b0.parts[1].id];
++
++let pos = 0, neg = 0;
++// 8 POS
++{ const { sess } = mk(); assert.equal(sess.getEffectiveColor(m0), b0.parts[0].color); pos++; }
++{ const { sess } = mk(); assert.equal(sess.setVariant({ cladding: 0x334455 }).ok, true); assert.equal(sess.getEffectiveColor(m0), 0x334455); pos++; }
++{ const { sess } = mk(); sess.setLocalOverride(m0, 0xabcdef); sess.setVariant({ cladding: 0x334455 });
++  assert.equal(sess.getEffectiveColor(m0), 0xabcdef); pos++; }
++{ const { sess } = mk(); sess.setVariant({ cladding: 0x334455 }); sess.setLocalOverride(m0, 0xabcdef);
++  sess.clearLocalOverride(m0); assert.equal(sess.getEffectiveColor(m0), 0x334455); pos++; }
++{ const { sess } = mk(); sess.setLocalOverride(m0, 0xabcdef); sess.clearLocalOverride(m0);
++  assert.equal(sess.getEffectiveColor(m0), b0.parts[0].color); pos++; }
++{ const { sess } = mk(); assert.equal(sess.dispose().alreadyDisposed, false); assert.equal(sess.isDisposed(), true); pos++; }
++{ const { sess } = mk(); sess.dispose(); assert.equal(sess.dispose().alreadyDisposed, true); pos++; }
++{ const { sess } = mk(); sess.setLocalOverride(m0, 0x111111); assert.equal(sess.getEffectiveColor(m1), b0.parts[1].color); pos++; }
++
++// 12 NEG
++// N1 (HISTORICAL BUG): setLocalOverride after dispose MUST fail, no rev bump, no buffer write!
++{ const { s, sess } = mk();
++  const bufBefore = new Float32Array(s.geometry.attributes.aCol.array);
++  const revBefore = sess.getRevision();
++  sess.dispose();
++  const res = sess.setLocalOverride(m0, 0x998877);
++  assert.equal(res.ok, false); assert.equal(res.reason, 'SESSION_DISPOSED');
++  assert.equal(sess.getRevision(), revBefore);
++  assert.deepEqual(s.geometry.attributes.aCol.array, bufBefore); neg++; }
++// N2: setVariant after dispose rejected
++{ const { sess } = mk(); sess.dispose(); assert.equal(sess.setVariant({ cladding: 0x112233 }).reason, 'SESSION_DISPOSED'); neg++; }
++// N3: clearLocalOverride after dispose rejected
++{ const { sess } = mk(); sess.setLocalOverride(m0, 0x111111); sess.dispose(); assert.equal(sess.clearLocalOverride(m0).reason, 'SESSION_DISPOSED'); neg++; }
++// N4: Unknown role in variant rejected, rev unchanged
++{ const { sess } = mk(); const r0 = sess.getRevision(); assert.equal(sess.setVariant({ ghost_role: 0x112233 }).ok, false); assert.equal(sess.getRevision(), r0); neg++; }
++// N5: Unknown member in setLocalOverride rejected
++{ const { sess } = mk(); assert.equal(sess.setLocalOverride('ghost/part', 0x112233).reason, 'UNKNOWN_MEMBER'); neg++; }
++// N6: clearLocalOverride when none set
++{ const { sess } = mk(); assert.equal(sess.clearLocalOverride(m0).reason, 'NO_LOCAL_OVERRIDE'); neg++; }
++// N7: Invalid negative color
++{ const { sess } = mk(); assert.equal(sess.setLocalOverride(m0, -1).reason, 'INVALID_COLOR'); neg++; }
++// N8: Invalid NaN color
++{ const { sess } = mk(); assert.equal(sess.setLocalOverride(m0, NaN).reason, 'INVALID_COLOR'); neg++; }
++// N9: Out of range color
++{ const { sess } = mk(); assert.equal(sess.setLocalOverride(m0, 0x1000000).reason, 'INVALID_COLOR'); neg++; }
++// N10: Invalid variant null
++{ const { sess } = mk(); assert.equal(sess.setVariant(null).reason, 'INVALID_VARIANT'); neg++; }
++// N11: Variant invalid color rejected
++{ const { sess } = mk(); assert.equal(sess.setVariant({ cladding: -1 }).reason, 'INVALID_COLOR'); neg++; }
++// N12: Invalid constructor input throws
++{ assert.throws(() => createVariantPrecedenceSession({ building: null, sector: null })); neg++; }
++
++console.log(JSON.stringify({ id: 'VW-567', pos, neg, elapsedMs: +(performance.now() - t0).toFixed(2), status: 'SELF_CHECK_PASS' }));

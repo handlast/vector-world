@@ -1,0 +1,75 @@
+Vector World Delta Verification Report - Batch 1720 Targeted Fixes (17:10 Audit)
+================================================================================
+Date (PT): 2026-12-29 01:29 -08:00
+Task Brief: handlast/agent-briefs batches/helium-cel-gesture-real-consumer-rework-20261229-1720.md
+Audit Source: handlast/vector-world c0db85b2c1ec0afa339cebf8584710dcff520aa1 reviewed-receipts/helium-20261229-1710-cel-gesture-rework/INDEPENDENT.md
+agent-briefs head: d07eb7cf9f570f6abe0cc21d5a406eca783c7f29
+vector-world base: c24d267347167d932f0bc8b84139ff7ddfd53852
+base tree SHA:     031f1e56c44b5c59385326641c1f3e8a7841e388
+joint head SHA:    525a72f88034088d266e5dc9e1d82f8c72a374dc
+joint tree SHA:    378d99e6d29ec5b9f3eda9357539b7da05669c30
+
+Candidate Tree Availability Check (Explicit WAIT_INPUT Blocker)
+-----------------------------------------------------------------
+- Required cumulative candidate tree 5dd4c1943d799a302a314c49ae98295d1d745831 is NOT present on handlast/vector-world remote (git cat-file -t failed).
+- Remote branch review/creative-material-realism-1 (b1b59d037dcdc64c9d44bc849a350d6d7c1b5f13) has tree dc103cde56d96da4faa6dbaa085cf37e5a82e7e1 and does NOT contain research/vw_636/manualPartTransaction.mjs or tools/creative_corner/.
+- Therefore live wiring into app.mjs / shaders.mjs / render.mjs and full ablation J01 against 5dd4c19 remain WAIT_INPUT. These 6 standalone patches fix every algorithmic counterexample flagged in 17:10 INDEPENDENT.md cleanly off c24d267.
+
+Standalone Patches (6 patches, 20 tests each = 120/120 PASS)
+------------------------------------------------------------
+1. 0001-vw-1720-r1-gesture-simplify-budget.patch (R1/G01-G02: VW-181/613/175/503)
+   - SHA256: 8ad42c618a2f51b9b55dd0ac332b4f863b67f9e1fcb02b429560721d2de49f26
+   - Size:   10551 bytes
+   - Fix:    Restores Douglas-Peucker simplification (8m @ 2/9/81/161 pts -> 1 segment, 176 est children), preserves quantized endpoint, rejects caller childrenPerMeter/maxChildren/budget overrides, rejects 4e-7m zero-length and collapses A->B->A backtracks, enforces fixed 256/1024 budget.
+   - Replay: PASS test_gestureSimplifyAndBudget: 20/20 (2.976 ms)
+   - Reverse: REVERSE_OK
+
+2. 0002-vw-1720-r2-exact-manual-part-spec.patch (R2/G03-G04: VW-671/636/613)
+   - SHA256: db8389fcd5fc5482b0e4cf012825ee01150ae34189ea5f77589563292aa6076c
+   - Size:   9237 bytes
+   - Fix:    Emits EXACT buildManualPartFromSpec keys only: {id, role, widthM, height, depthM, origin:[x,z], baseY, yawRad, construction}. Covers 35/35 real combos; rejects slopes, fake material/yaw/comboKey/plank/framed, and claimedWidthM mismatch.
+   - Replay: PASS test_exactManualPartSpec: 20/20 (2.990 ms)
+   - Reverse: REVERSE_OK
+
+3. 0003-vw-1720-b1-wood-grain-axis-contract.patch (B1/M03: VW-187/393/430/431/671)
+   - SHA256: 427e91ecdead2e4ad6ff96621e3d5ac56c6e5e06ba4e1ad0bfcfab0ba908c92e
+   - Size:   6916 bytes
+   - Fix:    Handles real role:'wood' parts via explicit grainAxis ('x'|'y'|'z'|vec3) or explicit legacyDefaultAxis policy; refuses guessing from dims aspect ratio (2.09 -> 2.11 invariant).
+   - Replay: PASS test_woodGrainAxisContract: 20/20 (1.769 ms)
+   - Reverse: REVERSE_OK
+
+4. 0004-vw-1720-b2b3-point-proximity-mortar.patch (B2/B3/M05: VW-621/671/431/434)
+   - SHA256: 4c2c228cfb3c40f2a144aa5f66dda205e3c4e3231afe8b2a46cfa3917172412c
+   - Size:   9209 bytes
+   - Fix:    Fixes 17:10 regression: computes query POINT distance to neighbor AABBs so far outer face x=0 returns mortarAllowed=false (0.25m away), while seam-facing x=0.24 returns mortarAllowed=true (0.01m away).
+   - Replay: PASS test_pointProximityMortar: 20/20 (1.558 ms)
+   - Reverse: REVERSE_OK
+
+5. 0005-vw-1720-b5-signed-metal-filter-2d.patch (B5/M08: VW-434/671)
+   - SHA256: 97166bde50adba152bfbe1cee3cd125103b5d8fb736983f840f1120b3f8ac2ae
+   - Size:   6779 bytes
+   - Fix:    Accepts signed negative & zero single-axis UV derivatives per GLSL ES 3.00 §8.11 using hypot(abs(duvDx), abs(duvDy)) * sampleMultiplier; rejects only non-finite derivatives.
+   - Replay: PASS test_signedMetalFilter2D: 20/20 (2.195 ms)
+   - Reverse: REVERSE_OK
+
+6. 0006-vw-1720-a1-cel-mode-no-fake-compile.patch (A1/M01: VW-609/431)
+   - SHA256: f72454745f8339e5e09a22f08489afc660dd1b51e1fd7f22649ec82377bc3022
+   - Size:   7549 bytes
+   - Fix:    Removes fake regex shader validation ("this is not GLSL" no longer passes); honestly returns compileStatus='WAIT_WEBGL2' without a real WebGL2 context while preserving U.uFc.value.set() Vector4 w.
+   - Replay: PASS test_celModeNoFakeCompile: 20/20 (1.994 ms)
+   - Reverse: REVERSE_OK
+
+Totals & Roundtrip Verification
+-------------------------------
+- Tests passed: 120/120 PASS (total 13.482 ms)
+- Clean git am replay: OK
+- Reverse check (--check -R): 6/6 REVERSE_OK
+- Reverse apply (-R --index) tree match: 031f1e56c44b5c59385326641c1f3e8a7841e388 == BASE_TREE (OK)
+- Total patch bytes: 50241 bytes
+
+Honest WAIT_INPUT Boundaries
+----------------------------
+- Cumulative candidate tree 5dd4c1943d799a302a314c49ae98295d1d745831 is not reachable on origin (blocks live app.mjs/render.mjs/shaders.mjs wiring and J01 ablation on that exact tree).
+- No GPU/WebGL2 browser compilation or same-camera A1/B/A2 screenshots.
+- No real-device mobile pointer/touch drag verification.
+- No git push, remote branch, PR, or main modification performed.
