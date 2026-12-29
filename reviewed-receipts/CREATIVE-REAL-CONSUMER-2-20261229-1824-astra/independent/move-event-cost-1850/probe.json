@@ -1,0 +1,1336 @@
+{
+  "errors": [],
+  "external": [],
+  "url": "file:///tmp/vw-astra-rootqa.Bir3OA/Vector-World-Corner.html",
+  "browser": "158.0.8127.0",
+  "start": "2026-12-29T10:50:16.477948+00:00",
+  "initial": {
+    "rev": 7,
+    "n": 7,
+    "head": null,
+    "rows": [
+      [
+        "corner/背板",
+        1,
+        {
+          "yawRad": 0,
+          "widthM": 3.2,
+          "depthM": 0.16,
+          "height": 2.45,
+          "baseY": 0.18,
+          "origin": [
+            0,
+            -0.95
+          ]
+        },
+        "metal"
+      ],
+      [
+        "corner/左柱",
+        2,
+        {
+          "yawRad": 0,
+          "widthM": 0.18,
+          "depthM": 0.18,
+          "height": 2.45,
+          "baseY": 0.18,
+          "origin": [
+            -1.51,
+            0.68
+          ]
+        },
+        "wood"
+      ],
+      [
+        "corner/右柱",
+        3,
+        {
+          "yawRad": 0,
+          "widthM": 0.18,
+          "depthM": 0.18,
+          "height": 2.45,
+          "baseY": 0.18,
+          "origin": [
+            1.51,
+            0.68
+          ]
+        },
+        "wood"
+      ],
+      [
+        "corner/顶棚",
+        4,
+        {
+          "yawRad": 0,
+          "widthM": 3.84,
+          "depthM": 2.42,
+          "height": 0.16000000000000014,
+          "baseY": 2.6300000000000003,
+          "origin": [
+            0,
+            -0.1
+          ]
+        },
+        "concrete"
+      ],
+      [
+        "corner/檐板",
+        5,
+        {
+          "yawRad": 0,
+          "widthM": 3.84,
+          "depthM": 0.12,
+          "height": 0.27,
+          "baseY": 2.41,
+          "origin": [
+            0,
+            1.07
+          ]
+        },
+        "tile"
+      ],
+      [
+        "corner/台面",
+        6,
+        {
+          "yawRad": 0,
+          "widthM": 3.46,
+          "depthM": 0.84,
+          "height": 0.11999999999999988,
+          "baseY": 1.11,
+          "origin": [
+            0,
+            0.56
+          ]
+        },
+        "wood"
+      ],
+      [
+        "corner/柜台",
+        7,
+        {
+          "yawRad": 0,
+          "widthM": 2.84,
+          "depthM": 0.52,
+          "height": 0.9300000000000002,
+          "baseY": 0.18,
+          "origin": [
+            0,
+            0.56
+          ]
+        },
+        "wood"
+      ]
+    ],
+    "visible": false,
+    "ghostBuffers": null,
+    "realBuffers": [
+      "f24924e1",
+      "e9487285",
+      "5a0c31e5",
+      "6992d41d",
+      "3c6671d5",
+      "658a7445"
+    ],
+    "ghostTris": null,
+    "gesture": {
+      "active": false,
+      "visible": false,
+      "samples": 0,
+      "points": [],
+      "segmentCount": 0,
+      "newChildren": 0,
+      "totalChildren": 0,
+      "triangles": 0,
+      "host": null,
+      "code": null,
+      "captured": false
+    },
+    "active": "false",
+    "selected": "corner/柜台",
+    "status": "选择下方构件类型开始建造；点选已有构件可拖动手柄调整。",
+    "camera": [
+      6.516323877973297,
+      4.884103701177418,
+      8.082747887101492,
+      -0.15800511391095953,
+      0.32808040591613924,
+      0.055759911899467066,
+      0.9296711587743538
+    ],
+    "metrics": {
+      "legacyManualUv": false,
+      "programs": 7,
+      "drawCalls": 19,
+      "triangles": 50349,
+      "geometries": 19,
+      "textures": 4,
+      "manualVertexBytes": 10080,
+      "manualIndexBytes": 1008,
+      "glassPaneCount": 0,
+      "glassTriangleCount": 0,
+      "glassVertexBytes": 0,
+      "glassIndexBytes": 0,
+      "glassMaterialCount": 1,
+      "glassIntersections": {
+        "supported": true,
+        "status": "SUPPORTED_NON_INTERSECTING",
+        "intersectingPairs": []
+      },
+      "totalChildren": 7
+    },
+    "gl": 0,
+    "gpu": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+    "webgl2": true
+  },
+  "walls": [
+    {
+      "before": {
+        "active": true,
+        "visible": true,
+        "samples": 4,
+        "points": [
+          [
+            0.049486999999999996,
+            4.841235
+          ],
+          [
+            4.720536,
+            1.075428
+          ]
+        ],
+        "segmentCount": 1,
+        "newChildren": 135,
+        "totalChildren": 142,
+        "triangles": 1620,
+        "host": {
+          "kind": "platform",
+          "id": "platform",
+          "topY": 0.18
+        },
+        "code": null,
+        "captured": true
+      },
+      "after": {
+        "rev": 8,
+        "n": 8,
+        "selected": "corner/连绘 8/1",
+        "status": "已建造 1 段 · 一次撤销整笔",
+        "metrics": {
+          "legacyManualUv": false,
+          "programs": 8,
+          "drawCalls": 19,
+          "triangles": 51969,
+          "geometries": 19,
+          "textures": 4,
+          "manualVertexBytes": 204480,
+          "manualIndexBytes": 20448,
+          "glassPaneCount": 0,
+          "glassTriangleCount": 0,
+          "glassVertexBytes": 0,
+          "glassIndexBytes": 0,
+          "glassMaterialCount": 1,
+          "glassIntersections": {
+            "supported": true,
+            "status": "SUPPORTED_NON_INTERSECTING",
+            "intersectingPairs": []
+          },
+          "totalChildren": 142
+        }
+      }
+    },
+    {
+      "before": {
+        "active": false,
+        "visible": false,
+        "samples": 0,
+        "points": [],
+        "segmentCount": 0,
+        "newChildren": 0,
+        "totalChildren": 0,
+        "triangles": 0,
+        "host": null,
+        "code": null,
+        "captured": false
+      },
+      "after": {
+        "rev": 9,
+        "n": 8,
+        "selected": "corner/连绘 8/1",
+        "status": "请从平台或构件的水平顶面起笔",
+        "metrics": {
+          "legacyManualUv": false,
+          "programs": 9,
+          "drawCalls": 18,
+          "triangles": 51969,
+          "geometries": 20,
+          "textures": 4,
+          "manualVertexBytes": 204480,
+          "manualIndexBytes": 20448,
+          "glassPaneCount": 0,
+          "glassTriangleCount": 0,
+          "glassVertexBytes": 0,
+          "glassIndexBytes": 0,
+          "glassMaterialCount": 1,
+          "glassIntersections": {
+            "supported": true,
+            "status": "SUPPORTED_NON_INTERSECTING",
+            "intersectingPairs": []
+          },
+          "totalChildren": 142
+        }
+      }
+    },
+    {
+      "before": {
+        "active": false,
+        "visible": false,
+        "samples": 0,
+        "points": [],
+        "segmentCount": 0,
+        "newChildren": 0,
+        "totalChildren": 0,
+        "triangles": 0,
+        "host": null,
+        "code": null,
+        "captured": false
+      },
+      "after": {
+        "rev": 9,
+        "n": 8,
+        "selected": "corner/连绘 8/1",
+        "status": "已退出连绘",
+        "metrics": {
+          "legacyManualUv": false,
+          "programs": 9,
+          "drawCalls": 19,
+          "triangles": 51969,
+          "geometries": 20,
+          "textures": 4,
+          "manualVertexBytes": 204480,
+          "manualIndexBytes": 20448,
+          "glassPaneCount": 0,
+          "glassTriangleCount": 0,
+          "glassVertexBytes": 0,
+          "glassIndexBytes": 0,
+          "glassMaterialCount": 1,
+          "glassIntersections": {
+            "supported": true,
+            "status": "SUPPORTED_NON_INTERSECTING",
+            "intersectingPairs": []
+          },
+          "totalChildren": 142
+        }
+      }
+    },
+    {
+      "before": {
+        "active": true,
+        "visible": true,
+        "samples": 4,
+        "points": [
+          [
+            -3.5280299999999998,
+            0.403738
+          ],
+          [
+            1.143019,
+            -3.362068
+          ]
+        ],
+        "segmentCount": 1,
+        "newChildren": 135,
+        "totalChildren": 277,
+        "triangles": 1620,
+        "host": {
+          "kind": "platform",
+          "id": "platform",
+          "topY": 0.18
+        },
+        "code": null,
+        "captured": true
+      },
+      "after": {
+        "rev": 10,
+        "n": 9,
+        "selected": "corner/连绘 10/1",
+        "status": "已建造 1 段 · 一次撤销整笔",
+        "metrics": {
+          "legacyManualUv": false,
+          "programs": 9,
+          "drawCalls": 19,
+          "triangles": 53589,
+          "geometries": 20,
+          "textures": 4,
+          "manualVertexBytes": 398880,
+          "manualIndexBytes": 39888,
+          "glassPaneCount": 0,
+          "glassTriangleCount": 0,
+          "glassVertexBytes": 0,
+          "glassIndexBytes": 0,
+          "glassMaterialCount": 1,
+          "glassIntersections": {
+            "supported": true,
+            "status": "SUPPORTED_NON_INTERSECTING",
+            "intersectingPairs": []
+          },
+          "totalChildren": 277
+        }
+      }
+    }
+  ],
+  "small": {
+    "id": "corner/连绘 8/1",
+    "before": {
+      "rev": 8,
+      "n": 8,
+      "metrics": {
+        "legacyManualUv": false,
+        "programs": 8,
+        "drawCalls": 19,
+        "triangles": 51969,
+        "geometries": 19,
+        "textures": 4,
+        "manualVertexBytes": 204480,
+        "manualIndexBytes": 20448,
+        "glassPaneCount": 0,
+        "glassTriangleCount": 0,
+        "glassVertexBytes": 0,
+        "glassIndexBytes": 0,
+        "glassMaterialCount": 1,
+        "glassIntersections": {
+          "supported": true,
+          "status": "SUPPORTED_NON_INTERSECTING",
+          "intersectingPairs": []
+        },
+        "totalChildren": 142
+      },
+      "origin": [
+        2.3850115,
+        2.9583315
+      ],
+      "buffers": [
+        "d5d01489",
+        "f9170545",
+        "b000b265",
+        "66744551",
+        "796d2e95",
+        "bb2c0485"
+      ]
+    },
+    "after": {
+      "rev": 9,
+      "n": 8,
+      "metrics": {
+        "legacyManualUv": false,
+        "programs": 9,
+        "drawCalls": 19,
+        "triangles": 51969,
+        "geometries": 20,
+        "textures": 4,
+        "manualVertexBytes": 204480,
+        "manualIndexBytes": 20448,
+        "glassPaneCount": 0,
+        "glassTriangleCount": 0,
+        "glassVertexBytes": 0,
+        "glassIndexBytes": 0,
+        "glassMaterialCount": 1,
+        "glassIntersections": {
+          "supported": true,
+          "status": "SUPPORTED_NON_INTERSECTING",
+          "intersectingPairs": []
+        },
+        "totalChildren": 142
+      },
+      "origin": [
+        2.503387512101047,
+        2.696031679824398
+      ],
+      "buffers": [
+        "f0df1d29",
+        "f9170545",
+        "b000b265",
+        "66744551",
+        "796d2e95",
+        "bb2c0485"
+      ],
+      "status": "已水平移动 · 可撤销",
+      "gl": 0
+    },
+    "events": {
+      "moves": [
+        {
+          "t": 12982.70000000298,
+          "x": 340.96258544921875,
+          "y": 617.0894775390625,
+          "c": 1
+        },
+        {
+          "t": 13285.20000000298,
+          "x": 344.96258544921875,
+          "y": 616.0894775390625,
+          "c": 1
+        },
+        {
+          "t": 13516.5,
+          "x": 348.96258544921875,
+          "y": 615.0894775390625,
+          "c": 1
+        },
+        {
+          "t": 13726.70000000298,
+          "x": 352.96258544921875,
+          "y": 614.0894775390625,
+          "c": 1
+        },
+        {
+          "t": 14190,
+          "x": 356.96258544921875,
+          "y": 613.0894775390625,
+          "c": 1
+        },
+        {
+          "t": 14395.40000000596,
+          "x": 360.96258544921875,
+          "y": 612.0894775390625,
+          "c": 1
+        },
+        {
+          "t": 14495.90000000596,
+          "x": 364.96258544921875,
+          "y": 611.0894775390625,
+          "c": 1
+        },
+        {
+          "t": 15285.90000000596,
+          "x": 368.96258544921875,
+          "y": 610.0894775390625,
+          "c": 1
+        }
+      ],
+      "geom": [
+        {
+          "t": 13071.10000000894,
+          "isCommitted": false,
+          "rev": 8
+        },
+        {
+          "t": 13287.70000000298,
+          "isCommitted": true,
+          "rev": 8
+        },
+        {
+          "t": 13361.90000000596,
+          "isCommitted": false,
+          "rev": 8
+        },
+        {
+          "t": 13517.20000000298,
+          "isCommitted": true,
+          "rev": 8
+        },
+        {
+          "t": 13660.70000000298,
+          "isCommitted": false,
+          "rev": 8
+        },
+        {
+          "t": 13730.20000000298,
+          "isCommitted": true,
+          "rev": 8
+        },
+        {
+          "t": 13905.40000000596,
+          "isCommitted": false,
+          "rev": 8
+        },
+        {
+          "t": 14190.90000000596,
+          "isCommitted": true,
+          "rev": 8
+        },
+        {
+          "t": 14257.60000000894,
+          "isCommitted": false,
+          "rev": 8
+        },
+        {
+          "t": 14395.70000000298,
+          "isCommitted": true,
+          "rev": 8
+        },
+        {
+          "t": 14425.800000011921,
+          "isCommitted": false,
+          "rev": 8
+        },
+        {
+          "t": 14497.300000011921,
+          "isCommitted": true,
+          "rev": 8
+        },
+        {
+          "t": 14673.90000000596,
+          "isCommitted": false,
+          "rev": 8
+        },
+        {
+          "t": 15286.40000000596,
+          "isCommitted": true,
+          "rev": 8
+        },
+        {
+          "t": 15404,
+          "isCommitted": false,
+          "rev": 8
+        },
+        {
+          "t": 15859.300000011921,
+          "isCommitted": true,
+          "rev": 8
+        },
+        {
+          "t": 16190.300000011921,
+          "isCommitted": true,
+          "rev": 9
+        }
+      ],
+      "frames": [
+        12825.2,
+        12841.8,
+        12858.5,
+        12875.1,
+        12891.8,
+        12908.5,
+        12925.2,
+        12941.8,
+        12958.4,
+        12975.1,
+        13191.8,
+        13208.5,
+        13225.1,
+        13241.7,
+        13258.4,
+        13275.1,
+        13375.1,
+        13425,
+        13441.8,
+        13458.5,
+        13475,
+        13491.8,
+        13508.4,
+        13658.5,
+        13675.1,
+        13691.8,
+        13708.4,
+        13725,
+        13908.5,
+        13941.8,
+        13958.4,
+        13975.1,
+        13991.8,
+        14008.4,
+        14025.1,
+        14041.7,
+        14175.1,
+        14308.4,
+        14341.7,
+        14358.4,
+        14375,
+        14391.7,
+        14458.4,
+        14475,
+        14491.7,
+        14708.4,
+        15025.1,
+        15091.7,
+        15108.4,
+        15125.1,
+        15141.7,
+        15158.3,
+        15175,
+        15208.4,
+        15241.7,
+        15258.3,
+        15275,
+        15758.3,
+        15791.7,
+        15825,
+        15841.7,
+        15858.4,
+        16524.9,
+        16541.7,
+        16558.3,
+        16608.3,
+        16625
+      ],
+      "armed": false
+    },
+    "face": {
+      "world": [
+        0.1537105372796456,
+        0.4000000059604645,
+        4.73151969909668
+      ],
+      "screen": [
+        336.9625731092923,
+        618.0894721203853
+      ],
+      "hit": "corner/连绘 8/1",
+      "target": "CANVAS"
+    },
+    "cancel": false
+  },
+  "dense": {
+    "id": "corner/连绘 8/1",
+    "before": {
+      "rev": 10,
+      "n": 9,
+      "metrics": {
+        "legacyManualUv": false,
+        "programs": 9,
+        "drawCalls": 19,
+        "triangles": 53589,
+        "geometries": 20,
+        "textures": 4,
+        "manualVertexBytes": 398880,
+        "manualIndexBytes": 39888,
+        "glassPaneCount": 0,
+        "glassTriangleCount": 0,
+        "glassVertexBytes": 0,
+        "glassIndexBytes": 0,
+        "glassMaterialCount": 1,
+        "glassIntersections": {
+          "supported": true,
+          "status": "SUPPORTED_NON_INTERSECTING",
+          "intersectingPairs": []
+        },
+        "totalChildren": 277
+      },
+      "origin": [
+        2.503387512101047,
+        2.696031679824398
+      ],
+      "buffers": [
+        "e6bfc3f5",
+        "8084b085",
+        "f4e3bce5",
+        "eee864d5",
+        "2a6af975",
+        "8afe95fd"
+      ]
+    },
+    "after": {
+      "rev": 11,
+      "n": 9,
+      "metrics": {
+        "legacyManualUv": false,
+        "programs": 9,
+        "drawCalls": 19,
+        "triangles": 53589,
+        "geometries": 20,
+        "textures": 4,
+        "manualVertexBytes": 398880,
+        "manualIndexBytes": 39888,
+        "glassPaneCount": 0,
+        "glassTriangleCount": 0,
+        "glassVertexBytes": 0,
+        "glassIndexBytes": 0,
+        "glassMaterialCount": 1,
+        "glassIntersections": {
+          "supported": true,
+          "status": "SUPPORTED_NON_INTERSECTING",
+          "intersectingPairs": []
+        },
+        "totalChildren": 277
+      },
+      "origin": [
+        2.0663379944433817,
+        3.1384636295067194
+      ],
+      "buffers": [
+        "b261f035",
+        "8084b085",
+        "f4e3bce5",
+        "eee864d5",
+        "2a6af975",
+        "8afe95fd"
+      ],
+      "status": "已水平移动 · 可撤销",
+      "gl": 0
+    },
+    "events": {
+      "moves": [
+        {
+          "t": 57284.30000001192,
+          "x": 476.86175537109375,
+          "y": 402.3816833496094,
+          "c": 1
+        },
+        {
+          "t": 57284.30000001192,
+          "x": 476.86175537109375,
+          "y": 402.3816833496094,
+          "c": 1
+        },
+        {
+          "t": 59972.80000001192,
+          "x": 480.86175537109375,
+          "y": 401.3816833496094,
+          "c": 1
+        },
+        {
+          "t": 59972.80000001192,
+          "x": 480.86175537109375,
+          "y": 401.3816833496094,
+          "c": 1
+        },
+        {
+          "t": 62347.80000001192,
+          "x": 484.86175537109375,
+          "y": 400.3816833496094,
+          "c": 1
+        },
+        {
+          "t": 62347.80000001192,
+          "x": 484.86175537109375,
+          "y": 400.3816833496094,
+          "c": 1
+        },
+        {
+          "t": 64191.5,
+          "x": 488.86175537109375,
+          "y": 399.3816833496094,
+          "c": 1
+        },
+        {
+          "t": 64191.5,
+          "x": 488.86175537109375,
+          "y": 399.3816833496094,
+          "c": 1
+        },
+        {
+          "t": 64347.40000000596,
+          "x": 492.86175537109375,
+          "y": 398.3816833496094,
+          "c": 1
+        },
+        {
+          "t": 64347.40000000596,
+          "x": 492.86175537109375,
+          "y": 398.3816833496094,
+          "c": 1
+        },
+        {
+          "t": 65479.70000000298,
+          "x": 496.86175537109375,
+          "y": 397.3816833496094,
+          "c": 1
+        },
+        {
+          "t": 65479.70000000298,
+          "x": 496.86175537109375,
+          "y": 397.3816833496094,
+          "c": 1
+        },
+        {
+          "t": 66631.5,
+          "x": 500.86175537109375,
+          "y": 396.3816833496094,
+          "c": 1
+        },
+        {
+          "t": 66631.5,
+          "x": 500.86175537109375,
+          "y": 396.3816833496094,
+          "c": 1
+        },
+        {
+          "t": 70013.10000000894,
+          "x": 504.86175537109375,
+          "y": 395.3816833496094,
+          "c": 1
+        },
+        {
+          "t": 70013.10000000894,
+          "x": 504.86175537109375,
+          "y": 395.3816833496094,
+          "c": 1
+        }
+      ],
+      "geom": [
+        {
+          "t": 57332,
+          "isCommitted": false,
+          "rev": 10
+        },
+        {
+          "t": 59973.20000000298,
+          "isCommitted": true,
+          "rev": 10
+        },
+        {
+          "t": 60032.10000000894,
+          "isCommitted": false,
+          "rev": 10
+        },
+        {
+          "t": 62348.30000001192,
+          "isCommitted": true,
+          "rev": 10
+        },
+        {
+          "t": 62398.90000000596,
+          "isCommitted": false,
+          "rev": 10
+        },
+        {
+          "t": 64194.80000001192,
+          "isCommitted": true,
+          "rev": 10
+        },
+        {
+          "t": 64286.40000000596,
+          "isCommitted": false,
+          "rev": 10
+        },
+        {
+          "t": 64347.80000001192,
+          "isCommitted": true,
+          "rev": 10
+        },
+        {
+          "t": 64415,
+          "isCommitted": false,
+          "rev": 10
+        },
+        {
+          "t": 65480,
+          "isCommitted": true,
+          "rev": 10
+        },
+        {
+          "t": 65526,
+          "isCommitted": false,
+          "rev": 10
+        },
+        {
+          "t": 66633.5,
+          "isCommitted": true,
+          "rev": 10
+        },
+        {
+          "t": 66690.70000000298,
+          "isCommitted": false,
+          "rev": 10
+        },
+        {
+          "t": 70013.5,
+          "isCommitted": true,
+          "rev": 10
+        },
+        {
+          "t": 70042.10000000894,
+          "isCommitted": false,
+          "rev": 10
+        },
+        {
+          "t": 70057.30000001192,
+          "isCommitted": true,
+          "rev": 10
+        },
+        {
+          "t": 70108.80000001192,
+          "isCommitted": true,
+          "rev": 11
+        }
+      ],
+      "frames": [
+        57273.4,
+        57340,
+        57356.7,
+        59956.6,
+        60039.9,
+        60056.6,
+        62339.8,
+        62406.5,
+        62423.1,
+        64173.1,
+        64273.1,
+        64323.1,
+        64339.8,
+        65473,
+        66623,
+        70006.1,
+        72972.7,
+        72989.4
+      ],
+      "armed": false
+    },
+    "face": {
+      "world": [
+        2.9522969722747803,
+        0.3266666730244954,
+        2.2570496400197344
+      ],
+      "screen": [
+        472.86176024234874,
+        403.38167608768504
+      ],
+      "hit": "corner/连绘 8/1",
+      "target": "CANVAS"
+    },
+    "cancel": false
+  },
+  "dense_cancel": {
+    "id": "corner/连绘 8/1",
+    "before": {
+      "rev": 11,
+      "n": 9,
+      "metrics": {
+        "legacyManualUv": false,
+        "programs": 9,
+        "drawCalls": 19,
+        "triangles": 53589,
+        "geometries": 20,
+        "textures": 4,
+        "manualVertexBytes": 398880,
+        "manualIndexBytes": 39888,
+        "glassPaneCount": 0,
+        "glassTriangleCount": 0,
+        "glassVertexBytes": 0,
+        "glassIndexBytes": 0,
+        "glassMaterialCount": 1,
+        "glassIntersections": {
+          "supported": true,
+          "status": "SUPPORTED_NON_INTERSECTING",
+          "intersectingPairs": []
+        },
+        "totalChildren": 277
+      },
+      "origin": [
+        2.0663379944433817,
+        3.1384636295067194
+      ],
+      "buffers": [
+        "b261f035",
+        "8084b085",
+        "f4e3bce5",
+        "eee864d5",
+        "2a6af975",
+        "8afe95fd"
+      ]
+    },
+    "after": {
+      "rev": 11,
+      "n": 9,
+      "metrics": {
+        "legacyManualUv": false,
+        "programs": 9,
+        "drawCalls": 19,
+        "triangles": 53589,
+        "geometries": 20,
+        "textures": 4,
+        "manualVertexBytes": 398880,
+        "manualIndexBytes": 39888,
+        "glassPaneCount": 0,
+        "glassTriangleCount": 0,
+        "glassVertexBytes": 0,
+        "glassIndexBytes": 0,
+        "glassMaterialCount": 1,
+        "glassIntersections": {
+          "supported": true,
+          "status": "SUPPORTED_NON_INTERSECTING",
+          "intersectingPairs": []
+        },
+        "totalChildren": 277
+      },
+      "origin": [
+        2.0663379944433817,
+        3.1384636295067194
+      ],
+      "buffers": [
+        "b261f035",
+        "8084b085",
+        "f4e3bce5",
+        "eee864d5",
+        "2a6af975",
+        "8afe95fd"
+      ],
+      "status": "已取消",
+      "gl": 0
+    },
+    "events": {
+      "moves": [
+        {
+          "t": 110464.40000000596,
+          "x": 483.0820617675781,
+          "y": 399.6139221191406,
+          "c": 1
+        },
+        {
+          "t": 110464.40000000596,
+          "x": 483.0820617675781,
+          "y": 399.6139221191406,
+          "c": 1
+        },
+        {
+          "t": 110464.40000000596,
+          "x": 483.0820617675781,
+          "y": 399.6139221191406,
+          "c": 1
+        },
+        {
+          "t": 112680.30000001192,
+          "x": 487.0820617675781,
+          "y": 398.6139221191406,
+          "c": 1
+        },
+        {
+          "t": 112680.30000001192,
+          "x": 487.0820617675781,
+          "y": 398.6139221191406,
+          "c": 1
+        },
+        {
+          "t": 112680.30000001192,
+          "x": 487.0820617675781,
+          "y": 398.6139221191406,
+          "c": 1
+        },
+        {
+          "t": 118877.30000001192,
+          "x": 491.0820617675781,
+          "y": 397.6139221191406,
+          "c": 1
+        },
+        {
+          "t": 118877.30000001192,
+          "x": 491.0820617675781,
+          "y": 397.6139221191406,
+          "c": 1
+        },
+        {
+          "t": 118877.30000001192,
+          "x": 491.0820617675781,
+          "y": 397.6139221191406,
+          "c": 1
+        },
+        {
+          "t": 133553.80000001192,
+          "x": 495.0820617675781,
+          "y": 396.6139221191406,
+          "c": 1
+        },
+        {
+          "t": 133553.80000001192,
+          "x": 495.0820617675781,
+          "y": 396.6139221191406,
+          "c": 1
+        },
+        {
+          "t": 133553.80000001192,
+          "x": 495.0820617675781,
+          "y": 396.6139221191406,
+          "c": 1
+        },
+        {
+          "t": 139787.30000001192,
+          "x": 499.0820617675781,
+          "y": 395.6139221191406,
+          "c": 1
+        },
+        {
+          "t": 139787.40000000596,
+          "x": 499.0820617675781,
+          "y": 395.6139221191406,
+          "c": 1
+        },
+        {
+          "t": 139787.40000000596,
+          "x": 499.0820617675781,
+          "y": 395.6139221191406,
+          "c": 1
+        },
+        {
+          "t": 149994.90000000596,
+          "x": 503.0820617675781,
+          "y": 394.6139221191406,
+          "c": 1
+        },
+        {
+          "t": 149994.90000000596,
+          "x": 503.0820617675781,
+          "y": 394.6139221191406,
+          "c": 1
+        },
+        {
+          "t": 149994.90000000596,
+          "x": 503.0820617675781,
+          "y": 394.6139221191406,
+          "c": 1
+        },
+        {
+          "t": 153091,
+          "x": 507.0820617675781,
+          "y": 393.6139221191406,
+          "c": 1
+        },
+        {
+          "t": 153091,
+          "x": 507.0820617675781,
+          "y": 393.6139221191406,
+          "c": 1
+        },
+        {
+          "t": 153091,
+          "x": 507.0820617675781,
+          "y": 393.6139221191406,
+          "c": 1
+        },
+        {
+          "t": 158238.10000000894,
+          "x": 511.0820617675781,
+          "y": 392.6139221191406,
+          "c": 1
+        },
+        {
+          "t": 158238.10000000894,
+          "x": 511.0820617675781,
+          "y": 392.6139221191406,
+          "c": 1
+        },
+        {
+          "t": 158238.10000000894,
+          "x": 511.0820617675781,
+          "y": 392.6139221191406,
+          "c": 1
+        }
+      ],
+      "geom": [
+        {
+          "t": 110878.20000000298,
+          "isCommitted": false,
+          "rev": 11
+        },
+        {
+          "t": 112697.70000000298,
+          "isCommitted": true,
+          "rev": 11
+        },
+        {
+          "t": 113020.40000000596,
+          "isCommitted": false,
+          "rev": 11
+        },
+        {
+          "t": 118880.30000001192,
+          "isCommitted": true,
+          "rev": 11
+        },
+        {
+          "t": 124760.5,
+          "isCommitted": false,
+          "rev": 11
+        },
+        {
+          "t": 133555.80000001192,
+          "isCommitted": true,
+          "rev": 11
+        },
+        {
+          "t": 134319.70000000298,
+          "isCommitted": false,
+          "rev": 11
+        },
+        {
+          "t": 139788,
+          "isCommitted": true,
+          "rev": 11
+        },
+        {
+          "t": 144776,
+          "isCommitted": false,
+          "rev": 11
+        },
+        {
+          "t": 150013.30000001192,
+          "isCommitted": true,
+          "rev": 11
+        },
+        {
+          "t": 150333.90000000596,
+          "isCommitted": false,
+          "rev": 11
+        },
+        {
+          "t": 153091.70000000298,
+          "isCommitted": true,
+          "rev": 11
+        },
+        {
+          "t": 153143.20000000298,
+          "isCommitted": false,
+          "rev": 11
+        },
+        {
+          "t": 158238.70000000298,
+          "isCommitted": true,
+          "rev": 11
+        },
+        {
+          "t": 158457.30000001192,
+          "isCommitted": false,
+          "rev": 11
+        },
+        {
+          "t": 158513.40000000596,
+          "isCommitted": true,
+          "rev": 11
+        }
+      ],
+      "frames": [
+        110454.62,
+        110887.9,
+        110904.6,
+        110921.2,
+        112671.1,
+        113037.8,
+        113121.2,
+        113221.1,
+        133437,
+        134320.3,
+        134353.6,
+        134386.9,
+        134420.2,
+        153069.5,
+        153136.2,
+        153152.8,
+        153169.5,
+        153186.2,
+        158436,
+        158452.7,
+        158469.3,
+        158485.9,
+        161885.9,
+        161902.5
+      ],
+      "armed": false
+    },
+    "face": {
+      "world": [
+        2.8850388526916504,
+        0.3266666730244954,
+        2.401355187098185
+      ],
+      "screen": [
+        479.08204866687777,
+        400.6139308693891
+      ],
+      "hit": "corner/连绘 8/1",
+      "target": "CANVAS"
+    },
+    "cancel": true
+  },
+  "complete": true
+}

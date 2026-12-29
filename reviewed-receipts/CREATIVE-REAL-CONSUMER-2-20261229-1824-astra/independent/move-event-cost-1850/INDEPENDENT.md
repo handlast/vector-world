@@ -1,0 +1,7 @@
+# 18:50–18:53 真实拖移预览工作量探针（不是原生 GPU 基准）
+实际候选 be877b9b22679d4e270b4ed8cc42518af0345d64 的独立离线HTML（b2bf423b... SHA），Chromium 软件WebGL2 SwiftShader。真实UI绘墙、选择父件、点「移动」并可信鼠标移动8个连续坐标然后松手，观察 manual.geometry setter（仅探针，不替换编译、渲染或事务）。两次后续构件增加尝试被拒/退出，最终密板仅9父件、277子件，并非1024上限。事件监听重复注册造成重复记录，按(t,x,y)确定去重，不将重复记录冒充实际新事件。
+- 小板8父件/142子件，8 distinct pointermove，8次非权威preview geometry替换，9次权威恢复/最终替换；rev8→9，实际origin [2.3850115,2.9583315]→[2.5033875,2.6960317]。
+- 密板9父件/277子件，8 distinct pointermove，8次非权威preview geometry替换，9次权威恢复/最终替换；rev10→11，真实origin [2.5033875,2.6960317]→[2.0663380,3.1384636]。同一父件，因部分放置失败/镜头可能改变，不能直接作为小板对密板的因果性能比较。
+- 密板取消：9 distinct pointermove（含结束位置），8次preview geometry替换，rev11→11，origin与6缓冲完全相同，无写。0页面错误/外联，两个移动测得GL0。
+- 原始帧间隔中位/最大约16.7/666.5ms、83.3/3383.1ms、取消33.3/20215.9ms，含软件GPU、脚本调度和布局，不是可靠真实帧率；不可宣称密度单独导致卡顿。真实证据仅为当前每个非零被接受坐标确实触发完整预览几何替换（对应selected_move.mjs:106全板烘焙），不是纯源码猜测。未改变/修复源。
+参考：[Chrome Aligned input events](https://developer.chrome.com/blog/aligning-input-events/) 说明连续输入的帧对齐和离散释放顺序；[Build with Chrome 实际3D项目](https://web.dev/case-studies/buildwithchrome) 把触控/鼠标样本缓存并在帧回调更新。沿原E1/F2，仅当实际全板拖动过重才复用 stroke_input 现有 requestAnimationFrame；直接移动不需完整路径历史，但连绘必须保合并样本与弯折。验最终释放位置、取消零写及真资源预算，别为了这两次非受控帧时数字新造引擎。无新ID、不改产品main。
