@@ -1,0 +1,197 @@
+From e6926c4ee919c62b5c68659ffb346aac78e8574d Mon Sep 17 00:00:00 2001
+From: Gemini Agent <agent@local>
+Date: Tue, 29 Dec 2026 03:24:54 +0000
+Subject: [PATCH 3/6] vw_1107_b3: add glassObliqueSorter ray-plane transparent
+ sorting for equal-depth panes
+
+---
+ research/vw_1107_b3/glassObliqueSorter.mjs    | 81 +++++++++++++++++
+ .../vw_1107_b3/test_glassObliqueSorter.mjs    | 88 +++++++++++++++++++
+ 2 files changed, 169 insertions(+)
+ create mode 100644 research/vw_1107_b3/glassObliqueSorter.mjs
+ create mode 100644 research/vw_1107_b3/test_glassObliqueSorter.mjs
+
+diff --git a/research/vw_1107_b3/glassObliqueSorter.mjs b/research/vw_1107_b3/glassObliqueSorter.mjs
+new file mode 100644
+index 0000000..4bc0817
+--- /dev/null
++++ b/research/vw_1107_b3/glassObliqueSorter.mjs
+@@ -0,0 +1,81 @@
++function isFiniteVec3(v) {
++  return Boolean(v) && Number.isFinite(v.x) && Number.isFinite(v.y) && Number.isFinite(v.z);
++}
++
++function dot(a, b) {
++  return a.x * b.x + a.y * b.y + a.z * b.z;
++}
++
++function sub(a, b) {
++  return { x: a.x - b.x, y: a.y - b.y, z: a.z - b.z };
++}
++
++function norm(v) {
++  const len = Math.hypot(v.x, v.y, v.z);
++  return len < 1e-12 ? null : { x: v.x / len, y: v.y / len, z: v.z / len };
++}
++
++/**
++ * Deterministic back-to-front sorter for non-intersecting transparent panes.
++ * Uses ray-plane intersection distance along the camera view ray (NOT centroid depth alone),
++ * fixing the oblique equal-centroid-depth counterexample (-0.5311473915281819).
++ */
++export function sortTransparentPanes({ panes, cameraPos, targetPos } = {}) {
++  if (!Array.isArray(panes) || panes.length === 0) {
++    return { ok: false, reason: 'empty_panes' };
++  }
++  if (!isFiniteVec3(cameraPos) || !isFiniteVec3(targetPos)) {
++    return { ok: false, reason: 'non_finite_camera' };
++  }
++  const viewDir = norm(sub(targetPos, cameraPos));
++  if (!viewDir) {
++    return { ok: false, reason: 'degenerate_camera_ray' };
++  }
++
++  const seenIds = new Set();
++  const scored = [];
++  for (const p of panes) {
++    if (!p || typeof p.id !== 'string' || !p.id.trim()) {
++      return { ok: false, reason: 'invalid_pane_id' };
++    }
++    if (seenIds.has(p.id)) {
++      return { ok: false, reason: 'duplicate_pane_id' };
++    }
++    seenIds.add(p.id);
++    if (!isFiniteVec3(p.center) || !isFiniteVec3(p.normal)) {
++      return { ok: false, reason: 'non_finite_pane_geometry' };
++    }
++    if (!Number.isFinite(p.alpha) || p.alpha <= 0 || p.alpha > 1) {
++      return { ok: false, reason: 'invalid_alpha' };
++    }
++    if (p.intersectsOther === true) {
++      return { ok: false, status: 'WAIT_INPUT', reason: 'intersecting_oit_unsupported' };
++    }
++    const n = norm(p.normal);
++    if (!n) {
++      return { ok: false, reason: 'degenerate_pane_normal' };
++    }
++    const denom = dot(viewDir, n);
++    let sortDist;
++    let method;
++    if (Math.abs(denom) > 1e-6) {
++      sortDist = dot(sub(p.center, cameraPos), n) / denom;
++      method = 'ray_plane_intersection';
++    } else {
++      sortDist = dot(sub(p.center, cameraPos), viewDir);
++      method = 'centroid_fallback';
++    }
++    if (!Number.isFinite(sortDist)) {
++      return { ok: false, reason: 'non_finite_depth' };
++    }
++    scored.push({ id: p.id, sortDist: Number(sortDist.toFixed(6)), method, alpha: p.alpha });
++  }
++
++  // Far-to-near (back-to-front) order; deterministic ID tie-breaker
++  scored.sort((a, b) => (b.sortDist !== a.sortDist ? b.sortDist - a.sortDist : a.id.localeCompare(b.id)));
++  return {
++    ok: true,
++    orderedIds: scored.map((s) => s.id),
++    details: scored,
++  };
++}
+diff --git a/research/vw_1107_b3/test_glassObliqueSorter.mjs b/research/vw_1107_b3/test_glassObliqueSorter.mjs
+new file mode 100644
+index 0000000..4190126
+--- /dev/null
++++ b/research/vw_1107_b3/test_glassObliqueSorter.mjs
+@@ -0,0 +1,88 @@
++import assert from 'node:assert/strict';
++import { performance } from 'node:perf_hooks';
++import { sortTransparentPanes } from './glassObliqueSorter.mjs';
++
++let passed = 0;
++const t0 = performance.now();
++function test(name, fn) { fn(); passed += 1; }
++
++// Historical 11:03 oblique equal-centroid-depth counterexample
++const hot = { id: 'hot', center: { x: -0.5, y: 1, z: 0.5 }, normal: { x: 1, y: 0, z: 0 }, alpha: 0.5 };
++const cold = { id: 'cold', center: { x: 0.5, y: 1, z: -0.5 }, normal: { x: 1, y: 0, z: 0 }, alpha: 0.5 };
++const camOblique = { x: 5, y: 1, z: 5 };
++const target = { x: 0, y: 1, z: 0 };
++
++// 8 Positive tests
++test('pos_1_oblique_order_hot_then_cold', () => {
++  const r = sortTransparentPanes({ panes: [hot, cold], cameraPos: camOblique, targetPos: target });
++  assert.equal(r.ok, true);
++  assert.deepEqual(r.orderedIds, ['hot', 'cold']);
++});
++
++test('pos_2_permutation_invariant', () => {
++  const a = sortTransparentPanes({ panes: [hot, cold], cameraPos: camOblique, targetPos: target });
++  const b = sortTransparentPanes({ panes: [cold, hot], cameraPos: camOblique, targetPos: target });
++  assert.deepEqual(a.orderedIds, b.orderedIds);
++});
++
++test('pos_3_opposite_camera_reverses_order', () => {
++  const r = sortTransparentPanes({ panes: [hot, cold], cameraPos: { x: -5, y: 1, z: -5 }, targetPos: target });
++  assert.equal(r.ok, true);
++  assert.deepEqual(r.orderedIds, ['cold', 'hot']);
++});
++
++test('pos_4_frontal_control_parallel_panes', () => {
++  const p1 = { id: 'near', center: { x: 0, y: 1, z: 1 }, normal: { x: 0, y: 0, z: 1 }, alpha: 0.5 };
++  const p2 = { id: 'far', center: { x: 0, y: 1, z: -1 }, normal: { x: 0, y: 0, z: 1 }, alpha: 0.5 };
++  const r = sortTransparentPanes({ panes: [p1, p2], cameraPos: { x: 0, y: 1, z: 5 }, targetPos: target });
++  assert.deepEqual(r.orderedIds, ['far', 'near']);
++});
++
++test('pos_5_ray_plane_method_used', () => {
++  const r = sortTransparentPanes({ panes: [hot, cold], cameraPos: camOblique, targetPos: target });
++  assert.equal(r.details[0].method, 'ray_plane_intersection');
++});
++
++test('pos_6_three_pane_stack', () => {
++  const p1 = { id: 'a', center: { x: 0, y: 1, z: 2 }, normal: { x: 0, y: 0, z: 1 }, alpha: 0.4 };
++  const p2 = { id: 'b', center: { x: 0, y: 1, z: 0 }, normal: { x: 0, y: 0, z: 1 }, alpha: 0.4 };
++  const p3 = { id: 'c', center: { x: 0, y: 1, z: -2 }, normal: { x: 0, y: 0, z: 1 }, alpha: 0.4 };
++  const r = sortTransparentPanes({ panes: [p1, p3, p2], cameraPos: { x: 0, y: 1, z: 6 }, targetPos: target });
++  assert.deepEqual(r.orderedIds, ['c', 'b', 'a']);
++});
++
++test('pos_7_edge_on_uses_centroid_fallback', () => {
++  const p = { id: 'edge', center: { x: 0, y: 1, z: 0 }, normal: { x: 0, y: 1, z: 0 }, alpha: 0.5 };
++  const r = sortTransparentPanes({ panes: [p], cameraPos: { x: 5, y: 1, z: 0 }, targetPos: target });
++  assert.equal(r.ok, true);
++  assert.equal(r.details[0].method, 'centroid_fallback');
++});
++
++test('pos_8_equal_distance_tie_breaker_deterministic', () => {
++  const pA = { id: 'a', center: { x: 0, y: 1, z: 0 }, normal: { x: 0, y: 0, z: 1 }, alpha: 0.5 };
++  const pB = { id: 'b', center: { x: 0, y: 1, z: 0 }, normal: { x: 0, y: 0, z: 1 }, alpha: 0.5 };
++  const r1 = sortTransparentPanes({ panes: [pB, pA], cameraPos: { x: 0, y: 1, z: 5 }, targetPos: target });
++  const r2 = sortTransparentPanes({ panes: [pA, pB], cameraPos: { x: 0, y: 1, z: 5 }, targetPos: target });
++  assert.deepEqual(r1.orderedIds, ['a', 'b']);
++  assert.deepEqual(r2.orderedIds, ['a', 'b']);
++});
++
++// 12 Negative tests
++test('neg_1_no_args', () => { assert.equal(sortTransparentPanes().reason, 'empty_panes'); });
++test('neg_2_empty_array', () => { assert.equal(sortTransparentPanes({ panes: [], cameraPos: camOblique, targetPos: target }).reason, 'empty_panes'); });
++test('neg_3_nan_camera', () => { assert.equal(sortTransparentPanes({ panes: [hot], cameraPos: { x: NaN, y: 1, z: 5 }, targetPos: target }).reason, 'non_finite_camera'); });
++test('neg_4_degenerate_camera_ray', () => { assert.equal(sortTransparentPanes({ panes: [hot], cameraPos: target, targetPos: target }).reason, 'degenerate_camera_ray'); });
++test('neg_5_blank_pane_id', () => { assert.equal(sortTransparentPanes({ panes: [{ ...hot, id: ' ' }], cameraPos: camOblique, targetPos: target }).reason, 'invalid_pane_id'); });
++test('neg_6_duplicate_pane_id', () => { assert.equal(sortTransparentPanes({ panes: [hot, { ...hot }], cameraPos: camOblique, targetPos: target }).reason, 'duplicate_pane_id'); });
++test('neg_7_nan_pane_center', () => { assert.equal(sortTransparentPanes({ panes: [{ ...hot, center: { x: NaN, y: 1, z: 0 } }], cameraPos: camOblique, targetPos: target }).reason, 'non_finite_pane_geometry'); });
++test('neg_8_nan_alpha', () => { assert.equal(sortTransparentPanes({ panes: [{ ...hot, alpha: NaN }], cameraPos: camOblique, targetPos: target }).reason, 'invalid_alpha'); });
++test('neg_9_zero_alpha', () => { assert.equal(sortTransparentPanes({ panes: [{ ...hot, alpha: 0 }], cameraPos: camOblique, targetPos: target }).reason, 'invalid_alpha'); });
++test('neg_10_alpha_over_one', () => { assert.equal(sortTransparentPanes({ panes: [{ ...hot, alpha: 1.5 }], cameraPos: camOblique, targetPos: target }).reason, 'invalid_alpha'); });
++test('neg_11_intersecting_oit_wait_input', () => {
++  const r = sortTransparentPanes({ panes: [{ ...hot, intersectsOther: true }], cameraPos: camOblique, targetPos: target });
++  assert.equal(r.ok, false);
++  assert.equal(r.status, 'WAIT_INPUT');
++});
++test('neg_12_degenerate_normal', () => { assert.equal(sortTransparentPanes({ panes: [{ ...hot, normal: { x: 0, y: 0, z: 0 } }], cameraPos: camOblique, targetPos: target }).reason, 'degenerate_pane_normal'); });
++
++console.log(`PASS test_glassObliqueSorter: ${passed}/20 (${(performance.now() - t0).toFixed(3)} ms)`);
+-- 
+2.39.5
+

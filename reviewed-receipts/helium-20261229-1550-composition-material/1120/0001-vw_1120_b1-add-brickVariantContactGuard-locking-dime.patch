@@ -1,0 +1,151 @@
+From 1e3b92f27cc0818e1475b1d67f2a8f300dc3e610 Mon Sep 17 00:00:00 2001
+From: Gemini Agent <agent@local>
+Date: Tue, 29 Dec 2026 03:41:05 +0000
+Subject: [PATCH 1/5] vw_1120_b1: add brickVariantContactGuard locking
+ dimensions on contactLocked bricks
+
+---
+ .../vw_1120_b1/brickVariantContactGuard.mjs   | 56 ++++++++++++++++
+ .../test_brickVariantContactGuard.mjs         | 67 +++++++++++++++++++
+ 2 files changed, 123 insertions(+)
+ create mode 100644 research/vw_1120_b1/brickVariantContactGuard.mjs
+ create mode 100644 research/vw_1120_b1/test_brickVariantContactGuard.mjs
+
+diff --git a/research/vw_1120_b1/brickVariantContactGuard.mjs b/research/vw_1120_b1/brickVariantContactGuard.mjs
+new file mode 100644
+index 0000000..8ca671a
+--- /dev/null
++++ b/research/vw_1120_b1/brickVariantContactGuard.mjs
+@@ -0,0 +1,56 @@
++/**
++ * Generates deterministic brick visual variation while strictly preserving
++ * physical contact dimensions when contactLocked=true, and rejecting non-finite scales/insets.
++ * Fixes 00:20 s1: 6/8 seeds shrank 0.45x0.22m brick and accepted NaN/Infinity overrides.
++ */
++export function buildBrickVariant({
++  unitId,
++  widthM = 0.45,
++  heightM = 0.22,
++  seed = 1,
++  contactLocked = true,
++  widthScale = 1.0,
++  heightScale = 1.0,
++  cornerInsetM = 0.0,
++} = {}) {
++  if (typeof unitId !== 'string' || !unitId.trim()) {
++    return { ok: false, reason: 'invalid_unit_id' };
++  }
++  if (!Number.isFinite(widthM) || widthM <= 0 || !Number.isFinite(heightM) || heightM <= 0) {
++    return { ok: false, reason: 'invalid_base_dims' };
++  }
++  if (!Number.isInteger(seed) || seed < 0) {
++    return { ok: false, reason: 'invalid_seed' };
++  }
++  if (!Number.isFinite(widthScale) || widthScale <= 0 || widthScale > 1.2) {
++    return { ok: false, reason: 'invalid_width_scale' };
++  }
++  if (!Number.isFinite(heightScale) || heightScale <= 0 || heightScale > 1.2) {
++    return { ok: false, reason: 'invalid_height_scale' };
++  }
++  if (!Number.isFinite(cornerInsetM) || cornerInsetM < 0 || cornerInsetM >= Math.min(widthM, heightM) * 0.5) {
++    return { ok: false, reason: 'invalid_corner_inset' };
++  }
++  if (contactLocked && (Math.abs(widthScale - 1.0) > 1e-9 || Math.abs(heightScale - 1.0) > 1e-9)) {
++    return { ok: false, reason: 'contact_locked_dimension_violation' };
++  }
++
++  // Visual tonal/micro-roughness variation only; NEVER shrink contact edges when locked
++  const hash = ((seed * 2654435761) >>> 0) / 0xffffffff;
++  const effectiveWidthM = Number((widthM * widthScale).toFixed(6));
++  const effectiveHeightM = Number((heightM * heightScale).toFixed(6));
++  const colorJitter = Number(((hash - 0.5) * 0.06).toFixed(6));
++
++  return {
++    ok: true,
++    unitId,
++    seed,
++    contactLocked,
++    effectiveWidthM,
++    effectiveHeightM,
++    widthDeltaM: Number((effectiveWidthM - widthM).toFixed(6)),
++    heightDeltaM: Number((effectiveHeightM - heightM).toFixed(6)),
++    cornerInsetM,
++    colorJitter,
++  };
++}
+diff --git a/research/vw_1120_b1/test_brickVariantContactGuard.mjs b/research/vw_1120_b1/test_brickVariantContactGuard.mjs
+new file mode 100644
+index 0000000..706a974
+--- /dev/null
++++ b/research/vw_1120_b1/test_brickVariantContactGuard.mjs
+@@ -0,0 +1,67 @@
++import assert from 'node:assert/strict';
++import { performance } from 'node:perf_hooks';
++import { buildBrickVariant } from './brickVariantContactGuard.mjs';
++
++let passed = 0;
++const t0 = performance.now();
++function test(name, fn) { fn(); passed += 1; }
++
++// 8 Positive tests
++test('pos_1_seeds_1_to_8_zero_shrinkage', () => {
++  for (let seed = 1; seed <= 8; seed += 1) {
++    const r = buildBrickVariant({ unitId: 'r0c0', widthM: 0.45, heightM: 0.22, seed, contactLocked: true });
++    assert.equal(r.ok, true);
++    assert.equal(r.effectiveWidthM, 0.45);
++    assert.equal(r.effectiveHeightM, 0.22);
++    assert.equal(r.widthDeltaM, 0);
++    assert.equal(r.heightDeltaM, 0);
++  }
++});
++test('pos_2_deterministic_jitter', () => {
++  const a = buildBrickVariant({ unitId: 'r0c0', seed: 3 });
++  const b = buildBrickVariant({ unitId: 'r0c0', seed: 3 });
++  assert.equal(a.colorJitter, b.colorJitter);
++});
++test('pos_3_different_seeds_vary_tone', () => {
++  const a = buildBrickVariant({ unitId: 'r0c0', seed: 1 });
++  const b = buildBrickVariant({ unitId: 'r0c0', seed: 2 });
++  assert.notEqual(a.colorJitter, b.colorJitter);
++});
++test('pos_4_unlocked_allows_custom_width_scale', () => {
++  const r = buildBrickVariant({ unitId: 'r0c0', contactLocked: false, widthScale: 0.95 });
++  assert.equal(r.ok, true);
++  assert.equal(r.effectiveWidthM, 0.4275);
++});
++test('pos_5_unlocked_allows_custom_height_scale', () => {
++  const r = buildBrickVariant({ unitId: 'r0c0', contactLocked: false, heightScale: 0.9 });
++  assert.equal(r.ok, true);
++  assert.equal(r.effectiveHeightM, 0.198);
++});
++test('pos_6_valid_corner_inset', () => {
++  const r = buildBrickVariant({ unitId: 'r0c0', cornerInsetM: 0.005 });
++  assert.equal(r.ok, true);
++  assert.equal(r.cornerInsetM, 0.005);
++});
++test('pos_7_zero_seed_allowed', () => {
++  assert.equal(buildBrickVariant({ unitId: 'r0c0', seed: 0 }).ok, true);
++});
++test('pos_8_color_jitter_bounded', () => {
++  const r = buildBrickVariant({ unitId: 'r0c0', seed: 999 });
++  assert.equal(Math.abs(r.colorJitter) <= 0.03, true);
++});
++
++// 12 Negative tests
++test('neg_1_no_args', () => { assert.equal(buildBrickVariant().reason, 'invalid_unit_id'); });
++test('neg_2_blank_unit_id', () => { assert.equal(buildBrickVariant({ unitId: '  ' }).reason, 'invalid_unit_id'); });
++test('neg_3_zero_width', () => { assert.equal(buildBrickVariant({ unitId: 'r', widthM: 0 }).reason, 'invalid_base_dims'); });
++test('neg_4_negative_height', () => { assert.equal(buildBrickVariant({ unitId: 'r', heightM: -0.1 }).reason, 'invalid_base_dims'); });
++test('neg_5_negative_seed', () => { assert.equal(buildBrickVariant({ unitId: 'r', seed: -1 }).reason, 'invalid_seed'); });
++test('neg_6_float_seed', () => { assert.equal(buildBrickVariant({ unitId: 'r', seed: 1.5 }).reason, 'invalid_seed'); });
++test('neg_7_nan_width_scale', () => { assert.equal(buildBrickVariant({ unitId: 'r', widthScale: NaN }).reason, 'invalid_width_scale'); });
++test('neg_8_infinity_corner_inset', () => { assert.equal(buildBrickVariant({ unitId: 'r', cornerInsetM: Infinity }).reason, 'invalid_corner_inset'); });
++test('neg_9_negative_corner_inset', () => { assert.equal(buildBrickVariant({ unitId: 'r', cornerInsetM: -0.01 }).reason, 'invalid_corner_inset'); });
++test('neg_10_corner_inset_too_large', () => { assert.equal(buildBrickVariant({ unitId: 'r', widthM: 0.45, heightM: 0.22, cornerInsetM: 0.15 }).reason, 'invalid_corner_inset'); });
++test('neg_11_contact_locked_width_shrink_rejected', () => { assert.equal(buildBrickVariant({ unitId: 'r', contactLocked: true, widthScale: 0.985 }).reason, 'contact_locked_dimension_violation'); });
++test('neg_12_contact_locked_height_shrink_rejected', () => { assert.equal(buildBrickVariant({ unitId: 'r', contactLocked: true, heightScale: 0.988 }).reason, 'contact_locked_dimension_violation'); });
++
++console.log(`PASS test_brickVariantContactGuard: ${passed}/20 (${(performance.now() - t0).toFixed(3)} ms)`);
+-- 
+2.39.5
+

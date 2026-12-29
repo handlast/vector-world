@@ -1,0 +1,224 @@
+From 414685309600f96701fde643561a68bad1432b6c Mon Sep 17 00:00:00 2001
+From: Gemini Agent <agent@local>
+Date: Tue, 29 Dec 2026 03:41:05 +0000
+Subject: [PATCH 5/5] vw_1120_b5: add rotatedWallOpeningBasis projecting 3D
+ openings onto rotated wall basis
+
+---
+ .../vw_1120_b5/rotatedWallOpeningBasis.mjs    |  66 +++++++++
+ .../test_rotatedWallOpeningBasis.mjs          | 130 ++++++++++++++++++
+ 2 files changed, 196 insertions(+)
+ create mode 100644 research/vw_1120_b5/rotatedWallOpeningBasis.mjs
+ create mode 100644 research/vw_1120_b5/test_rotatedWallOpeningBasis.mjs
+
+diff --git a/research/vw_1120_b5/rotatedWallOpeningBasis.mjs b/research/vw_1120_b5/rotatedWallOpeningBasis.mjs
+new file mode 100644
+index 0000000..6a1c40d
+--- /dev/null
++++ b/research/vw_1120_b5/rotatedWallOpeningBasis.mjs
+@@ -0,0 +1,66 @@
++function isFiniteVec3(v) {
++  return Boolean(v) && Number.isFinite(v.x) && Number.isFinite(v.y) && Number.isFinite(v.z);
++}
++
++/**
++ * Projects a 3D world-space rectangular opening onto a rotated host wall's true
++ * orthonormal local basis (u along wall width, v along world +Y, w normal to wall).
++ * Fixes 02:01 p2: yaw=0.37 yielded 0.932328m instead of 1.0m, and yaw=pi/2 falsely failed DEGENERATE_OPENING.
++ */
++export function projectRotatedWallOpening({
++  wallCenter,
++  wallWidthM,
++  wallHeightM,
++  yawRad = 0,
++  worldPointA,
++  worldPointB,
++} = {}) {
++  if (!isFiniteVec3(wallCenter)) {
++    return { ok: false, reason: 'non_finite_wall_center' };
++  }
++  if (!Number.isFinite(wallWidthM) || wallWidthM <= 0 || !Number.isFinite(wallHeightM) || wallHeightM <= 0) {
++    return { ok: false, reason: 'invalid_wall_dims' };
++  }
++  if (!Number.isFinite(yawRad)) {
++    return { ok: false, reason: 'non_finite_yaw' };
++  }
++  if (!isFiniteVec3(worldPointA) || !isFiniteVec3(worldPointB)) {
++    return { ok: false, reason: 'non_finite_opening_points' };
++  }
++
++  const c = Math.cos(yawRad);
++  const s = Math.sin(yawRad);
++  // Wall tangent (u) in XZ plane: (cos(yaw), 0, -sin(yaw))
++  const toLocal = (p) => {
++    const dx = p.x - wallCenter.x;
++    const dy = p.y - wallCenter.y;
++    const dz = p.z - wallCenter.z;
++    const u = c * dx - s * dz + wallWidthM * 0.5;
++    const v = dy + wallHeightM * 0.5;
++    return { u, v };
++  };
++
++  const a = toLocal(worldPointA);
++  const b = toLocal(worldPointB);
++  const uMin = Math.min(a.u, b.u);
++  const uMax = Math.max(a.u, b.u);
++  const vMin = Math.min(a.v, b.v);
++  const vMax = Math.max(a.v, b.v);
++
++  if (uMax - uMin < 1e-4 || vMax - vMin < 1e-4) {
++    return { ok: false, reason: 'degenerate_opening' };
++  }
++  if (uMin < -1e-6 || uMax > wallWidthM + 1e-6 || vMin < -1e-6 || vMax > wallHeightM + 1e-6) {
++    return { ok: false, reason: 'opening_out_of_wall_bounds' };
++  }
++
++  return {
++    ok: true,
++    uMin: Number(Math.max(0, uMin).toFixed(6)),
++    uMax: Number(Math.min(wallWidthM, uMax).toFixed(6)),
++    vMin: Number(Math.max(0, vMin).toFixed(6)),
++    vMax: Number(Math.min(wallHeightM, vMax).toFixed(6)),
++    openingWidthM: Number((uMax - uMin).toFixed(6)),
++    openingHeightM: Number((vMax - vMin).toFixed(6)),
++  };
++}
+diff --git a/research/vw_1120_b5/test_rotatedWallOpeningBasis.mjs b/research/vw_1120_b5/test_rotatedWallOpeningBasis.mjs
+new file mode 100644
+index 0000000..934c766
+--- /dev/null
++++ b/research/vw_1120_b5/test_rotatedWallOpeningBasis.mjs
+@@ -0,0 +1,130 @@
++import assert from 'node:assert/strict';
++import { performance } from 'node:perf_hooks';
++import { projectRotatedWallOpening } from './rotatedWallOpeningBasis.mjs';
++
++let passed = 0;
++const t0 = performance.now();
++function test(name, fn) { fn(); passed += 1; }
++
++function worldAtLocal(center, yaw, uOff, vOff) {
++  return {
++    x: center.x + Math.cos(yaw) * uOff,
++    y: center.y + vOff,
++    z: center.z - Math.sin(yaw) * uOff,
++  };
++}
++
++const center = { x: 3, y: 3.5, z: 4 }; // baseY=2, height=3 => center.y=3.5
++
++// 8 Positive tests
++test('pos_1_yaw_0_exact_1m_opening', () => {
++  const r = projectRotatedWallOpening({
++    wallCenter: center, wallWidthM: 4, wallHeightM: 3, yawRad: 0,
++    worldPointA: worldAtLocal(center, 0, -0.5, -1.5),
++    worldPointB: worldAtLocal(center, 0, 0.5, 0.5),
++  });
++  assert.equal(r.ok, true);
++  assert.equal(r.openingWidthM, 1);
++  assert.equal(r.openingHeightM, 2);
++});
++test('pos_2_yaw_037_exact_1m_opening', () => {
++  const r = projectRotatedWallOpening({
++    wallCenter: center, wallWidthM: 4, wallHeightM: 3, yawRad: 0.37,
++    worldPointA: worldAtLocal(center, 0.37, -0.5, -1.5),
++    worldPointB: worldAtLocal(center, 0.37, 0.5, 0.5),
++  });
++  assert.equal(r.ok, true);
++  assert.equal(r.openingWidthM, 1);
++  assert.equal(r.openingHeightM, 2);
++});
++test('pos_3_yaw_pi_half_exact_1m_opening', () => {
++  const r = projectRotatedWallOpening({
++    wallCenter: center, wallWidthM: 4, wallHeightM: 3, yawRad: Math.PI / 2,
++    worldPointA: worldAtLocal(center, Math.PI / 2, -0.5, -1.5),
++    worldPointB: worldAtLocal(center, Math.PI / 2, 0.5, 0.5),
++  });
++  assert.equal(r.ok, true);
++  assert.equal(r.openingWidthM, 1);
++  assert.equal(r.openingHeightM, 2);
++});
++test('pos_4_yaw_pi_exact_1m_opening', () => {
++  const r = projectRotatedWallOpening({
++    wallCenter: center, wallWidthM: 4, wallHeightM: 3, yawRad: Math.PI,
++    worldPointA: worldAtLocal(center, Math.PI, -0.5, -1.5),
++    worldPointB: worldAtLocal(center, Math.PI, 0.5, 0.5),
++  });
++  assert.equal(r.ok, true);
++  assert.equal(r.openingWidthM, 1);
++});
++test('pos_5_reversed_point_order_invariant', () => {
++  const a = worldAtLocal(center, 0.37, -0.5, -1.5);
++  const b = worldAtLocal(center, 0.37, 0.5, 0.5);
++  const r1 = projectRotatedWallOpening({ wallCenter: center, wallWidthM: 4, wallHeightM: 3, yawRad: 0.37, worldPointA: a, worldPointB: b });
++  const r2 = projectRotatedWallOpening({ wallCenter: center, wallWidthM: 4, wallHeightM: 3, yawRad: 0.37, worldPointA: b, worldPointB: a });
++  assert.deepEqual(r1, r2);
++});
++test('pos_6_local_u_centered_at_1_5_to_2_5', () => {
++  const r = projectRotatedWallOpening({
++    wallCenter: center, wallWidthM: 4, wallHeightM: 3, yawRad: 0.37,
++    worldPointA: worldAtLocal(center, 0.37, -0.5, -1.5),
++    worldPointB: worldAtLocal(center, 0.37, 0.5, 0.5),
++  });
++  assert.equal(r.uMin, 1.5);
++  assert.equal(r.uMax, 2.5);
++  assert.equal(r.vMin, 0);
++  assert.equal(r.vMax, 2);
++});
++test('pos_7_negative_yaw_supported', () => {
++  const r = projectRotatedWallOpening({
++    wallCenter: center, wallWidthM: 4, wallHeightM: 3, yawRad: -0.78,
++    worldPointA: worldAtLocal(center, -0.78, -0.5, -1.0),
++    worldPointB: worldAtLocal(center, -0.78, 0.5, 1.0),
++  });
++  assert.equal(r.ok, true);
++  assert.equal(r.openingWidthM, 1);
++});
++test('pos_8_full_wall_opening_allowed', () => {
++  const r = projectRotatedWallOpening({
++    wallCenter: center, wallWidthM: 4, wallHeightM: 3, yawRad: 0,
++    worldPointA: worldAtLocal(center, 0, -2, -1.5),
++    worldPointB: worldAtLocal(center, 0, 2, 1.5),
++  });
++  assert.equal(r.ok, true);
++  assert.equal(r.openingWidthM, 4);
++});
++
++// 12 Negative tests
++test('neg_1_no_args', () => { assert.equal(projectRotatedWallOpening().reason, 'non_finite_wall_center'); });
++test('neg_2_nan_center', () => { assert.equal(projectRotatedWallOpening({ wallCenter: { x: NaN, y: 0, z: 0 } }).reason, 'non_finite_wall_center'); });
++test('neg_3_zero_wall_width', () => { assert.equal(projectRotatedWallOpening({ wallCenter: center, wallWidthM: 0, wallHeightM: 3 }).reason, 'invalid_wall_dims'); });
++test('neg_4_negative_wall_height', () => { assert.equal(projectRotatedWallOpening({ wallCenter: center, wallWidthM: 4, wallHeightM: -1 }).reason, 'invalid_wall_dims'); });
++test('neg_5_nan_yaw', () => { assert.equal(projectRotatedWallOpening({ wallCenter: center, wallWidthM: 4, wallHeightM: 3, yawRad: NaN }).reason, 'non_finite_yaw'); });
++test('neg_6_missing_point_a', () => { assert.equal(projectRotatedWallOpening({ wallCenter: center, wallWidthM: 4, wallHeightM: 3, worldPointB: center }).reason, 'non_finite_opening_points'); });
++test('neg_7_infinity_point_b', () => { assert.equal(projectRotatedWallOpening({ wallCenter: center, wallWidthM: 4, wallHeightM: 3, worldPointA: center, worldPointB: { x: Infinity, y: 0, z: 0 } }).reason, 'non_finite_opening_points'); });
++test('neg_8_degenerate_zero_width', () => {
++  const a = worldAtLocal(center, 0, 0, -1);
++  const b = worldAtLocal(center, 0, 0, 1);
++  assert.equal(projectRotatedWallOpening({ wallCenter: center, wallWidthM: 4, wallHeightM: 3, yawRad: 0, worldPointA: a, worldPointB: b }).reason, 'degenerate_opening');
++});
++test('neg_9_degenerate_zero_height', () => {
++  const a = worldAtLocal(center, 0, -1, 0);
++  const b = worldAtLocal(center, 0, 1, 0);
++  assert.equal(projectRotatedWallOpening({ wallCenter: center, wallWidthM: 4, wallHeightM: 3, yawRad: 0, worldPointA: a, worldPointB: b }).reason, 'degenerate_opening');
++});
++test('neg_10_out_of_bounds_left', () => {
++  const a = worldAtLocal(center, 0, -3, -1);
++  const b = worldAtLocal(center, 0, 0, 1);
++  assert.equal(projectRotatedWallOpening({ wallCenter: center, wallWidthM: 4, wallHeightM: 3, yawRad: 0, worldPointA: a, worldPointB: b }).reason, 'opening_out_of_wall_bounds');
++});
++test('neg_11_out_of_bounds_right', () => {
++  const a = worldAtLocal(center, 0, 0, -1);
++  const b = worldAtLocal(center, 0, 3, 1);
++  assert.equal(projectRotatedWallOpening({ wallCenter: center, wallWidthM: 4, wallHeightM: 3, yawRad: 0, worldPointA: a, worldPointB: b }).reason, 'opening_out_of_wall_bounds');
++});
++test('neg_12_out_of_bounds_top', () => {
++  const a = worldAtLocal(center, 0, -0.5, 0);
++  const b = worldAtLocal(center, 0, 0.5, 2.5);
++  assert.equal(projectRotatedWallOpening({ wallCenter: center, wallWidthM: 4, wallHeightM: 3, yawRad: 0, worldPointA: a, worldPointB: b }).reason, 'opening_out_of_wall_bounds');
++});
++
++console.log(`PASS test_rotatedWallOpeningBasis: ${passed}/20 (${(performance.now() - t0).toFixed(3)} ms)`);
+-- 
+2.39.5
+

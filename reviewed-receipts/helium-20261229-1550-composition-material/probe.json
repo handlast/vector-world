@@ -1,0 +1,626 @@
+{
+  "walls": [
+    {
+      "yaw": 0,
+      "ref": [
+        2,
+        0,
+        2,
+        2,
+        2
+      ],
+      "candidate": [
+        2,
+        0,
+        2,
+        2,
+        2
+      ],
+      "triangles": [
+        1296,
+        1296
+      ],
+      "boardUnchanged": true
+    },
+    {
+      "yaw": 0.37,
+      "ref": [
+        2,
+        0,
+        2,
+        2,
+        2
+      ],
+      "candidate": [
+        2,
+        0,
+        2,
+        2,
+        2
+      ],
+      "triangles": [
+        1296,
+        1296
+      ],
+      "boardUnchanged": true
+    },
+    {
+      "yaw": 1.5707963267948966,
+      "ref": [
+        2,
+        0,
+        2,
+        2,
+        2
+      ],
+      "candidate": [
+        2,
+        0,
+        2,
+        2,
+        2
+      ],
+      "triangles": [
+        1296,
+        1296
+      ],
+      "boardUnchanged": true
+    }
+  ],
+  "rotated": [
+    {
+      "yaw": 0,
+      "onPlane": {
+        "ok": true,
+        "uMin": 1.5,
+        "uMax": 2.5,
+        "vMin": 0.3,
+        "vMax": 1.5,
+        "openingWidthM": 1,
+        "openingHeightM": 1.2
+      },
+      "offPlane": {
+        "ok": true,
+        "uMin": 1.5,
+        "uMax": 2.5,
+        "vMin": 0.3,
+        "vMax": 1.5,
+        "openingWidthM": 1,
+        "openingHeightM": 1.2
+      }
+    },
+    {
+      "yaw": 0.37,
+      "onPlane": {
+        "ok": true,
+        "uMin": 1.5,
+        "uMax": 2.5,
+        "vMin": 0.3,
+        "vMax": 1.5,
+        "openingWidthM": 1,
+        "openingHeightM": 1.2
+      },
+      "offPlane": {
+        "ok": true,
+        "uMin": 1.5,
+        "uMax": 2.5,
+        "vMin": 0.3,
+        "vMax": 1.5,
+        "openingWidthM": 1,
+        "openingHeightM": 1.2
+      }
+    },
+    {
+      "yaw": 1.5707963267948966,
+      "onPlane": {
+        "ok": true,
+        "uMin": 1.5,
+        "uMax": 2.5,
+        "vMin": 0.3,
+        "vMax": 1.5,
+        "openingWidthM": 1,
+        "openingHeightM": 1.2
+      },
+      "offPlane": {
+        "ok": true,
+        "uMin": 1.5,
+        "uMax": 2.5,
+        "vMin": 0.3,
+        "vMax": 1.5,
+        "openingWidthM": 1,
+        "openingHeightM": 1.2
+      }
+    }
+  ],
+  "cutUV": [
+    {
+      "yaw": 0,
+      "expected": {
+        "u": 1,
+        "v": 0.7,
+        "w": 0
+      },
+      "actual": {
+        "ok": true,
+        "u": 1,
+        "v": 0.7,
+        "w": 0,
+        "processSeed": 0.586563
+      }
+    },
+    {
+      "yaw": 0.37,
+      "expected": {
+        "u": 1,
+        "v": 0.7,
+        "w": 0
+      },
+      "actual": {
+        "ok": true,
+        "u": 0.738469,
+        "v": 0.7,
+        "w": -0.674288,
+        "processSeed": 0.586563
+      }
+    },
+    {
+      "yaw": 1.5707963267948966,
+      "expected": {
+        "u": 1,
+        "v": 0.7,
+        "w": 0
+      },
+      "actual": {
+        "ok": true,
+        "u": -1,
+        "v": 0.7,
+        "w": 0,
+        "processSeed": 0.586563
+      }
+    }
+  ],
+  "actualBudget": [
+    {
+      "counts": [
+        175,
+        175,
+        175,
+        175,
+        175,
+        175
+      ],
+      "old": 0,
+      "result": {
+        "ok": false,
+        "reason": "CREATIVE_BOARD_CHILD_BUDGET",
+        "existingChildCount": 0,
+        "candidateChildren": 1050,
+        "totalChildCount": 1050,
+        "boardLimit": 1024,
+        "overflowBy": 26,
+        "committedCount": 0
+      }
+    },
+    {
+      "counts": [
+        245,
+        245,
+        245,
+        245,
+        245
+      ],
+      "old": 0,
+      "result": {
+        "ok": false,
+        "reason": "CREATIVE_BOARD_CHILD_BUDGET",
+        "existingChildCount": 0,
+        "candidateChildren": 1225,
+        "totalChildCount": 1225,
+        "boardLimit": 1024,
+        "overflowBy": 201,
+        "committedCount": 0
+      }
+    },
+    {
+      "counts": [
+        245,
+        245,
+        245,
+        245
+      ],
+      "old": 90,
+      "result": {
+        "ok": false,
+        "reason": "CREATIVE_BOARD_CHILD_BUDGET",
+        "existingChildCount": 90,
+        "candidateChildren": 980,
+        "totalChildCount": 1070,
+        "boardLimit": 1024,
+        "overflowBy": 46,
+        "committedCount": 0
+      }
+    },
+    {
+      "counts": [
+        175,
+        175,
+        175,
+        175
+      ],
+      "old": 90,
+      "result": {
+        "ok": true,
+        "existingChildCount": 90,
+        "candidateChildren": 700,
+        "totalChildCount": 790,
+        "remainingBudget": 234,
+        "segmentCount": 4,
+        "atomicCommitAllowed": true
+      }
+    }
+  ],
+  "realCombos": [
+    {
+      "role": "wood",
+      "construction": "solid",
+      "actual": 1,
+      "newCandidate": true
+    },
+    {
+      "role": "wood",
+      "construction": "slats",
+      "actual": 7,
+      "newCandidate": true
+    },
+    {
+      "role": "wood",
+      "construction": "runningBond",
+      "actual": 50,
+      "newCandidate": true
+    },
+    {
+      "role": "wood",
+      "construction": "precast",
+      "actual": 6,
+      "newCandidate": true
+    },
+    {
+      "role": "wood",
+      "construction": "thinRibs",
+      "actual": 8,
+      "newCandidate": false
+    },
+    {
+      "role": "wood",
+      "construction": "openFrame",
+      "actual": 36,
+      "newCandidate": true
+    },
+    {
+      "role": "wood",
+      "construction": "glazedFrame",
+      "actual": 45,
+      "newCandidate": true
+    },
+    {
+      "role": "tile",
+      "construction": "solid",
+      "actual": 1,
+      "newCandidate": true
+    },
+    {
+      "role": "tile",
+      "construction": "slats",
+      "actual": 7,
+      "newCandidate": true
+    },
+    {
+      "role": "tile",
+      "construction": "runningBond",
+      "actual": 50,
+      "newCandidate": true
+    },
+    {
+      "role": "tile",
+      "construction": "precast",
+      "actual": 6,
+      "newCandidate": true
+    },
+    {
+      "role": "tile",
+      "construction": "thinRibs",
+      "actual": 8,
+      "newCandidate": false
+    },
+    {
+      "role": "tile",
+      "construction": "openFrame",
+      "actual": 36,
+      "newCandidate": true
+    },
+    {
+      "role": "tile",
+      "construction": "glazedFrame",
+      "actual": 45,
+      "newCandidate": true
+    },
+    {
+      "role": "concrete",
+      "construction": "solid",
+      "actual": 1,
+      "newCandidate": true
+    },
+    {
+      "role": "concrete",
+      "construction": "slats",
+      "actual": 7,
+      "newCandidate": true
+    },
+    {
+      "role": "concrete",
+      "construction": "runningBond",
+      "actual": 50,
+      "newCandidate": true
+    },
+    {
+      "role": "concrete",
+      "construction": "precast",
+      "actual": 6,
+      "newCandidate": true
+    },
+    {
+      "role": "concrete",
+      "construction": "thinRibs",
+      "actual": 8,
+      "newCandidate": false
+    },
+    {
+      "role": "concrete",
+      "construction": "openFrame",
+      "actual": 36,
+      "newCandidate": true
+    },
+    {
+      "role": "concrete",
+      "construction": "glazedFrame",
+      "actual": 45,
+      "newCandidate": true
+    },
+    {
+      "role": "metal",
+      "construction": "solid",
+      "actual": 1,
+      "newCandidate": true
+    },
+    {
+      "role": "metal",
+      "construction": "slats",
+      "actual": 7,
+      "newCandidate": true
+    },
+    {
+      "role": "metal",
+      "construction": "runningBond",
+      "actual": 50,
+      "newCandidate": true
+    },
+    {
+      "role": "metal",
+      "construction": "precast",
+      "actual": 6,
+      "newCandidate": true
+    },
+    {
+      "role": "metal",
+      "construction": "thinRibs",
+      "actual": 8,
+      "newCandidate": false
+    },
+    {
+      "role": "metal",
+      "construction": "openFrame",
+      "actual": 36,
+      "newCandidate": true
+    },
+    {
+      "role": "metal",
+      "construction": "glazedFrame",
+      "actual": 45,
+      "newCandidate": true
+    },
+    {
+      "role": "glass",
+      "construction": "solid",
+      "actual": 1,
+      "newCandidate": true
+    },
+    {
+      "role": "glass",
+      "construction": "slats",
+      "actual": 7,
+      "newCandidate": true
+    },
+    {
+      "role": "glass",
+      "construction": "runningBond",
+      "actual": 50,
+      "newCandidate": true
+    },
+    {
+      "role": "glass",
+      "construction": "precast",
+      "actual": 6,
+      "newCandidate": true
+    },
+    {
+      "role": "glass",
+      "construction": "thinRibs",
+      "actual": 8,
+      "newCandidate": false
+    },
+    {
+      "role": "glass",
+      "construction": "openFrame",
+      "actual": 36,
+      "newCandidate": true
+    },
+    {
+      "role": "glass",
+      "construction": "glazedFrame",
+      "actual": 45,
+      "newCandidate": true
+    }
+  ],
+  "fakeEvidence": {
+    "ok": true,
+    "status": "PIXELS_PRESENT",
+    "aestheticClaimAllowed": true,
+    "sourceMetadataVerified": true,
+    "independentA2Verified": true
+  },
+  "grainActual": {
+    "ok": false,
+    "reason": "missing_structural_kind"
+  },
+  "grainZ": {
+    "ok": true,
+    "grainAxis": "z",
+    "source": "explicit_metadata",
+    "endGrainFaces": [
+      "+z",
+      "-z"
+    ]
+  },
+  "grainZActual": "INVALID_GRAIN_AXIS",
+  "budgetBypass": {
+    "ok": true,
+    "existingChildCount": 0,
+    "candidateChildren": 2000,
+    "totalChildCount": 2000,
+    "remainingBudget": 2000,
+    "segmentCount": 1,
+    "atomicCommitAllowed": true
+  },
+  "top": {
+    "ok": true,
+    "allowTopGap": false,
+    "courseCount": 11,
+    "maxY": 2.4,
+    "topGapM": 0,
+    "courses": [
+      {
+        "index": 0,
+        "y0": 0,
+        "y1": 0.22,
+        "trimmed": false
+      },
+      {
+        "index": 1,
+        "y0": 0.23,
+        "y1": 0.45,
+        "trimmed": false
+      },
+      {
+        "index": 2,
+        "y0": 0.46,
+        "y1": 0.68,
+        "trimmed": false
+      },
+      {
+        "index": 3,
+        "y0": 0.69,
+        "y1": 0.91,
+        "trimmed": false
+      },
+      {
+        "index": 4,
+        "y0": 0.92,
+        "y1": 1.14,
+        "trimmed": false
+      },
+      {
+        "index": 5,
+        "y0": 1.15,
+        "y1": 1.37,
+        "trimmed": false
+      },
+      {
+        "index": 6,
+        "y0": 1.38,
+        "y1": 1.6,
+        "trimmed": false
+      },
+      {
+        "index": 7,
+        "y0": 1.61,
+        "y1": 1.83,
+        "trimmed": false
+      },
+      {
+        "index": 8,
+        "y0": 1.84,
+        "y1": 2.06,
+        "trimmed": false
+      },
+      {
+        "index": 9,
+        "y0": 2.07,
+        "y1": 2.29,
+        "trimmed": false
+      },
+      {
+        "index": 10,
+        "y0": 2.3,
+        "y1": 2.4,
+        "trimmed": true
+      }
+    ]
+  },
+  "topGapCase": {
+    "ok": true,
+    "allowTopGap": false,
+    "courseCount": 1,
+    "maxY": 0.22,
+    "topGapM": 0.005,
+    "courses": [
+      {
+        "index": 0,
+        "y0": 0,
+        "y1": 0.22,
+        "trimmed": false
+      }
+    ]
+  },
+  "restore": {
+    "solid": false,
+    "slats": true,
+    "runningBond": false,
+    "precast": false,
+    "thinRibs": false,
+    "openFrame": false,
+    "glazedFrame": false
+  },
+  "metal": [
+    {
+      "ok": true,
+      "cyclesU": 0.015625,
+      "cyclesV": 0.898438,
+      "attenuation": 0.309716,
+      "aliased": true
+    },
+    {
+      "ok": true,
+      "cyclesU": 0.03125,
+      "cyclesV": 1.796875,
+      "attenuation": 0.077429,
+      "aliased": true
+    },
+    {
+      "ok": true,
+      "cyclesU": 0.0625,
+      "cyclesV": 3.59375,
+      "attenuation": 0.019357,
+      "aliased": true
+    }
+  ]
+}

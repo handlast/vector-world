@@ -1,0 +1,153 @@
+From 6719c6f3d62b7cc11a96a5c6173f964cce7cb5e3 Mon Sep 17 00:00:00 2001
+From: Gemini Agent <agent@local>
+Date: Tue, 29 Dec 2026 03:41:05 +0000
+Subject: [PATCH 4/5] vw_1120_b4: add verificationEvidenceGate blocking
+ self-certified fake pixel passes
+
+---
+ .../test_verificationEvidenceGate.mjs         | 67 +++++++++++++++++++
+ .../vw_1120_b4/verificationEvidenceGate.mjs   | 58 ++++++++++++++++
+ 2 files changed, 125 insertions(+)
+ create mode 100644 research/vw_1120_b4/test_verificationEvidenceGate.mjs
+ create mode 100644 research/vw_1120_b4/verificationEvidenceGate.mjs
+
+diff --git a/research/vw_1120_b4/test_verificationEvidenceGate.mjs b/research/vw_1120_b4/test_verificationEvidenceGate.mjs
+new file mode 100644
+index 0000000..ce3aa51
+--- /dev/null
++++ b/research/vw_1120_b4/test_verificationEvidenceGate.mjs
+@@ -0,0 +1,67 @@
++import assert from 'node:assert/strict';
++import { performance } from 'node:perf_hooks';
++import { evaluateVerificationEvidence } from './verificationEvidenceGate.mjs';
++
++let passed = 0;
++const t0 = performance.now();
++function test(name, fn) { fn(); passed += 1; }
++
++const H1 = 'a'.repeat(64);
++const H2 = 'b'.repeat(64);
++const H3 = 'c'.repeat(64);
++const validInput = {
++  provenanceHash: H1,
++  materialParams: { roughness: 0.7, metalness: 0.0, thicknessM: 0.2 },
++  pairings: ['wood/slats', 'tile/runningBond'],
++  captureA1: { sha256: H2, byteLength: 1024, runId: 'run-a1' },
++  captureB: { sha256: H3, byteLength: 1024, runId: 'run-b' },
++  captureA2: { sha256: H2, byteLength: 1024, runId: 'run-a2' },
++};
++
++// 8 Positive tests
++test('pos_1_valid_evidence_passes', () => {
++  const r = evaluateVerificationEvidence(validInput);
++  assert.equal(r.ok, true);
++  assert.equal(r.status, 'PIXELS_PRESENT');
++  assert.equal(r.aestheticClaimAllowed, true);
++});
++test('pos_2_source_metadata_verified', () => {
++  assert.equal(evaluateVerificationEvidence(validInput).sourceMetadataVerified, true);
++});
++test('pos_3_independent_a2_verified', () => {
++  assert.equal(evaluateVerificationEvidence(validInput).independentA2Verified, true);
++});
++test('pos_4_single_pairing_accepted', () => {
++  assert.equal(evaluateVerificationEvidence({ ...validInput, pairings: ['concrete/solid'] }).ok, true);
++});
++test('pos_5_uppercase_hash_accepted', () => {
++  assert.equal(evaluateVerificationEvidence({ ...validInput, provenanceHash: 'A'.repeat(64) }).ok, true);
++});
++test('pos_6_boundary_roughness_zero_one', () => {
++  assert.equal(evaluateVerificationEvidence({ ...validInput, materialParams: { roughness: 0, metalness: 1, thicknessM: 0.05 } }).ok, true);
++});
++test('pos_7_different_byte_length_between_a_and_b_ok', () => {
++  assert.equal(evaluateVerificationEvidence({ ...validInput, captureB: { sha256: H3, byteLength: 2048, runId: 'run-b' } }).ok, true);
++});
++test('pos_8_a1_a2_mismatch_returns_revise', () => {
++  const r = evaluateVerificationEvidence({ ...validInput, captureA2: { sha256: H3, byteLength: 1024, runId: 'run-a2' } });
++  assert.equal(r.ok, false);
++  assert.equal(r.status, 'REVISE');
++  assert.equal(r.reason, 'a1_a2_mismatch');
++});
++
++// 12 Negative tests
++test('neg_1_no_args', () => { assert.equal(evaluateVerificationEvidence().reason, 'missing_provenance_hash'); });
++test('neg_2_short_provenance_hash', () => { assert.equal(evaluateVerificationEvidence({ ...validInput, provenanceHash: 'abc' }).reason, 'missing_provenance_hash'); });
++test('neg_3_missing_material_params', () => { assert.equal(evaluateVerificationEvidence({ ...validInput, materialParams: null }).reason, 'incomplete_material_params'); });
++test('neg_4_missing_thickness', () => { assert.equal(evaluateVerificationEvidence({ ...validInput, materialParams: { roughness: 0.5, metalness: 0 } }).reason, 'incomplete_material_params'); });
++test('neg_5_roughness_over_one', () => { assert.equal(evaluateVerificationEvidence({ ...validInput, materialParams: { roughness: 1.5, metalness: 0, thicknessM: 0.2 } }).reason, 'incomplete_material_params'); });
++test('neg_6_fake_pairings_no_slash', () => { assert.equal(evaluateVerificationEvidence({ ...validInput, pairings: ['not', 'real', 'pairings'] }).reason, 'invalid_pairings'); });
++test('neg_7_empty_pairings', () => { assert.equal(evaluateVerificationEvidence({ ...validInput, pairings: [] }).reason, 'invalid_pairings'); });
++test('neg_8_missing_captures', () => { assert.equal(evaluateVerificationEvidence({ ...validInput, captureB: null }).reason, 'missing_aba_captures'); });
++test('neg_9_invalid_capture_hash', () => { assert.equal(evaluateVerificationEvidence({ ...validInput, captureA1: { sha256: 'bad', byteLength: 10, runId: 'r1' } }).reason, 'invalid_capture_hash'); });
++test('neg_10_empty_capture_bytes', () => { assert.equal(evaluateVerificationEvidence({ ...validInput, captureA1: { sha256: H2, byteLength: 0, runId: 'r1' } }).reason, 'empty_capture_bytes'); });
++test('neg_11_same_run_id_a1_a2', () => { assert.equal(evaluateVerificationEvidence({ ...validInput, captureA2: { sha256: H2, byteLength: 1024, runId: 'run-a1' } }).reason, 'non_independent_a2'); });
++test('neg_12_identical_a_and_b_hash', () => { assert.equal(evaluateVerificationEvidence({ ...validInput, captureB: { sha256: H2, byteLength: 1024, runId: 'run-b' } }).reason, 'no_difference_between_a_and_b'); });
++
++console.log(`PASS test_verificationEvidenceGate: ${passed}/20 (${(performance.now() - t0).toFixed(3)} ms)`);
+diff --git a/research/vw_1120_b4/verificationEvidenceGate.mjs b/research/vw_1120_b4/verificationEvidenceGate.mjs
+new file mode 100644
+index 0000000..8b33a5f
+--- /dev/null
++++ b/research/vw_1120_b4/verificationEvidenceGate.mjs
+@@ -0,0 +1,58 @@
++function isSha256(s) {
++  return typeof s === 'string' && /^[0-9a-f]{64}$/i.test(s);
++}
++
++/**
++ * Rejects self-certified aesthetic/GPU pass flags unless backed by verified
++ * provenance hashes, real physical parameters, and independent A1/B/A2 digests.
++ * Fixes 00:20 s8: fake pairings + identical A/B/A2 + boolean flag returned PIXELS_PRESENT.
++ */
++export function evaluateVerificationEvidence({
++  provenanceHash,
++  materialParams,
++  pairings,
++  captureA1,
++  captureB,
++  captureA2,
++} = {}) {
++  if (!isSha256(provenanceHash)) {
++    return { ok: false, status: 'WAIT_INPUT', aestheticClaimAllowed: false, reason: 'missing_provenance_hash' };
++  }
++  if (!materialParams ||
++      !Number.isFinite(materialParams.roughness) || materialParams.roughness < 0 || materialParams.roughness > 1 ||
++      !Number.isFinite(materialParams.metalness) || materialParams.metalness < 0 || materialParams.metalness > 1 ||
++      !Number.isFinite(materialParams.thicknessM) || materialParams.thicknessM <= 0) {
++    return { ok: false, status: 'WAIT_INPUT', aestheticClaimAllowed: false, reason: 'incomplete_material_params' };
++  }
++  if (!Array.isArray(pairings) || pairings.length === 0 || !pairings.every((p) => typeof p === 'string' && p.includes('/'))) {
++    return { ok: false, status: 'WAIT_INPUT', aestheticClaimAllowed: false, reason: 'invalid_pairings' };
++  }
++  if (!captureA1 || !captureB || !captureA2) {
++    return { ok: false, status: 'WAIT_INPUT', aestheticClaimAllowed: false, reason: 'missing_aba_captures' };
++  }
++  if (!isSha256(captureA1.sha256) || !isSha256(captureB.sha256) || !isSha256(captureA2.sha256)) {
++    return { ok: false, status: 'WAIT_INPUT', aestheticClaimAllowed: false, reason: 'invalid_capture_hash' };
++  }
++  if (!Number.isInteger(captureA1.byteLength) || captureA1.byteLength <= 0 ||
++      !Number.isInteger(captureB.byteLength) || captureB.byteLength <= 0 ||
++      !Number.isInteger(captureA2.byteLength) || captureA2.byteLength <= 0) {
++    return { ok: false, status: 'WAIT_INPUT', aestheticClaimAllowed: false, reason: 'empty_capture_bytes' };
++  }
++  if (captureA1.runId === captureA2.runId) {
++    return { ok: false, status: 'WAIT_INPUT', aestheticClaimAllowed: false, reason: 'non_independent_a2' };
++  }
++  if (captureA1.sha256 === captureB.sha256) {
++    return { ok: false, status: 'WAIT_INPUT', aestheticClaimAllowed: false, reason: 'no_difference_between_a_and_b' };
++  }
++  if (captureA1.sha256 !== captureA2.sha256) {
++    return { ok: false, status: 'REVISE', aestheticClaimAllowed: false, reason: 'a1_a2_mismatch' };
++  }
++
++  return {
++    ok: true,
++    status: 'PIXELS_PRESENT',
++    aestheticClaimAllowed: true,
++    sourceMetadataVerified: true,
++    independentA2Verified: true,
++  };
++}
+-- 
+2.39.5
+

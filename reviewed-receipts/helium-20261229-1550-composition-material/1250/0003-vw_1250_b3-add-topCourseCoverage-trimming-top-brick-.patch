@@ -1,0 +1,92 @@
+From 8c8e8b651f79c296aa03338f73a063a2941a7ac9 Mon Sep 17 00:00:00 2001
+From: Gemini Agent <agent@local>
+Date: Tue, 29 Dec 2026 06:29:16 +0000
+Subject: [PATCH 3/4] vw_1250_b3: add topCourseCoverage trimming top brick
+ course to wall height
+
+---
+ .../vw_1250_b3/test_topCourseCoverage.mjs     | 46 +++++++++++++++++++
+ research/vw_1250_b3/topCourseCoverage.mjs     | 18 ++++++++
+ 2 files changed, 64 insertions(+)
+ create mode 100644 research/vw_1250_b3/test_topCourseCoverage.mjs
+ create mode 100644 research/vw_1250_b3/topCourseCoverage.mjs
+
+diff --git a/research/vw_1250_b3/test_topCourseCoverage.mjs b/research/vw_1250_b3/test_topCourseCoverage.mjs
+new file mode 100644
+index 0000000..811fc8f
+--- /dev/null
++++ b/research/vw_1250_b3/test_topCourseCoverage.mjs
+@@ -0,0 +1,46 @@
++import assert from 'node:assert/strict';
++import { performance } from 'node:perf_hooks';
++import { buildVerticalCourses } from './topCourseCoverage.mjs';
++
++let passed = 0;
++const t0 = performance.now();
++function test(name, fn) { fn(); passed += 1; }
++
++test('pos_1_2_4m_wall_covers_to_exact_2_4m', () => {
++  const r = buildVerticalCourses({ wallHeightM: 2.4, brickHeightM: 0.22, mortarM: 0.01 });
++  assert.equal(r.courseCount, 11); assert.equal(r.maxY, 2.4); assert.equal(r.topGapM, 0); assert.equal(r.courses[10].trimmed, true);
++});
++test('pos_2_y_2_35_covered_by_top_course', () => {
++  const r = buildVerticalCourses({ wallHeightM: 2.4 }); const top = r.courses[r.courses.length - 1];
++  assert.equal(2.35 >= top.y0 && 2.35 <= top.y1, true);
++});
++test('pos_3_explicit_allow_top_gap_keeps_10_courses', () => {
++  const r = buildVerticalCourses({ wallHeightM: 2.4, brickHeightM: 0.22, mortarM: 0.01, allowTopGap: true });
++  assert.equal(r.courseCount, 10); assert.equal(r.topGapM > 0.1, true);
++});
++test('pos_4_exact_multiple_zero_trim', () => {
++  const r = buildVerticalCourses({ wallHeightM: 0.68, brickHeightM: 0.22, mortarM: 0.01 });
++  assert.equal(r.courseCount, 3); assert.equal(r.courses[2].trimmed, false);
++});
++test('pos_5_zero_mortar_supported', () => { assert.equal(buildVerticalCourses({ wallHeightM: 0.5, brickHeightM: 0.2, mortarM: 0 }).maxY, 0.5); });
++test('pos_6_short_wall_one_trimmed_course', () => { assert.equal(buildVerticalCourses({ wallHeightM: 0.1 }).courses[0].trimmed, true); });
++test('pos_7_non_overlapping_courses', () => {
++  const r = buildVerticalCourses({ wallHeightM: 2.4 });
++  for (let i = 1; i < r.courses.length; i += 1) assert.equal(r.courses[i].y0 >= r.courses[i - 1].y1, true);
++});
++test('pos_8_deterministic_output', () => { assert.deepEqual(buildVerticalCourses({ wallHeightM: 2.4 }), buildVerticalCourses({ wallHeightM: 2.4 })); });
++
++test('neg_1_no_args', () => { assert.equal(buildVerticalCourses().reason, 'invalid_wall_height'); });
++test('neg_2_zero_wall_height', () => { assert.equal(buildVerticalCourses({ wallHeightM: 0 }).reason, 'invalid_wall_height'); });
++test('neg_3_negative_wall_height', () => { assert.equal(buildVerticalCourses({ wallHeightM: -2 }).reason, 'invalid_wall_height'); });
++test('neg_4_excessive_wall_height', () => { assert.equal(buildVerticalCourses({ wallHeightM: 25 }).reason, 'invalid_wall_height'); });
++test('neg_5_nan_wall_height', () => { assert.equal(buildVerticalCourses({ wallHeightM: NaN }).reason, 'invalid_wall_height'); });
++test('neg_6_zero_brick_height', () => { assert.equal(buildVerticalCourses({ wallHeightM: 2.4, brickHeightM: 0 }).reason, 'invalid_brick_height'); });
++test('neg_7_negative_brick_height', () => { assert.equal(buildVerticalCourses({ wallHeightM: 2.4, brickHeightM: -0.2 }).reason, 'invalid_brick_height'); });
++test('neg_8_nan_brick_height', () => { assert.equal(buildVerticalCourses({ wallHeightM: 2.4, brickHeightM: NaN }).reason, 'invalid_brick_height'); });
++test('neg_9_negative_mortar', () => { assert.equal(buildVerticalCourses({ wallHeightM: 2.4, mortarM: -0.01 }).reason, 'invalid_mortar'); });
++test('neg_10_infinity_mortar', () => { assert.equal(buildVerticalCourses({ wallHeightM: 2.4, mortarM: Infinity }).reason, 'invalid_mortar'); });
++test('neg_11_non_boolean_allow_top_gap', () => { assert.equal(buildVerticalCourses({ wallHeightM: 2.4, allowTopGap: 'yes' }).reason, 'invalid_allow_top_gap'); });
++test('neg_12_null_allow_top_gap', () => { assert.equal(buildVerticalCourses({ wallHeightM: 2.4, allowTopGap: null }).reason, 'invalid_allow_top_gap'); });
++
++console.log(`PASS test_topCourseCoverage: ${passed}/20 (${(performance.now() - t0).toFixed(3)} ms)`);
+diff --git a/research/vw_1250_b3/topCourseCoverage.mjs b/research/vw_1250_b3/topCourseCoverage.mjs
+new file mode 100644
+index 0000000..5d9f140
+--- /dev/null
++++ b/research/vw_1250_b3/topCourseCoverage.mjs
+@@ -0,0 +1,18 @@
++export function buildVerticalCourses({ wallHeightM, brickHeightM = 0.22, mortarM = 0.01, allowTopGap = false } = {}) {
++  if (!Number.isFinite(wallHeightM) || wallHeightM <= 0 || wallHeightM > 20) return { ok: false, reason: 'invalid_wall_height' };
++  if (!Number.isFinite(brickHeightM) || brickHeightM <= 0) return { ok: false, reason: 'invalid_brick_height' };
++  if (!Number.isFinite(mortarM) || mortarM < 0) return { ok: false, reason: 'invalid_mortar' };
++  if (typeof allowTopGap !== 'boolean') return { ok: false, reason: 'invalid_allow_top_gap' };
++
++  const pitch = brickHeightM + mortarM;
++  const courses = [];
++  let y = 0; let idx = 0;
++  while (y < wallHeightM - 1e-6) {
++    const rawTop = y + brickHeightM;
++    if (allowTopGap && rawTop > wallHeightM + 1e-6) break;
++    courses.push({ index: idx, y0: Number(y.toFixed(6)), y1: Number(Math.min(wallHeightM, rawTop).toFixed(6)), trimmed: rawTop > wallHeightM + 1e-6 });
++    y += pitch; idx += 1;
++  }
++  const maxY = courses.length > 0 ? courses[courses.length - 1].y1 : 0;
++  return { ok: true, allowTopGap, courseCount: courses.length, maxY, topGapM: Number(Math.max(0, wallHeightM - maxY).toFixed(6)), courses };
++}
+-- 
+2.39.5
+

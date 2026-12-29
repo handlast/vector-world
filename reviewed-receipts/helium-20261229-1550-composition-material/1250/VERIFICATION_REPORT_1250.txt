@@ -1,0 +1,49 @@
+Vector World Verification Report - Batch 12:20/12:50 Gesture Budget & 2D Masonry Course Opening
+Date: 2026-12-28 (PT)
+Base repo: handlast/vector-world main
+Base commit: c24d267347167d932f0bc8b84139ff7ddfd53852
+Base tree: 031f1e56c44b5c59385326641c1f3e8a7841e388
+Agent-briefs head: 279f4c8b7c1613c97e33ce0ffff0c462504704cb (commits 25602a6, 731c455, 279f4c8)
+Replayed joint tree: 07c54133d2e0297f82c90f08524c4ca6c3197b1e
+Local isolation: NO git push, NO remote branch/PR, NO main modification, NO edits to tools/creative_corner/app.mjs or index.html.
+Runtime: Node.js v18.20.4 (all timings strictly in ms, no FPS).
+
+Standalone Patches (4):
+1. 0001-vw_1250_b1-add-gestureBudgetPreflight-enforcing-256-.patch
+   Size: 7489 bytes
+   SHA256: c026956a1089aeb400074838950b00fe7eaa86ebc315faf17313ff8ed79775d3
+   Tasks: VW-181 / VW-613 / VW-636 / VW-464 / VW-671 / VW-503 (12:20 budget gate)
+   Tests: 20/20 PASS (8 positive, 12 negative) - 0.728 ms
+
+2. 0002-vw_1250_b2-add-courseClip2D-preserving-bottom-top-si.patch
+   Size: 7003 bytes
+   SHA256: 0a6abc25e6ea7a37703999d0e701e5255976b393223d077762994afcc0faf9d8
+   Tasks: VW-621 / VW-671 / VW-657 / VW-177 / VW-613 (12:50 s2 2D course clip)
+   Tests: 20/20 PASS (8 positive, 12 negative) - 1.881 ms
+
+3. 0003-vw_1250_b3-add-topCourseCoverage-trimming-top-brick-.patch
+   Size: 5904 bytes
+   SHA256: 9f1d01796c3c932238204a5550129d086db3f649b89836e9a483423d28c38a0a
+   Tasks: VW-621 / VW-671 (12:50 s2 top course remainder)
+   Tests: 20/20 PASS (8 positive, 12 negative) - 1.561 ms
+
+4. 0004-vw_1250_b4-add-masonryBudgetGate-combining-12-20-bud.patch
+   Size: 5961 bytes
+   SHA256: 9364a6d43bb91064113f035981fc46a5c0199d8de46cc9a033db88b587fd6ee8
+   Tasks: VW-181 / VW-613 / VW-621 / VW-671 (combined prerequisite gate)
+   Tests: 20/20 PASS (8 positive, 12 negative) - 2.494 ms
+
+Replay Summary:
+- Clean baseline git am replay: 4/4 OK
+- Joint tree: 07c54133d2e0297f82c90f08524c4ca6c3197b1e
+- Reverse apply check (git apply --check -R + git apply -R in reverse order): 4/4 REVERSE_OK
+- Total tests: 80/80 PASS (32 positive, 48 negative)
+- Total replayed execution time: 6.664 ms
+- Verified counterexamples:
+  - 12:20: 6x175=1050, 5x245=1225, 90+4x245=1070 rejected (CREATIVE_BOARD_CHILD_BUDGET, committedCount=0); 90+4x175=790 accepted; single >256 rejected (SEGMENT_CHILD_BUDGET).
+  - 12:50: opening x=[1,2], y=[0.26,0.54] on 4x2.4m brick wall -> (1.5,0.35) empty; (0.8,0.35), (1.5,0.24), (1.5,0.60), (1.5,2.35) all solid; maxY=2.400000m (11 courses, top trimmed).
+
+WAIT_INPUT Boundaries (Honest Scope):
+- No GPU / WebGL2 browser rendering or PNG screenshot verification.
+- No live mouse/touch drag corner-join or real-device gesture recording.
+- No wiring into tools/creative_corner/app.mjs or index.html (Neon ownership).

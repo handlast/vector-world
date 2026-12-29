@@ -1,0 +1,158 @@
+From 6a143f6af1662a3f53d75f51bb1762d4320403f6 Mon Sep 17 00:00:00 2001
+From: Gemini Agent <agent@local>
+Date: Tue, 29 Dec 2026 03:24:54 +0000
+Subject: [PATCH 5/6] vw_1107_b5: add grainAxisMetadata structural wood grain
+ axis and reversible migration
+
+---
+ research/vw_1107_b5/grainAxisMetadata.mjs     | 55 ++++++++++++++
+ .../vw_1107_b5/test_grainAxisMetadata.mjs     | 75 +++++++++++++++++++
+ 2 files changed, 130 insertions(+)
+ create mode 100644 research/vw_1107_b5/grainAxisMetadata.mjs
+ create mode 100644 research/vw_1107_b5/test_grainAxisMetadata.mjs
+
+diff --git a/research/vw_1107_b5/grainAxisMetadata.mjs b/research/vw_1107_b5/grainAxisMetadata.mjs
+new file mode 100644
+index 0000000..19e4007
+--- /dev/null
++++ b/research/vw_1107_b5/grainAxisMetadata.mjs
+@@ -0,0 +1,55 @@
++const VALID_AXES = new Set(['x', 'y', 'z']);
++const STRUCTURAL_DEFAULTS = {
++  pillar: 'y',
++  post: 'y',
++  beam: 'x',
++  rail: 'x',
++  panel: 'y',
++};
++
++/**
++ * Resolves wood/fiber grain axis strictly from structural metadata (NOT aspect-ratio heuristics).
++ * Fixes 11:07 player feedback: 0.28 x 2.4 x 0.28 m pillar rendered horizontal rings instead of vertical grain.
++ * Invariant under rotation, tilt, and dimension resizing. Supports reversible legacy migration.
++ */
++export function resolveGrainAxis(part = {}) {
++  if (!part || typeof part !== 'object' || Array.isArray(part)) {
++    return { ok: false, reason: 'invalid_part' };
++  }
++  if (part.grainAxis !== undefined) {
++    if (!VALID_AXES.has(part.grainAxis)) {
++      return { ok: false, reason: 'invalid_grain_axis' };
++    }
++    return {
++      ok: true,
++      grainAxis: part.grainAxis,
++      source: 'explicit_metadata',
++      endGrainFaces: part.grainAxis === 'y' ? ['+y', '-y'] : part.grainAxis === 'x' ? ['+x', '-x'] : ['+z', '-z'],
++    };
++  }
++  const kind = part.structuralKind;
++  if (typeof kind !== 'string' || !(kind in STRUCTURAL_DEFAULTS)) {
++    return { ok: false, reason: 'missing_structural_kind' };
++  }
++  const axis = STRUCTURAL_DEFAULTS[kind];
++  return {
++    ok: true,
++    grainAxis: axis,
++    source: 'structural_default',
++    endGrainFaces: axis === 'y' ? ['+y', '-y'] : axis === 'x' ? ['+x', '-x'] : ['+z', '-z'],
++  };
++}
++
++export function migrateLegacyGrainAxis(part = {}) {
++  const res = resolveGrainAxis(part);
++  if (!res.ok) return res;
++  if (part.grainAxis !== undefined) {
++    return { ok: true, migrated: false, part: { ...part }, undo: null };
++  }
++  return {
++    ok: true,
++    migrated: true,
++    part: { ...part, grainAxis: res.grainAxis },
++    undo: { previousGrainAxis: undefined },
++  };
++}
+diff --git a/research/vw_1107_b5/test_grainAxisMetadata.mjs b/research/vw_1107_b5/test_grainAxisMetadata.mjs
+new file mode 100644
+index 0000000..31451d8
+--- /dev/null
++++ b/research/vw_1107_b5/test_grainAxisMetadata.mjs
+@@ -0,0 +1,75 @@
++import assert from 'node:assert/strict';
++import { performance } from 'node:perf_hooks';
++import { resolveGrainAxis, migrateLegacyGrainAxis } from './grainAxisMetadata.mjs';
++
++let passed = 0;
++const t0 = performance.now();
++function test(name, fn) { fn(); passed += 1; }
++
++// 8 Positive tests
++test('pos_1_pillar_defaults_vertical_y', () => {
++  const r = resolveGrainAxis({ structuralKind: 'pillar', dims: { x: 0.28, y: 2.4, z: 0.28 } });
++  assert.equal(r.ok, true);
++  assert.equal(r.grainAxis, 'y');
++  assert.deepEqual(r.endGrainFaces, ['+y', '-y']);
++});
++
++test('pos_2_beam_defaults_length_x', () => {
++  const r = resolveGrainAxis({ structuralKind: 'beam', dims: { x: 4.0, y: 0.2, z: 0.2 } });
++  assert.equal(r.grainAxis, 'x');
++  assert.deepEqual(r.endGrainFaces, ['+x', '-x']);
++});
++
++test('pos_3_explicit_axis_overrides_default', () => {
++  const r = resolveGrainAxis({ structuralKind: 'panel', grainAxis: 'z' });
++  assert.equal(r.grainAxis, 'z');
++  assert.equal(r.source, 'explicit_metadata');
++});
++
++test('pos_4_resize_does_not_flip_axis', () => {
++  const tall = resolveGrainAxis({ structuralKind: 'pillar', grainAxis: 'y', dims: { x: 0.28, y: 2.4, z: 0.28 } });
++  const squat = resolveGrainAxis({ structuralKind: 'pillar', grainAxis: 'y', dims: { x: 2.4, y: 0.28, z: 0.28 } });
++  assert.equal(tall.grainAxis, squat.grainAxis);
++});
++
++test('pos_5_post_and_rail_defaults', () => {
++  assert.equal(resolveGrainAxis({ structuralKind: 'post' }).grainAxis, 'y');
++  assert.equal(resolveGrainAxis({ structuralKind: 'rail' }).grainAxis, 'x');
++});
++
++test('pos_6_rotation_tilt_invariance', () => {
++  const a = resolveGrainAxis({ structuralKind: 'pillar', rotationRad: 0 });
++  const b = resolveGrainAxis({ structuralKind: 'pillar', rotationRad: 1.57 });
++  assert.equal(a.grainAxis, b.grainAxis);
++});
++
++test('pos_7_legacy_migration_reversible', () => {
++  const m = migrateLegacyGrainAxis({ id: 'old_p', structuralKind: 'pillar' });
++  assert.equal(m.ok, true);
++  assert.equal(m.migrated, true);
++  assert.equal(m.part.grainAxis, 'y');
++  assert.deepEqual(m.undo, { previousGrainAxis: undefined });
++});
++
++test('pos_8_already_migrated_noop', () => {
++  const m = migrateLegacyGrainAxis({ id: 'new_p', structuralKind: 'pillar', grainAxis: 'x' });
++  assert.equal(m.ok, true);
++  assert.equal(m.migrated, false);
++  assert.equal(m.part.grainAxis, 'x');
++});
++
++// 12 Negative tests
++test('neg_1_no_args', () => { assert.equal(resolveGrainAxis().reason, 'missing_structural_kind'); });
++test('neg_2_null_part', () => { assert.equal(resolveGrainAxis(null).reason, 'invalid_part'); });
++test('neg_3_array_part', () => { assert.equal(resolveGrainAxis([]).reason, 'invalid_part'); });
++test('neg_4_invalid_axis_w', () => { assert.equal(resolveGrainAxis({ grainAxis: 'w' }).reason, 'invalid_grain_axis'); });
++test('neg_5_numeric_axis', () => { assert.equal(resolveGrainAxis({ grainAxis: 1 }).reason, 'invalid_grain_axis'); });
++test('neg_6_null_axis', () => { assert.equal(resolveGrainAxis({ grainAxis: null }).reason, 'invalid_grain_axis'); });
++test('neg_7_unknown_structural_kind', () => { assert.equal(resolveGrainAxis({ structuralKind: 'blob' }).reason, 'missing_structural_kind'); });
++test('neg_8_missing_kind_and_axis', () => { assert.equal(resolveGrainAxis({ dims: { x: 1, y: 2, z: 3 } }).reason, 'missing_structural_kind'); });
++test('neg_9_uppercase_axis_rejected', () => { assert.equal(resolveGrainAxis({ grainAxis: 'Y' }).reason, 'invalid_grain_axis'); });
++test('neg_10_migrate_rejects_invalid_part', () => { assert.equal(migrateLegacyGrainAxis(null).ok, false); });
++test('neg_11_migrate_rejects_unknown_kind', () => { assert.equal(migrateLegacyGrainAxis({ structuralKind: 'unknown' }).ok, false); });
++test('neg_12_migrate_rejects_invalid_axis', () => { assert.equal(migrateLegacyGrainAxis({ grainAxis: 'q' }).ok, false); });
++
++console.log(`PASS test_grainAxisMetadata: ${passed}/20 (${(performance.now() - t0).toFixed(3)} ms)`);
+-- 
+2.39.5
+

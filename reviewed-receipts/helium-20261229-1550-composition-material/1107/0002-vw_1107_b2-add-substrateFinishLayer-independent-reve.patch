@@ -1,0 +1,262 @@
+From 189f9dd19d9cf0405e78beba28b99670bc6d6d57 Mon Sep 17 00:00:00 2001
+From: Gemini Agent <agent@local>
+Date: Tue, 29 Dec 2026 03:24:54 +0000
+Subject: [PATCH 2/6] vw_1107_b2: add substrateFinishLayer independent
+ reversible finish coat (35/35 combos)
+
+---
+ research/vw_1107_b2/substrateFinishLayer.mjs  | 118 ++++++++++++++++++
+ .../vw_1107_b2/test_substrateFinishLayer.mjs  | 116 +++++++++++++++++
+ 2 files changed, 234 insertions(+)
+ create mode 100644 research/vw_1107_b2/substrateFinishLayer.mjs
+ create mode 100644 research/vw_1107_b2/test_substrateFinishLayer.mjs
+
+diff --git a/research/vw_1107_b2/substrateFinishLayer.mjs b/research/vw_1107_b2/substrateFinishLayer.mjs
+new file mode 100644
+index 0000000..51881f2
+--- /dev/null
++++ b/research/vw_1107_b2/substrateFinishLayer.mjs
+@@ -0,0 +1,118 @@
++export const VALID_ROLES = ['wood', 'tile', 'concrete', 'metal', 'glass'];
++export const VALID_CONSTRUCTIONS = ['solid', 'slats', 'runningBond', 'precast', 'openFrame', 'glazedFrame', 'plank'];
++const VALID_FINISHES = ['raw', 'paint_matte', 'paint_satin', 'clear_varnish'];
++const ALLOWED_KEYS = new Set([
++  'role', 'construction', 'thicknessM', 'substrateColorHex', 'roughness', 'metalness', 'finish',
++]);
++
++function isValidHexColor(c) {
++  return Number.isInteger(c) && c >= 0 && c <= 0xffffff;
++}
++
++/**
++ * Separates base substrate properties from an optional reversible finish/coat layer.
++ * Reverting finish to 'raw' ALWAYS restores the original substrateColorHex (fixes 0xAAA999 -> 0x224488 -> 0x224488).
++ * Supports all 35 (5 roles x 7 constructions) combinations while strictly rejecting unknown fields.
++ */
++export function createSubstrateRecord(input = {}) {
++  if (!input || typeof input !== 'object' || Array.isArray(input)) {
++    return { ok: false, reason: 'invalid_record' };
++  }
++  for (const k of Object.keys(input)) {
++    if (!ALLOWED_KEYS.has(k)) {
++      return { ok: false, reason: `unknown_field:${k}` };
++    }
++  }
++  if (!VALID_ROLES.includes(input.role)) {
++    return { ok: false, reason: 'invalid_role' };
++  }
++  if (!VALID_CONSTRUCTIONS.includes(input.construction)) {
++    return { ok: false, reason: 'invalid_construction' };
++  }
++  if (!Number.isFinite(input.thicknessM) || input.thicknessM <= 0 || input.thicknessM > 2.0) {
++    return { ok: false, reason: 'invalid_thickness' };
++  }
++  if (!isValidHexColor(input.substrateColorHex)) {
++    return { ok: false, reason: 'invalid_substrate_color' };
++  }
++  const roughness = input.roughness ?? 0.7;
++  const metalness = input.metalness ?? (input.role === 'metal' ? 0.6 : 0.0);
++  if (!Number.isFinite(roughness) || roughness < 0 || roughness > 1) {
++    return { ok: false, reason: 'invalid_roughness' };
++  }
++  if (!Number.isFinite(metalness) || metalness < 0 || metalness > 1) {
++    return { ok: false, reason: 'invalid_metalness' };
++  }
++
++  return {
++    ok: true,
++    record: {
++      role: input.role,
++      construction: input.construction,
++      thicknessM: input.thicknessM,
++      substrateColorHex: input.substrateColorHex,
++      roughness,
++      metalness,
++      finish: { type: 'raw', colorHex: null, roughnessOverride: null },
++    },
++  };
++}
++
++export function applyFinishLayer(record, finishSpec = {}) {
++  if (!record || !isValidHexColor(record.substrateColorHex)) {
++    return { ok: false, reason: 'invalid_record' };
++  }
++  if (!finishSpec || typeof finishSpec !== 'object') {
++    return { ok: false, reason: 'invalid_finish' };
++  }
++  const type = finishSpec.type;
++  if (!VALID_FINISHES.includes(type)) {
++    return { ok: false, reason: 'unsupported_finish' };
++  }
++  if (type === 'raw') {
++    return {
++      ok: true,
++      record: {
++        ...record,
++        finish: { type: 'raw', colorHex: null, roughnessOverride: null },
++      },
++    };
++  }
++  if (type === 'clear_varnish') {
++    return {
++      ok: true,
++      record: {
++        ...record,
++        finish: { type: 'clear_varnish', colorHex: null, roughnessOverride: 0.25 },
++      },
++    };
++  }
++  if (!isValidHexColor(finishSpec.colorHex)) {
++    return { ok: false, reason: 'invalid_finish_color' };
++  }
++  return {
++    ok: true,
++    record: {
++      ...record,
++      finish: {
++        type,
++        colorHex: finishSpec.colorHex,
++        roughnessOverride: type === 'paint_matte' ? 0.88 : 0.42,
++      },
++    },
++  };
++}
++
++export function resolveEffectiveAppearance(record) {
++  if (!record || !record.finish) {
++    return { ok: false, reason: 'invalid_record' };
++  }
++  const isPainted = record.finish.type === 'paint_matte' || record.finish.type === 'paint_satin';
++  return {
++    ok: true,
++    effectiveColorHex: isPainted ? record.finish.colorHex : record.substrateColorHex,
++    effectiveRoughness: record.finish.roughnessOverride ?? record.roughness,
++    effectiveMetalness: isPainted ? 0.0 : record.metalness,
++    thicknessM: record.thicknessM,
++  };
++}
+diff --git a/research/vw_1107_b2/test_substrateFinishLayer.mjs b/research/vw_1107_b2/test_substrateFinishLayer.mjs
+new file mode 100644
+index 0000000..f2fbb51
+--- /dev/null
++++ b/research/vw_1107_b2/test_substrateFinishLayer.mjs
+@@ -0,0 +1,116 @@
++import assert from 'node:assert/strict';
++import { performance } from 'node:perf_hooks';
++import {
++  VALID_ROLES,
++  VALID_CONSTRUCTIONS,
++  createSubstrateRecord,
++  applyFinishLayer,
++  resolveEffectiveAppearance,
++} from './substrateFinishLayer.mjs';
++
++let passed = 0;
++const t0 = performance.now();
++function test(name, fn) { fn(); passed += 1; }
++
++// 8 Positive tests
++test('pos_1_all_35_role_construction_combos', () => {
++  let count = 0;
++  for (const role of VALID_ROLES) {
++    for (const construction of VALID_CONSTRUCTIONS) {
++      const r = createSubstrateRecord({ role, construction, thicknessM: 0.2, substrateColorHex: 0xaaa999 });
++      assert.equal(r.ok, true);
++      count += 1;
++    }
++  }
++  assert.equal(count, 35);
++});
++
++test('pos_2_paint_then_revert_raw_restores_base_color', () => {
++  const base = createSubstrateRecord({ role: 'concrete', construction: 'solid', thicknessM: 0.2, substrateColorHex: 0xaaa999 }).record;
++  const painted = applyFinishLayer(base, { type: 'paint_matte', colorHex: 0x224488 }).record;
++  assert.equal(resolveEffectiveAppearance(painted).effectiveColorHex, 0x224488);
++  const reverted = applyFinishLayer(painted, { type: 'raw' }).record;
++  assert.equal(resolveEffectiveAppearance(reverted).effectiveColorHex, 0xaaa999);
++});
++
++test('pos_3_finish_does_not_alter_thickness', () => {
++  const base = createSubstrateRecord({ role: 'wood', construction: 'slats', thicknessM: 0.14, substrateColorHex: 0x996633 }).record;
++  const painted = applyFinishLayer(base, { type: 'paint_satin', colorHex: 0x335577 }).record;
++  assert.equal(resolveEffectiveAppearance(painted).thicknessM, 0.14);
++});
++
++test('pos_4_paint_overrides_metalness_raw_restores', () => {
++  const base = createSubstrateRecord({ role: 'metal', construction: 'openFrame', thicknessM: 0.1, substrateColorHex: 0x888888, metalness: 0.85 }).record;
++  const painted = applyFinishLayer(base, { type: 'paint_matte', colorHex: 0x112233 }).record;
++  assert.equal(resolveEffectiveAppearance(painted).effectiveMetalness, 0.0);
++  const reverted = applyFinishLayer(painted, { type: 'raw' }).record;
++  assert.equal(resolveEffectiveAppearance(reverted).effectiveMetalness, 0.85);
++});
++
++test('pos_5_clear_varnish_keeps_substrate_color', () => {
++  const base = createSubstrateRecord({ role: 'wood', construction: 'plank', thicknessM: 0.08, substrateColorHex: 0xa07040 }).record;
++  const varn = applyFinishLayer(base, { type: 'clear_varnish' }).record;
++  const app = resolveEffectiveAppearance(varn);
++  assert.equal(app.effectiveColorHex, 0xa07040);
++  assert.equal(app.effectiveRoughness, 0.25);
++});
++
++test('pos_6_satin_vs_matte_roughness_diff', () => {
++  const base = createSubstrateRecord({ role: 'concrete', construction: 'precast', thicknessM: 0.2, substrateColorHex: 0x888888 }).record;
++  const m = resolveEffectiveAppearance(applyFinishLayer(base, { type: 'paint_matte', colorHex: 0x224488 }).record);
++  const s = resolveEffectiveAppearance(applyFinishLayer(base, { type: 'paint_satin', colorHex: 0x224488 }).record);
++  assert.notEqual(m.effectiveRoughness, s.effectiveRoughness);
++});
++
++test('pos_7_glass_glazed_frame_valid', () => {
++  const r = createSubstrateRecord({ role: 'glass', construction: 'glazedFrame', thicknessM: 0.06, substrateColorHex: 0xccdde8 });
++  assert.equal(r.ok, true);
++});
++
++test('pos_8_immutable_original_record', () => {
++  const base = createSubstrateRecord({ role: 'tile', construction: 'runningBond', thicknessM: 0.24, substrateColorHex: 0xaa5544 }).record;
++  applyFinishLayer(base, { type: 'paint_matte', colorHex: 0x0000ff });
++  assert.equal(base.finish.type, 'raw');
++});
++
++// 12 Negative tests
++test('neg_1_unknown_field_rejected', () => {
++  assert.equal(createSubstrateRecord({ role: 'metal', construction: 'solid', thicknessM: 0.2, substrateColorHex: 0x888888, coat: 1 }).reason, 'unknown_field:coat');
++});
++test('neg_2_invalid_role', () => {
++  assert.equal(createSubstrateRecord({ role: 'plastic', construction: 'solid', thicknessM: 0.2, substrateColorHex: 0x888888 }).reason, 'invalid_role');
++});
++test('neg_3_invalid_construction', () => {
++  assert.equal(createSubstrateRecord({ role: 'wood', construction: 'spiral', thicknessM: 0.2, substrateColorHex: 0x888888 }).reason, 'invalid_construction');
++});
++test('neg_4_zero_thickness', () => {
++  assert.equal(createSubstrateRecord({ role: 'wood', construction: 'solid', thicknessM: 0, substrateColorHex: 0x888888 }).reason, 'invalid_thickness');
++});
++test('neg_5_over_max_thickness', () => {
++  assert.equal(createSubstrateRecord({ role: 'wood', construction: 'solid', thicknessM: 3.0, substrateColorHex: 0x888888 }).reason, 'invalid_thickness');
++});
++test('neg_6_invalid_hex_color', () => {
++  assert.equal(createSubstrateRecord({ role: 'wood', construction: 'solid', thicknessM: 0.2, substrateColorHex: 0x1ffffff }).reason, 'invalid_substrate_color');
++});
++test('neg_7_roughness_out_of_range', () => {
++  assert.equal(createSubstrateRecord({ role: 'wood', construction: 'solid', thicknessM: 0.2, substrateColorHex: 0x888888, roughness: 1.2 }).reason, 'invalid_roughness');
++});
++test('neg_8_metalness_negative', () => {
++  assert.equal(createSubstrateRecord({ role: 'metal', construction: 'solid', thicknessM: 0.2, substrateColorHex: 0x888888, metalness: -0.1 }).reason, 'invalid_metalness');
++});
++test('neg_9_unsupported_finish', () => {
++  const base = createSubstrateRecord({ role: 'wood', construction: 'solid', thicknessM: 0.2, substrateColorHex: 0x888888 }).record;
++  assert.equal(applyFinishLayer(base, { type: 'chrome' }).reason, 'unsupported_finish');
++});
++test('neg_10_missing_paint_color', () => {
++  const base = createSubstrateRecord({ role: 'wood', construction: 'solid', thicknessM: 0.2, substrateColorHex: 0x888888 }).record;
++  assert.equal(applyFinishLayer(base, { type: 'paint_matte' }).reason, 'invalid_finish_color');
++});
++test('neg_11_null_record_apply', () => {
++  assert.equal(applyFinishLayer(null, { type: 'raw' }).reason, 'invalid_record');
++});
++test('neg_12_null_record_resolve', () => {
++  assert.equal(resolveEffectiveAppearance(null).reason, 'invalid_record');
++});
++
++console.log(`PASS test_substrateFinishLayer: ${passed}/20 (${(performance.now() - t0).toFixed(3)} ms)`);
+-- 
+2.39.5
+

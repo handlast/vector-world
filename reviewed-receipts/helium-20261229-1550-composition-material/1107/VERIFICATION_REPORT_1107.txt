@@ -1,0 +1,66 @@
+Vector World Verification Report - Batch 11:03/11:07 Material Realism & Player Feedback Prerequisites
+Date: 2026-12-28 (PT)
+Base repo: handlast/vector-world main
+Base commit: c24d267347167d932f0bc8b84139ff7ddfd53852
+Base tree: 031f1e56c44b5c59385326641c1f3e8a7841e388
+Agent-briefs head: e37105b9ccc208c0c01128de7b49086b1a8a03b4 (commits 2304d29, 24edf71, 98562cb, 0f2af24, e37105b)
+Replayed joint tree: 2c87ac4bc18c3f56441a35e23e3c4c7dd6c091be
+Local isolation: NO git push, NO remote branch/PR, NO main modification, NO edits to tools/creative_corner/app.mjs or index.html.
+Runtime: Node.js v18.20.4 (all timings strictly in ms, no FPS).
+
+Standalone Patches (6):
+1. 0001-vw_1107_b1-add-materialAnchorCut-preserving-unit-see.patch
+   Size: 9251 bytes
+   SHA256: ba52d1a73364fa5f6d15766547cadfe6ce86fb191c7b298e315cf614f1b04749
+   Tasks: VW-187 / VW-393 / VW-430 (11:03 rework slice 1)
+   Tests: 20/20 PASS (8 positive, 12 negative) - 3.220 ms
+
+2. 0002-vw_1107_b2-add-substrateFinishLayer-independent-reve.patch
+   Size: 11390 bytes
+   SHA256: 16e03b752b47bc64b5b372555d38892bca06ed979194cf21dabc9e1403c0bba3
+   Tasks: VW-431 / VW-434 / VW-671 / VW-659 (11:03 rework slice 2)
+   Tests: 20/20 PASS (8 positive, 12 negative) - 1.126 ms
+
+3. 0003-vw_1107_b3-add-glassObliqueSorter-ray-plane-transpar.patch
+   Size: 9647 bytes
+   SHA256: 5232857aee0d7d00c7dccb58ca4b62aec140b091da98ad5e6320ee341923259c
+   Tasks: VW-340 / VW-341 / VW-347 (11:03 rework slice 3)
+   Tests: 20/20 PASS (8 positive, 12 negative) - 8.906 ms
+
+4. 0004-vw_1107_b4-add-atomicBatchRestore-non-destructive-pr.patch
+   Size: 9454 bytes
+   SHA256: 77ba9fe68ff6108ff497e829ea9af48a21deaee8eff45c416d31154d19aac1d0
+   Tasks: VW-606 / VW-464 / VW-569 (11:03 rework slice 4)
+   Tests: 20/20 PASS (8 positive, 12 negative) - 0.907 ms
+
+5. 0005-vw_1107_b5-add-grainAxisMetadata-structural-wood-gra.patch
+   Size: 6815 bytes
+   SHA256: 4c40d5b34d8f98312e4b558cb6d768ff6617e023e93817fbf90de738b4231032
+   Tasks: VW-187 / VW-393 / VW-430 (11:07 player feedback - wood pillar grain axis)
+   Tests: 20/20 PASS (8 positive, 12 negative) - 1.360 ms
+
+6. 0006-vw_1107_b6-add-brushedMetalFilter-anisotropic-UV-foo.patch
+   Size: 7046 bytes
+   SHA256: 3e78656cfc896438987c6218bcc17c5d7d739d6f45749333b425f2487ae2f0b5
+   Tasks: VW-434 / VW-671 (11:07 player feedback - brushed metal aliasing)
+   Tests: 20/20 PASS (8 positive, 12 negative) - 0.499 ms
+
+Replay Summary:
+- Clean baseline git am replay: 6/6 OK
+- Joint tree: 2c87ac4bc18c3f56441a35e23e3c4c7dd6c091be
+- Reverse apply check (git apply --check -R + git apply -R in reverse order): 6/6 REVERSE_OK
+- Total tests: 120/120 PASS (48 positive, 72 negative)
+- Total replayed execution time: 16.018 ms
+- Counterexamples fixed in prerequisite scope:
+  1. Cut panel pieces (left/right/bottom/top) retain invariant processSeed and exact local metric UV; unique subGeometryId preserved.
+  2. Substrate 0xAAA999 -> paint_matte 0x224488 -> raw restores exact 0xAAA999; 35/35 combos valid; unknown fields rejected.
+  3. Oblique equal-centroid-depth panes (-0.5,1,0.5) / (0.5,1,-0.5) from camera (5,1,5) sort deterministically [hot, cold], invariant to input order.
+  4. restoreMaterialAnchorBatch mixed valid + unknownRecipe or mid-commit fault produces zero writes, zero revision bump, zero retired IDs.
+  5. Pillar 0.28x2.4x0.28m resolves grainAxis='y' from structuralKind (never aspect ratio) with reversible legacy migration.
+  6. Brushed metal scales (2.4,138)/(7,220) attenuate monotonically past Nyquist cutoff to suppress oblique sparkle.
+
+WAIT_INPUT Boundaries (Honest Scope):
+- No GPU / WebGL2 browser rendering or PNG screenshot verification.
+- No real-device touch/pointer drag recording.
+- Complex intersecting OIT remains WAIT_INPUT.
+- No wiring into tools/creative_corner/app.mjs or index.html (Neon ownership).

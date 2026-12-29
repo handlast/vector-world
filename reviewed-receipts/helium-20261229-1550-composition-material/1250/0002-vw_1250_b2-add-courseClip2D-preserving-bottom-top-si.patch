@@ -1,0 +1,114 @@
+From c6f0b5b120342ee88b8909a367d641ff7cb631b7 Mon Sep 17 00:00:00 2001
+From: Gemini Agent <agent@local>
+Date: Tue, 29 Dec 2026 06:29:16 +0000
+Subject: [PATCH 2/4] vw_1250_b2: add courseClip2D preserving bottom/top/side
+ strips around openings
+
+---
+ research/vw_1250_b2/courseClip2D.mjs      | 35 ++++++++++++++++
+ research/vw_1250_b2/test_courseClip2D.mjs | 51 +++++++++++++++++++++++
+ 2 files changed, 86 insertions(+)
+ create mode 100644 research/vw_1250_b2/courseClip2D.mjs
+ create mode 100644 research/vw_1250_b2/test_courseClip2D.mjs
+
+diff --git a/research/vw_1250_b2/courseClip2D.mjs b/research/vw_1250_b2/courseClip2D.mjs
+new file mode 100644
+index 0000000..c865fb4
+--- /dev/null
++++ b/research/vw_1250_b2/courseClip2D.mjs
+@@ -0,0 +1,35 @@
++export function clipCourseRect2D({ rect, opening, minEpsilon = 1e-6 } = {}) {
++  if (!rect || !Number.isFinite(rect.x0) || !Number.isFinite(rect.x1) ||
++      !Number.isFinite(rect.y0) || !Number.isFinite(rect.y1) ||
++      rect.x1 <= rect.x0 || rect.y1 <= rect.y0) {
++    return { ok: false, reason: 'invalid_rect' };
++  }
++  if (!opening || !Number.isFinite(opening.x0) || !Number.isFinite(opening.x1) ||
++      !Number.isFinite(opening.y0) || !Number.isFinite(opening.y1) ||
++      opening.x1 <= opening.x0 || opening.y1 <= opening.y0) {
++    return { ok: false, reason: 'invalid_opening' };
++  }
++  if (!Number.isFinite(minEpsilon) || minEpsilon < 0) {
++    return { ok: false, reason: 'invalid_epsilon' };
++  }
++  const ix0 = Math.max(rect.x0, opening.x0);
++  const ix1 = Math.min(rect.x1, opening.x1);
++  const iy0 = Math.max(rect.y0, opening.y0);
++  const iy1 = Math.min(rect.y1, opening.y1);
++  if (ix1 - ix0 <= minEpsilon || iy1 - iy0 <= minEpsilon) {
++    return { ok: true, clipped: false, pieces: [{ x0: rect.x0, x1: rect.x1, y0: rect.y0, y1: rect.y1, kind: 'whole' }] };
++  }
++  const pieces = [
++    { x0: rect.x0, x1: ix0, y0: rect.y0, y1: rect.y1, kind: 'left' },
++    { x0: ix1, x1: rect.x1, y0: rect.y0, y1: rect.y1, kind: 'right' },
++    { x0: ix0, x1: ix1, y0: rect.y0, y1: iy0, kind: 'bottom' },
++    { x0: ix0, x1: ix1, y0: iy1, y1: rect.y1, kind: 'top' },
++  ].filter((p) => p.x1 - p.x0 > minEpsilon && p.y1 - p.y0 > minEpsilon)
++    .map((p) => ({ x0: Number(p.x0.toFixed(6)), x1: Number(p.x1.toFixed(6)), y0: Number(p.y0.toFixed(6)), y1: Number(p.y1.toFixed(6)), kind: p.kind }));
++  return { ok: true, clipped: true, pieces };
++}
++
++export function pointInPieces(pieces, x, y) {
++  if (!Array.isArray(pieces) || !Number.isFinite(x) || !Number.isFinite(y)) return false;
++  return pieces.some((p) => x >= p.x0 && x <= p.x1 && y >= p.y0 && y <= p.y1);
++}
+diff --git a/research/vw_1250_b2/test_courseClip2D.mjs b/research/vw_1250_b2/test_courseClip2D.mjs
+new file mode 100644
+index 0000000..0e5d7fd
+--- /dev/null
++++ b/research/vw_1250_b2/test_courseClip2D.mjs
+@@ -0,0 +1,51 @@
++import assert from 'node:assert/strict';
++import { performance } from 'node:perf_hooks';
++import { clipCourseRect2D, pointInPieces } from './courseClip2D.mjs';
++
++let passed = 0;
++const t0 = performance.now();
++function test(name, fn) { fn(); passed += 1; }
++const open1250 = { x0: 1.0, x1: 2.0, y0: 0.26, y1: 0.54 };
++
++test('pos_1_bottom_strip_preserved_at_1_5_0_24', () => {
++  const r = clipCourseRect2D({ rect: { x0: 0, x1: 4, y0: 0.23, y1: 0.45 }, opening: open1250 });
++  assert.equal(pointInPieces(r.pieces, 1.5, 0.24), true); assert.equal(pointInPieces(r.pieces, 1.5, 0.35), false);
++});
++test('pos_2_top_strip_preserved_at_1_5_0_60', () => {
++  const r = clipCourseRect2D({ rect: { x0: 0, x1: 4, y0: 0.46, y1: 0.68 }, opening: open1250 });
++  assert.equal(pointInPieces(r.pieces, 1.5, 0.60), true); assert.equal(pointInPieces(r.pieces, 1.5, 0.50), false);
++});
++test('pos_3_side_solid_preserved_at_0_8_0_35', () => {
++  const r = clipCourseRect2D({ rect: { x0: 0, x1: 4, y0: 0.23, y1: 0.45 }, opening: open1250 });
++  assert.equal(pointInPieces(r.pieces, 0.8, 0.35), true);
++});
++test('pos_4_full_four_piece_interior_cut', () => {
++  const r = clipCourseRect2D({ rect: { x0: 0, x1: 4, y0: 0, y1: 2 }, opening: open1250 });
++  assert.deepEqual(r.pieces.map((p) => p.kind), ['left', 'right', 'bottom', 'top']);
++});
++test('pos_5_non_overlapping_returns_whole', () => {
++  const r = clipCourseRect2D({ rect: { x0: 0, x1: 4, y0: 1.0, y1: 1.22 }, opening: open1250 });
++  assert.equal(r.clipped, false); assert.equal(r.pieces[0].kind, 'whole');
++});
++test('pos_6_area_conservation_exact', () => {
++  const r = clipCourseRect2D({ rect: { x0: 0, x1: 4, y0: 0, y1: 2 }, opening: open1250 });
++  const pieceArea = r.pieces.reduce((s, p) => s + (p.x1 - p.x0) * (p.y1 - p.y0), 0);
++  assert.equal(Math.abs(pieceArea - (8 - 0.28)) < 1e-5, true);
++});
++test('pos_7_edge_touch_no_clip', () => { assert.equal(clipCourseRect2D({ rect: { x0: 0, x1: 1.0, y0: 0, y1: 1 }, opening: open1250 }).clipped, false); });
++test('pos_8_full_overlap_zero_pieces', () => { assert.equal(clipCourseRect2D({ rect: { x0: 1.2, x1: 1.8, y0: 0.3, y1: 0.5 }, opening: open1250 }).pieces.length, 0); });
++
++test('neg_1_no_args', () => { assert.equal(clipCourseRect2D().reason, 'invalid_rect'); });
++test('neg_2_inverted_rect_x', () => { assert.equal(clipCourseRect2D({ rect: { x0: 2, x1: 1, y0: 0, y1: 1 }, opening: open1250 }).reason, 'invalid_rect'); });
++test('neg_3_zero_height_rect', () => { assert.equal(clipCourseRect2D({ rect: { x0: 0, x1: 2, y0: 1, y1: 1 }, opening: open1250 }).reason, 'invalid_rect'); });
++test('neg_4_nan_rect_coord', () => { assert.equal(clipCourseRect2D({ rect: { x0: NaN, x1: 2, y0: 0, y1: 1 }, opening: open1250 }).reason, 'invalid_rect'); });
++test('neg_5_missing_opening', () => { assert.equal(clipCourseRect2D({ rect: { x0: 0, x1: 2, y0: 0, y1: 1 } }).reason, 'invalid_opening'); });
++test('neg_6_inverted_opening_y', () => { assert.equal(clipCourseRect2D({ rect: { x0: 0, x1: 2, y0: 0, y1: 1 }, opening: { x0: 1, x1: 2, y0: 1, y1: 0 } }).reason, 'invalid_opening'); });
++test('neg_7_zero_width_opening', () => { assert.equal(clipCourseRect2D({ rect: { x0: 0, x1: 2, y0: 0, y1: 1 }, opening: { x0: 1, x1: 1, y0: 0, y1: 1 } }).reason, 'invalid_opening'); });
++test('neg_8_infinity_opening', () => { assert.equal(clipCourseRect2D({ rect: { x0: 0, x1: 2, y0: 0, y1: 1 }, opening: { x0: 1, x1: Infinity, y0: 0, y1: 1 } }).reason, 'invalid_opening'); });
++test('neg_9_negative_epsilon', () => { assert.equal(clipCourseRect2D({ rect: { x0: 0, x1: 2, y0: 0, y1: 1 }, opening: open1250, minEpsilon: -1 }).reason, 'invalid_epsilon'); });
++test('neg_10_nan_epsilon', () => { assert.equal(clipCourseRect2D({ rect: { x0: 0, x1: 2, y0: 0, y1: 1 }, opening: open1250, minEpsilon: NaN }).reason, 'invalid_epsilon'); });
++test('neg_11_point_in_pieces_nan', () => { assert.equal(pointInPieces([{ x0: 0, x1: 1, y0: 0, y1: 1 }], NaN, 0.5), false); });
++test('neg_12_point_in_pieces_null', () => { assert.equal(pointInPieces(null, 0.5, 0.5), false); });
++
++console.log(`PASS test_courseClip2D: ${passed}/20 (${(performance.now() - t0).toFixed(3)} ms)`);
+-- 
+2.39.5
+

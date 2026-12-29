@@ -1,0 +1,230 @@
+From 808e97b3aeae7a1981bd14ebf9329d1a044d8888 Mon Sep 17 00:00:00 2001
+From: Gemini Agent <agent@local>
+Date: Tue, 29 Dec 2026 03:24:54 +0000
+Subject: [PATCH 1/6] vw_1107_b1: add materialAnchorCut preserving unit seed
+ and local UV across cuts
+
+---
+ research/vw_1107_b1/materialAnchorCut.mjs     |  98 +++++++++++++++++
+ .../vw_1107_b1/test_materialAnchorCut.mjs     | 104 ++++++++++++++++++
+ 2 files changed, 202 insertions(+)
+ create mode 100644 research/vw_1107_b1/materialAnchorCut.mjs
+ create mode 100644 research/vw_1107_b1/test_materialAnchorCut.mjs
+
+diff --git a/research/vw_1107_b1/materialAnchorCut.mjs b/research/vw_1107_b1/materialAnchorCut.mjs
+new file mode 100644
+index 0000000..b948ca0
+--- /dev/null
++++ b/research/vw_1107_b1/materialAnchorCut.mjs
+@@ -0,0 +1,98 @@
++import { createHash } from 'node:crypto';
++
++function isFiniteVec3(v) {
++  return Boolean(v) && Number.isFinite(v.x) && Number.isFinite(v.y) && Number.isFinite(v.z);
++}
++
++function deriveProcessSeed(processUnitId) {
++  const hex = createHash('sha256').update(`unit::${processUnitId}`).digest('hex').slice(0, 8);
++  return Number((parseInt(hex, 16) / 0xffffffff).toFixed(6));
++}
++
++function worldToAnchorLocal(pt, anchorOrigin, yawRad) {
++  const dx = pt.x - anchorOrigin.x;
++  const dy = pt.y - anchorOrigin.y;
++  const dz = pt.z - anchorOrigin.z;
++  const c = Math.cos(yawRad);
++  const s = Math.sin(yawRad);
++  return {
++    u: Number((c * dx + s * dz).toFixed(6)),
++    v: Number(dy.toFixed(6)),
++    w: Number((-s * dx + c * dz).toFixed(6)),
++  };
++}
++
++/**
++ * Preserves traceable processUnitId, stable material seed, and local metric UV
++ * across rectangular opening cuts, secondary cuts, moves, and rotations.
++ * Distinguishes processSeed (invariant per unit) from subGeometryId (unique per piece).
++ */
++export function cutPanelWithAnchor({
++  processUnitId,
++  parentGeometryId,
++  anchorOrigin,
++  yawRad = 0,
++  widthM,
++  heightM,
++  opening,
++} = {}) {
++  if (typeof processUnitId !== 'string' || !processUnitId.trim()) {
++    return { ok: false, reason: 'invalid_process_unit_id' };
++  }
++  if (typeof parentGeometryId !== 'string' || !parentGeometryId.trim()) {
++    return { ok: false, reason: 'invalid_parent_geometry_id' };
++  }
++  if (!isFiniteVec3(anchorOrigin)) {
++    return { ok: false, reason: 'non_finite_anchor_origin' };
++  }
++  if (!Number.isFinite(yawRad)) {
++    return { ok: false, reason: 'non_finite_yaw' };
++  }
++  if (!Number.isFinite(widthM) || widthM <= 0 || !Number.isFinite(heightM) || heightM <= 0) {
++    return { ok: false, reason: 'invalid_panel_dims' };
++  }
++  if (!opening || !Number.isFinite(opening.uMin) || !Number.isFinite(opening.uMax) ||
++      !Number.isFinite(opening.vMin) || !Number.isFinite(opening.vMax)) {
++    return { ok: false, reason: 'invalid_opening_bounds' };
++  }
++  if (opening.uMin < 0 || opening.uMax > widthM || opening.uMin >= opening.uMax ||
++      opening.vMin < 0 || opening.vMax > heightM || opening.vMin >= opening.vMax) {
++    return { ok: false, reason: 'opening_out_of_bounds' };
++  }
++
++  const processSeed = deriveProcessSeed(processUnitId);
++  const rawPieces = [
++    { name: 'left', u0: 0, u1: opening.uMin, v0: 0, v1: heightM },
++    { name: 'right', u0: opening.uMax, u1: widthM, v0: 0, v1: heightM },
++    { name: 'bottom', u0: opening.uMin, u1: opening.uMax, v0: 0, v1: opening.vMin },
++    { name: 'top', u0: opening.uMin, u1: opening.uMax, v0: opening.vMax, v1: heightM },
++  ].filter((p) => p.u1 - p.u0 > 1e-6 && p.v1 - p.v0 > 1e-6);
++
++  const pieces = rawPieces.map((p) => ({
++    subGeometryId: `${parentGeometryId}/${p.name}`,
++    processUnitId,
++    processSeed,
++    pieceName: p.name,
++    uMin: Number(p.u0.toFixed(6)),
++    uMax: Number(p.u1.toFixed(6)),
++    vMin: Number(p.v0.toFixed(6)),
++    vMax: Number(p.v1.toFixed(6)),
++    anchorOrigin: { ...anchorOrigin },
++    yawRad,
++  }));
++
++  return {
++    ok: true,
++    processUnitId,
++    processSeed,
++    pieceCount: pieces.length,
++    pieces,
++    sampleLocalUV(worldPoint) {
++      if (!isFiniteVec3(worldPoint)) {
++        return { ok: false, reason: 'non_finite_world_point' };
++      }
++      const loc = worldToAnchorLocal(worldPoint, anchorOrigin, yawRad);
++      return { ok: true, u: loc.u, v: loc.v, w: loc.w, processSeed };
++    },
++  };
++}
+diff --git a/research/vw_1107_b1/test_materialAnchorCut.mjs b/research/vw_1107_b1/test_materialAnchorCut.mjs
+new file mode 100644
+index 0000000..68c103b
+--- /dev/null
++++ b/research/vw_1107_b1/test_materialAnchorCut.mjs
+@@ -0,0 +1,104 @@
++import assert from 'node:assert/strict';
++import { performance } from 'node:perf_hooks';
++import { cutPanelWithAnchor } from './materialAnchorCut.mjs';
++
++let passed = 0;
++const t0 = performance.now();
++function test(name, fn) { fn(); passed += 1; }
++
++const base = {
++  processUnitId: 'r0c0/whole',
++  parentGeometryId: 'wall_1/derived/r0c0',
++  anchorOrigin: { x: 0, y: 0, z: 0 },
++  yawRad: 0,
++  widthM: 2.0,
++  heightM: 1.6,
++  opening: { uMin: 0.6, uMax: 1.4, vMin: 0.2, vMax: 1.2 },
++};
++
++// 8 Positive tests
++test('pos_1_four_pieces_same_seed', () => {
++  const r = cutPanelWithAnchor(base);
++  assert.equal(r.ok, true);
++  assert.equal(r.pieceCount, 4);
++  for (const p of r.pieces) {
++    assert.equal(p.processSeed, r.processSeed);
++    assert.equal(p.processUnitId, 'r0c0/whole');
++  }
++});
++
++test('pos_2_unique_sub_geometry_ids', () => {
++  const r = cutPanelWithAnchor(base);
++  const ids = new Set(r.pieces.map((p) => p.subGeometryId));
++  assert.equal(ids.size, 4);
++});
++
++test('pos_3_zero_uv_drift_same_world_point', () => {
++  const r = cutPanelWithAnchor(base);
++  const uv = r.sampleLocalUV({ x: 1.2, y: 0.8, z: 0 });
++  assert.equal(uv.ok, true);
++  assert.equal(uv.u, 1.2);
++  assert.equal(uv.v, 0.8);
++});
++
++test('pos_4_translated_rotated_anchor_invariance', () => {
++  const r = cutPanelWithAnchor({ ...base, anchorOrigin: { x: 10, y: 2, z: -3 }, yawRad: Math.PI / 2 });
++  const uv = r.sampleLocalUV({ x: 10, y: 2.5, z: -1 });
++  assert.equal(uv.ok, true);
++  assert.equal(uv.u, 2);
++  assert.equal(uv.v, 0.5);
++});
++
++test('pos_5_full_height_opening_yields_two_pieces', () => {
++  const r = cutPanelWithAnchor({ ...base, opening: { uMin: 0.5, uMax: 1.5, vMin: 0, vMax: 1.6 } });
++  assert.equal(r.ok, true);
++  assert.equal(r.pieceCount, 2);
++});
++
++test('pos_6_secondary_cut_preserves_seed', () => {
++  const r1 = cutPanelWithAnchor(base);
++  const left = r1.pieces.find((p) => p.pieceName === 'left');
++  const r2 = cutPanelWithAnchor({
++    processUnitId: left.processUnitId,
++    parentGeometryId: left.subGeometryId,
++    anchorOrigin: left.anchorOrigin,
++    yawRad: left.yawRad,
++    widthM: left.uMax - left.uMin,
++    heightM: left.vMax - left.vMin,
++    opening: { uMin: 0.1, uMax: 0.4, vMin: 0.2, vMax: 0.8 },
++  });
++  assert.equal(r2.ok, true);
++  assert.equal(r2.processSeed, r1.processSeed);
++});
++
++test('pos_7_different_units_distinct_seeds', () => {
++  const a = cutPanelWithAnchor(base);
++  const b = cutPanelWithAnchor({ ...base, processUnitId: 'r0c1/whole' });
++  assert.notEqual(a.processSeed, b.processSeed);
++});
++
++test('pos_8_deterministic_across_calls', () => {
++  const a = cutPanelWithAnchor(base);
++  const b = cutPanelWithAnchor(base);
++  assert.equal(a.processSeed, b.processSeed);
++  assert.deepEqual(a.pieces, b.pieces);
++});
++
++// 12 Negative tests
++test('neg_1_no_args', () => { assert.equal(cutPanelWithAnchor().reason, 'invalid_process_unit_id'); });
++test('neg_2_blank_unit_id', () => { assert.equal(cutPanelWithAnchor({ ...base, processUnitId: '  ' }).reason, 'invalid_process_unit_id'); });
++test('neg_3_blank_parent_id', () => { assert.equal(cutPanelWithAnchor({ ...base, parentGeometryId: '' }).reason, 'invalid_parent_geometry_id'); });
++test('neg_4_nan_origin', () => { assert.equal(cutPanelWithAnchor({ ...base, anchorOrigin: { x: NaN, y: 0, z: 0 } }).reason, 'non_finite_anchor_origin'); });
++test('neg_5_infinity_origin', () => { assert.equal(cutPanelWithAnchor({ ...base, anchorOrigin: { x: 0, y: Infinity, z: 0 } }).reason, 'non_finite_anchor_origin'); });
++test('neg_6_nan_yaw', () => { assert.equal(cutPanelWithAnchor({ ...base, yawRad: NaN }).reason, 'non_finite_yaw'); });
++test('neg_7_zero_width', () => { assert.equal(cutPanelWithAnchor({ ...base, widthM: 0 }).reason, 'invalid_panel_dims'); });
++test('neg_8_negative_height', () => { assert.equal(cutPanelWithAnchor({ ...base, heightM: -1 }).reason, 'invalid_panel_dims'); });
++test('neg_9_missing_opening', () => { assert.equal(cutPanelWithAnchor({ ...base, opening: null }).reason, 'invalid_opening_bounds'); });
++test('neg_10_inverted_opening_u', () => { assert.equal(cutPanelWithAnchor({ ...base, opening: { uMin: 1.5, uMax: 0.5, vMin: 0.2, vMax: 1.2 } }).reason, 'opening_out_of_bounds'); });
++test('neg_11_opening_outside_wall', () => { assert.equal(cutPanelWithAnchor({ ...base, opening: { uMin: 0.5, uMax: 2.5, vMin: 0.2, vMax: 1.2 } }).reason, 'opening_out_of_bounds'); });
++test('neg_12_nan_world_point_sample', () => {
++  const r = cutPanelWithAnchor(base);
++  assert.equal(r.sampleLocalUV({ x: NaN, y: 0, z: 0 }).reason, 'non_finite_world_point');
++});
++
++console.log(`PASS test_materialAnchorCut: ${passed}/20 (${(performance.now() - t0).toFixed(3)} ms)`);
+-- 
+2.39.5
+

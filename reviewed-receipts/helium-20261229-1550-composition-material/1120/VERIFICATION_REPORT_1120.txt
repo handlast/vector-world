@@ -1,0 +1,59 @@
+Vector World Verification Report - Batch 11:20 Independent Counterexample Rework (s1/s5/s6/s8/p2)
+Date: 2026-12-28 (PT)
+Base repo: handlast/vector-world main
+Base commit: c24d267347167d932f0bc8b84139ff7ddfd53852
+Base tree: 031f1e56c44b5c59385326641c1f3e8a7841e388
+Agent-briefs head: e4db0687be555ffd8616a11baddb29c3ed9badb1 (commit e4db068)
+Replayed joint tree: ff1fdcb3975568a544b13869e1f233210f7faf14
+Local isolation: NO git push, NO remote branch/PR, NO main modification, NO edits to tools/creative_corner/app.mjs or index.html.
+Runtime: Node.js v18.20.4 (all timings strictly in ms, no FPS).
+
+Standalone Patches (5):
+1. 0001-vw_1120_b1-add-brickVariantContactGuard-locking-dime.patch
+   Size: 7185 bytes
+   SHA256: f6b56cee3cc133f52e77742abf8988c947befa77d0fcf6d702b74c5f35302673
+   Tasks: VW-671 / VW-621 (fixes 00:20 s1 brick shrinkage & non-finite scale/inset)
+   Tests: 20/20 PASS (8 positive, 12 negative) - 0.865 ms
+
+2. 0002-vw_1120_b2-add-sourceLayerMaterial-preserving-source.patch
+   Size: 7002 bytes
+   SHA256: 17b33068f6bd861fcc1c005a585674c9807ec7408299208b75f4d6b3e1d66908
+   Tasks: VW-431 / VW-434 / VW-671 / VW-659 (fixes 00:20 s5 catalog color override)
+   Tests: 20/20 PASS (8 positive, 12 negative) - 0.606 ms
+
+3. 0003-vw_1120_b3-add-authorityCoordProjection-binding-read.patch
+   Size: 7564 bytes
+   SHA256: b57526d2dacac35e3927d662af7eef888fad620e1ffb020db073e0165f56ae58
+   Tasks: VW-187 / VW-393 / VW-430 / VW-636 (fixes 00:20 s6 second revision store & reuse after undo)
+   Tests: 20/20 PASS (8 positive, 12 negative) - 0.931 ms
+
+4. 0004-vw_1120_b4-add-verificationEvidenceGate-blocking-sel.patch
+   Size: 8392 bytes
+   SHA256: c6e1813258a2397ea935c145d9bd3eac8da05ebbdb80ab7afa3f7d5e353cedc5
+   Tasks: VW-424 / VW-425 / VW-504 (fixes 00:20 s8 self-certified fake pixel gate)
+   Tests: 20/20 PASS (8 positive, 12 negative) - 0.694 ms
+
+5. 0005-vw_1120_b5-add-rotatedWallOpeningBasis-projecting-3D.patch
+   Size: 9962 bytes
+   SHA256: 8c0f701986a2d9fae7ae4854ddf8cec07f348732c5fb817b2699db827a6d8ef6
+   Tasks: VW-177 / VW-653 / VW-657 / VW-181 / VW-613 (fixes 02:01 p2 rotated wall opening projection)
+   Tests: 20/20 PASS (8 positive, 12 negative) - 1.697 ms
+
+Replay Summary:
+- Clean baseline git am replay: 5/5 OK
+- Joint tree: ff1fdcb3975568a544b13869e1f233210f7faf14
+- Reverse apply check (git apply --check -R + git apply -R in reverse order): 5/5 REVERSE_OK
+- Total tests: 100/100 PASS (40 positive, 60 negative)
+- Total replayed execution time: 4.793 ms
+- Verified counterexamples:
+  - s1: seeds 1-8 keep exact 0.45x0.22m when contactLocked=true; NaN widthScale / Infinity cornerInset rejected.
+  - s5: all 5 roles keep #AAA999 when coatEnabled=false; coatEnabled=true applies #224488; no catalog override.
+  - s6: read-only projection enforces authority revision match and strictly monotonic txSeq (no reuse after undo).
+  - s8: rejects missing provenanceHash, incomplete materialParams, fake pairings, same runId A1/A2, and identical A/B hashes.
+  - p2: yaw=0, 0.37, pi/2, pi all project local 1.000000m x 2.000000m opening (u=[1.5,2.5], v=[0,2]).
+
+WAIT_INPUT Boundaries (Honest Scope):
+- No GPU / WebGL2 browser rendering or PNG screenshot verification.
+- No real-device touch/pointer drag recording.
+- Curved arch opening geometry remains WAIT_INPUT.
+- No wiring into tools/creative_corner/app.mjs or index.html (Neon ownership).

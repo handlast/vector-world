@@ -1,0 +1,134 @@
+From ddc2403a8e6977c44f2e4b85b9320117379f2f7a Mon Sep 17 00:00:00 2001
+From: Gemini Agent <agent@local>
+Date: Tue, 29 Dec 2026 06:29:16 +0000
+Subject: [PATCH 1/4] vw_1250_b1: add gestureBudgetPreflight enforcing 256/seg
+ and 1024/board limits
+
+---
+ .../vw_1250_b1/gestureBudgetPreflight.mjs     | 50 +++++++++++++++++
+ .../test_gestureBudgetPreflight.mjs           | 56 +++++++++++++++++++
+ 2 files changed, 106 insertions(+)
+ create mode 100644 research/vw_1250_b1/gestureBudgetPreflight.mjs
+ create mode 100644 research/vw_1250_b1/test_gestureBudgetPreflight.mjs
+
+diff --git a/research/vw_1250_b1/gestureBudgetPreflight.mjs b/research/vw_1250_b1/gestureBudgetPreflight.mjs
+new file mode 100644
+index 0000000..6c45cb2
+--- /dev/null
++++ b/research/vw_1250_b1/gestureBudgetPreflight.mjs
+@@ -0,0 +1,50 @@
++export const DEFAULT_SEGMENT_CHILD_LIMIT = 256;
++export const DEFAULT_BOARD_CHILD_LIMIT = 1024;
++
++export function preflightGestureBudget({
++  existingChildCount = 0,
++  segments,
++  perSegmentLimit = DEFAULT_SEGMENT_CHILD_LIMIT,
++  boardLimit = DEFAULT_BOARD_CHILD_LIMIT,
++} = {}) {
++  if (!Number.isInteger(existingChildCount) || existingChildCount < 0) {
++    return { ok: false, reason: 'invalid_existing_count' };
++  }
++  if (!Number.isInteger(perSegmentLimit) || perSegmentLimit < 1) {
++    return { ok: false, reason: 'invalid_segment_limit' };
++  }
++  if (!Number.isInteger(boardLimit) || boardLimit < perSegmentLimit) {
++    return { ok: false, reason: 'invalid_board_limit' };
++  }
++  if (!Array.isArray(segments) || segments.length === 0) {
++    return { ok: false, reason: 'empty_segments' };
++  }
++
++  let candidateChildren = 0;
++  for (let i = 0; i < segments.length; i += 1) {
++    const s = segments[i];
++    if (!s || !Number.isInteger(s.childCount) || s.childCount <= 0) {
++      return { ok: false, reason: 'invalid_segment_child_count', index: i };
++    }
++    if (s.childCount > perSegmentLimit) {
++      return { ok: false, reason: 'SEGMENT_CHILD_BUDGET', index: i, segmentChildCount: s.childCount, perSegmentLimit, committedCount: 0 };
++    }
++    candidateChildren += s.childCount;
++  }
++
++  const totalChildCount = existingChildCount + candidateChildren;
++  if (totalChildCount > boardLimit) {
++    return {
++      ok: false,
++      reason: 'CREATIVE_BOARD_CHILD_BUDGET',
++      existingChildCount,
++      candidateChildren,
++      totalChildCount,
++      boardLimit,
++      overflowBy: totalChildCount - boardLimit,
++      committedCount: 0,
++    };
++  }
++
++  return { ok: true, existingChildCount, candidateChildren, totalChildCount, remainingBudget: boardLimit - totalChildCount, segmentCount: segments.length, atomicCommitAllowed: true };
++}
+diff --git a/research/vw_1250_b1/test_gestureBudgetPreflight.mjs b/research/vw_1250_b1/test_gestureBudgetPreflight.mjs
+new file mode 100644
+index 0000000..cb1c38b
+--- /dev/null
++++ b/research/vw_1250_b1/test_gestureBudgetPreflight.mjs
+@@ -0,0 +1,56 @@
++import assert from 'node:assert/strict';
++import { performance } from 'node:perf_hooks';
++import { preflightGestureBudget } from './gestureBudgetPreflight.mjs';
++
++let passed = 0;
++const t0 = performance.now();
++function test(name, fn) { fn(); passed += 1; }
++
++test('pos_1_4x8x24_brick_700_ok', () => {
++  const r = preflightGestureBudget({ segments: Array.from({ length: 4 }, () => ({ childCount: 175 })) });
++  assert.equal(r.ok, true); assert.equal(r.totalChildCount, 700); assert.equal(r.remainingBudget, 324);
++});
++test('pos_2_existing_90_plus_4x175_790_ok', () => {
++  const r = preflightGestureBudget({ existingChildCount: 90, segments: Array.from({ length: 4 }, () => ({ childCount: 175 })) });
++  assert.equal(r.ok, true); assert.equal(r.totalChildCount, 790);
++});
++test('pos_3_exact_board_limit_1024_ok', () => {
++  const r = preflightGestureBudget({ existingChildCount: 24, segments: [{ childCount: 250 }, { childCount: 250 }, { childCount: 250 }, { childCount: 250 }] });
++  assert.equal(r.ok, true); assert.equal(r.remainingBudget, 0);
++});
++test('pos_4_exact_segment_limit_256_ok', () => { assert.equal(preflightGestureBudget({ segments: [{ childCount: 256 }] }).ok, true); });
++test('pos_5_shorten_from_overflow_recovers', () => {
++  assert.equal(preflightGestureBudget({ segments: Array.from({ length: 6 }, () => ({ childCount: 175 })) }).ok, false);
++  const ok = preflightGestureBudget({ segments: Array.from({ length: 5 }, () => ({ childCount: 175 })) });
++  assert.equal(ok.ok, true); assert.equal(ok.totalChildCount, 875);
++});
++test('pos_6_single_small_segment', () => { assert.equal(preflightGestureBudget({ segments: [{ childCount: 12 }] }).atomicCommitAllowed, true); });
++test('pos_7_custom_limits_supported', () => { assert.equal(preflightGestureBudget({ segments: [{ childCount: 50 }, { childCount: 50 }], perSegmentLimit: 64, boardLimit: 128 }).ok, true); });
++test('pos_8_existing_zero_default', () => { assert.equal(preflightGestureBudget({ segments: [{ childCount: 245 }] }).existingChildCount, 0); });
++
++test('neg_1_6x8x24_brick_1050_rejected', () => {
++  const r = preflightGestureBudget({ segments: Array.from({ length: 6 }, () => ({ childCount: 175 })) });
++  assert.equal(r.ok, false); assert.equal(r.reason, 'CREATIVE_BOARD_CHILD_BUDGET'); assert.equal(r.overflowBy, 26); assert.equal(r.committedCount, 0);
++});
++test('neg_2_5x8x32_brick_1225_rejected', () => {
++  const r = preflightGestureBudget({ segments: Array.from({ length: 5 }, () => ({ childCount: 245 })) });
++  assert.equal(r.ok, false); assert.equal(r.reason, 'CREATIVE_BOARD_CHILD_BUDGET'); assert.equal(r.overflowBy, 201);
++});
++test('neg_3_existing_90_plus_4x245_1070_rejected', () => {
++  const r = preflightGestureBudget({ existingChildCount: 90, segments: Array.from({ length: 4 }, () => ({ childCount: 245 })) });
++  assert.equal(r.ok, false); assert.equal(r.reason, 'CREATIVE_BOARD_CHILD_BUDGET'); assert.equal(r.overflowBy, 46);
++});
++test('neg_4_segment_over_256_rejected', () => {
++  const r = preflightGestureBudget({ segments: [{ childCount: 257 }] });
++  assert.equal(r.ok, false); assert.equal(r.reason, 'SEGMENT_CHILD_BUDGET'); assert.equal(r.committedCount, 0);
++});
++test('neg_5_no_args', () => { assert.equal(preflightGestureBudget().reason, 'empty_segments'); });
++test('neg_6_empty_segments', () => { assert.equal(preflightGestureBudget({ segments: [] }).reason, 'empty_segments'); });
++test('neg_7_negative_existing', () => { assert.equal(preflightGestureBudget({ existingChildCount: -1, segments: [{ childCount: 1 }] }).reason, 'invalid_existing_count'); });
++test('neg_8_float_existing', () => { assert.equal(preflightGestureBudget({ existingChildCount: 1.5, segments: [{ childCount: 1 }] }).reason, 'invalid_existing_count'); });
++test('neg_9_zero_segment_limit', () => { assert.equal(preflightGestureBudget({ perSegmentLimit: 0, segments: [{ childCount: 1 }] }).reason, 'invalid_segment_limit'); });
++test('neg_10_board_limit_less_than_segment', () => { assert.equal(preflightGestureBudget({ perSegmentLimit: 256, boardLimit: 100, segments: [{ childCount: 1 }] }).reason, 'invalid_board_limit'); });
++test('neg_11_zero_segment_child_count', () => { assert.equal(preflightGestureBudget({ segments: [{ childCount: 0 }] }).reason, 'invalid_segment_child_count'); });
++test('neg_12_null_segment_entry', () => { assert.equal(preflightGestureBudget({ segments: [null] }).reason, 'invalid_segment_child_count'); });
++
++console.log(`PASS test_gestureBudgetPreflight: ${passed}/20 (${(performance.now() - t0).toFixed(3)} ms)`);
+-- 
+2.39.5
+

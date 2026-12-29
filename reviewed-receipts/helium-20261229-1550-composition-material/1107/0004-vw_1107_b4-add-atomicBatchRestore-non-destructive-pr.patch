@@ -1,0 +1,227 @@
+From c077d5691cc65d949ae61374be0124607ccd1468 Mon Sep 17 00:00:00 2001
+From: Gemini Agent <agent@local>
+Date: Tue, 29 Dec 2026 03:24:54 +0000
+Subject: [PATCH 4/6] vw_1107_b4: add atomicBatchRestore non-destructive
+ preflight and zero-write rollback
+
+---
+ research/vw_1107_b4/atomicBatchRestore.mjs    |  81 ++++++++++++
+ .../vw_1107_b4/test_atomicBatchRestore.mjs    | 118 ++++++++++++++++++
+ 2 files changed, 199 insertions(+)
+ create mode 100644 research/vw_1107_b4/atomicBatchRestore.mjs
+ create mode 100644 research/vw_1107_b4/test_atomicBatchRestore.mjs
+
+diff --git a/research/vw_1107_b4/atomicBatchRestore.mjs b/research/vw_1107_b4/atomicBatchRestore.mjs
+new file mode 100644
+index 0000000..4214c67
+--- /dev/null
++++ b/research/vw_1107_b4/atomicBatchRestore.mjs
+@@ -0,0 +1,81 @@
++const KNOWN_RECIPES = new Set(['wood/slats', 'wood/plank', 'tile/runningBond', 'concrete/solid', 'concrete/precast', 'metal/openFrame', 'glass/glazedFrame']);
++
++export function createLedger(initial = []) {
++  const records = new Map();
++  const retiredIds = new Set();
++  for (const r of initial) {
++    records.set(r.id, { ...r });
++  }
++  return {
++    revision: 0,
++    records,
++    retiredIds,
++  };
++}
++
++/**
++ * Fully non-destructive preflight + atomic commit for restoreMaterialAnchorBatch.
++ * If ANY item has an unknown recipe, duplicate ID, budget overflow, or mid-commit fault,
++ * ZERO writes, ZERO revision increments, and ZERO retired IDs occur.
++ */
++export function restoreMaterialAnchorBatch(ledger, items, { maxBatch = 64, faultAtIndex = -1 } = {}) {
++  if (!ledger || !(ledger.records instanceof Map) || !(ledger.retiredIds instanceof Set)) {
++    return { ok: false, reason: 'invalid_ledger' };
++  }
++  if (!Array.isArray(items) || items.length === 0) {
++    return { ok: false, reason: 'empty_batch' };
++  }
++  if (!Number.isInteger(maxBatch) || maxBatch < 1) {
++    return { ok: false, reason: 'invalid_budget' };
++  }
++  if (items.length > maxBatch) {
++    return { ok: false, reason: 'exceeds_batch_budget' };
++  }
++
++  // Phase 1: strictly non-destructive preflight
++  const stagedIds = new Set();
++  const staged = [];
++  for (let i = 0; i < items.length; i += 1) {
++    const it = items[i];
++    if (!it || typeof it.id !== 'string' || !it.id.trim()) {
++      return { ok: false, reason: 'invalid_item_id', index: i };
++    }
++    if (stagedIds.has(it.id)) {
++      return { ok: false, reason: 'duplicate_batch_id', id: it.id };
++    }
++    if (ledger.retiredIds.has(it.id)) {
++      return { ok: false, reason: 'retired_id_conflict', id: it.id };
++    }
++    if (!it.recipe || !KNOWN_RECIPES.has(it.recipe)) {
++      return { ok: false, reason: `unknown_recipe:${it.recipe ?? 'missing'}`, index: i };
++    }
++    if (!Number.isFinite(it.thicknessM) || it.thicknessM <= 0 || it.thicknessM > 2.0) {
++      return { ok: false, reason: 'invalid_thickness', index: i };
++    }
++    stagedIds.add(it.id);
++    staged.push({ id: it.id, recipe: it.recipe, thicknessM: it.thicknessM });
++  }
++
++  // Phase 2: transactional staging (clone before swap; fault triggers zero mutation)
++  const workingRecords = new Map(ledger.records);
++  try {
++    for (let i = 0; i < staged.length; i += 1) {
++      if (i === faultAtIndex) {
++        throw new Error('INJECTED_CREATE_FAULT');
++      }
++      workingRecords.set(staged[i].id, { ...staged[i] });
++    }
++  } catch (err) {
++    return { ok: false, reason: 'commit_fault_rolled_back', error: err.message };
++  }
++
++  // Phase 3: atomic commit
++  ledger.records = workingRecords;
++  ledger.revision += 1;
++  return {
++    ok: true,
++    revision: ledger.revision,
++    committedCount: staged.length,
++    totalRecords: ledger.records.size,
++  };
++}
+diff --git a/research/vw_1107_b4/test_atomicBatchRestore.mjs b/research/vw_1107_b4/test_atomicBatchRestore.mjs
+new file mode 100644
+index 0000000..1807119
+--- /dev/null
++++ b/research/vw_1107_b4/test_atomicBatchRestore.mjs
+@@ -0,0 +1,118 @@
++import assert from 'node:assert/strict';
++import { performance } from 'node:perf_hooks';
++import { createLedger, restoreMaterialAnchorBatch } from './atomicBatchRestore.mjs';
++
++let passed = 0;
++const t0 = performance.now();
++function test(name, fn) { fn(); passed += 1; }
++
++const validWood = { id: 'p1', recipe: 'wood/slats', thicknessM: 0.12 };
++const validBrick = { id: 'p2', recipe: 'tile/runningBond', thicknessM: 0.24 };
++
++// 8 Positive tests
++test('pos_1_valid_single_commit', () => {
++  const l = createLedger();
++  const r = restoreMaterialAnchorBatch(l, [validWood]);
++  assert.equal(r.ok, true);
++  assert.equal(l.revision, 1);
++  assert.equal(l.records.size, 1);
++});
++
++test('pos_2_valid_multi_commit_one_revision', () => {
++  const l = createLedger();
++  const r = restoreMaterialAnchorBatch(l, [validWood, validBrick]);
++  assert.equal(r.ok, true);
++  assert.equal(r.committedCount, 2);
++  assert.equal(l.revision, 1);
++  assert.equal(l.records.size, 2);
++});
++
++test('pos_3_preserves_existing_records', () => {
++  const l = createLedger([{ id: 'orig', recipe: 'concrete/solid', thicknessM: 0.2 }]);
++  const r = restoreMaterialAnchorBatch(l, [validWood]);
++  assert.equal(r.ok, true);
++  assert.equal(l.records.has('orig'), true);
++  assert.equal(l.records.size, 2);
++});
++
++test('pos_4_all_known_recipes_accepted', () => {
++  const l = createLedger();
++  const batch = [
++    { id: 'a1', recipe: 'wood/slats', thicknessM: 0.1 },
++    { id: 'a2', recipe: 'wood/plank', thicknessM: 0.1 },
++    { id: 'a3', recipe: 'tile/runningBond', thicknessM: 0.2 },
++    { id: 'a4', recipe: 'concrete/solid', thicknessM: 0.2 },
++    { id: 'a5', recipe: 'concrete/precast', thicknessM: 0.2 },
++    { id: 'a6', recipe: 'metal/openFrame', thicknessM: 0.1 },
++    { id: 'a7', recipe: 'glass/glazedFrame', thicknessM: 0.08 },
++  ];
++  const r = restoreMaterialAnchorBatch(l, batch);
++  assert.equal(r.ok, true);
++  assert.equal(r.committedCount, 7);
++});
++
++test('pos_5_exact_budget_boundary_passes', () => {
++  const l = createLedger();
++  const r = restoreMaterialAnchorBatch(l, [validWood, validBrick], { maxBatch: 2 });
++  assert.equal(r.ok, true);
++});
++
++test('pos_6_no_retired_ids_on_success', () => {
++  const l = createLedger();
++  restoreMaterialAnchorBatch(l, [validWood, validBrick]);
++  assert.equal(l.retiredIds.size, 0);
++});
++
++test('pos_7_can_commit_after_rejected_batch', () => {
++  const l = createLedger();
++  const bad = restoreMaterialAnchorBatch(l, [validWood, { id: 'p2', recipe: 'unknownRecipe', thicknessM: 0.2 }]);
++  assert.equal(bad.ok, false);
++  const good = restoreMaterialAnchorBatch(l, [validWood]);
++  assert.equal(good.ok, true);
++  assert.equal(l.revision, 1);
++});
++
++test('pos_8_cloned_items_do_not_alias_input', () => {
++  const l = createLedger();
++  const item = { id: 'p1', recipe: 'wood/slats', thicknessM: 0.12 };
++  restoreMaterialAnchorBatch(l, [item]);
++  item.thicknessM = 0.99;
++  assert.equal(l.records.get('p1').thicknessM, 0.12);
++});
++
++// 12 Negative tests
++test('neg_1_unknown_recipe_mixed_zero_write', () => {
++  const l = createLedger();
++  const r = restoreMaterialAnchorBatch(l, [validWood, { id: 'bad', recipe: 'unknownRecipe', thicknessM: 0.2 }]);
++  assert.equal(r.ok, false);
++  assert.equal(l.revision, 0);
++  assert.equal(l.records.size, 0);
++  assert.equal(l.retiredIds.size, 0);
++});
++
++test('neg_2_injected_fault_zero_write_zero_retire_zero_rev', () => {
++  const l = createLedger([{ id: 'orig', recipe: 'concrete/solid', thicknessM: 0.2 }]);
++  const r = restoreMaterialAnchorBatch(l, [validWood, validBrick], { faultAtIndex: 1 });
++  assert.equal(r.ok, false);
++  assert.equal(r.reason, 'commit_fault_rolled_back');
++  assert.equal(l.revision, 0);
++  assert.equal(l.records.size, 1);
++  assert.equal(l.retiredIds.size, 0);
++});
++
++test('neg_3_null_ledger', () => { assert.equal(restoreMaterialAnchorBatch(null, [validWood]).reason, 'invalid_ledger'); });
++test('neg_4_empty_batch', () => { assert.equal(restoreMaterialAnchorBatch(createLedger(), []).reason, 'empty_batch'); });
++test('neg_5_non_array_batch', () => { assert.equal(restoreMaterialAnchorBatch(createLedger(), 'bad').reason, 'empty_batch'); });
++test('neg_6_invalid_budget', () => { assert.equal(restoreMaterialAnchorBatch(createLedger(), [validWood], { maxBatch: 0 }).reason, 'invalid_budget'); });
++test('neg_7_exceeds_budget', () => { assert.equal(restoreMaterialAnchorBatch(createLedger(), [validWood, validBrick], { maxBatch: 1 }).reason, 'exceeds_batch_budget'); });
++test('neg_8_blank_item_id', () => { assert.equal(restoreMaterialAnchorBatch(createLedger(), [{ id: ' ', recipe: 'wood/slats', thicknessM: 0.1 }]).reason, 'invalid_item_id'); });
++test('neg_9_duplicate_batch_id', () => { assert.equal(restoreMaterialAnchorBatch(createLedger(), [validWood, { ...validWood }]).reason, 'duplicate_batch_id'); });
++test('neg_10_retired_id_conflict', () => {
++  const l = createLedger();
++  l.retiredIds.add('p1');
++  assert.equal(restoreMaterialAnchorBatch(l, [validWood]).reason, 'retired_id_conflict');
++});
++test('neg_11_zero_thickness', () => { assert.equal(restoreMaterialAnchorBatch(createLedger(), [{ id: 'p1', recipe: 'wood/slats', thicknessM: 0 }]).reason, 'invalid_thickness'); });
++test('neg_12_missing_recipe', () => { assert.equal(restoreMaterialAnchorBatch(createLedger(), [{ id: 'p1', thicknessM: 0.1 }]).reason, 'unknown_recipe:missing'); });
++
++console.log(`PASS test_atomicBatchRestore: ${passed}/20 (${(performance.now() - t0).toFixed(3)} ms)`);
+-- 
+2.39.5
+

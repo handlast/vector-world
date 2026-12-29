@@ -1,0 +1,87 @@
+From 0f1b60234c4f419e3f139e5d95686e44a658eb35 Mon Sep 17 00:00:00 2001
+From: Gemini Agent <agent@local>
+Date: Tue, 29 Dec 2026 06:29:16 +0000
+Subject: [PATCH 4/4] vw_1250_b4: add masonryBudgetGate combining 12:20 budget
+ and 12:50 2D clip checks
+
+---
+ research/vw_1250_b4/masonryBudgetGate.mjs     | 25 ++++++++++++++
+ .../vw_1250_b4/test_masonryBudgetGate.mjs     | 34 +++++++++++++++++++
+ 2 files changed, 59 insertions(+)
+ create mode 100644 research/vw_1250_b4/masonryBudgetGate.mjs
+ create mode 100644 research/vw_1250_b4/test_masonryBudgetGate.mjs
+
+diff --git a/research/vw_1250_b4/masonryBudgetGate.mjs b/research/vw_1250_b4/masonryBudgetGate.mjs
+new file mode 100644
+index 0000000..4d0f260
+--- /dev/null
++++ b/research/vw_1250_b4/masonryBudgetGate.mjs
+@@ -0,0 +1,25 @@
++import { preflightGestureBudget } from '../vw_1250_b1/gestureBudgetPreflight.mjs';
++import { clipCourseRect2D, pointInPieces } from '../vw_1250_b2/courseClip2D.mjs';
++import { buildVerticalCourses } from '../vw_1250_b3/topCourseCoverage.mjs';
++
++export function runMasonryBudgetGate() {
++  const over6 = preflightGestureBudget({ segments: Array.from({ length: 6 }, () => ({ childCount: 175 })) });
++  const overExisting = preflightGestureBudget({ existingChildCount: 90, segments: Array.from({ length: 4 }, () => ({ childCount: 245 })) });
++  const okExisting = preflightGestureBudget({ existingChildCount: 90, segments: Array.from({ length: 4 }, () => ({ childCount: 175 })) });
++
++  const courses = buildVerticalCourses({ wallHeightM: 2.4, brickHeightM: 0.22, mortarM: 0.01 });
++  const opening = { x0: 1.0, x1: 2.0, y0: 0.26, y1: 0.54 };
++  const clippedPieces = courses.courses.flatMap((c) => clipCourseRect2D({ rect: { x0: 0, x1: 4, y0: c.y0, y1: c.y1 }, opening }).pieces);
++
++  const holeEmpty = !pointInPieces(clippedPieces, 1.5, 0.35);
++  const sideSolid = pointInPieces(clippedPieces, 0.8, 0.35);
++  const belowSolid = pointInPieces(clippedPieces, 1.5, 0.24);
++  const aboveSolid = pointInPieces(clippedPieces, 1.5, 0.60);
++  const topSolid = pointInPieces(clippedPieces, 1.5, 2.35);
++
++  return {
++    valid: !over6.ok && !overExisting.ok && okExisting.ok && holeEmpty && sideSolid && belowSolid && aboveSolid && topSolid,
++    over6Reason: over6.reason, overExistingReason: overExisting.reason, okExistingTotal: okExisting.totalChildCount,
++    maxY: courses.maxY, holeEmpty, sideSolid, belowSolid, aboveSolid, topSolid,
++  };
++}
+diff --git a/research/vw_1250_b4/test_masonryBudgetGate.mjs b/research/vw_1250_b4/test_masonryBudgetGate.mjs
+new file mode 100644
+index 0000000..157f143
+--- /dev/null
++++ b/research/vw_1250_b4/test_masonryBudgetGate.mjs
+@@ -0,0 +1,34 @@
++import assert from 'node:assert/strict';
++import { performance } from 'node:perf_hooks';
++import { runMasonryBudgetGate } from './masonryBudgetGate.mjs';
++import { preflightGestureBudget } from '../vw_1250_b1/gestureBudgetPreflight.mjs';
++import { clipCourseRect2D } from '../vw_1250_b2/courseClip2D.mjs';
++import { buildVerticalCourses } from '../vw_1250_b3/topCourseCoverage.mjs';
++
++let passed = 0;
++const t0 = performance.now();
++function test(name, fn) { fn(); passed += 1; }
++
++test('pos_1_gate_valid_true', () => { assert.equal(runMasonryBudgetGate().valid, true); });
++test('pos_2_over6_rejected_correctly', () => { assert.equal(runMasonryBudgetGate().over6Reason, 'CREATIVE_BOARD_CHILD_BUDGET'); });
++test('pos_3_over_existing_rejected_correctly', () => { assert.equal(runMasonryBudgetGate().overExistingReason, 'CREATIVE_BOARD_CHILD_BUDGET'); });
++test('pos_4_ok_existing_790', () => { assert.equal(runMasonryBudgetGate().okExistingTotal, 790); });
++test('pos_5_max_y_exact_2_4', () => { assert.equal(runMasonryBudgetGate().maxY, 2.4); });
++test('pos_6_hole_empty_and_side_solid', () => { const g = runMasonryBudgetGate(); assert.equal(g.holeEmpty, true); assert.equal(g.sideSolid, true); });
++test('pos_7_below_above_top_all_solid', () => { const g = runMasonryBudgetGate(); assert.equal(g.belowSolid, true); assert.equal(g.aboveSolid, true); assert.equal(g.topSolid, true); });
++test('pos_8_deterministic_across_runs', () => { assert.deepEqual(runMasonryBudgetGate(), runMasonryBudgetGate()); });
++
++test('neg_1_segment_over_256', () => { assert.equal(preflightGestureBudget({ segments: [{ childCount: 300 }] }).ok, false); });
++test('neg_2_empty_segments', () => { assert.equal(preflightGestureBudget({ segments: [] }).ok, false); });
++test('neg_3_negative_existing', () => { assert.equal(preflightGestureBudget({ existingChildCount: -5, segments: [{ childCount: 1 }] }).ok, false); });
++test('neg_4_invalid_board_limit', () => { assert.equal(preflightGestureBudget({ perSegmentLimit: 256, boardLimit: 128, segments: [{ childCount: 1 }] }).ok, false); });
++test('neg_5_clip_invalid_rect', () => { assert.equal(clipCourseRect2D({ rect: null, opening: { x0: 0, x1: 1, y0: 0, y1: 1 } }).ok, false); });
++test('neg_6_clip_invalid_opening', () => { assert.equal(clipCourseRect2D({ rect: { x0: 0, x1: 1, y0: 0, y1: 1 }, opening: null }).ok, false); });
++test('neg_7_clip_nan_epsilon', () => { assert.equal(clipCourseRect2D({ rect: { x0: 0, x1: 1, y0: 0, y1: 1 }, opening: { x0: 0, x1: 1, y0: 0, y1: 1 }, minEpsilon: NaN }).ok, false); });
++test('neg_8_courses_zero_height', () => { assert.equal(buildVerticalCourses({ wallHeightM: 0 }).ok, false); });
++test('neg_9_courses_negative_brick', () => { assert.equal(buildVerticalCourses({ wallHeightM: 2.4, brickHeightM: -1 }).ok, false); });
++test('neg_10_courses_negative_mortar', () => { assert.equal(buildVerticalCourses({ wallHeightM: 2.4, mortarM: -0.1 }).ok, false); });
++test('neg_11_courses_invalid_gap_flag', () => { assert.equal(buildVerticalCourses({ wallHeightM: 2.4, allowTopGap: 1 }).ok, false); });
++test('neg_12_courses_over_max_height', () => { assert.equal(buildVerticalCourses({ wallHeightM: 50 }).ok, false); });
++
++console.log(`PASS test_masonryBudgetGate: ${passed}/20 (${(performance.now() - t0).toFixed(3)} ms)`);
+-- 
+2.39.5
+

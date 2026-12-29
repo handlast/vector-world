@@ -1,0 +1,143 @@
+From 2c4d276e0d83013fcc366e881e712328f193e929 Mon Sep 17 00:00:00 2001
+From: Gemini Agent <agent@local>
+Date: Tue, 29 Dec 2026 03:41:05 +0000
+Subject: [PATCH 2/5] vw_1120_b2: add sourceLayerMaterial preserving source
+ base color without catalog override
+
+---
+ research/vw_1120_b2/sourceLayerMaterial.mjs   | 49 ++++++++++++++
+ .../vw_1120_b2/test_sourceLayerMaterial.mjs   | 66 +++++++++++++++++++
+ 2 files changed, 115 insertions(+)
+ create mode 100644 research/vw_1120_b2/sourceLayerMaterial.mjs
+ create mode 100644 research/vw_1120_b2/test_sourceLayerMaterial.mjs
+
+diff --git a/research/vw_1120_b2/sourceLayerMaterial.mjs b/research/vw_1120_b2/sourceLayerMaterial.mjs
+new file mode 100644
+index 0000000..d5f4f9f
+--- /dev/null
++++ b/research/vw_1120_b2/sourceLayerMaterial.mjs
+@@ -0,0 +1,49 @@
++const VALID_ROLES = new Set(['wood', 'tile', 'brick', 'concrete', 'metal', 'glass']);
++
++function isValidColor(c) {
++  return typeof c === 'string' && /^#[0-9a-fA-F]{6}$/.test(c);
++}
++
++/**
++ * Resolves effective display color strictly from the real source base color and
++ * optional explicit coat color (NEVER substituting hardcoded catalog colors).
++ * Fixes 00:20 s5: #AAA999 reverted to catalog defaults instead of source base color.
++ */
++export function resolveSourceLayerColor({
++  role,
++  sourceBaseColor,
++  coatEnabled = false,
++  coatColor = null,
++} = {}) {
++  if (typeof role !== 'string' || !VALID_ROLES.has(role)) {
++    return { ok: false, reason: 'invalid_role' };
++  }
++  const normalizedRole = role === 'tile' ? 'brick' : role;
++  if (!isValidColor(sourceBaseColor)) {
++    return { ok: false, reason: 'invalid_source_base_color' };
++  }
++  if (typeof coatEnabled !== 'boolean') {
++    return { ok: false, reason: 'invalid_coat_flag' };
++  }
++  if (coatEnabled) {
++    if (!isValidColor(coatColor)) {
++      return { ok: false, reason: 'invalid_coat_color' };
++    }
++    return {
++      ok: true,
++      role: normalizedRole,
++      sourceBaseColor: sourceBaseColor.toUpperCase(),
++      coatEnabled: true,
++      effectiveColor: coatColor.toUpperCase(),
++      catalogOverrideUsed: false,
++    };
++  }
++  return {
++    ok: true,
++    role: normalizedRole,
++    sourceBaseColor: sourceBaseColor.toUpperCase(),
++    coatEnabled: false,
++    effectiveColor: sourceBaseColor.toUpperCase(),
++    catalogOverrideUsed: false,
++  };
++}
+diff --git a/research/vw_1120_b2/test_sourceLayerMaterial.mjs b/research/vw_1120_b2/test_sourceLayerMaterial.mjs
+new file mode 100644
+index 0000000..2b8a1b7
+--- /dev/null
++++ b/research/vw_1120_b2/test_sourceLayerMaterial.mjs
+@@ -0,0 +1,66 @@
++import assert from 'node:assert/strict';
++import { performance } from 'node:perf_hooks';
++import { resolveSourceLayerColor } from './sourceLayerMaterial.mjs';
++
++let passed = 0;
++const t0 = performance.now();
++function test(name, fn) { fn(); passed += 1; }
++
++// 8 Positive tests
++test('pos_1_all_5_roles_keep_aaa999_when_coat_off', () => {
++  for (const role of ['wood', 'tile', 'concrete', 'metal', 'glass']) {
++    const r = resolveSourceLayerColor({ role, sourceBaseColor: '#AAA999', coatEnabled: false });
++    assert.equal(r.ok, true);
++    assert.equal(r.effectiveColor, '#AAA999');
++    assert.equal(r.catalogOverrideUsed, false);
++  }
++});
++test('pos_2_tile_maps_to_brick', () => {
++  const r = resolveSourceLayerColor({ role: 'tile', sourceBaseColor: '#AAA999' });
++  assert.equal(r.role, 'brick');
++});
++test('pos_3_coat_on_uses_explicit_224488', () => {
++  const r = resolveSourceLayerColor({ role: 'concrete', sourceBaseColor: '#AAA999', coatEnabled: true, coatColor: '#224488' });
++  assert.equal(r.ok, true);
++  assert.equal(r.effectiveColor, '#224488');
++  assert.equal(r.sourceBaseColor, '#AAA999');
++});
++test('pos_4_coat_off_restores_exact_source', () => {
++  const r = resolveSourceLayerColor({ role: 'concrete', sourceBaseColor: '#AAA999', coatEnabled: false, coatColor: '#224488' });
++  assert.equal(r.effectiveColor, '#AAA999');
++});
++test('pos_5_lowercase_hex_normalized', () => {
++  const r = resolveSourceLayerColor({ role: 'wood', sourceBaseColor: '#a1b2c3' });
++  assert.equal(r.effectiveColor, '#A1B2C3');
++});
++test('pos_6_brick_direct_role_valid', () => {
++  const r = resolveSourceLayerColor({ role: 'brick', sourceBaseColor: '#BB5544' });
++  assert.equal(r.ok, true);
++  assert.equal(r.effectiveColor, '#BB5544');
++});
++test('pos_7_glass_keeps_source_base', () => {
++  const r = resolveSourceLayerColor({ role: 'glass', sourceBaseColor: '#8899AA' });
++  assert.equal(r.effectiveColor, '#8899AA');
++});
++test('pos_8_metal_coat_toggle_deterministic', () => {
++  const on = resolveSourceLayerColor({ role: 'metal', sourceBaseColor: '#777777', coatEnabled: true, coatColor: '#112233' });
++  const off = resolveSourceLayerColor({ role: 'metal', sourceBaseColor: '#777777', coatEnabled: false });
++  assert.equal(on.effectiveColor, '#112233');
++  assert.equal(off.effectiveColor, '#777777');
++});
++
++// 12 Negative tests
++test('neg_1_no_args', () => { assert.equal(resolveSourceLayerColor().reason, 'invalid_role'); });
++test('neg_2_unknown_role', () => { assert.equal(resolveSourceLayerColor({ role: 'foam', sourceBaseColor: '#AAA999' }).reason, 'invalid_role'); });
++test('neg_3_missing_base_color', () => { assert.equal(resolveSourceLayerColor({ role: 'wood' }).reason, 'invalid_source_base_color'); });
++test('neg_4_short_hex_base', () => { assert.equal(resolveSourceLayerColor({ role: 'wood', sourceBaseColor: '#AAA' }).reason, 'invalid_source_base_color'); });
++test('neg_5_no_hash_base', () => { assert.equal(resolveSourceLayerColor({ role: 'wood', sourceBaseColor: 'AAA999' }).reason, 'invalid_source_base_color'); });
++test('neg_6_non_hex_char', () => { assert.equal(resolveSourceLayerColor({ role: 'wood', sourceBaseColor: '#GGHHIJ' }).reason, 'invalid_source_base_color'); });
++test('neg_7_non_boolean_coat_flag', () => { assert.equal(resolveSourceLayerColor({ role: 'wood', sourceBaseColor: '#AAA999', coatEnabled: 'yes' }).reason, 'invalid_coat_flag'); });
++test('neg_8_coat_on_missing_color', () => { assert.equal(resolveSourceLayerColor({ role: 'wood', sourceBaseColor: '#AAA999', coatEnabled: true }).reason, 'invalid_coat_color'); });
++test('neg_9_coat_on_bad_hex', () => { assert.equal(resolveSourceLayerColor({ role: 'wood', sourceBaseColor: '#AAA999', coatEnabled: true, coatColor: '#12' }).reason, 'invalid_coat_color'); });
++test('neg_10_numeric_base_color', () => { assert.equal(resolveSourceLayerColor({ role: 'wood', sourceBaseColor: 0xaaa999 }).reason, 'invalid_source_base_color'); });
++test('neg_11_numeric_coat_color', () => { assert.equal(resolveSourceLayerColor({ role: 'wood', sourceBaseColor: '#AAA999', coatEnabled: true, coatColor: 0x224488 }).reason, 'invalid_coat_color'); });
++test('neg_12_empty_string_role', () => { assert.equal(resolveSourceLayerColor({ role: '', sourceBaseColor: '#AAA999' }).reason, 'invalid_role'); });
++
++console.log(`PASS test_sourceLayerMaterial: ${passed}/20 (${(performance.now() - t0).toFixed(3)} ms)`);
+-- 
+2.39.5
+
