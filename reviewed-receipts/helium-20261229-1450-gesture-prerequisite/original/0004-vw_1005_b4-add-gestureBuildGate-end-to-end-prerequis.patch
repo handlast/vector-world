@@ -1,0 +1,194 @@
+From c736eba55c24e8bd761d96d4cbb24fe6ddaeb1c3 Mon Sep 17 00:00:00 2001
+From: Gemini Agent <agent@local>
+Date: Tue, 29 Dec 2026 02:16:35 +0000
+Subject: [PATCH 4/4] vw_1005_b4: add gestureBuildGate end-to-end prerequisite
+ gate and tests
+
+---
+ research/vw_1005_b4/gestureBuildGate.mjs      |  51 ++++++++
+ research/vw_1005_b4/test_gestureBuildGate.mjs | 115 ++++++++++++++++++
+ 2 files changed, 166 insertions(+)
+ create mode 100644 research/vw_1005_b4/gestureBuildGate.mjs
+ create mode 100644 research/vw_1005_b4/test_gestureBuildGate.mjs
+
+diff --git a/research/vw_1005_b4/gestureBuildGate.mjs b/research/vw_1005_b4/gestureBuildGate.mjs
+new file mode 100644
+index 0000000..10ba040
+--- /dev/null
++++ b/research/vw_1005_b4/gestureBuildGate.mjs
+@@ -0,0 +1,51 @@
++import { compileGestureStroke } from '../vw_1005_b1/gestureStrokeCompiler.mjs';
++import { buildStrokeDraft } from '../vw_1005_b2/strokeConstructionRules.mjs';
++import { computePathWallOpening } from '../vw_1005_b3/pathWallOpeningPreview.mjs';
++
++/**
++ * Verifies the 10:05 live-gesture procedural contract:
++ * 1) Line, L-bend, closed rectangle, near-circle loop compile cleanly
++ * 2) Same stroke produces distinct child structures for wood/slats, tile/runningBond, concrete/solid
++ * 3) Elevated wall baseY=2, width=4 path crossing yields exact u=[1.5, 2.5], v=[0, 2]
++ * 4) Moving path away clears temporary opening preview cleanly
++ */
++export function runGestureBuildGate() {
++  const line = compileGestureStroke({ samples: [{ x: 0, z: 0 }, { x: 4, z: 0 }] });
++  const lBend = compileGestureStroke({ samples: [{ x: 0, z: 0 }, { x: 2, z: 0 }, { x: 2, z: 2 }] });
++  const rectLoop = compileGestureStroke({ samples: [{ x: 0, z: 0 }, { x: 3, z: 0 }, { x: 3, z: 2 }, { x: 0, z: 2 }, { x: 0.05, z: 0.05 }] });
++
++  const circlePts = [];
++  for (let i = 0; i <= 16; i += 1) {
++    const a = (i / 16) * Math.PI * 2;
++    circlePts.push({ x: Math.cos(a) * 2, z: Math.sin(a) * 2 });
++  }
++  const circleLoop = compileGestureStroke({ samples: circlePts });
++
++  const wood = buildStrokeDraft({ strokeId: 's1', compiledStroke: line, role: 'wood', construction: 'slats', thicknessM: 0.12 });
++  const brick = buildStrokeDraft({ strokeId: 's1', compiledStroke: line, role: 'tile', construction: 'runningBond', thicknessM: 0.24 });
++  const conc = buildStrokeDraft({ strokeId: 's1', compiledStroke: line, role: 'concrete', construction: 'solid', thicknessM: 0.2 });
++
++  const hostWall = { wallId: 'elev_w', version: 3, originX: 0, originZ: 0, baseY: 2, yawRad: 0, widthM: 4, heightM: 3 };
++  const hit = computePathWallOpening({ hostWall, expectedHostVersion: 3, pathSegment: { start: { x: 2, z: -1 }, end: { x: 2, z: 1 }, baseY: 2 } });
++  const movedAway = computePathWallOpening({ hostWall, expectedHostVersion: 3, pathSegment: { start: { x: 2, z: 2 }, end: { x: 2, z: 4 }, baseY: 2 } });
++
++  return {
++    valid:
++      line.ok && !line.closed &&
++      lBend.ok && lBend.segmentCount === 2 &&
++      rectLoop.ok && rectLoop.closed &&
++      circleLoop.ok && circleLoop.closed &&
++      wood.ok && brick.ok && conc.ok &&
++      wood.childCount !== brick.childCount &&
++      conc.childCount === 1 &&
++      hit.ok && hit.hasOpening &&
++      hit.uMin === 1.5 && hit.uMax === 2.5 && hit.vMin === 0 && hit.vMax === 2 &&
++      movedAway.ok && movedAway.hasOpening === false,
++    lineSegments: line.segmentCount,
++    rectClosed: rectLoop.closed,
++    circleClosed: circleLoop.closed,
++    childCounts: { wood: wood.childCount, brick: brick.childCount, concrete: conc.childCount },
++    elevatedOpening: { uMin: hit.uMin, uMax: hit.uMax, vMin: hit.vMin, vMax: hit.vMax },
++    movedAwayCleared: movedAway.hasOpening === false,
++  };
++}
+diff --git a/research/vw_1005_b4/test_gestureBuildGate.mjs b/research/vw_1005_b4/test_gestureBuildGate.mjs
+new file mode 100644
+index 0000000..2ee7003
+--- /dev/null
++++ b/research/vw_1005_b4/test_gestureBuildGate.mjs
+@@ -0,0 +1,115 @@
++import assert from 'node:assert/strict';
++import { performance } from 'node:perf_hooks';
++import { runGestureBuildGate } from './gestureBuildGate.mjs';
++import { compileGestureStroke } from '../vw_1005_b1/gestureStrokeCompiler.mjs';
++import { buildStrokeDraft } from '../vw_1005_b2/strokeConstructionRules.mjs';
++import { computePathWallOpening } from '../vw_1005_b3/pathWallOpeningPreview.mjs';
++
++let passed = 0;
++const t0 = performance.now();
++
++function test(name, fn) {
++  fn();
++  passed += 1;
++}
++
++// 8 Positive tests
++test('pos_1_gate_valid_true', () => {
++  const g = runGestureBuildGate();
++  assert.equal(g.valid, true);
++});
++
++test('pos_2_line_segment_count', () => {
++  assert.equal(runGestureBuildGate().lineSegments, 1);
++});
++
++test('pos_3_rect_loop_closed', () => {
++  assert.equal(runGestureBuildGate().rectClosed, true);
++});
++
++test('pos_4_circle_loop_closed', () => {
++  assert.equal(runGestureBuildGate().circleClosed, true);
++});
++
++test('pos_5_distinct_child_counts', () => {
++  const c = runGestureBuildGate().childCounts;
++  assert.equal(c.wood, 18);
++  assert.equal(c.brick, 8);
++  assert.equal(c.concrete, 1);
++});
++
++test('pos_6_elevated_opening_exact', () => {
++  const o = runGestureBuildGate().elevatedOpening;
++  assert.deepEqual(o, { uMin: 1.5, uMax: 2.5, vMin: 0, vMax: 2 });
++});
++
++test('pos_7_moved_away_cleared', () => {
++  assert.equal(runGestureBuildGate().movedAwayCleared, true);
++});
++
++test('pos_8_gate_deterministic_across_runs', () => {
++  assert.deepEqual(runGestureBuildGate(), runGestureBuildGate());
++});
++
++// 12 Negative tests (end-to-end rejection propagation across gate contracts)
++test('neg_1_gate_rejects_single_point', () => {
++  assert.equal(compileGestureStroke({ samples: [{ x: 0, z: 0 }] }).ok, false);
++});
++
++test('neg_2_gate_rejects_nan_stroke', () => {
++  assert.equal(compileGestureStroke({ samples: [{ x: 0, z: 0 }, { x: Number.NaN, z: 1 }] }).ok, false);
++});
++
++test('neg_3_gate_rejects_uncompiled_draft', () => {
++  assert.equal(buildStrokeDraft({ strokeId: 's', compiledStroke: { ok: false }, role: 'wood', construction: 'slats', thicknessM: 0.12 }).ok, false);
++});
++
++test('neg_4_gate_rejects_zero_thickness', () => {
++  const s = compileGestureStroke({ samples: [{ x: 0, z: 0 }, { x: 2, z: 0 }] });
++  assert.equal(buildStrokeDraft({ strokeId: 's', compiledStroke: s, role: 'concrete', construction: 'solid', thicknessM: 0 }).ok, false);
++});
++
++test('neg_5_gate_rejects_unsupported_combo', () => {
++  const s = compileGestureStroke({ samples: [{ x: 0, z: 0 }, { x: 2, z: 0 }] });
++  assert.equal(buildStrokeDraft({ strokeId: 's', compiledStroke: s, role: 'brick', construction: 'slats', thicknessM: 0.2 }).ok, false);
++});
++
++test('neg_6_gate_rejects_stale_host_wall', () => {
++  const w = { wallId: 'elev_w', version: 4, originX: 0, originZ: 0, baseY: 2, yawRad: 0, widthM: 4, heightM: 3 };
++  assert.equal(computePathWallOpening({ hostWall: w, expectedHostVersion: 3, pathSegment: { start: { x: 2, z: -1 }, end: { x: 2, z: 1 } } }).ok, false);
++});
++
++test('neg_7_gate_rejects_parallel_path_opening', () => {
++  const w = { wallId: 'elev_w', version: 3, originX: 0, originZ: 0, baseY: 2, yawRad: 0, widthM: 4, heightM: 3 };
++  const r = computePathWallOpening({ hostWall: w, expectedHostVersion: 3, pathSegment: { start: { x: 0, z: 0.5 }, end: { x: 4, z: 0.5 } } });
++  assert.equal(r.hasOpening, false);
++});
++
++test('neg_8_gate_rejects_edge_grazing_opening', () => {
++  const w = { wallId: 'elev_w', version: 3, originX: 0, originZ: 0, baseY: 2, yawRad: 0, widthM: 4, heightM: 3 };
++  const r = computePathWallOpening({ hostWall: w, expectedHostVersion: 3, pathSegment: { start: { x: 0.1, z: -1 }, end: { x: 0.1, z: 1 } } });
++  assert.equal(r.hasOpening, false);
++});
++
++test('neg_9_gate_rejects_missing_wall_id', () => {
++  const w = { version: 3, originX: 0, originZ: 0, baseY: 2, yawRad: 0, widthM: 4, heightM: 3 };
++  assert.equal(computePathWallOpening({ hostWall: w, expectedHostVersion: 3, pathSegment: { start: { x: 2, z: -1 }, end: { x: 2, z: 1 } } }).ok, false);
++});
++
++test('neg_10_gate_rejects_zero_opening_width', () => {
++  const w = { wallId: 'elev_w', version: 3, originX: 0, originZ: 0, baseY: 2, yawRad: 0, widthM: 4, heightM: 3 };
++  assert.equal(computePathWallOpening({ hostWall: w, expectedHostVersion: 3, pathSegment: { start: { x: 2, z: -1 }, end: { x: 2, z: 1 } }, openingWidthM: 0 }).ok, false);
++});
++
++test('neg_11_gate_rejects_negative_height_draft', () => {
++  const s = compileGestureStroke({ samples: [{ x: 0, z: 0 }, { x: 2, z: 0 }] });
++  assert.equal(buildStrokeDraft({ strokeId: 's', compiledStroke: s, role: 'concrete', construction: 'solid', thicknessM: 0.2, heightM: -1 }).ok, false);
++});
++
++test('neg_12_gate_rejects_empty_stroke_id', () => {
++  const s = compileGestureStroke({ samples: [{ x: 0, z: 0 }, { x: 2, z: 0 }] });
++  assert.equal(buildStrokeDraft({ strokeId: '', compiledStroke: s, role: 'concrete', construction: 'solid', thicknessM: 0.2 }).ok, false);
++});
++
++const elapsedMs = performance.now() - t0;
++console.log(`PASS test_gestureBuildGate: ${passed}/20 (${elapsedMs.toFixed(3)} ms)`);
+-- 
+2.39.5
+

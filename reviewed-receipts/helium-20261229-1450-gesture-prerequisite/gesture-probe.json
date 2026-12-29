@@ -1,0 +1,572 @@
+{
+  "line": [
+    {
+      "n": 1,
+      "inputSamples": 2,
+      "compileOK": true,
+      "segments": 1,
+      "length": 8,
+      "candidateChildren": 9,
+      "canonicalMappedBaking": {
+        "children": 175,
+        "triangles": 2100
+      }
+    },
+    {
+      "n": 8,
+      "inputSamples": 9,
+      "compileOK": true,
+      "segments": 8,
+      "length": 8,
+      "candidateChildren": 72,
+      "canonicalMappedBaking": {
+        "children": 240,
+        "triangles": 2880
+      }
+    },
+    {
+      "n": 80,
+      "inputSamples": 81,
+      "compileOK": true,
+      "segments": 80,
+      "length": 8,
+      "candidateChildren": 720,
+      "canonicalMappedBaking": {
+        "children": 800,
+        "triangles": 9600
+      }
+    },
+    {
+      "n": 160,
+      "inputSamples": 161,
+      "compileOK": false,
+      "reason": "exceeds_max_points",
+      "canonicalMappedBaking": null
+    }
+  ],
+  "combo": [
+    {
+      "role": "wood",
+      "construction": "solid",
+      "candidateOK": false,
+      "reason": "unsupported_rule:wood/solid",
+      "realCount": 1,
+      "realTriangles": 12,
+      "rawChildCanCreate": null
+    },
+    {
+      "role": "wood",
+      "construction": "slats",
+      "candidateOK": true,
+      "realCount": 7,
+      "realTriangles": 84,
+      "candidateCount": 10,
+      "rawChildCanCreate": "UNKNOWN_FIELD:kind"
+    },
+    {
+      "role": "wood",
+      "construction": "runningBond",
+      "candidateOK": false,
+      "reason": "unsupported_rule:wood/runningBond",
+      "realCount": 50,
+      "realTriangles": 600,
+      "rawChildCanCreate": null
+    },
+    {
+      "role": "wood",
+      "construction": "precast",
+      "candidateOK": false,
+      "reason": "unsupported_rule:wood/precast",
+      "realCount": 6,
+      "realTriangles": 72,
+      "rawChildCanCreate": null
+    },
+    {
+      "role": "wood",
+      "construction": "thinRibs",
+      "candidateOK": false,
+      "reason": "unsupported_rule:wood/thinRibs",
+      "realCount": 8,
+      "realTriangles": 96,
+      "rawChildCanCreate": null
+    },
+    {
+      "role": "wood",
+      "construction": "openFrame",
+      "candidateOK": false,
+      "reason": "unsupported_rule:wood/openFrame",
+      "realCount": 36,
+      "realTriangles": 432,
+      "rawChildCanCreate": null
+    },
+    {
+      "role": "wood",
+      "construction": "glazedFrame",
+      "candidateOK": false,
+      "reason": "unsupported_rule:wood/glazedFrame",
+      "realCount": 45,
+      "realTriangles": 540,
+      "rawChildCanCreate": null
+    },
+    {
+      "role": "tile",
+      "construction": "solid",
+      "candidateOK": false,
+      "reason": "unsupported_rule:tile/solid",
+      "realCount": 1,
+      "realTriangles": 12,
+      "rawChildCanCreate": null
+    },
+    {
+      "role": "tile",
+      "construction": "slats",
+      "candidateOK": false,
+      "reason": "unsupported_rule:tile/slats",
+      "realCount": 7,
+      "realTriangles": 84,
+      "rawChildCanCreate": null
+    },
+    {
+      "role": "tile",
+      "construction": "runningBond",
+      "candidateOK": true,
+      "realCount": 50,
+      "realTriangles": 600,
+      "candidateCount": 9,
+      "rawChildCanCreate": "UNKNOWN_FIELD:kind"
+    },
+    {
+      "role": "tile",
+      "construction": "precast",
+      "candidateOK": false,
+      "reason": "unsupported_rule:tile/precast",
+      "realCount": 6,
+      "realTriangles": 72,
+      "rawChildCanCreate": null
+    },
+    {
+      "role": "tile",
+      "construction": "thinRibs",
+      "candidateOK": false,
+      "reason": "unsupported_rule:tile/thinRibs",
+      "realCount": 8,
+      "realTriangles": 96,
+      "rawChildCanCreate": null
+    },
+    {
+      "role": "tile",
+      "construction": "openFrame",
+      "candidateOK": false,
+      "reason": "unsupported_rule:tile/openFrame",
+      "realCount": 36,
+      "realTriangles": 432,
+      "rawChildCanCreate": null
+    },
+    {
+      "role": "tile",
+      "construction": "glazedFrame",
+      "candidateOK": false,
+      "reason": "unsupported_rule:tile/glazedFrame",
+      "realCount": 45,
+      "realTriangles": 540,
+      "rawChildCanCreate": null
+    },
+    {
+      "role": "concrete",
+      "construction": "solid",
+      "candidateOK": true,
+      "realCount": 1,
+      "realTriangles": 12,
+      "candidateCount": 1,
+      "rawChildCanCreate": "UNKNOWN_FIELD:kind"
+    },
+    {
+      "role": "concrete",
+      "construction": "slats",
+      "candidateOK": false,
+      "reason": "unsupported_rule:concrete/slats",
+      "realCount": 7,
+      "realTriangles": 84,
+      "rawChildCanCreate": null
+    },
+    {
+      "role": "concrete",
+      "construction": "runningBond",
+      "candidateOK": false,
+      "reason": "unsupported_rule:concrete/runningBond",
+      "realCount": 50,
+      "realTriangles": 600,
+      "rawChildCanCreate": null
+    },
+    {
+      "role": "concrete",
+      "construction": "precast",
+      "candidateOK": false,
+      "reason": "unsupported_rule:concrete/precast",
+      "realCount": 6,
+      "realTriangles": 72,
+      "rawChildCanCreate": null
+    },
+    {
+      "role": "concrete",
+      "construction": "thinRibs",
+      "candidateOK": false,
+      "reason": "unsupported_rule:concrete/thinRibs",
+      "realCount": 8,
+      "realTriangles": 96,
+      "rawChildCanCreate": null
+    },
+    {
+      "role": "concrete",
+      "construction": "openFrame",
+      "candidateOK": false,
+      "reason": "unsupported_rule:concrete/openFrame",
+      "realCount": 36,
+      "realTriangles": 432,
+      "rawChildCanCreate": null
+    },
+    {
+      "role": "concrete",
+      "construction": "glazedFrame",
+      "candidateOK": false,
+      "reason": "unsupported_rule:concrete/glazedFrame",
+      "realCount": 45,
+      "realTriangles": 540,
+      "rawChildCanCreate": null
+    },
+    {
+      "role": "metal",
+      "construction": "solid",
+      "candidateOK": false,
+      "reason": "unsupported_rule:metal/solid",
+      "realCount": 1,
+      "realTriangles": 12,
+      "rawChildCanCreate": null
+    },
+    {
+      "role": "metal",
+      "construction": "slats",
+      "candidateOK": false,
+      "reason": "unsupported_rule:metal/slats",
+      "realCount": 7,
+      "realTriangles": 84,
+      "rawChildCanCreate": null
+    },
+    {
+      "role": "metal",
+      "construction": "runningBond",
+      "candidateOK": false,
+      "reason": "unsupported_rule:metal/runningBond",
+      "realCount": 50,
+      "realTriangles": 600,
+      "rawChildCanCreate": null
+    },
+    {
+      "role": "metal",
+      "construction": "precast",
+      "candidateOK": false,
+      "reason": "unsupported_rule:metal/precast",
+      "realCount": 6,
+      "realTriangles": 72,
+      "rawChildCanCreate": null
+    },
+    {
+      "role": "metal",
+      "construction": "thinRibs",
+      "candidateOK": false,
+      "reason": "unsupported_rule:metal/thinRibs",
+      "realCount": 8,
+      "realTriangles": 96,
+      "rawChildCanCreate": null
+    },
+    {
+      "role": "metal",
+      "construction": "openFrame",
+      "candidateOK": false,
+      "reason": "unsupported_rule:metal/openFrame",
+      "realCount": 36,
+      "realTriangles": 432,
+      "rawChildCanCreate": null
+    },
+    {
+      "role": "metal",
+      "construction": "glazedFrame",
+      "candidateOK": false,
+      "reason": "unsupported_rule:metal/glazedFrame",
+      "realCount": 45,
+      "realTriangles": 540,
+      "rawChildCanCreate": null
+    },
+    {
+      "role": "glass",
+      "construction": "solid",
+      "candidateOK": false,
+      "reason": "unsupported_rule:glass/solid",
+      "realCount": 1,
+      "realTriangles": 12,
+      "rawChildCanCreate": null
+    },
+    {
+      "role": "glass",
+      "construction": "slats",
+      "candidateOK": false,
+      "reason": "unsupported_rule:glass/slats",
+      "realCount": 7,
+      "realTriangles": 84,
+      "rawChildCanCreate": null
+    },
+    {
+      "role": "glass",
+      "construction": "runningBond",
+      "candidateOK": false,
+      "reason": "unsupported_rule:glass/runningBond",
+      "realCount": 50,
+      "realTriangles": 600,
+      "rawChildCanCreate": null
+    },
+    {
+      "role": "glass",
+      "construction": "precast",
+      "candidateOK": false,
+      "reason": "unsupported_rule:glass/precast",
+      "realCount": 6,
+      "realTriangles": 72,
+      "rawChildCanCreate": null
+    },
+    {
+      "role": "glass",
+      "construction": "thinRibs",
+      "candidateOK": false,
+      "reason": "unsupported_rule:glass/thinRibs",
+      "realCount": 8,
+      "realTriangles": 96,
+      "rawChildCanCreate": null
+    },
+    {
+      "role": "glass",
+      "construction": "openFrame",
+      "candidateOK": false,
+      "reason": "unsupported_rule:glass/openFrame",
+      "realCount": 36,
+      "realTriangles": 432,
+      "rawChildCanCreate": null
+    },
+    {
+      "role": "glass",
+      "construction": "glazedFrame",
+      "candidateOK": false,
+      "reason": "unsupported_rule:glass/glazedFrame",
+      "realCount": 45,
+      "realTriangles": 540,
+      "rawChildCanCreate": null
+    }
+  ],
+  "wallCases": [
+    {
+      "yaw": 0,
+      "pathAtHost": {
+        "pathBaseY": 2,
+        "out": {
+          "ok": true,
+          "hasOpening": true,
+          "temporaryPreview": true,
+          "wallId": "wall/a",
+          "hostVersion": 1,
+          "uMin": 1.5,
+          "uMax": 2.5,
+          "vMin": 0,
+          "vMax": 2,
+          "centerU": 2
+        },
+        "expectedHits": [
+          0,
+          0,
+          2
+        ],
+        "candidateHits": [
+          0,
+          0,
+          2
+        ]
+      },
+      "pathBelow": {
+        "pathBaseY": 0,
+        "out": {
+          "ok": true,
+          "hasOpening": true,
+          "temporaryPreview": true,
+          "wallId": "wall/a",
+          "hostVersion": 1,
+          "uMin": 1.5,
+          "uMax": 2.5,
+          "vMin": 0,
+          "vMax": 2,
+          "centerU": 2
+        },
+        "expectedHits": [
+          2,
+          2,
+          2
+        ],
+        "candidateHits": [
+          0,
+          0,
+          2
+        ]
+      },
+      "boardUnchanged": true
+    },
+    {
+      "yaw": 0.37,
+      "pathAtHost": {
+        "pathBaseY": 2,
+        "out": {
+          "ok": true,
+          "hasOpening": false,
+          "reason": "no_intersection"
+        },
+        "expectedHits": [
+          0,
+          0,
+          2
+        ],
+        "candidateHits": [
+          2,
+          2,
+          2
+        ]
+      },
+      "pathBelow": {
+        "pathBaseY": 0,
+        "out": {
+          "ok": true,
+          "hasOpening": false,
+          "reason": "no_intersection"
+        },
+        "expectedHits": [
+          2,
+          2,
+          2
+        ],
+        "candidateHits": [
+          2,
+          2,
+          2
+        ]
+      },
+      "boardUnchanged": true
+    },
+    {
+      "yaw": 1.5707963267948966,
+      "pathAtHost": {
+        "pathBaseY": 2,
+        "out": {
+          "ok": true,
+          "hasOpening": false,
+          "reason": "too_close_to_wall_end"
+        },
+        "expectedHits": [
+          0,
+          0,
+          2
+        ],
+        "candidateHits": [
+          2,
+          2,
+          2
+        ]
+      },
+      "pathBelow": {
+        "pathBaseY": 0,
+        "out": {
+          "ok": true,
+          "hasOpening": false,
+          "reason": "too_close_to_wall_end"
+        },
+        "expectedHits": [
+          2,
+          2,
+          2
+        ],
+        "candidateHits": [
+          2,
+          2,
+          2
+        ]
+      },
+      "boardUnchanged": true
+    }
+  ],
+  "degenerate": {
+    "ok": true,
+    "closed": true,
+    "pointCount": 3,
+    "segmentCount": 2,
+    "totalLengthM": 0.2,
+    "segments": [
+      {
+        "index": 0,
+        "start": {
+          "x": 0,
+          "z": 0
+        },
+        "end": {
+          "x": 0.1,
+          "z": 0
+        },
+        "lengthM": 0.1
+      },
+      {
+        "index": 1,
+        "start": {
+          "x": 0.1,
+          "z": 0
+        },
+        "end": {
+          "x": 0,
+          "z": 0
+        },
+        "lengthM": 0.1
+      }
+    ],
+    "readOnlyPreview": true
+  },
+  "badDraft": {
+    "ok": true,
+    "strokeId": "probe",
+    "role": "concrete",
+    "construction": "solid",
+    "thicknessM": 0.12,
+    "heightM": 2.4,
+    "closed": false,
+    "childCount": 1,
+    "children": [
+      {
+        "id": "probe_wall_slab_0_0_1a50747c",
+        "kind": "wall_slab",
+        "thicknessM": 0.12,
+        "heightM": 2.4,
+        "lengthM": -2
+      }
+    ],
+    "readOnlyPreview": true
+  },
+  "gate": {
+    "valid": true,
+    "lineSegments": 1,
+    "rectClosed": true,
+    "circleClosed": true,
+    "childCounts": {
+      "wood": 18,
+      "brick": 8,
+      "concrete": 1
+    },
+    "elevatedOpening": {
+      "uMin": 1.5,
+      "uMax": 2.5,
+      "vMin": 0,
+      "vMax": 2
+    },
+    "movedAwayCleared": true
+  }
+}

@@ -1,0 +1,254 @@
+From 3919d8c68b939d9c1541910b5bf32ddcf2a0db59 Mon Sep 17 00:00:00 2001
+From: Gemini Agent <agent@local>
+Date: Tue, 29 Dec 2026 02:16:35 +0000
+Subject: [PATCH 2/4] vw_1005_b2: add strokeConstructionRules procedural draft
+ rules and tests
+
+---
+ .../vw_1005_b2/strokeConstructionRules.mjs    |  98 ++++++++++++++
+ .../test_strokeConstructionRules.mjs          | 128 ++++++++++++++++++
+ 2 files changed, 226 insertions(+)
+ create mode 100644 research/vw_1005_b2/strokeConstructionRules.mjs
+ create mode 100644 research/vw_1005_b2/test_strokeConstructionRules.mjs
+
+diff --git a/research/vw_1005_b2/strokeConstructionRules.mjs b/research/vw_1005_b2/strokeConstructionRules.mjs
+new file mode 100644
+index 0000000..8e898ff
+--- /dev/null
++++ b/research/vw_1005_b2/strokeConstructionRules.mjs
+@@ -0,0 +1,98 @@
++import { createHash } from 'node:crypto';
++
++function stableId(strokeId, segIndex, kind, itemIndex) {
++  const h = createHash('sha256').update(`${strokeId}::${segIndex}::${kind}::${itemIndex}`).digest('hex').slice(0, 8);
++  return `${strokeId}_${kind}_${segIndex}_${itemIndex}_${h}`;
++}
++
++/**
++ * Maps a compiled stroke into distinct procedural child structures per construction:
++ * - wood/slats: posts + rails with physical spacing
++ * - tile/runningBond: staggered courses
++ * - concrete/solid: continuous monolithic wall segment
++ * Thickness ALWAYS remains strictly user-provided (never hardcoded by material).
++ */
++export function buildStrokeDraft({
++  strokeId,
++  compiledStroke,
++  role,
++  construction,
++  thicknessM,
++  heightM = 2.0,
++} = {}) {
++  if (typeof strokeId !== 'string' || !strokeId.trim()) {
++    return { ok: false, reason: 'invalid_stroke_id' };
++  }
++  if (!compiledStroke || !compiledStroke.ok || !Array.isArray(compiledStroke.segments) || compiledStroke.segments.length === 0) {
++    return { ok: false, reason: 'invalid_compiled_stroke' };
++  }
++  if (!Number.isFinite(thicknessM) || thicknessM <= 0 || thicknessM > 2.0) {
++    return { ok: false, reason: 'invalid_thickness' };
++  }
++  if (!Number.isFinite(heightM) || heightM <= 0 || heightM > 20.0) {
++    return { ok: false, reason: 'invalid_height' };
++  }
++
++  const key = `${role}/${construction}`;
++  if (!['wood/slats', 'tile/runningBond', 'concrete/solid'].includes(key)) {
++    return { ok: false, reason: `unsupported_rule:${key}` };
++  }
++
++  const children = [];
++  for (const seg of compiledStroke.segments) {
++    if (key === 'wood/slats') {
++      const pitch = 0.25;
++      const postCount = Math.max(2, Math.floor(seg.lengthM / pitch) + 1);
++      for (let i = 0; i < postCount; i += 1) {
++        children.push({
++          id: stableId(strokeId, seg.index, 'post', i),
++          kind: 'post',
++          thicknessM,
++          heightM,
++          offsetM: Number(Math.min(seg.lengthM, i * pitch).toFixed(6)),
++        });
++      }
++      children.push({
++        id: stableId(strokeId, seg.index, 'rail', 0),
++        kind: 'rail',
++        thicknessM,
++        lengthM: seg.lengthM,
++      });
++    } else if (key === 'tile/runningBond') {
++      const courseH = 0.25;
++      const courses = Math.max(1, Math.floor(heightM / courseH));
++      for (let c = 0; c < courses; c += 1) {
++        const staggerM = c % 2 === 1 ? 0.15 : 0;
++        children.push({
++          id: stableId(strokeId, seg.index, 'course', c),
++          kind: 'course',
++          thicknessM,
++          heightM: courseH,
++          staggerM,
++          lengthM: seg.lengthM,
++        });
++      }
++    } else {
++      children.push({
++        id: stableId(strokeId, seg.index, 'wall_slab', 0),
++        kind: 'wall_slab',
++        thicknessM,
++        heightM,
++        lengthM: seg.lengthM,
++      });
++    }
++  }
++
++  return {
++    ok: true,
++    strokeId,
++    role,
++    construction,
++    thicknessM,
++    heightM,
++    closed: Boolean(compiledStroke.closed),
++    childCount: children.length,
++    children,
++    readOnlyPreview: true,
++  };
++}
+diff --git a/research/vw_1005_b2/test_strokeConstructionRules.mjs b/research/vw_1005_b2/test_strokeConstructionRules.mjs
+new file mode 100644
+index 0000000..9fc0b9f
+--- /dev/null
++++ b/research/vw_1005_b2/test_strokeConstructionRules.mjs
+@@ -0,0 +1,128 @@
++import assert from 'node:assert/strict';
++import { performance } from 'node:perf_hooks';
++import { compileGestureStroke } from '../vw_1005_b1/gestureStrokeCompiler.mjs';
++import { buildStrokeDraft } from './strokeConstructionRules.mjs';
++
++let passed = 0;
++const t0 = performance.now();
++
++function test(name, fn) {
++  fn();
++  passed += 1;
++}
++
++const line4 = compileGestureStroke({ samples: [{ x: 0, z: 0 }, { x: 4, z: 0 }] });
++const rect = compileGestureStroke({
++  samples: [{ x: 0, z: 0 }, { x: 2, z: 0 }, { x: 2, z: 2 }, { x: 0, z: 2 }, { x: 0.05, z: 0.05 }],
++});
++
++// 8 Positive tests
++test('pos_1_wood_slats_posts_and_rail', () => {
++  const r = buildStrokeDraft({ strokeId: 's1', compiledStroke: line4, role: 'wood', construction: 'slats', thicknessM: 0.12 });
++  assert.equal(r.ok, true);
++  assert.equal(r.thicknessM, 0.12);
++  assert.equal(r.readOnlyPreview, true);
++  assert.equal(r.children.filter((c) => c.kind === 'post').length, 17);
++  assert.equal(r.children.filter((c) => c.kind === 'rail').length, 1);
++});
++
++test('pos_2_tile_running_bond_stagger', () => {
++  const r = buildStrokeDraft({ strokeId: 's2', compiledStroke: line4, role: 'tile', construction: 'runningBond', thicknessM: 0.24, heightM: 2.0 });
++  assert.equal(r.ok, true);
++  assert.equal(r.childCount, 8);
++  assert.equal(r.children[0].staggerM, 0);
++  assert.equal(r.children[1].staggerM, 0.15);
++});
++
++test('pos_3_concrete_solid_monolithic', () => {
++  const r = buildStrokeDraft({ strokeId: 's3', compiledStroke: line4, role: 'concrete', construction: 'solid', thicknessM: 0.2 });
++  assert.equal(r.ok, true);
++  assert.equal(r.childCount, 1);
++  assert.equal(r.children[0].kind, 'wall_slab');
++  assert.equal(r.children[0].thicknessM, 0.2);
++});
++
++test('pos_4_distinct_rules_differ', () => {
++  const w = buildStrokeDraft({ strokeId: 's', compiledStroke: line4, role: 'wood', construction: 'slats', thicknessM: 0.15 });
++  const t = buildStrokeDraft({ strokeId: 's', compiledStroke: line4, role: 'tile', construction: 'runningBond', thicknessM: 0.15 });
++  const c = buildStrokeDraft({ strokeId: 's', compiledStroke: line4, role: 'concrete', construction: 'solid', thicknessM: 0.15 });
++  assert.notEqual(w.childCount, t.childCount);
++  assert.notEqual(t.childCount, c.childCount);
++});
++
++test('pos_5_user_thickness_preserved_exact', () => {
++  const r = buildStrokeDraft({ strokeId: 's5', compiledStroke: line4, role: 'concrete', construction: 'solid', thicknessM: 0.37 });
++  assert.equal(r.ok, true);
++  assert.equal(r.children[0].thicknessM, 0.37);
++});
++
++test('pos_6_closed_loop_flag_propagated', () => {
++  const r = buildStrokeDraft({ strokeId: 's6', compiledStroke: rect, role: 'concrete', construction: 'solid', thicknessM: 0.2 });
++  assert.equal(r.ok, true);
++  assert.equal(r.closed, true);
++  assert.equal(r.childCount, 4);
++});
++
++test('pos_7_deterministic_ids', () => {
++  const a = buildStrokeDraft({ strokeId: 'det', compiledStroke: line4, role: 'tile', construction: 'runningBond', thicknessM: 0.2 });
++  const b = buildStrokeDraft({ strokeId: 'det', compiledStroke: line4, role: 'tile', construction: 'runningBond', thicknessM: 0.2 });
++  assert.deepEqual(a.children.map((c) => c.id), b.children.map((c) => c.id));
++});
++
++test('pos_8_short_height_at_least_one_course', () => {
++  const r = buildStrokeDraft({ strokeId: 's8', compiledStroke: line4, role: 'tile', construction: 'runningBond', thicknessM: 0.2, heightM: 0.1 });
++  assert.equal(r.ok, true);
++  assert.equal(r.childCount, 1);
++});
++
++// 12 Negative tests
++test('neg_1_no_args', () => {
++  assert.equal(buildStrokeDraft().reason, 'invalid_stroke_id');
++});
++
++test('neg_2_blank_stroke_id', () => {
++  assert.equal(buildStrokeDraft({ strokeId: '   ', compiledStroke: line4, role: 'wood', construction: 'slats', thicknessM: 0.2 }).reason, 'invalid_stroke_id');
++});
++
++test('neg_3_null_compiled_stroke', () => {
++  assert.equal(buildStrokeDraft({ strokeId: 's', compiledStroke: null, role: 'wood', construction: 'slats', thicknessM: 0.2 }).reason, 'invalid_compiled_stroke');
++});
++
++test('neg_4_failed_compiled_stroke', () => {
++  assert.equal(buildStrokeDraft({ strokeId: 's', compiledStroke: { ok: false, segments: [] }, role: 'wood', construction: 'slats', thicknessM: 0.2 }).reason, 'invalid_compiled_stroke');
++});
++
++test('neg_5_empty_segments', () => {
++  assert.equal(buildStrokeDraft({ strokeId: 's', compiledStroke: { ok: true, segments: [] }, role: 'wood', construction: 'slats', thicknessM: 0.2 }).reason, 'invalid_compiled_stroke');
++});
++
++test('neg_6_thickness_zero', () => {
++  assert.equal(buildStrokeDraft({ strokeId: 's', compiledStroke: line4, role: 'wood', construction: 'slats', thicknessM: 0 }).reason, 'invalid_thickness');
++});
++
++test('neg_7_thickness_negative', () => {
++  assert.equal(buildStrokeDraft({ strokeId: 's', compiledStroke: line4, role: 'wood', construction: 'slats', thicknessM: -0.2 }).reason, 'invalid_thickness');
++});
++
++test('neg_8_thickness_over_max', () => {
++  assert.equal(buildStrokeDraft({ strokeId: 's', compiledStroke: line4, role: 'wood', construction: 'slats', thicknessM: 2.1 }).reason, 'invalid_thickness');
++});
++
++test('neg_9_height_zero', () => {
++  assert.equal(buildStrokeDraft({ strokeId: 's', compiledStroke: line4, role: 'wood', construction: 'slats', thicknessM: 0.2, heightM: 0 }).reason, 'invalid_height');
++});
++
++test('neg_10_height_over_max', () => {
++  assert.equal(buildStrokeDraft({ strokeId: 's', compiledStroke: line4, role: 'wood', construction: 'slats', thicknessM: 0.2, heightM: 25 }).reason, 'invalid_height');
++});
++
++test('neg_11_unsupported_role', () => {
++  assert.equal(buildStrokeDraft({ strokeId: 's', compiledStroke: line4, role: 'glass', construction: 'solid', thicknessM: 0.2 }).reason, 'unsupported_rule:glass/solid');
++});
++
++test('neg_12_mismatched_construction', () => {
++  assert.equal(buildStrokeDraft({ strokeId: 's', compiledStroke: line4, role: 'wood', construction: 'runningBond', thicknessM: 0.2 }).reason, 'unsupported_rule:wood/runningBond');
++});
++
++const elapsedMs = performance.now() - t0;
++console.log(`PASS test_strokeConstructionRules: ${passed}/20 (${elapsedMs.toFixed(3)} ms)`);
+-- 
+2.39.5
+

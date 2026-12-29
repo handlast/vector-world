@@ -1,0 +1,49 @@
+Vector World Verification Report - Batch 10:05 Live Gesture Procedural Build Prerequisite
+Date: 2026-12-28 (PT)
+Base repo: handlast/vector-world main
+Base commit: c24d267347167d932f0bc8b84139ff7ddfd53852
+Base tree: 031f1e56c44b5c59385326641c1f3e8a7841e388
+Agent-briefs head: 0f9a5fa32fc5deba6a6b98e20552cee9b9557a3a (commits 457ab50, 6fc8b53, 0f9a5fa)
+Replayed joint tree: 991cb1c3c4f5e772fd16461218f4c5174a392537
+Local isolation: NO git push, NO remote branch/PR, NO main modification, NO edits to tools/creative_corner/app.mjs or index.html.
+Runtime: Node.js v18.20.4 (all timings strictly in ms, no FPS).
+
+Standalone Patches (4):
+1. 0001-vw_1005_b1-add-gestureStrokeCompiler-pure-polyline-l.patch
+   Size: 8542 bytes
+   SHA256: 7bc95e753f6f60c8bd67e1eea113a77a821a3db094b8b86ea92ebeeda65d3c5a
+   Files: research/vw_1005_b1/gestureStrokeCompiler.mjs, research/vw_1005_b1/test_gestureStrokeCompiler.mjs
+   Tests: 20/20 PASS (8 positive, 12 negative) - 1.888 ms
+
+2. 0002-vw_1005_b2-add-strokeConstructionRules-procedural-dr.patch
+   Size: 10367 bytes
+   SHA256: 80174e92db663a339f17f75548987abf262ba438bea1b7132e6f21c7475c7971
+   Files: research/vw_1005_b2/strokeConstructionRules.mjs, research/vw_1005_b2/test_strokeConstructionRules.mjs
+   Tests: 20/20 PASS (8 positive, 12 negative) - 2.874 ms
+
+3. 0003-vw_1005_b3-add-pathWallOpeningPreview-local-u-v-open.patch
+   Size: 10823 bytes
+   SHA256: dcbb49d6d8ac9891f2ec1cfc78ef04175cfd3532f9e05f57442c71ce12ce5de2
+   Files: research/vw_1005_b3/pathWallOpeningPreview.mjs, research/vw_1005_b3/test_pathWallOpeningPreview.mjs
+   Tests: 20/20 PASS (8 positive, 12 negative) - 0.916 ms
+
+4. 0004-vw_1005_b4-add-gestureBuildGate-end-to-end-prerequis.patch
+   Size: 9067 bytes
+   SHA256: 97d849aefe0a74229e7cec52d137b0c479cf9049d7d64a531ecceb152e64ff3f
+   Files: research/vw_1005_b4/gestureBuildGate.mjs, research/vw_1005_b4/test_gestureBuildGate.mjs
+   Tests: 20/20 PASS (8 positive, 12 negative) - 5.193 ms
+
+Replay Summary:
+- Clean baseline git am replay: 4/4 OK
+- Joint tree: 991cb1c3c4f5e772fd16461218f4c5174a392537
+- Reverse apply check (git apply --check -R + git apply -R in reverse order): 4/4 REVERSE_OK
+- Total tests: 80/80 PASS (32 positive, 48 negative)
+- Total replayed execution time: 10.871 ms
+- Verified elevated-wall counterexample: baseY=2, width=4, path crossing at x=2 -> uMin=1.5, uMax=2.5, vMin=0, vMax=2; moved away -> hasOpening=false.
+
+WAIT_INPUT Boundaries (Honest Scope):
+- No GPU / WebGL2 browser rendering verification.
+- No live pointer/touch drag recording or real-device gesture verification.
+- No curved arch opening geometry (rectangular local (u,v) opening only).
+- No integration/wiring into tools/creative_corner/app.mjs or index.html (Neon ownership).
+- Does not duplicate Neon's CREATIVE-MATERIAL-REALISM-1 (6fc8b53), CREATIVE-SELECTED-MOVE-1 (d2cd612), or CREATIVE-TOUCH-COMMIT-1 R2 (f0b3c7b).

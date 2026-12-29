@@ -1,0 +1,282 @@
+From c53afa2bee2fded659bc7b4f35a1c927b18ccda0 Mon Sep 17 00:00:00 2001
+From: Gemini Agent <agent@local>
+Date: Tue, 29 Dec 2026 02:16:35 +0000
+Subject: [PATCH 3/4] vw_1005_b3: add pathWallOpeningPreview local (u,v)
+ opening preview and tests
+
+---
+ .../vw_1005_b3/pathWallOpeningPreview.mjs     |  89 ++++++++++
+ .../test_pathWallOpeningPreview.mjs           | 165 ++++++++++++++++++
+ 2 files changed, 254 insertions(+)
+ create mode 100644 research/vw_1005_b3/pathWallOpeningPreview.mjs
+ create mode 100644 research/vw_1005_b3/test_pathWallOpeningPreview.mjs
+
+diff --git a/research/vw_1005_b3/pathWallOpeningPreview.mjs b/research/vw_1005_b3/pathWallOpeningPreview.mjs
+new file mode 100644
+index 0000000..9ae0395
+--- /dev/null
++++ b/research/vw_1005_b3/pathWallOpeningPreview.mjs
+@@ -0,0 +1,89 @@
++/**
++ * Computes local (u, v) rectangular opening coordinates when a ground/elevated path
++ * crosses a host wall (supporting arbitrary origin, yaw, baseY, width, height, thickness).
++ * Fixes the historical elevated wall counterexample: baseY=2, width=4 -> u=[1.5, 2.5], v=[0, 2].
++ */
++export function computePathWallOpening({
++  hostWall,
++  expectedHostVersion,
++  pathSegment,
++  openingWidthM = 1.0,
++  openingHeightM = 2.0,
++  minEndMarginM = 0.2,
++} = {}) {
++  if (!hostWall || typeof hostWall.wallId !== 'string' || !hostWall.wallId.trim()) {
++    return { ok: false, hasOpening: false, reason: 'invalid_host_wall' };
++  }
++  if (typeof expectedHostVersion !== 'number' || hostWall.version !== expectedHostVersion) {
++    return { ok: false, hasOpening: false, reason: 'stale_host_version' };
++  }
++  if (!Number.isFinite(hostWall.widthM) || hostWall.widthM <= 0 || !Number.isFinite(hostWall.heightM) || hostWall.heightM <= 0) {
++    return { ok: false, hasOpening: false, reason: 'invalid_wall_dims' };
++  }
++  if (!pathSegment || !pathSegment.start || !pathSegment.end) {
++    return { ok: false, hasOpening: false, reason: 'invalid_path_segment' };
++  }
++  if (!Number.isFinite(openingWidthM) || openingWidthM <= 0 || !Number.isFinite(openingHeightM) || openingHeightM <= 0) {
++    return { ok: false, hasOpening: false, reason: 'invalid_opening_dims' };
++  }
++
++  const ox = hostWall.originX ?? 0;
++  const oz = hostWall.originZ ?? 0;
++  const baseY = hostWall.baseY ?? 0;
++  const yaw = hostWall.yawRad ?? 0;
++  const c = Math.cos(yaw);
++  const s = Math.sin(yaw);
++
++  // Convert world point to wall local (u along [0, widthM], w perpendicular to wall)
++  const toLocal = (p) => {
++    const dx = p.x - ox;
++    const dz = p.z - oz;
++    const u = c * dx + s * dz;
++    const w = -s * dx + c * dz;
++    return { u, w };
++  };
++
++  const a = toLocal(pathSegment.start);
++  const b = toLocal(pathSegment.end);
++  if (!Number.isFinite(a.u) || !Number.isFinite(a.w) || !Number.isFinite(b.u) || !Number.isFinite(b.w)) {
++    return { ok: false, hasOpening: false, reason: 'non_finite_path_coords' };
++  }
++
++  const dw = b.w - a.w;
++  if (Math.abs(dw) < 1e-6) {
++    return { ok: true, hasOpening: false, reason: 'parallel_to_wall' };
++  }
++
++  // Intersection parameter t where path crosses wall centerline w=0
++  const t = -a.w / dw;
++  if (t < 0 || t > 1) {
++    return { ok: true, hasOpening: false, reason: 'no_intersection' };
++  }
++
++  const uHit = a.u + t * (b.u - a.u);
++  const uMin = uHit - openingWidthM * 0.5;
++  const uMax = uHit + openingWidthM * 0.5;
++  if (uMin < minEndMarginM || uMax > hostWall.widthM - minEndMarginM) {
++    return { ok: true, hasOpening: false, reason: 'too_close_to_wall_end' };
++  }
++
++  const pathBaseY = pathSegment.baseY ?? baseY;
++  const vMin = Math.max(0, pathBaseY - baseY);
++  const vMax = Math.min(hostWall.heightM, vMin + openingHeightM);
++  if (vMax <= vMin) {
++    return { ok: true, hasOpening: false, reason: 'vertical_miss' };
++  }
++
++  return {
++    ok: true,
++    hasOpening: true,
++    temporaryPreview: true,
++    wallId: hostWall.wallId,
++    hostVersion: hostWall.version,
++    uMin: Number(uMin.toFixed(6)),
++    uMax: Number(uMax.toFixed(6)),
++    vMin: Number(vMin.toFixed(6)),
++    vMax: Number(vMax.toFixed(6)),
++    centerU: Number(uHit.toFixed(6)),
++  };
++}
+diff --git a/research/vw_1005_b3/test_pathWallOpeningPreview.mjs b/research/vw_1005_b3/test_pathWallOpeningPreview.mjs
+new file mode 100644
+index 0000000..9604b36
+--- /dev/null
++++ b/research/vw_1005_b3/test_pathWallOpeningPreview.mjs
+@@ -0,0 +1,165 @@
++import assert from 'node:assert/strict';
++import { performance } from 'node:perf_hooks';
++import { computePathWallOpening } from './pathWallOpeningPreview.mjs';
++
++let passed = 0;
++const t0 = performance.now();
++
++function test(name, fn) {
++  fn();
++  passed += 1;
++}
++
++const baseWall = { wallId: 'w1', version: 3, originX: 0, originZ: 0, baseY: 2, yawRad: 0, widthM: 4, heightM: 3 };
++
++// 8 Positive tests
++test('pos_1_elevated_wall_counterexample_fixed', () => {
++  const r = computePathWallOpening({
++    hostWall: baseWall,
++    expectedHostVersion: 3,
++    pathSegment: { start: { x: 2, z: -1 }, end: { x: 2, z: 1 }, baseY: 2 },
++  });
++  assert.equal(r.ok, true);
++  assert.equal(r.hasOpening, true);
++  assert.equal(r.temporaryPreview, true);
++  assert.equal(r.uMin, 1.5);
++  assert.equal(r.uMax, 2.5);
++  assert.equal(r.vMin, 0);
++  assert.equal(r.vMax, 2);
++});
++
++test('pos_2_moved_away_clears_preview', () => {
++  const r = computePathWallOpening({
++    hostWall: baseWall,
++    expectedHostVersion: 3,
++    pathSegment: { start: { x: 2, z: 2 }, end: { x: 2, z: 4 }, baseY: 2 },
++  });
++  assert.equal(r.ok, true);
++  assert.equal(r.hasOpening, false);
++  assert.equal(r.reason, 'no_intersection');
++});
++
++test('pos_3_rotated_wall_90deg', () => {
++  const w90 = { wallId: 'w90', version: 1, originX: 0, originZ: 0, baseY: 0, yawRad: Math.PI / 2, widthM: 4, heightM: 3 };
++  const r = computePathWallOpening({
++    hostWall: w90,
++    expectedHostVersion: 1,
++    pathSegment: { start: { x: -1, z: 2 }, end: { x: 1, z: 2 }, baseY: 0 },
++  });
++  assert.equal(r.ok, true);
++  assert.equal(r.hasOpening, true);
++  assert.equal(r.centerU, 2);
++});
++
++test('pos_4_translated_origin', () => {
++  const wt = { wallId: 'wt', version: 2, originX: 10, originZ: 5, baseY: 1, yawRad: 0, widthM: 4, heightM: 3 };
++  const r = computePathWallOpening({
++    hostWall: wt,
++    expectedHostVersion: 2,
++    pathSegment: { start: { x: 12, z: 4 }, end: { x: 12, z: 6 }, baseY: 1 },
++  });
++  assert.equal(r.ok, true);
++  assert.equal(r.hasOpening, true);
++  assert.equal(r.uMin, 1.5);
++  assert.equal(r.uMax, 2.5);
++});
++
++test('pos_5_raised_path_clamped_to_wall_height', () => {
++  const r = computePathWallOpening({
++    hostWall: baseWall,
++    expectedHostVersion: 3,
++    pathSegment: { start: { x: 2, z: -1 }, end: { x: 2, z: 1 }, baseY: 4 },
++    openingHeightM: 2.0,
++  });
++  assert.equal(r.ok, true);
++  assert.equal(r.hasOpening, true);
++  assert.equal(r.vMin, 2);
++  assert.equal(r.vMax, 3);
++});
++
++test('pos_6_parallel_path_no_opening', () => {
++  const r = computePathWallOpening({
++    hostWall: baseWall,
++    expectedHostVersion: 3,
++    pathSegment: { start: { x: 0, z: 1 }, end: { x: 4, z: 1 }, baseY: 2 },
++  });
++  assert.equal(r.ok, true);
++  assert.equal(r.hasOpening, false);
++  assert.equal(r.reason, 'parallel_to_wall');
++});
++
++test('pos_7_too_close_to_wall_end_no_opening', () => {
++  const r = computePathWallOpening({
++    hostWall: baseWall,
++    expectedHostVersion: 3,
++    pathSegment: { start: { x: 0.4, z: -1 }, end: { x: 0.4, z: 1 }, baseY: 2 },
++    openingWidthM: 1.0,
++    minEndMarginM: 0.2,
++  });
++  assert.equal(r.ok, true);
++  assert.equal(r.hasOpening, false);
++  assert.equal(r.reason, 'too_close_to_wall_end');
++});
++
++test('pos_8_vertical_miss_above_wall', () => {
++  const r = computePathWallOpening({
++    hostWall: baseWall,
++    expectedHostVersion: 3,
++    pathSegment: { start: { x: 2, z: -1 }, end: { x: 2, z: 1 }, baseY: 10 },
++  });
++  assert.equal(r.ok, true);
++  assert.equal(r.hasOpening, false);
++  assert.equal(r.reason, 'vertical_miss');
++});
++
++// 12 Negative tests
++test('neg_1_no_args', () => {
++  assert.equal(computePathWallOpening().reason, 'invalid_host_wall');
++});
++
++test('neg_2_blank_wall_id', () => {
++  assert.equal(computePathWallOpening({ hostWall: { ...baseWall, wallId: '' }, expectedHostVersion: 3, pathSegment: { start: { x: 2, z: -1 }, end: { x: 2, z: 1 } } }).reason, 'invalid_host_wall');
++});
++
++test('neg_3_stale_version', () => {
++  assert.equal(computePathWallOpening({ hostWall: baseWall, expectedHostVersion: 2, pathSegment: { start: { x: 2, z: -1 }, end: { x: 2, z: 1 } } }).reason, 'stale_host_version');
++});
++
++test('neg_4_missing_expected_version', () => {
++  assert.equal(computePathWallOpening({ hostWall: baseWall, pathSegment: { start: { x: 2, z: -1 }, end: { x: 2, z: 1 } } }).reason, 'stale_host_version');
++});
++
++test('neg_5_zero_wall_width', () => {
++  assert.equal(computePathWallOpening({ hostWall: { ...baseWall, widthM: 0 }, expectedHostVersion: 3, pathSegment: { start: { x: 2, z: -1 }, end: { x: 2, z: 1 } } }).reason, 'invalid_wall_dims');
++});
++
++test('neg_6_negative_wall_height', () => {
++  assert.equal(computePathWallOpening({ hostWall: { ...baseWall, heightM: -2 }, expectedHostVersion: 3, pathSegment: { start: { x: 2, z: -1 }, end: { x: 2, z: 1 } } }).reason, 'invalid_wall_dims');
++});
++
++test('neg_7_missing_path_segment', () => {
++  assert.equal(computePathWallOpening({ hostWall: baseWall, expectedHostVersion: 3 }).reason, 'invalid_path_segment');
++});
++
++test('neg_8_missing_path_end', () => {
++  assert.equal(computePathWallOpening({ hostWall: baseWall, expectedHostVersion: 3, pathSegment: { start: { x: 2, z: -1 } } }).reason, 'invalid_path_segment');
++});
++
++test('neg_9_zero_opening_width', () => {
++  assert.equal(computePathWallOpening({ hostWall: baseWall, expectedHostVersion: 3, pathSegment: { start: { x: 2, z: -1 }, end: { x: 2, z: 1 } }, openingWidthM: 0 }).reason, 'invalid_opening_dims');
++});
++
++test('neg_10_negative_opening_height', () => {
++  assert.equal(computePathWallOpening({ hostWall: baseWall, expectedHostVersion: 3, pathSegment: { start: { x: 2, z: -1 }, end: { x: 2, z: 1 } }, openingHeightM: -1 }).reason, 'invalid_opening_dims');
++});
++
++test('neg_11_nan_path_coord', () => {
++  assert.equal(computePathWallOpening({ hostWall: baseWall, expectedHostVersion: 3, pathSegment: { start: { x: Number.NaN, z: -1 }, end: { x: 2, z: 1 } } }).reason, 'non_finite_path_coords');
++});
++
++test('neg_12_infinity_path_coord', () => {
++  assert.equal(computePathWallOpening({ hostWall: baseWall, expectedHostVersion: 3, pathSegment: { start: { x: 2, z: -1 }, end: { x: 2, z: Number.POSITIVE_INFINITY } } }).reason, 'non_finite_path_coords');
++});
++
++const elapsedMs = performance.now() - t0;
++console.log(`PASS test_pathWallOpeningPreview: ${passed}/20 (${elapsedMs.toFixed(3)} ms)`);
+-- 
+2.39.5
+

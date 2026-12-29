@@ -1,0 +1,258 @@
+From be2ca8de94d3a6d02dc6fe2616006b0c2e8abfc2 Mon Sep 17 00:00:00 2001
+From: Gemini Agent <agent@local>
+Date: Tue, 29 Dec 2026 02:16:35 +0000
+Subject: [PATCH 1/4] vw_1005_b1: add gestureStrokeCompiler pure polyline/loop
+ compiler and tests
+
+---
+ research/vw_1005_b1/gestureStrokeCompiler.mjs |  85 ++++++++++
+ .../vw_1005_b1/test_gestureStrokeCompiler.mjs | 145 ++++++++++++++++++
+ 2 files changed, 230 insertions(+)
+ create mode 100644 research/vw_1005_b1/gestureStrokeCompiler.mjs
+ create mode 100644 research/vw_1005_b1/test_gestureStrokeCompiler.mjs
+
+diff --git a/research/vw_1005_b1/gestureStrokeCompiler.mjs b/research/vw_1005_b1/gestureStrokeCompiler.mjs
+new file mode 100644
+index 0000000..2bc0907
+--- /dev/null
++++ b/research/vw_1005_b1/gestureStrokeCompiler.mjs
+@@ -0,0 +1,85 @@
++function dist2D(a, b) {
++  return Math.hypot(b.x - a.x, b.z - a.z);
++}
++
++/**
++ * Compiles raw pointer/touch stroke samples [{ x, z }] into a clean,
++ * deterministic polyline/loop segment list without mutating scene state.
++ * Filters jitter (< minStepM) and detects closed loops cleanly.
++ */
++export function compileGestureStroke({
++  samples,
++  minStepM = 0.05,
++  closeSnapM = 0.25,
++  maxPoints = 128,
++} = {}) {
++  if (!Array.isArray(samples) || samples.length < 2) {
++    return { ok: false, reason: 'insufficient_samples' };
++  }
++  if (!Number.isFinite(minStepM) || minStepM <= 0) {
++    return { ok: false, reason: 'invalid_min_step' };
++  }
++  if (!Number.isFinite(closeSnapM) || closeSnapM < 0) {
++    return { ok: false, reason: 'invalid_close_snap' };
++  }
++  if (!Number.isInteger(maxPoints) || maxPoints < 2) {
++    return { ok: false, reason: 'invalid_max_points' };
++  }
++  if (samples.length > maxPoints) {
++    return { ok: false, reason: 'exceeds_max_points' };
++  }
++
++  for (const p of samples) {
++    if (!p || !Number.isFinite(p.x) || !Number.isFinite(p.z)) {
++      return { ok: false, reason: 'non_finite_sample' };
++    }
++  }
++
++  const pts = [{ x: samples[0].x, z: samples[0].z }];
++  for (let i = 1; i < samples.length; i += 1) {
++    const prev = pts[pts.length - 1];
++    const cur = samples[i];
++    if (dist2D(prev, cur) >= minStepM) {
++      pts.push({ x: cur.x, z: cur.z });
++    }
++  }
++  if (pts.length < 2) {
++    return { ok: false, reason: 'collapsed_after_jitter_filter' };
++  }
++
++  let closed = false;
++  if (pts.length >= 3 && dist2D(pts[0], pts[pts.length - 1]) <= closeSnapM) {
++    closed = true;
++    pts[pts.length - 1] = { x: pts[0].x, z: pts[0].z };
++  }
++
++  const segments = [];
++  let totalLengthM = 0;
++  for (let i = 0; i < pts.length - 1; i += 1) {
++    const start = pts[i];
++    const end = pts[i + 1];
++    const len = dist2D(start, end);
++    if (len < 1e-9) continue;
++    totalLengthM += len;
++    segments.push({
++      index: segments.length,
++      start: { x: Number(start.x.toFixed(6)), z: Number(start.z.toFixed(6)) },
++      end: { x: Number(end.x.toFixed(6)), z: Number(end.z.toFixed(6)) },
++      lengthM: Number(len.toFixed(6)),
++    });
++  }
++
++  if (segments.length === 0) {
++    return { ok: false, reason: 'zero_length_segments' };
++  }
++
++  return {
++    ok: true,
++    closed,
++    pointCount: pts.length,
++    segmentCount: segments.length,
++    totalLengthM: Number(totalLengthM.toFixed(6)),
++    segments,
++    readOnlyPreview: true,
++  };
++}
+diff --git a/research/vw_1005_b1/test_gestureStrokeCompiler.mjs b/research/vw_1005_b1/test_gestureStrokeCompiler.mjs
+new file mode 100644
+index 0000000..748dbac
+--- /dev/null
++++ b/research/vw_1005_b1/test_gestureStrokeCompiler.mjs
+@@ -0,0 +1,145 @@
++import assert from 'node:assert/strict';
++import { performance } from 'node:perf_hooks';
++import { compileGestureStroke } from './gestureStrokeCompiler.mjs';
++
++let passed = 0;
++const t0 = performance.now();
++
++function test(name, fn) {
++  fn();
++  passed += 1;
++}
++
++// 8 Positive tests
++test('pos_1_simple_line', () => {
++  const r = compileGestureStroke({ samples: [{ x: 0, z: 0 }, { x: 4, z: 0 }] });
++  assert.equal(r.ok, true);
++  assert.equal(r.closed, false);
++  assert.equal(r.segmentCount, 1);
++  assert.equal(r.totalLengthM, 4);
++  assert.equal(r.readOnlyPreview, true);
++});
++
++test('pos_2_l_bend', () => {
++  const r = compileGestureStroke({ samples: [{ x: 0, z: 0 }, { x: 2, z: 0 }, { x: 2, z: 3 }] });
++  assert.equal(r.ok, true);
++  assert.equal(r.closed, false);
++  assert.equal(r.segmentCount, 2);
++  assert.equal(r.totalLengthM, 5);
++});
++
++test('pos_3_jitter_filtered', () => {
++  const r = compileGestureStroke({
++    samples: [{ x: 0, z: 0 }, { x: 0.01, z: 0.01 }, { x: 0.02, z: 0.01 }, { x: 1, z: 0 }],
++    minStepM: 0.05,
++  });
++  assert.equal(r.ok, true);
++  assert.equal(r.pointCount, 2);
++  assert.equal(r.segmentCount, 1);
++});
++
++test('pos_4_closed_rect_snap', () => {
++  const r = compileGestureStroke({
++    samples: [{ x: 0, z: 0 }, { x: 3, z: 0 }, { x: 3, z: 2 }, { x: 0, z: 2 }, { x: 0.08, z: 0.05 }],
++    closeSnapM: 0.25,
++  });
++  assert.equal(r.ok, true);
++  assert.equal(r.closed, true);
++  assert.equal(r.segmentCount, 4);
++  assert.deepEqual(r.segments[r.segments.length - 1].end, { x: 0, z: 0 });
++});
++
++test('pos_5_closed_circle_loop', () => {
++  const pts = [];
++  for (let i = 0; i <= 16; i += 1) {
++    const a = (i / 16) * Math.PI * 2;
++    pts.push({ x: Math.cos(a) * 2, z: Math.sin(a) * 2 });
++  }
++  const r = compileGestureStroke({ samples: pts });
++  assert.equal(r.ok, true);
++  assert.equal(r.closed, true);
++  assert.equal(r.segmentCount, 16);
++});
++
++test('pos_6_zero_close_snap_keeps_open', () => {
++  const r = compileGestureStroke({
++    samples: [{ x: 0, z: 0 }, { x: 1, z: 0 }, { x: 1, z: 1 }, { x: 0.01, z: 0.01 }],
++    closeSnapM: 0,
++  });
++  assert.equal(r.ok, true);
++  assert.equal(r.closed, false);
++});
++
++test('pos_7_does_not_mutate_input', () => {
++  const samples = [{ x: 0, z: 0 }, { x: 2, z: 0 }, { x: 2, z: 2 }, { x: 0.05, z: 0.05 }];
++  const snap = JSON.stringify(samples);
++  const r = compileGestureStroke({ samples });
++  assert.equal(r.ok, true);
++  assert.equal(JSON.stringify(samples), snap);
++});
++
++test('pos_8_diagonal_length_precision', () => {
++  const r = compileGestureStroke({ samples: [{ x: 0, z: 0 }, { x: 3, z: 4 }] });
++  assert.equal(r.ok, true);
++  assert.equal(r.totalLengthM, 5);
++  assert.equal(r.segments[0].lengthM, 5);
++});
++
++// 12 Negative tests
++test('neg_1_no_args', () => {
++  assert.equal(compileGestureStroke().reason, 'insufficient_samples');
++});
++
++test('neg_2_empty_samples', () => {
++  assert.equal(compileGestureStroke({ samples: [] }).reason, 'insufficient_samples');
++});
++
++test('neg_3_single_sample', () => {
++  assert.equal(compileGestureStroke({ samples: [{ x: 0, z: 0 }] }).reason, 'insufficient_samples');
++});
++
++test('neg_4_non_array_samples', () => {
++  assert.equal(compileGestureStroke({ samples: 'invalid' }).reason, 'insufficient_samples');
++});
++
++test('neg_5_min_step_zero', () => {
++  assert.equal(compileGestureStroke({ samples: [{ x: 0, z: 0 }, { x: 1, z: 0 }], minStepM: 0 }).reason, 'invalid_min_step');
++});
++
++test('neg_6_min_step_negative', () => {
++  assert.equal(compileGestureStroke({ samples: [{ x: 0, z: 0 }, { x: 1, z: 0 }], minStepM: -0.1 }).reason, 'invalid_min_step');
++});
++
++test('neg_7_close_snap_negative', () => {
++  assert.equal(compileGestureStroke({ samples: [{ x: 0, z: 0 }, { x: 1, z: 0 }], closeSnapM: -1 }).reason, 'invalid_close_snap');
++});
++
++test('neg_8_max_points_float', () => {
++  assert.equal(compileGestureStroke({ samples: [{ x: 0, z: 0 }, { x: 1, z: 0 }], maxPoints: 10.5 }).reason, 'invalid_max_points');
++});
++
++test('neg_9_max_points_too_small', () => {
++  assert.equal(compileGestureStroke({ samples: [{ x: 0, z: 0 }, { x: 1, z: 0 }], maxPoints: 1 }).reason, 'invalid_max_points');
++});
++
++test('neg_10_exceeds_max_points', () => {
++  const samples = Array.from({ length: 5 }, (_, i) => ({ x: i, z: 0 }));
++  assert.equal(compileGestureStroke({ samples, maxPoints: 4 }).reason, 'exceeds_max_points');
++});
++
++test('neg_11_non_finite_sample_nan', () => {
++  assert.equal(compileGestureStroke({ samples: [{ x: 0, z: 0 }, { x: Number.NaN, z: 0 }] }).reason, 'non_finite_sample');
++});
++
++test('neg_12_collapsed_after_jitter', () => {
++  assert.equal(
++    compileGestureStroke({
++      samples: [{ x: 0, z: 0 }, { x: 0.01, z: 0.01 }, { x: 0.02, z: 0.02 }],
++      minStepM: 0.1,
++    }).reason,
++    'collapsed_after_jitter_filter',
++  );
++});
++
++const elapsedMs = performance.now() - t0;
++console.log(`PASS test_gestureStrokeCompiler: ${passed}/20 (${elapsedMs.toFixed(3)} ms)`);
+-- 
+2.39.5
+
