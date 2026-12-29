@@ -1,0 +1,87 @@
+Vector World Delta Verification Report - Batch 1603 Wave 1 (A1/A2/B1-B5)
+========================================================================
+Date (PT): 2026-12-29 00:19 -08:00
+Task Brief: handlast/agent-briefs batches/helium-cel-shading-granular-20261229-1603.md
+agent-briefs head: 21cded22b9d5479eedd4f64243e2348a005d481d
+vector-world base: c24d267347167d932f0bc8b84139ff7ddfd53852
+base tree SHA:     031f1e56c44b5c59385326641c1f3e8a7841e388
+joint head SHA:    8d59bbd79f099aaf9ce903a226a31153c319b992
+joint tree SHA:    2d5522c49366c27596050d61f3bbac0003d0738d
+
+Note on Real Call-Chain Grounding
+---------------------------------
+Verified against web/tw-buildings/city/shaders.mjs at c24d267:
+- CITY_UNIFORMS provides unused slot uFc.w (line 11: "x street, y props, z sky/fog, w unused").
+- shadeUrban(S s, vec3 Ng, vec3 N, vec3 wp) computes dot(N, uSunDir) and sunShadow(wp, Ng, ndg).
+- All 7 slices are standalone, browser-safe ESM modules under research/vw_1603_*/ so main/app.mjs/index.html remain untouched.
+
+Standalone Patches (7 patches, 20 tests each = 140/140 PASS)
+------------------------------------------------------------
+1. 0001-vw-1603-a1-cel-mode-toggle.patch (A1: VW-609/431)
+   - SHA256: 4cae8135499b2eec35af3da78006e3c12198ce7aa0173eb697b57875bdfe38e8
+   - Size:   8146 bytes
+   - Replay: PASS test_celModeToggle: 20/20 (2.048 ms)
+   - Reverse: REVERSE_OK
+   - Notes: Switchable realistic/cel_soft/cel_crisp reusing uFc.w; compile failure keeps previous mode; preserves board/materials/collision/camera/selection/undoDepth.
+
+2. 0002-vw-1603-a2-cel-diffuse-bands.patch (A2: VW-431/434)
+   - SHA256: 9b9dc90be8d2f3851357de1efcb30422041a0f5e207d83309be8f830eb242a6c
+   - Size:   8634 bytes
+   - Replay: PASS test_celDiffuseBands: 20/20 (1.834 ms)
+   - Reverse: REVERSE_OK
+   - Notes: 2-band/3-band stepped diffuse reference + GLSL celBandDiffuse snippet mirroring shadeUrban dot(N, uSunDir); rejects NaN/zero/duplicate/unsorted thresholds.
+
+3. 0003-vw-1603-b1-wood-brush-strokes.patch (B1: VW-187/393/430/431/671)
+   - SHA256: 4184adf110c9486e3697b902d25f4bbb40045e2a0052c8f6458439a45434de5f
+   - Size:   8286 bytes
+   - Replay: PASS test_woodBrushStrokes: 20/20 (1.932 ms)
+   - Reverse: REVERSE_OK
+   - Notes: Explicit structuralKind (pillar/beam/panel) axis; 2.09 -> 2.11 stretch never flips 90 deg; irregular fibers + sparse end-grain rings.
+
+4. 0004-vw-1603-b2-wood-slat-panel-seams.patch (B2: VW-621/671/431)
+   - SHA256: 65f5cc4a6677d34ab9969620f14c738badc689b3ef9f38b39177f08908ae0b34
+   - Size:   8277 bytes
+   - Replay: PASS test_woodSlatPanelSeams: 20/20 (2.668 ms)
+   - Reverse: REVERSE_OK
+   - Notes: Separates slats (per-member warm shift, 0 gap ray hits) from solid panels; blocks fake internal plank grids (191/231 px regression).
+
+5. 0005-vw-1603-b3-masonry-cel-kiln.patch (B3: VW-621/671/431/434)
+   - SHA256: a83bb7cf247cce539720cfa0cb78f94e0f586ed214dadea6946d5c749ac8aead
+   - Size:   7243 bytes
+   - Replay: PASS test_masonryCelKiln: 20/20 (2.168 ms)
+   - Reverse: REVERSE_OK
+   - Notes: Stable unitId kiln shift; mortar strictly in actual gap zones; blocks fake internal brick seams (494/1075 px regression); contactWidthM unchanged.
+
+6. 0006-vw-1603-b4-concrete-paint-cel.patch (B4: VW-431/434/659/671)
+   - SHA256: 9714d2fbf5f5675a45aa52b16ea66246c5e5118944aba49a18f967a37b2c4289
+   - Size:   8706 bytes
+   - Replay: PASS test_concretePaintCel: 20/20 (1.322 ms)
+   - Reverse: REVERSE_OK
+   - Notes: Covers all 5 x 7 = 35 combos including thinRibs; raw baseColorHex (0xAAA999) preserved across paint enable/disable; rejects unknown fields/plank.
+
+7. 0007-vw-1603-b5-metal-cel-derivative-filter.patch (B5: VW-434/671)
+   - SHA256: c6c560244fbc551325e5913acaf76e67cd4ea376ff048d3e62dca68bf9b47df4
+   - Size:   7403 bytes
+   - Replay: PASS test_metalCelDerivativeFilter: 20/20 (1.779 ms)
+   - Reverse: REVERSE_OK
+   - Notes: Nyquist-inspired UV derivative attenuation for (2.4, 138) & (7, 220) high-frequency ringing; preserves broad cel sheen; rejects non-metal/invalid deriv.
+
+Totals & Roundtrip Verification
+-------------------------------
+- Tests passed: 140/140 PASS (total 13.751 ms)
+- Clean git am replay: OK
+- Reverse check (--check -R): 7/7 REVERSE_OK
+- Reverse apply (-R --index) tree match: 031f1e56c44b5c59385326641c1f3e8a7841e388 == BASE_TREE (OK)
+- Total patch bytes: 56695 bytes
+
+Other New Items Seen (Not Auto-Executed This Pass)
+--------------------------------------------------
+- 15:38 P0/P1/P2 queue (VW-424/488 P0 PR#3 follow-ups; VW-603/569/612/299/306 P1; VW-474/477/614 P2): retained for existing owners or manual assignment per 15:38 brief.
+- 16:03 Wave 2 (A3/A4/B6/C1-C3/D1-D3/E1-E2/F1-F2): staged after Wave 1 shader integration and pixel comparison.
+
+Honest WAIT_INPUT Boundaries
+----------------------------
+- No GPU/WebGL2 browser rendering or same-camera A1/B/A2 screenshots.
+- No live shader compilation inside Three.js / tools/creative_corner/app.mjs (app.mjs & index.html strictly untouched).
+- No real-device mobile pointer/touch verification.
+- No git push, remote branch, PR, or main modification performed.

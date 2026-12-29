@@ -1,0 +1,196 @@
+From 5518aaa1ee839baeebd8e976635d3b4286b227dc Mon Sep 17 00:00:00 2001
+From: Gemini Agent <agent@local>
+Date: Tue, 29 Dec 2026 07:04:46 +0000
+Subject: [PATCH] feat(vw-1450-r1): add Douglas-Peucker gesture path simplifier
+ with minLoopAreaM2 guard
+
+---
+ research/vw_1450_b1/gesturePathSimplifier.mjs | 94 +++++++++++++++++++
+ .../vw_1450_b1/test_gesturePathSimplifier.mjs | 74 +++++++++++++++
+ 2 files changed, 168 insertions(+)
+ create mode 100644 research/vw_1450_b1/gesturePathSimplifier.mjs
+ create mode 100644 research/vw_1450_b1/test_gesturePathSimplifier.mjs
+
+diff --git a/research/vw_1450_b1/gesturePathSimplifier.mjs b/research/vw_1450_b1/gesturePathSimplifier.mjs
+new file mode 100644
+index 0000000..cb2f7cc
+--- /dev/null
++++ b/research/vw_1450_b1/gesturePathSimplifier.mjs
+@@ -0,0 +1,94 @@
++function dist2D(a, b) {
++  return Math.hypot(b.x - a.x, b.z - a.z);
++}
++
++function perpDistToSegment(p, a, b) {
++  const dx = b.x - a.x;
++  const dz = b.z - a.z;
++  const lenSq = dx * dx + dz * dz;
++  if (lenSq < 1e-12) return dist2D(p, a);
++  const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.z - a.z) * dz) / lenSq));
++  return Math.hypot(p.x - (a.x + t * dx), p.z - (a.z + t * dz));
++}
++
++function rdp(pts, epsilon) {
++  if (pts.length <= 2) return pts.slice();
++  let maxD = -1;
++  let idx = 0;
++  const first = pts[0];
++  const last = pts[pts.length - 1];
++  for (let i = 1; i < pts.length - 1; i += 1) {
++    const d = perpDistToSegment(pts[i], first, last);
++    if (d > maxD) { maxD = d; idx = i; }
++  }
++  if (maxD > epsilon) {
++    const left = rdp(pts.slice(0, idx + 1), epsilon);
++    const right = rdp(pts.slice(idx), epsilon);
++    return left.slice(0, -1).concat(right);
++  }
++  return [first, last];
++}
++
++function polygonArea2D(pts) {
++  let sum = 0;
++  for (let i = 0; i < pts.length - 1; i += 1) {
++    sum += pts[i].x * pts[i + 1].z - pts[i + 1].x * pts[i].z;
++  }
++  return Math.abs(sum) * 0.5;
++}
++
++/**
++ * Simplifies raw gesture samples geometrically (Douglas-Peucker) so sampling rate
++ * (2/9/81 pts on an 8m straight line) yields the exact same 1 segment.
++ * Prevents collinear backtracks (0 -> 0.1 -> 0.02) from closing as zero-area loops.
++ */
++export function simplifyGesturePath({
++  samples,
++  toleranceM = 0.02,
++  closeSnapM = 0.25,
++  minLoopAreaM2 = 0.05,
++  maxPoints = 512,
++} = {}) {
++  if (!Array.isArray(samples) || samples.length < 2) return { ok: false, reason: 'insufficient_samples' };
++  if (!Number.isFinite(toleranceM) || toleranceM < 0) return { ok: false, reason: 'invalid_tolerance' };
++  if (!Number.isFinite(closeSnapM) || closeSnapM < 0) return { ok: false, reason: 'invalid_close_snap' };
++  if (!Number.isFinite(minLoopAreaM2) || minLoopAreaM2 < 0) return { ok: false, reason: 'invalid_min_loop_area' };
++  if (!Number.isInteger(maxPoints) || maxPoints < 2) return { ok: false, reason: 'invalid_max_points' };
++  if (samples.length > maxPoints) return { ok: false, reason: 'exceeds_max_points' };
++  for (const p of samples) {
++    if (!p || !Number.isFinite(p.x) || !Number.isFinite(p.z)) return { ok: false, reason: 'non_finite_sample' };
++  }
++
++  let pts = rdp(samples, toleranceM);
++  let closed = false;
++  if (pts.length >= 4 && dist2D(pts[0], pts[pts.length - 1]) <= closeSnapM) {
++    const candidate = pts.slice(0, -1).concat([{ x: pts[0].x, z: pts[0].z }]);
++    if (polygonArea2D(candidate) >= minLoopAreaM2) {
++      pts = candidate;
++      closed = true;
++    }
++  }
++
++  const segments = [];
++  let totalLengthM = 0;
++  for (let i = 0; i < pts.length - 1; i += 1) {
++    const len = dist2D(pts[i], pts[i + 1]);
++    if (len < 1e-9) continue;
++    totalLengthM += len;
++    segments.push({
++      index: segments.length,
++      start: { x: Number(pts[i].x.toFixed(6)), z: Number(pts[i].z.toFixed(6)) },
++      end: { x: Number(pts[i + 1].x.toFixed(6)), z: Number(pts[i + 1].z.toFixed(6)) },
++      lengthM: Number(len.toFixed(6)),
++    });
++  }
++  if (segments.length === 0) return { ok: false, reason: 'zero_length_segments' };
++
++  return {
++    ok: true,
++    closed,
++    segmentCount: segments.length,
++    totalLengthM: Number(totalLengthM.toFixed(6)),
++    segments,
++  };
++}
+diff --git a/research/vw_1450_b1/test_gesturePathSimplifier.mjs b/research/vw_1450_b1/test_gesturePathSimplifier.mjs
+new file mode 100644
+index 0000000..f19d616
+--- /dev/null
++++ b/research/vw_1450_b1/test_gesturePathSimplifier.mjs
+@@ -0,0 +1,74 @@
++import assert from 'node:assert/strict';
++import { performance } from 'node:perf_hooks';
++import { simplifyGesturePath } from './gesturePathSimplifier.mjs';
++
++let passed = 0;
++const t0 = performance.now();
++function test(name, fn) { fn(); passed += 1; }
++
++function lineSamples(n) {
++  return Array.from({ length: n }, (_, i) => ({ x: (i / (n - 1)) * 8, z: 0 }));
++}
++
++test('pos_1_8m_line_2_9_81_samples_all_1_segment', () => {
++  for (const n of [2, 9, 81]) {
++    const r = simplifyGesturePath({ samples: lineSamples(n) });
++    assert.equal(r.ok, true);
++    assert.equal(r.segmentCount, 1);
++    assert.equal(r.totalLengthM, 8);
++    assert.equal(r.closed, false);
++  }
++});
++test('pos_2_collinear_backtrack_not_closed_loop', () => {
++  const r = simplifyGesturePath({ samples: [{ x: 0, z: 0 }, { x: 0.1, z: 0 }, { x: 0.02, z: 0 }] });
++  assert.equal(r.ok, true);
++  assert.equal(r.closed, false);
++});
++test('pos_3_jittered_line_collapses_to_1_segment', () => {
++  const pts = Array.from({ length: 21 }, (_, i) => ({ x: (i / 20) * 8, z: (i % 2 === 0 ? 0.005 : -0.005) }));
++  const r = simplifyGesturePath({ samples: pts, toleranceM: 0.02 });
++  assert.equal(r.segmentCount, 1);
++  assert.equal(r.totalLengthM, 8);
++});
++test('pos_4_l_bend_preserves_corner', () => {
++  const r = simplifyGesturePath({ samples: [{ x: 0, z: 0 }, { x: 2, z: 0 }, { x: 4, z: 0 }, { x: 4, z: 2 }, { x: 4, z: 4 }] });
++  assert.equal(r.segmentCount, 2);
++  assert.equal(r.totalLengthM, 8);
++});
++test('pos_5_closed_rectangle_valid_loop', () => {
++  const r = simplifyGesturePath({ samples: [{ x: 0, z: 0 }, { x: 3, z: 0 }, { x: 3, z: 2 }, { x: 0, z: 2 }, { x: 0.04, z: 0.04 }] });
++  assert.equal(r.ok, true);
++  assert.equal(r.closed, true);
++  assert.equal(r.segmentCount, 4);
++});
++test('pos_6_closed_circle_loop', () => {
++  const pts = Array.from({ length: 17 }, (_, i) => ({ x: Math.cos((i / 16) * Math.PI * 2) * 2, z: Math.sin((i / 16) * Math.PI * 2) * 2 }));
++  const r = simplifyGesturePath({ samples: pts });
++  assert.equal(r.ok, true);
++  assert.equal(r.closed, true);
++});
++test('pos_7_zero_close_snap_keeps_open', () => {
++  const r = simplifyGesturePath({ samples: [{ x: 0, z: 0 }, { x: 2, z: 0 }, { x: 2, z: 2 }, { x: 0, z: 2 }, { x: 0.01, z: 0.01 }], closeSnapM: 0 });
++  assert.equal(r.closed, false);
++});
++test('pos_8_does_not_mutate_input', () => {
++  const samples = lineSamples(5);
++  const snap = JSON.stringify(samples);
++  simplifyGesturePath({ samples });
++  assert.equal(JSON.stringify(samples), snap);
++});
++
++test('neg_1_no_args', () => { assert.equal(simplifyGesturePath().reason, 'insufficient_samples'); });
++test('neg_2_empty_samples', () => { assert.equal(simplifyGesturePath({ samples: [] }).reason, 'insufficient_samples'); });
++test('neg_3_single_sample', () => { assert.equal(simplifyGesturePath({ samples: [{ x: 0, z: 0 }] }).reason, 'insufficient_samples'); });
++test('neg_4_non_array_samples', () => { assert.equal(simplifyGesturePath({ samples: 'bad' }).reason, 'insufficient_samples'); });
++test('neg_5_negative_tolerance', () => { assert.equal(simplifyGesturePath({ samples: lineSamples(2), toleranceM: -1 }).reason, 'invalid_tolerance'); });
++test('neg_6_nan_tolerance', () => { assert.equal(simplifyGesturePath({ samples: lineSamples(2), toleranceM: NaN }).reason, 'invalid_tolerance'); });
++test('neg_7_negative_close_snap', () => { assert.equal(simplifyGesturePath({ samples: lineSamples(2), closeSnapM: -0.1 }).reason, 'invalid_close_snap'); });
++test('neg_8_negative_min_area', () => { assert.equal(simplifyGesturePath({ samples: lineSamples(2), minLoopAreaM2: -1 }).reason, 'invalid_min_loop_area'); });
++test('neg_9_float_max_points', () => { assert.equal(simplifyGesturePath({ samples: lineSamples(2), maxPoints: 5.5 }).reason, 'invalid_max_points'); });
++test('neg_10_exceeds_max_points', () => { assert.equal(simplifyGesturePath({ samples: lineSamples(10), maxPoints: 5 }).reason, 'exceeds_max_points'); });
++test('neg_11_nan_sample_coord', () => { assert.equal(simplifyGesturePath({ samples: [{ x: 0, z: 0 }, { x: NaN, z: 0 }] }).reason, 'non_finite_sample'); });
++test('neg_12_zero_length_segment', () => { assert.equal(simplifyGesturePath({ samples: [{ x: 1, z: 1 }, { x: 1, z: 1 }] }).reason, 'zero_length_segments'); });
++
++console.log(`PASS test_gesturePathSimplifier: ${passed}/20 (${(performance.now() - t0).toFixed(3)} ms)`);
+-- 
+2.39.5
+

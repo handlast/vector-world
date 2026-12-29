@@ -1,0 +1,179 @@
+From 73c88c86de68b5ac9bd5f2f34ddee9d8a32ed94c Mon Sep 17 00:00:00 2001
+From: Gemini Agent <agent@local>
+Date: Tue, 29 Dec 2026 08:19:19 +0000
+Subject: [PATCH] feat(vw-1603-b1): add explicit-axis wood brush strokes for
+ pillar beam panel
+
+---
+ research/vw_1603_b1/test_woodBrushStrokes.mjs | 71 ++++++++++++++++
+ research/vw_1603_b1/woodBrushStrokes.mjs      | 80 +++++++++++++++++++
+ 2 files changed, 151 insertions(+)
+ create mode 100644 research/vw_1603_b1/test_woodBrushStrokes.mjs
+ create mode 100644 research/vw_1603_b1/woodBrushStrokes.mjs
+
+diff --git a/research/vw_1603_b1/test_woodBrushStrokes.mjs b/research/vw_1603_b1/test_woodBrushStrokes.mjs
+new file mode 100644
+index 0000000..1f3beb9
+--- /dev/null
++++ b/research/vw_1603_b1/test_woodBrushStrokes.mjs
+@@ -0,0 +1,71 @@
++import assert from 'node:assert/strict';
++import { performance } from 'node:perf_hooks';
++import { resolveWoodGrainAxis, sampleWoodBrushStroke } from './woodBrushStrokes.mjs';
++
++const t0 = performance.now();
++let passed = 0;
++function test(name, fn) { fn(); passed += 1; }
++
++// 8 Positive
++test('pos1: pillar grain axis is vertical [0,1,0]', () => {
++  assert.deepEqual(resolveWoodGrainAxis('pillar'), [0, 1, 0]);
++});
++test('pos2: beam grain axis is horizontal [1,0,0]', () => {
++  assert.deepEqual(resolveWoodGrainAxis('beam'), [1, 0, 0]);
++});
++test('pos3: stretch 2.09 -> 2.11 never flips axis', () => {
++  const a = sampleWoodBrushStroke({ unitId: 'p1', structuralKind: 'pillar', face: 'side', localPos: [0.05, 1.0, 0.02], dims: [0.28, 2.09, 0.28] });
++  const b = sampleWoodBrushStroke({ unitId: 'p1', structuralKind: 'pillar', face: 'side', localPos: [0.05, 1.0, 0.02], dims: [0.28, 2.11, 0.28] });
++  assert.deepEqual(a.grainAxis, b.grainAxis);
++  assert.equal(a.valueDelta, b.valueDelta);
++});
++test('pos4: end_grain uses sparse_rings pattern', () => {
++  const r = sampleWoodBrushStroke({ unitId: 'p2', structuralKind: 'pillar', face: 'end_grain', localPos: [0.06, 2.4, 0.04], dims: [0.28, 2.4, 0.28] });
++  assert.equal(r.pattern, 'sparse_rings');
++  assert.ok(Math.abs(r.valueDelta) <= 0.14);
++});
++test('pos5: deterministic across repeated calls for same unitId', () => {
++  const p = { unitId: 'beam-7', structuralKind: 'beam', face: 'side', localPos: [0.8, 0.1, 0.04], dims: [3.2, 0.25, 0.25] };
++  assert.deepEqual(sampleWoodBrushStroke(p), sampleWoodBrushStroke(p));
++});
++test('pos6: different unitIds produce stable distinct variation', () => {
++  const a = sampleWoodBrushStroke({ unitId: 'post-A', structuralKind: 'pillar', face: 'side', localPos: [0.05, 0.9, 0.02], dims: [0.28, 2.4, 0.28] });
++  const b = sampleWoodBrushStroke({ unitId: 'post-B', structuralKind: 'pillar', face: 'side', localPos: [0.05, 0.9, 0.02], dims: [0.28, 2.4, 0.28] });
++  assert.notEqual(a.valueDelta, b.valueDelta);
++});
++test('pos7: panel kind is supported', () => {
++  const r = sampleWoodBrushStroke({ unitId: 'pan-1', structuralKind: 'panel', face: 'side', localPos: [1.0, 0.5, 0.02], dims: [2.0, 1.0, 0.08] });
++  assert.equal(r.pattern, 'irregular_fibers');
++});
++test('pos8: valueDelta stays low-contrast (cel-friendly)', () => {
++  const r = sampleWoodBrushStroke({ unitId: 'post-C', structuralKind: 'pillar', face: 'side', localPos: [0.1, 1.2, 0.05], dims: [0.28, 2.4, 0.28] });
++  assert.ok(Math.abs(r.valueDelta) <= 0.1);
++});
++
++// 12 Negative
++for (const badKind of ['column', 'plank', '', null, undefined, 'wall']) {
++  test(`neg: rejects unknown structuralKind ${JSON.stringify(badKind)}`, () => {
++    assert.throws(() => resolveWoodGrainAxis(badKind), /UNKNOWN_STRUCTURAL_KIND/);
++  });
++}
++test('neg7: rejects missing params', () => {
++  assert.throws(() => sampleWoodBrushStroke(null), /INVALID_WOOD_PARAMS/);
++});
++test('neg8: rejects empty unitId', () => {
++  assert.throws(() => sampleWoodBrushStroke({ unitId: '', structuralKind: 'pillar', face: 'side', localPos: [0, 0, 0], dims: [1, 1, 1] }), /INVALID_UNIT_ID/);
++});
++test('neg9: rejects unknown face', () => {
++  assert.throws(() => sampleWoodBrushStroke({ unitId: 'p1', structuralKind: 'pillar', face: 'top', localPos: [0, 0, 0], dims: [1, 1, 1] }), /UNKNOWN_FACE/);
++});
++test('neg10: rejects NaN localPos', () => {
++  assert.throws(() => sampleWoodBrushStroke({ unitId: 'p1', structuralKind: 'pillar', face: 'side', localPos: [NaN, 0, 0], dims: [1, 1, 1] }), /INVALID_LOCAL_POS/);
++});
++test('neg11: rejects zero dims', () => {
++  assert.throws(() => sampleWoodBrushStroke({ unitId: 'p1', structuralKind: 'pillar', face: 'side', localPos: [0, 0, 0], dims: [0, 2.4, 0.28] }), /INVALID_DIMS/);
++});
++test('neg12: rejects negative dims', () => {
++  assert.throws(() => sampleWoodBrushStroke({ unitId: 'p1', structuralKind: 'pillar', face: 'side', localPos: [0, 0, 0], dims: [0.28, -2.4, 0.28] }), /INVALID_DIMS/);
++});
++
++const ms = performance.now() - t0;
++console.log(`PASS test_woodBrushStrokes: ${passed}/20 (${ms.toFixed(3)} ms)`);
+diff --git a/research/vw_1603_b1/woodBrushStrokes.mjs b/research/vw_1603_b1/woodBrushStrokes.mjs
+new file mode 100644
+index 0000000..dc163db
+--- /dev/null
++++ b/research/vw_1603_b1/woodBrushStrokes.mjs
+@@ -0,0 +1,80 @@
++// B1: Wood Pillar / Beam / Panel Brush Strokes (VW-187 / 393 / 430 / 431 / 671)
++// Uses explicit structuralKind + local axis; NEVER guesses axis from aspect ratio (2.09 -> 2.11 safe).
++const VALID_KINDS = new Set(['pillar', 'beam', 'panel']);
++const VALID_FACES = new Set(['side', 'end_grain']);
++
++function hashUnitId(unitId, salt = 0) {
++  let h = 2166136261 ^ salt;
++  const s = String(unitId);
++  for (let i = 0; i < s.length; i++) {
++    h ^= s.charCodeAt(i);
++    h = Math.imul(h, 16777619);
++  }
++  return ((h >>> 0) % 100000) / 100000;
++}
++
++export function resolveWoodGrainAxis(structuralKind) {
++  if (!VALID_KINDS.has(structuralKind)) {
++    throw new TypeError(`UNKNOWN_STRUCTURAL_KIND:${String(structuralKind)}`);
++  }
++  if (structuralKind === 'pillar') return [0, 1, 0];
++  if (structuralKind === 'beam') return [1, 0, 0];
++  return [1, 0, 0];
++}
++
++export function sampleWoodBrushStroke(params) {
++  if (!params || typeof params !== 'object') throw new TypeError('INVALID_WOOD_PARAMS');
++  const { unitId, structuralKind, face, localPos, dims } = params;
++  if (!unitId || typeof unitId !== 'string') throw new TypeError('INVALID_UNIT_ID');
++  if (!VALID_FACES.has(face)) throw new TypeError(`UNKNOWN_FACE:${String(face)}`);
++  if (!Array.isArray(localPos) || localPos.length !== 3 || !localPos.every(Number.isFinite)) {
++    throw new TypeError('INVALID_LOCAL_POS');
++  }
++  if (!Array.isArray(dims) || dims.length !== 3 || !dims.every((d) => Number.isFinite(d) && d > 0)) {
++    throw new RangeError('INVALID_DIMS');
++  }
++
++  const grainAxis = resolveWoodGrainAxis(structuralKind);
++  const seed = hashUnitId(unitId, 17);
++  const knotSeed = hashUnitId(unitId, 41);
++
++  if (face === 'end_grain') {
++    const r = structuralKind === 'pillar'
++      ? Math.hypot(localPos[0], localPos[2])
++      : Math.hypot(localPos[1], localPos[2]);
++    // Irregular sparse growth rings (not uniform stripes)
++    const warp = Math.sin(seed * 6.283 + r * 3.1) * 0.018;
++    const ringPhase = (r + warp) * (14 + seed * 6);
++    const ring = 0.5 + 0.5 * Math.sin(ringPhase * 6.28318);
++    const valueDelta = (ring - 0.5) * 0.14;
++    return {
++      unitId,
++      structuralKind,
++      face,
++      grainAxis,
++      pattern: 'sparse_rings',
++      valueDelta,
++      hasKnot: knotSeed > 0.72,
++    };
++  }
++
++  // Side face: low-contrast irregular longitudinal fibers along explicit structural axis
++  const along = localPos[0] * grainAxis[0] + localPos[1] * grainAxis[1] + localPos[2] * grainAxis[2];
++  const across = structuralKind === 'pillar'
++    ? localPos[0] * 0.73 + localPos[2] * 0.68
++    : localPos[1] * 0.73 + localPos[2] * 0.68;
++  const freqA = 9.0 + seed * 5.0;
++  const freqB = 21.0 + knotSeed * 9.0;
++  const fiber = 0.65 * Math.sin(across * freqA + along * 0.35 + seed * 6.283)
++    + 0.35 * Math.sin(across * freqB - along * 0.18 + knotSeed * 6.283);
++  const valueDelta = fiber * 0.09; // Low-contrast hand-painted modulation
++  return {
++    unitId,
++    structuralKind,
++    face,
++    grainAxis,
++    pattern: 'irregular_fibers',
++    valueDelta,
++    hasKnot: knotSeed > 0.85 && Math.abs(along) < dims[0] * 0.25,
++  };
++}
+-- 
+2.39.5
+

@@ -1,0 +1,100 @@
+From 8aca104ecaa414c9ce63b343f46776d98b495ad9 Mon Sep 17 00:00:00 2001
+From: Gemini Agent <agent@local>
+Date: Tue, 29 Dec 2026 07:04:46 +0000
+Subject: [PATCH] feat(vw-1450-r4): add combined gesture rework verification
+ gate
+
+---
+ research/vw_1450_b4/gestureReworkGate.mjs     | 34 +++++++++++++++++
+ .../vw_1450_b4/test_gestureReworkGate.mjs     | 38 +++++++++++++++++++
+ 2 files changed, 72 insertions(+)
+ create mode 100644 research/vw_1450_b4/gestureReworkGate.mjs
+ create mode 100644 research/vw_1450_b4/test_gestureReworkGate.mjs
+
+diff --git a/research/vw_1450_b4/gestureReworkGate.mjs b/research/vw_1450_b4/gestureReworkGate.mjs
+new file mode 100644
+index 0000000..ab01f48
+--- /dev/null
++++ b/research/vw_1450_b4/gestureReworkGate.mjs
+@@ -0,0 +1,34 @@
++import { simplifyGesturePath } from '../vw_1450_b1/gesturePathSimplifier.mjs';
++import { CANONICAL_ROLES, CANONICAL_CONSTRUCTIONS, buildCanonicalSegmentSpec } from '../vw_1450_b2/canonicalSegmentSpec.mjs';
++import { intersectPathWithWall3D } from '../vw_1450_b3/elevatedPathWallOpening.mjs';
++
++export function runGestureReworkGate() {
++  const s2 = simplifyGesturePath({ samples: [{ x: 0, z: 0 }, { x: 8, z: 0 }] });
++  const s81 = simplifyGesturePath({ samples: Array.from({ length: 81 }, (_, i) => ({ x: (i / 80) * 8, z: 0 })) });
++  const backtrack = simplifyGesturePath({ samples: [{ x: 0, z: 0 }, { x: 0.1, z: 0 }, { x: 0.02, z: 0 }] });
++
++  let comboOk = 0;
++  for (const role of CANONICAL_ROLES) {
++    for (const construction of CANONICAL_CONSTRUCTIONS) {
++      const res = buildCanonicalSegmentSpec({ segmentId: 'g', segment: s2.segments[0], role, construction, thicknessM: 0.2 });
++      if (res.ok && !('kind' in res.spec)) comboOk += 1;
++    }
++  }
++
++  const w037 = { id: 'w', version: 1, centerX: 3, centerZ: 4, baseY: 2, yawRad: 0.37, widthM: 4, heightM: 3 };
++  const c = Math.cos(0.37); const s = Math.sin(0.37);
++  const hit = intersectPathWithWall3D({
++    wall: w037, expectedVersion: 1,
++    pathSegment: { start: { x: 3 - s * 1.5, z: 4 - c * 1.5 }, end: { x: 3 + s * 1.5, z: 4 + c * 1.5 }, baseY: 2 },
++  });
++  const underMiss = intersectPathWithWall3D({
++    wall: w037, expectedVersion: 1,
++    pathSegment: { start: { x: 3 - s * 1.5, z: 4 - c * 1.5 }, end: { x: 3 + s * 1.5, z: 4 + c * 1.5 }, baseY: 0 },
++  });
++
++  return {
++    valid: s2.segmentCount === 1 && s81.segmentCount === 1 && !backtrack.closed && comboOk === 35 && hit.hasOpening && !underMiss.hasOpening,
++    s2Segments: s2.segmentCount, s81Segments: s81.segmentCount, backtrackClosed: backtrack.closed,
++    comboOk, hitU: [hit.uMin, hit.uMax], underMissReason: underMiss.reason,
++  };
++}
+diff --git a/research/vw_1450_b4/test_gestureReworkGate.mjs b/research/vw_1450_b4/test_gestureReworkGate.mjs
+new file mode 100644
+index 0000000..a4f0f09
+--- /dev/null
++++ b/research/vw_1450_b4/test_gestureReworkGate.mjs
+@@ -0,0 +1,38 @@
++import assert from 'node:assert/strict';
++import { performance } from 'node:perf_hooks';
++import { runGestureReworkGate } from './gestureReworkGate.mjs';
++import { simplifyGesturePath } from '../vw_1450_b1/gesturePathSimplifier.mjs';
++import { buildCanonicalSegmentSpec } from '../vw_1450_b2/canonicalSegmentSpec.mjs';
++import { intersectPathWithWall3D } from '../vw_1450_b3/elevatedPathWallOpening.mjs';
++
++let passed = 0;
++const t0 = performance.now();
++function test(name, fn) { fn(); passed += 1; }
++
++test('pos_1_gate_valid_true', () => { assert.equal(runGestureReworkGate().valid, true); });
++test('pos_2_s2_s81_both_1_segment', () => { const g = runGestureReworkGate(); assert.equal(g.s2Segments, 1); assert.equal(g.s81Segments, 1); });
++test('pos_3_backtrack_not_closed', () => { assert.equal(runGestureReworkGate().backtrackClosed, false); });
++test('pos_4_combo_ok_35', () => { assert.equal(runGestureReworkGate().comboOk, 35); });
++test('pos_5_hit_u_exact', () => { assert.deepEqual(runGestureReworkGate().hitU, [1.5, 2.5]); });
++test('pos_6_under_miss_vertical', () => { assert.equal(runGestureReworkGate().underMissReason, 'vertical_miss'); });
++test('pos_7_no_kind_field', () => {
++  const s = simplifyGesturePath({ samples: [{ x: 0, z: 0 }, { x: 4, z: 0 }] });
++  const r = buildCanonicalSegmentSpec({ segmentId: 'x', segment: s.segments[0], role: 'wood', construction: 'slats', thicknessM: 0.12 });
++  assert.equal('kind' in r.spec, false);
++});
++test('pos_8_deterministic_across_runs', () => { assert.deepEqual(runGestureReworkGate(), runGestureReworkGate()); });
++
++test('neg_1_simplify_single_pt', () => { assert.equal(simplifyGesturePath({ samples: [{ x: 0, z: 0 }] }).ok, false); });
++test('neg_2_simplify_nan', () => { assert.equal(simplifyGesturePath({ samples: [{ x: 0, z: 0 }, { x: NaN, z: 0 }] }).ok, false); });
++test('neg_3_spec_neg_length', () => { assert.equal(buildCanonicalSegmentSpec({ segmentId: 's', segment: { start: { x: 0, z: 0 }, end: { x: 1, z: 0 }, lengthM: -2 }, role: 'wood', construction: 'slats', thicknessM: 0.2 }).ok, false); });
++test('neg_4_spec_bad_role', () => { assert.equal(buildCanonicalSegmentSpec({ segmentId: 's', segment: { start: { x: 0, z: 0 }, end: { x: 1, z: 0 }, lengthM: 1 }, role: 'clay', construction: 'solid', thicknessM: 0.2 }).ok, false); });
++test('neg_5_spec_zero_thickness', () => { assert.equal(buildCanonicalSegmentSpec({ segmentId: 's', segment: { start: { x: 0, z: 0 }, end: { x: 1, z: 0 }, lengthM: 1 }, role: 'wood', construction: 'slats', thicknessM: 0 }).ok, false); });
++test('neg_6_spec_blank_id', () => { assert.equal(buildCanonicalSegmentSpec({ segmentId: '', segment: { start: { x: 0, z: 0 }, end: { x: 1, z: 0 }, lengthM: 1 }, role: 'wood', construction: 'slats', thicknessM: 0.2 }).ok, false); });
++test('neg_7_opening_stale_ver', () => { assert.equal(intersectPathWithWall3D({ wall: { id: 'w', version: 2, centerX: 0, centerZ: 0, baseY: 2, yawRad: 0, widthM: 4, heightM: 3 }, expectedVersion: 1 }).ok, false); });
++test('neg_8_opening_missing_wall', () => { assert.equal(intersectPathWithWall3D().ok, false); });
++test('neg_9_opening_zero_width', () => { assert.equal(intersectPathWithWall3D({ wall: { id: 'w', version: 1, centerX: 0, centerZ: 0, baseY: 2, yawRad: 0, widthM: 0, heightM: 3 }, expectedVersion: 1 }).ok, false); });
++test('neg_10_opening_missing_path', () => { assert.equal(intersectPathWithWall3D({ wall: { id: 'w', version: 1, centerX: 0, centerZ: 0, baseY: 2, yawRad: 0, widthM: 4, heightM: 3 }, expectedVersion: 1 }).ok, false); });
++test('neg_11_opening_nan_path', () => { assert.equal(intersectPathWithWall3D({ wall: { id: 'w', version: 1, centerX: 0, centerZ: 0, baseY: 2, yawRad: 0, widthM: 4, heightM: 3 }, expectedVersion: 1, pathSegment: { start: { x: NaN, z: 0 }, end: { x: 0, z: 1 }, baseY: 2 } }).ok, false); });
++test('neg_12_opening_zero_opening_dim', () => { assert.equal(intersectPathWithWall3D({ wall: { id: 'w', version: 1, centerX: 0, centerZ: 0, baseY: 2, yawRad: 0, widthM: 4, heightM: 3 }, expectedVersion: 1, pathSegment: { start: { x: 0, z: -1 }, end: { x: 0, z: 1 }, baseY: 2 }, openingWidthM: 0 }).ok, false); });
++
++console.log(`PASS test_gestureReworkGate: ${passed}/20 (${(performance.now() - t0).toFixed(3)} ms)`);
+-- 
+2.39.5
+

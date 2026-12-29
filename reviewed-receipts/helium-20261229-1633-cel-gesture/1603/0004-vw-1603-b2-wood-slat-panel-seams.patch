@@ -1,0 +1,177 @@
+From d8bee12af3e7201ec0b5248266527510a12c7573 Mon Sep 17 00:00:00 2001
+From: Gemini Agent <agent@local>
+Date: Tue, 29 Dec 2026 08:19:19 +0000
+Subject: [PATCH] feat(vw-1603-b2): add wood slat vs solid panel seam guard
+
+---
+ .../vw_1603_b2/test_woodSlatPanelSeams.mjs    | 91 +++++++++++++++++++
+ research/vw_1603_b2/woodSlatPanelSeams.mjs    | 59 ++++++++++++
+ 2 files changed, 150 insertions(+)
+ create mode 100644 research/vw_1603_b2/test_woodSlatPanelSeams.mjs
+ create mode 100644 research/vw_1603_b2/woodSlatPanelSeams.mjs
+
+diff --git a/research/vw_1603_b2/test_woodSlatPanelSeams.mjs b/research/vw_1603_b2/test_woodSlatPanelSeams.mjs
+new file mode 100644
+index 0000000..387aadc
+--- /dev/null
++++ b/research/vw_1603_b2/test_woodSlatPanelSeams.mjs
+@@ -0,0 +1,91 @@
++import assert from 'node:assert/strict';
++import { performance } from 'node:perf_hooks';
++import { buildWoodSurfacePlan } from './woodSlatPanelSeams.mjs';
++
++const t0 = performance.now();
++let passed = 0;
++function test(name, fn) { fn(); passed += 1; }
++
++// 8 Positive
++test('pos1: 7 slats produce 7 independent warm-shifted members', () => {
++  const p = buildWoodSurfacePlan({ construction: 'slats', memberCount: 7, widthM: 1.4, thicknessM: 0.06, unitId: 'fence-1' });
++  assert.equal(p.members.length, 7);
++  assert.equal(p.gapRayHits, 0);
++  assert.equal(p.totalFakeInternalSeams, 0);
++});
++test('pos2: slats never shrink contact edges', () => {
++  const p = buildWoodSurfacePlan({ construction: 'slats', memberCount: 7, widthM: 1.4, thicknessM: 0.06, unitId: 'fence-2' });
++  assert.equal(p.contactShrinkM, 0);
++  assert.ok(p.members.every((m) => m.contactShrinkM === 0));
++});
++test('pos3: slats mark distinct end grain', () => {
++  const p = buildWoodSurfacePlan({ construction: 'slats', memberCount: 3, widthM: 0.8, thicknessM: 0.08, unitId: 'fence-3' });
++  assert.ok(p.members.every((m) => m.endGrainDistinct === true));
++});
++test('pos4: slats warmShift is bounded and deterministic', () => {
++  const s = { construction: 'slats', memberCount: 5, widthM: 1.0, thicknessM: 0.05, unitId: 'fence-4' };
++  const a = buildWoodSurfacePlan(s);
++  const b = buildWoodSurfacePlan(s);
++  assert.deepEqual(a, b);
++  assert.ok(a.members.every((m) => Math.abs(m.warmShift) <= 0.04));
++});
++test('pos5: solid panel outputs limited plank strokes', () => {
++  const p = buildWoodSurfacePlan({ construction: 'solid', memberCount: 1, widthM: 1.5, thicknessM: 0.08, unitId: 'panel-1' });
++  assert.equal(p.construction, 'solid');
++  assert.equal(p.plankStrokeCount, 6);
++  assert.equal(p.contactShrinkM, 0);
++});
++test('pos6: solid narrow panel clamps min strokes to 2', () => {
++  const p = buildWoodSurfacePlan({ construction: 'solid', memberCount: 1, widthM: 0.2, thicknessM: 0.04, unitId: 'panel-2' });
++  assert.equal(p.plankStrokeCount, 2);
++});
++test('pos7: solid wide panel clamps max strokes to 8', () => {
++  const p = buildWoodSurfacePlan({ construction: 'solid', memberCount: 1, widthM: 5.0, thicknessM: 0.12, unitId: 'panel-3' });
++  assert.equal(p.plankStrokeCount, 8);
++});
++test('pos8: different unitIds produce different slat palettes', () => {
++  const a = buildWoodSurfacePlan({ construction: 'slats', memberCount: 4, widthM: 1.0, thicknessM: 0.06, unitId: 'fA' });
++  const b = buildWoodSurfacePlan({ construction: 'slats', memberCount: 4, widthM: 1.0, thicknessM: 0.06, unitId: 'fB' });
++  assert.notDeepEqual(a.members.map((m) => m.warmShift), b.members.map((m) => m.warmShift));
++});
++
++// 12 Negative
++test('neg1: blocks fake internal plank grid inside slats (191/231 regression)', () => {
++  assert.throws(() => buildWoodSurfacePlan({ construction: 'slats', memberCount: 7, widthM: 1.4, thicknessM: 0.06, unitId: 'f', internalFakeGrid: true }), /FAKE_INTERNAL_PLANK_GRID_FORBIDDEN/);
++});
++test('neg2: rejects null spec', () => {
++  assert.throws(() => buildWoodSurfacePlan(null), /INVALID_SPEC/);
++});
++test('neg3: rejects unknown construction plank', () => {
++  assert.throws(() => buildWoodSurfacePlan({ construction: 'plank', memberCount: 1, widthM: 1, thicknessM: 0.1, unitId: 'x' }), /UNSUPPORTED_CONSTRUCTION/);
++});
++test('neg4: rejects zero memberCount', () => {
++  assert.throws(() => buildWoodSurfacePlan({ construction: 'slats', memberCount: 0, widthM: 1, thicknessM: 0.1, unitId: 'x' }), /INVALID_MEMBER_COUNT/);
++});
++test('neg5: rejects float memberCount', () => {
++  assert.throws(() => buildWoodSurfacePlan({ construction: 'slats', memberCount: 2.5, widthM: 1, thicknessM: 0.1, unitId: 'x' }), /INVALID_MEMBER_COUNT/);
++});
++test('neg6: rejects excessive memberCount', () => {
++  assert.throws(() => buildWoodSurfacePlan({ construction: 'slats', memberCount: 100, widthM: 1, thicknessM: 0.1, unitId: 'x' }), /INVALID_MEMBER_COUNT/);
++});
++test('neg7: rejects zero widthM', () => {
++  assert.throws(() => buildWoodSurfacePlan({ construction: 'solid', memberCount: 1, widthM: 0, thicknessM: 0.1, unitId: 'x' }), /INVALID_DIMENSIONS/);
++});
++test('neg8: rejects negative widthM', () => {
++  assert.throws(() => buildWoodSurfacePlan({ construction: 'solid', memberCount: 1, widthM: -1, thicknessM: 0.1, unitId: 'x' }), /INVALID_DIMENSIONS/);
++});
++test('neg9: rejects zero thicknessM', () => {
++  assert.throws(() => buildWoodSurfacePlan({ construction: 'solid', memberCount: 1, widthM: 1, thicknessM: 0, unitId: 'x' }), /INVALID_DIMENSIONS/);
++});
++test('neg10: rejects NaN thicknessM', () => {
++  assert.throws(() => buildWoodSurfacePlan({ construction: 'solid', memberCount: 1, widthM: 1, thicknessM: NaN, unitId: 'x' }), /INVALID_DIMENSIONS/);
++});
++test('neg11: rejects empty unitId', () => {
++  assert.throws(() => buildWoodSurfacePlan({ construction: 'slats', memberCount: 3, widthM: 1, thicknessM: 0.05, unitId: '' }), /INVALID_UNIT_ID/);
++});
++test('neg12: rejects undefined construction', () => {
++  assert.throws(() => buildWoodSurfacePlan({ memberCount: 1, widthM: 1, thicknessM: 0.1, unitId: 'x' }), /UNSUPPORTED_CONSTRUCTION/);
++});
++
++const ms = performance.now() - t0;
++console.log(`PASS test_woodSlatPanelSeams: ${passed}/20 (${ms.toFixed(3)} ms)`);
+diff --git a/research/vw_1603_b2/woodSlatPanelSeams.mjs b/research/vw_1603_b2/woodSlatPanelSeams.mjs
+new file mode 100644
+index 0000000..4562300
+--- /dev/null
++++ b/research/vw_1603_b2/woodSlatPanelSeams.mjs
+@@ -0,0 +1,59 @@
++// B2: Wood Slat vs Solid Panel Seams (VW-621 / 671 / 431)
++// Prevents fake internal plank grids inside single slats (old 191/231 px regression).
++function hashStr(s) {
++  let h = 2166136261;
++  for (let i = 0; i < s.length; i++) {
++    h ^= s.charCodeAt(i);
++    h = Math.imul(h, 16777619);
++  }
++  return ((h >>> 0) % 10000) / 10000;
++}
++
++export function buildWoodSurfacePlan(spec) {
++  if (!spec || typeof spec !== 'object') throw new TypeError('INVALID_SPEC');
++  const { construction, memberCount, widthM, thicknessM, unitId, internalFakeGrid } = spec;
++  if (construction !== 'slats' && construction !== 'solid') {
++    throw new TypeError(`UNSUPPORTED_CONSTRUCTION:${String(construction)}`);
++  }
++  if (!Number.isInteger(memberCount) || memberCount < 1 || memberCount > 64) {
++    throw new RangeError('INVALID_MEMBER_COUNT');
++  }
++  if (!Number.isFinite(widthM) || widthM <= 0 || !Number.isFinite(thicknessM) || thicknessM <= 0) {
++    throw new RangeError('INVALID_DIMENSIONS');
++  }
++  if (!unitId || typeof unitId !== 'string') throw new TypeError('INVALID_UNIT_ID');
++  if (construction === 'slats' && internalFakeGrid === true) {
++    throw new Error('FAKE_INTERNAL_PLANK_GRID_FORBIDDEN');
++  }
++
++  if (construction === 'slats') {
++    const members = [];
++    for (let i = 0; i < memberCount; i++) {
++      const t = hashStr(`${unitId}:slat:${i}`);
++      members.push({
++        index: i,
++        warmShift: Number(((t - 0.5) * 0.08).toFixed(4)),
++        internalSeams: 0,
++        endGrainDistinct: true,
++        contactShrinkM: 0,
++      });
++    }
++    return {
++      construction: 'slats',
++      memberCount,
++      gapRayHits: 0,
++      totalFakeInternalSeams: 0,
++      contactShrinkM: 0,
++      members,
++    };
++  }
++
++  return {
++    construction: 'solid',
++    memberCount: 1,
++    gapRayHits: 0,
++    totalFakeInternalSeams: 0,
++    plankStrokeCount: Math.max(2, Math.min(8, Math.round(widthM / 0.25))),
++    contactShrinkM: 0,
++  };
++}
+-- 
+2.39.5
+

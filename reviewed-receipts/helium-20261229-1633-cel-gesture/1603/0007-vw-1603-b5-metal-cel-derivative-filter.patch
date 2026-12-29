@@ -1,0 +1,145 @@
+From 711de66106233d2ecfff949300253c21f813c726 Mon Sep 17 00:00:00 2001
+From: Gemini Agent <agent@local>
+Date: Tue, 29 Dec 2026 08:19:19 +0000
+Subject: [PATCH] feat(vw-1603-b5): add UV-derivative metal brush frequency
+ filter
+
+---
+ .../vw_1603_b5/metalCelDerivativeFilter.mjs   | 35 ++++++++
+ .../test_metalCelDerivativeFilter.mjs         | 82 +++++++++++++++++++
+ 2 files changed, 117 insertions(+)
+ create mode 100644 research/vw_1603_b5/metalCelDerivativeFilter.mjs
+ create mode 100644 research/vw_1603_b5/test_metalCelDerivativeFilter.mjs
+
+diff --git a/research/vw_1603_b5/metalCelDerivativeFilter.mjs b/research/vw_1603_b5/metalCelDerivativeFilter.mjs
+new file mode 100644
+index 0000000..c86abf9
+--- /dev/null
++++ b/research/vw_1603_b5/metalCelDerivativeFilter.mjs
+@@ -0,0 +1,35 @@
++// B5: Metal Brushed Streak Derivative Filter (VW-434 / 671)
++// Attenuates high-frequency (2.4, 138) & (7, 220) ringing using real UV derivatives (no static distance cutoff).
++export function evaluateMetalBrushFilter(input) {
++  if (!input || typeof input !== 'object') throw new TypeError('INVALID_INPUT');
++  const { material, brushDir, duvDx, duvDy, scale = 1.0 } = input;
++  if (material !== 'metal') throw new TypeError(`NON_METAL_MATERIAL:${String(material)}`);
++  if (brushDir !== 'x' && brushDir !== 'y') throw new TypeError(`INVALID_BRUSH_DIR:${String(brushDir)}`);
++  if (!Number.isFinite(duvDx) || !Number.isFinite(duvDy) || duvDx <= 0 || duvDy <= 0) {
++    throw new RangeError('INVALID_UV_DERIVATIVE');
++  }
++  if (!Number.isFinite(scale) || scale < 0.05 || scale > 20) {
++    throw new RangeError('INVALID_SCALE');
++  }
++
++  const freqPrimary = brushDir === 'x' ? 138.0 : 220.0;
++  const freqSecondary = brushDir === 'x' ? 2.4 : 7.0;
++  const deriv = Math.max(duvDx, duvDy) / scale;
++
++  // Nyquist-inspired smooth attenuation: exp(-k * (freq * deriv)^2)
++  const attenPrimary = Math.exp(-0.55 * (freqPrimary * deriv) ** 2);
++  const attenSecondary = Math.exp(-0.35 * (freqSecondary * deriv) ** 2);
++  const streakGain = Number((0.62 * attenPrimary + 0.38 * attenSecondary).toFixed(5));
++  const broadHighlightGain = 0.72; // Soft cel-friendly metal sheen
++
++  return {
++    material: 'metal',
++    brushDir,
++    deriv,
++    attenPrimary: Number(attenPrimary.toFixed(5)),
++    attenSecondary: Number(attenSecondary.toFixed(5)),
++    streakGain,
++    broadHighlightGain,
++    ringingSuppressed: attenPrimary < 0.25,
++  };
++}
+diff --git a/research/vw_1603_b5/test_metalCelDerivativeFilter.mjs b/research/vw_1603_b5/test_metalCelDerivativeFilter.mjs
+new file mode 100644
+index 0000000..dedeb6f
+--- /dev/null
++++ b/research/vw_1603_b5/test_metalCelDerivativeFilter.mjs
+@@ -0,0 +1,82 @@
++import assert from 'node:assert/strict';
++import { performance } from 'node:perf_hooks';
++import { evaluateMetalBrushFilter } from './metalCelDerivativeFilter.mjs';
++
++const t0 = performance.now();
++let passed = 0;
++function test(name, fn) { fn(); passed += 1; }
++
++// 8 Positive
++test('pos1: near distance (small deriv) keeps crisp brushed detail', () => {
++  const r = evaluateMetalBrushFilter({ material: 'metal', brushDir: 'x', duvDx: 0.002, duvDy: 0.002 });
++  assert.ok(r.attenPrimary > 0.9);
++  assert.ok(r.streakGain > 0.9);
++});
++test('pos2: far distance (large deriv) suppresses high-freq (138) ringing', () => {
++  const near = evaluateMetalBrushFilter({ material: 'metal', brushDir: 'x', duvDx: 0.002, duvDy: 0.002 });
++  const far = evaluateMetalBrushFilter({ material: 'metal', brushDir: 'x', duvDx: 0.02, duvDy: 0.02 });
++  assert.ok(far.attenPrimary < near.attenPrimary);
++  assert.equal(far.ringingSuppressed, true);
++});
++test('pos3: y-direction (freq 220) attenuates faster than x-direction (freq 138)', () => {
++  const rx = evaluateMetalBrushFilter({ material: 'metal', brushDir: 'x', duvDx: 0.008, duvDy: 0.008 });
++  const ry = evaluateMetalBrushFilter({ material: 'metal', brushDir: 'y', duvDx: 0.008, duvDy: 0.008 });
++  assert.ok(ry.attenPrimary < rx.attenPrimary);
++});
++test('pos4: monotonic attenuation across 2.5m / 5m / 10m equivalent derivatives', () => {
++  const d25 = evaluateMetalBrushFilter({ material: 'metal', brushDir: 'x', duvDx: 0.003, duvDy: 0.003 }).streakGain;
++  const d50 = evaluateMetalBrushFilter({ material: 'metal', brushDir: 'x', duvDx: 0.006, duvDy: 0.006 }).streakGain;
++  const d100 = evaluateMetalBrushFilter({ material: 'metal', brushDir: 'x', duvDx: 0.012, duvDy: 0.012 }).streakGain;
++  assert.ok(d25 > d50 && d50 > d100);
++});
++test('pos5: preserves soft broad cel highlight even at far distance', () => {
++  const far = evaluateMetalBrushFilter({ material: 'metal', brushDir: 'y', duvDx: 0.05, duvDy: 0.05 });
++  assert.equal(far.broadHighlightGain, 0.72);
++});
++test('pos6: scale factor adjusts effective frequency consistently', () => {
++  const a = evaluateMetalBrushFilter({ material: 'metal', brushDir: 'x', duvDx: 0.01, duvDy: 0.01, scale: 2.0 });
++  const b = evaluateMetalBrushFilter({ material: 'metal', brushDir: 'x', duvDx: 0.005, duvDy: 0.005, scale: 1.0 });
++  assert.equal(a.streakGain, b.streakGain);
++});
++test('pos7: asymmetric duvDx/duvDy uses worst-case derivative', () => {
++  const r = evaluateMetalBrushFilter({ material: 'metal', brushDir: 'x', duvDx: 0.001, duvDy: 0.015 });
++  assert.equal(r.deriv, 0.015);
++});
++test('pos8: deterministic outputs', () => {
++  const inp = { material: 'metal', brushDir: 'y', duvDx: 0.004, duvDy: 0.005, scale: 1.2 };
++  assert.deepEqual(evaluateMetalBrushFilter(inp), evaluateMetalBrushFilter(inp));
++});
++
++// 12 Negative
++for (const badMat of ['wood', 'brick', 'concrete', 'paint']) {
++  test(`neg: rejects non-metal ${badMat}`, () => {
++    assert.throws(() => evaluateMetalBrushFilter({ material: badMat, brushDir: 'x', duvDx: 0.002, duvDy: 0.002 }), /NON_METAL_MATERIAL/);
++  });
++}
++test('neg5: rejects null input', () => {
++  assert.throws(() => evaluateMetalBrushFilter(null), /INVALID_INPUT/);
++});
++test('neg6: rejects invalid brushDir', () => {
++  assert.throws(() => evaluateMetalBrushFilter({ material: 'metal', brushDir: 'z', duvDx: 0.002, duvDy: 0.002 }), /INVALID_BRUSH_DIR/);
++});
++test('neg7: rejects zero duvDx', () => {
++  assert.throws(() => evaluateMetalBrushFilter({ material: 'metal', brushDir: 'x', duvDx: 0, duvDy: 0.002 }), /INVALID_UV_DERIVATIVE/);
++});
++test('neg8: rejects negative duvDy', () => {
++  assert.throws(() => evaluateMetalBrushFilter({ material: 'metal', brushDir: 'x', duvDx: 0.002, duvDy: -0.001 }), /INVALID_UV_DERIVATIVE/);
++});
++test('neg9: rejects NaN duvDx', () => {
++  assert.throws(() => evaluateMetalBrushFilter({ material: 'metal', brushDir: 'x', duvDx: NaN, duvDy: 0.002 }), /INVALID_UV_DERIVATIVE/);
++});
++test('neg10: rejects Infinity duvDy', () => {
++  assert.throws(() => evaluateMetalBrushFilter({ material: 'metal', brushDir: 'x', duvDx: 0.002, duvDy: Infinity }), /INVALID_UV_DERIVATIVE/);
++});
++test('neg11: rejects extreme tiny scale', () => {
++  assert.throws(() => evaluateMetalBrushFilter({ material: 'metal', brushDir: 'x', duvDx: 0.002, duvDy: 0.002, scale: 0.001 }), /INVALID_SCALE/);
++});
++test('neg12: rejects extreme huge scale', () => {
++  assert.throws(() => evaluateMetalBrushFilter({ material: 'metal', brushDir: 'x', duvDx: 0.002, duvDy: 0.002, scale: 100 }), /INVALID_SCALE/);
++});
++
++const ms = performance.now() - t0;
++console.log(`PASS test_metalCelDerivativeFilter: ${passed}/20 (${ms.toFixed(3)} ms)`);
+-- 
+2.39.5
+

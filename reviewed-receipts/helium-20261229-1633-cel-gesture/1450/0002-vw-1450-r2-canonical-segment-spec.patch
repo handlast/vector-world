@@ -1,0 +1,150 @@
+From 723e7a71a6e248e0bed41e3c80c1fcb13167f886 Mon Sep 17 00:00:00 2001
+From: Gemini Agent <agent@local>
+Date: Tue, 29 Dec 2026 07:04:46 +0000
+Subject: [PATCH] feat(vw-1450-r2): add browser-safe 35/35 canonical segment
+ spec builder
+
+---
+ research/vw_1450_b2/canonicalSegmentSpec.mjs  | 54 +++++++++++++++
+ .../vw_1450_b2/test_canonicalSegmentSpec.mjs  | 68 +++++++++++++++++++
+ 2 files changed, 122 insertions(+)
+ create mode 100644 research/vw_1450_b2/canonicalSegmentSpec.mjs
+ create mode 100644 research/vw_1450_b2/test_canonicalSegmentSpec.mjs
+
+diff --git a/research/vw_1450_b2/canonicalSegmentSpec.mjs b/research/vw_1450_b2/canonicalSegmentSpec.mjs
+new file mode 100644
+index 0000000..49f28f8
+--- /dev/null
++++ b/research/vw_1450_b2/canonicalSegmentSpec.mjs
+@@ -0,0 +1,54 @@
++export const CANONICAL_ROLES = ['wood', 'tile', 'concrete', 'metal', 'glass'];
++export const CANONICAL_CONSTRUCTIONS = ['solid', 'slats', 'runningBond', 'precast', 'openFrame', 'glazedFrame', 'plank'];
++
++/**
++ * Browser-safe (zero node:crypto) converter from a geometric segment to a canonical
++ * source part spec (NO UNKNOWN_FIELD:kind). Supports all 35 (5x7) combinations and
++ * rejects negative/zero segment lengths cleanly.
++ */
++export function buildCanonicalSegmentSpec({
++  segmentId,
++  segment,
++  role,
++  construction,
++  thicknessM,
++  heightM = 2.0,
++} = {}) {
++  if (typeof segmentId !== 'string' || !segmentId.trim()) return { ok: false, reason: 'invalid_segment_id' };
++  if (!CANONICAL_ROLES.includes(role)) return { ok: false, reason: 'invalid_role' };
++  if (!CANONICAL_CONSTRUCTIONS.includes(construction)) return { ok: false, reason: 'invalid_construction' };
++  if (!segment || !Number.isFinite(segment.lengthM) || segment.lengthM <= 0) {
++    return { ok: false, reason: 'invalid_segment_length' };
++  }
++  if (!segment.start || !Number.isFinite(segment.start.x) || !Number.isFinite(segment.start.z)) {
++    return { ok: false, reason: 'invalid_segment_start' };
++  }
++  if (!segment.end || !Number.isFinite(segment.end.x) || !Number.isFinite(segment.end.z)) {
++    return { ok: false, reason: 'invalid_segment_end' };
++  }
++  if (!Number.isFinite(thicknessM) || thicknessM <= 0 || thicknessM > 2.0) {
++    return { ok: false, reason: 'invalid_thickness' };
++  }
++  if (!Number.isFinite(heightM) || heightM <= 0 || heightM > 20.0) {
++    return { ok: false, reason: 'invalid_height' };
++  }
++
++  const dx = segment.end.x - segment.start.x;
++  const dz = segment.end.z - segment.start.z;
++  const yawRad = Number(Math.atan2(-dz, dx).toFixed(6));
++
++  return {
++    ok: true,
++    spec: {
++      id: segmentId,
++      role,
++      construction,
++      widthM: Number(segment.lengthM.toFixed(6)),
++      heightM: Number(heightM.toFixed(6)),
++      thicknessM: Number(thicknessM.toFixed(6)),
++      originX: Number(((segment.start.x + segment.end.x) * 0.5).toFixed(6)),
++      originZ: Number(((segment.start.z + segment.end.z) * 0.5).toFixed(6)),
++      yawRad,
++    },
++  };
++}
+diff --git a/research/vw_1450_b2/test_canonicalSegmentSpec.mjs b/research/vw_1450_b2/test_canonicalSegmentSpec.mjs
+new file mode 100644
+index 0000000..7165d12
+--- /dev/null
++++ b/research/vw_1450_b2/test_canonicalSegmentSpec.mjs
+@@ -0,0 +1,68 @@
++import assert from 'node:assert/strict';
++import { performance } from 'node:perf_hooks';
++import { CANONICAL_ROLES, CANONICAL_CONSTRUCTIONS, buildCanonicalSegmentSpec } from './canonicalSegmentSpec.mjs';
++
++let passed = 0;
++const t0 = performance.now();
++function test(name, fn) { fn(); passed += 1; }
++
++const seg4 = { start: { x: 0, z: 0 }, end: { x: 4, z: 0 }, lengthM: 4 };
++
++test('pos_1_all_35_combos_supported', () => {
++  let count = 0;
++  for (const role of CANONICAL_ROLES) {
++    for (const construction of CANONICAL_CONSTRUCTIONS) {
++      const r = buildCanonicalSegmentSpec({ segmentId: `s_${count}`, segment: seg4, role, construction, thicknessM: 0.2 });
++      assert.equal(r.ok, true);
++      assert.equal('kind' in r.spec, false);
++      count += 1;
++    }
++  }
++  assert.equal(count, 35);
++});
++test('pos_2_preserves_user_thickness_exact', () => {
++  const r = buildCanonicalSegmentSpec({ segmentId: 's1', segment: seg4, role: 'wood', construction: 'slats', thicknessM: 0.13 });
++  assert.equal(r.spec.thicknessM, 0.13);
++});
++test('pos_3_midpoint_origin_exact', () => {
++  const r = buildCanonicalSegmentSpec({ segmentId: 's2', segment: seg4, role: 'concrete', construction: 'solid', thicknessM: 0.2 });
++  assert.equal(r.spec.originX, 2);
++  assert.equal(r.spec.originZ, 0);
++});
++test('pos_4_yaw_for_z_aligned_segment', () => {
++  const segZ = { start: { x: 0, z: 0 }, end: { x: 0, z: 4 }, lengthM: 4 };
++  const r = buildCanonicalSegmentSpec({ segmentId: 'sz', segment: segZ, role: 'tile', construction: 'runningBond', thicknessM: 0.24 });
++  assert.equal(Math.abs(r.spec.yawRad - (-Math.PI / 2)) < 1e-5, true);
++});
++test('pos_5_default_height_2m', () => {
++  const r = buildCanonicalSegmentSpec({ segmentId: 's5', segment: seg4, role: 'glass', construction: 'glazedFrame', thicknessM: 0.08 });
++  assert.equal(r.spec.heightM, 2);
++});
++test('pos_6_custom_height_preserved', () => {
++  const r = buildCanonicalSegmentSpec({ segmentId: 's6', segment: seg4, role: 'metal', construction: 'openFrame', thicknessM: 0.1, heightM: 3.2 });
++  assert.equal(r.spec.heightM, 3.2);
++});
++test('pos_7_canonical_keys_only', () => {
++  const r = buildCanonicalSegmentSpec({ segmentId: 's7', segment: seg4, role: 'wood', construction: 'plank', thicknessM: 0.12 });
++  assert.deepEqual(Object.keys(r.spec).sort(), ['construction', 'heightM', 'id', 'originX', 'originZ', 'role', 'thicknessM', 'widthM', 'yawRad']);
++});
++test('pos_8_deterministic_output', () => {
++  const a = buildCanonicalSegmentSpec({ segmentId: 'det', segment: seg4, role: 'tile', construction: 'runningBond', thicknessM: 0.24 });
++  const b = buildCanonicalSegmentSpec({ segmentId: 'det', segment: seg4, role: 'tile', construction: 'runningBond', thicknessM: 0.24 });
++  assert.deepEqual(a, b);
++});
++
++test('neg_1_no_args', () => { assert.equal(buildCanonicalSegmentSpec().reason, 'invalid_segment_id'); });
++test('neg_2_blank_segment_id', () => { assert.equal(buildCanonicalSegmentSpec({ segmentId: '  ', segment: seg4, role: 'wood', construction: 'slats', thicknessM: 0.2 }).reason, 'invalid_segment_id'); });
++test('neg_3_invalid_role', () => { assert.equal(buildCanonicalSegmentSpec({ segmentId: 's', segment: seg4, role: 'foam', construction: 'solid', thicknessM: 0.2 }).reason, 'invalid_role'); });
++test('neg_4_invalid_construction', () => { assert.equal(buildCanonicalSegmentSpec({ segmentId: 's', segment: seg4, role: 'wood', construction: 'spiral', thicknessM: 0.2 }).reason, 'invalid_construction'); });
++test('neg_5_negative_segment_length_rejected', () => { assert.equal(buildCanonicalSegmentSpec({ segmentId: 's', segment: { ...seg4, lengthM: -2 }, role: 'wood', construction: 'slats', thicknessM: 0.2 }).reason, 'invalid_segment_length'); });
++test('neg_6_zero_segment_length_rejected', () => { assert.equal(buildCanonicalSegmentSpec({ segmentId: 's', segment: { ...seg4, lengthM: 0 }, role: 'wood', construction: 'slats', thicknessM: 0.2 }).reason, 'invalid_segment_length'); });
++test('neg_7_missing_segment_start', () => { assert.equal(buildCanonicalSegmentSpec({ segmentId: 's', segment: { lengthM: 4, end: { x: 4, z: 0 } }, role: 'wood', construction: 'slats', thicknessM: 0.2 }).reason, 'invalid_segment_start'); });
++test('neg_8_nan_segment_end', () => { assert.equal(buildCanonicalSegmentSpec({ segmentId: 's', segment: { lengthM: 4, start: { x: 0, z: 0 }, end: { x: NaN, z: 0 } }, role: 'wood', construction: 'slats', thicknessM: 0.2 }).reason, 'invalid_segment_end'); });
++test('neg_9_zero_thickness', () => { assert.equal(buildCanonicalSegmentSpec({ segmentId: 's', segment: seg4, role: 'wood', construction: 'slats', thicknessM: 0 }).reason, 'invalid_thickness'); });
++test('neg_10_over_max_thickness', () => { assert.equal(buildCanonicalSegmentSpec({ segmentId: 's', segment: seg4, role: 'wood', construction: 'slats', thicknessM: 2.5 }).reason, 'invalid_thickness'); });
++test('neg_11_zero_height', () => { assert.equal(buildCanonicalSegmentSpec({ segmentId: 's', segment: seg4, role: 'wood', construction: 'slats', thicknessM: 0.2, heightM: 0 }).reason, 'invalid_height'); });
++test('neg_12_over_max_height', () => { assert.equal(buildCanonicalSegmentSpec({ segmentId: 's', segment: seg4, role: 'wood', construction: 'slats', thicknessM: 0.2, heightM: 25 }).reason, 'invalid_height'); });
++
++console.log(`PASS test_canonicalSegmentSpec: ${passed}/20 (${(performance.now() - t0).toFixed(3)} ms)`);
+-- 
+2.39.5
+

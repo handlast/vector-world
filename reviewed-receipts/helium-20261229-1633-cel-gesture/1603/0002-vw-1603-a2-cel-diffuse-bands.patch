@@ -1,0 +1,203 @@
+From 2807ae1042cc33750a44f9a1662f697eee7be352 Mon Sep 17 00:00:00 2001
+From: Gemini Agent <agent@local>
+Date: Tue, 29 Dec 2026 08:19:19 +0000
+Subject: [PATCH] feat(vw-1603-a2): add multi-band cel diffuse lighting
+ reference and GLSL snippet
+
+---
+ research/vw_1603_a2/celDiffuseBands.mjs      | 82 +++++++++++++++++
+ research/vw_1603_a2/test_celDiffuseBands.mjs | 93 ++++++++++++++++++++
+ 2 files changed, 175 insertions(+)
+ create mode 100644 research/vw_1603_a2/celDiffuseBands.mjs
+ create mode 100644 research/vw_1603_a2/test_celDiffuseBands.mjs
+
+diff --git a/research/vw_1603_a2/celDiffuseBands.mjs b/research/vw_1603_a2/celDiffuseBands.mjs
+new file mode 100644
+index 0000000..b4d500c
+--- /dev/null
++++ b/research/vw_1603_a2/celDiffuseBands.mjs
+@@ -0,0 +1,82 @@
++// A2: Multi-band Cel Diffuse Lighting (VW-431 / VW-434)
++// CPU reference mirroring web/tw-buildings/city/shaders.mjs shadeUrban() dot(N, uSunDir).
++function smoothstep(edge0, edge1, x) {
++  const t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0)));
++  return t * t * (3 - 2 * t);
++}
++
++function isFiniteVec3(v) {
++  return Array.isArray(v) && v.length === 3 && v.every((n) => typeof n === 'number' && Number.isFinite(n));
++}
++
++function normalizeVec3(v, label) {
++  if (!isFiniteVec3(v)) throw new TypeError(`INVALID_VEC3:${label}`);
++  const len = Math.hypot(v[0], v[1], v[2]);
++  if (len <= 1e-8) throw new RangeError(`ZERO_LENGTH_VEC3:${label}`);
++  return [v[0] / len, v[1] / len, v[2] / len];
++}
++
++export function evaluateCelDiffuse(normal, sunDir, opts = {}) {
++  const N = normalizeVec3(normal, 'normal');
++  const L = normalizeVec3(sunDir, 'sunDir');
++  const thresholds = opts.thresholds ?? [0.22, 0.62];
++  const transitionWidth = opts.transitionWidth ?? 0.06;
++  const ambientFill = opts.ambientFill ?? 0.24;
++  const bandLevels = opts.bandLevels ?? [0.0, 0.55, 1.0];
++
++  if (!Array.isArray(thresholds) || (thresholds.length !== 1 && thresholds.length !== 2)) {
++    throw new RangeError('INVALID_THRESHOLDS_COUNT');
++  }
++  for (let i = 0; i < thresholds.length; i++) {
++    const t = thresholds[i];
++    if (typeof t !== 'number' || !Number.isFinite(t) || t < 0 || t >= 1) {
++      throw new RangeError('INVALID_THRESHOLD_VALUE');
++    }
++    if (i > 0 && t <= thresholds[i - 1]) {
++      throw new RangeError('NON_INCREASING_THRESHOLDS');
++    }
++  }
++  if (typeof transitionWidth !== 'number' || !Number.isFinite(transitionWidth) || transitionWidth < 0 || transitionWidth > 0.25) {
++    throw new RangeError('INVALID_TRANSITION_WIDTH');
++  }
++  if (typeof ambientFill !== 'number' || !Number.isFinite(ambientFill) || ambientFill < 0 || ambientFill > 1) {
++    throw new RangeError('INVALID_AMBIENT_FILL');
++  }
++  if (!Array.isArray(bandLevels) || bandLevels.length !== thresholds.length + 1) {
++    throw new RangeError('BAND_LEVELS_MISMATCH');
++  }
++  if (bandLevels.some((b) => typeof b !== 'number' || !Number.isFinite(b) || b < 0 || b > 1.5)) {
++    throw new RangeError('INVALID_BAND_LEVEL');
++  }
++
++  const rawNdotL = N[0] * L[0] + N[1] * L[1] + N[2] * L[2];
++  const ndl = Math.max(0, rawNdotL);
++  const halfW = transitionWidth * 0.5;
++
++  let directFactor = bandLevels[0];
++  for (let i = 0; i < thresholds.length; i++) {
++    const edge = thresholds[i];
++    const step = halfW <= 1e-6
++      ? (ndl >= edge ? 1 : 0)
++      : smoothstep(edge - halfW, edge + halfW, ndl);
++    directFactor = directFactor + (bandLevels[i + 1] - bandLevels[i]) * step;
++  }
++
++  const totalIrradiance = ambientFill + (1 - ambientFill) * directFactor;
++  return {
++    rawNdotL,
++    ndl,
++    directFactor,
++    ambientFill,
++    totalIrradiance,
++    lit: rawNdotL > 0,
++  };
++}
++
++export const GLSL_CEL_DIFFUSE_SNIPPET = `float celBandDiffuse(float ndl, vec2 thresholds, float width, vec3 levels) {
++  float hw = width * 0.5;
++  float s0 = hw <= 1e-6 ? step(thresholds.x, ndl) : smoothstep(thresholds.x - hw, thresholds.x + hw, ndl);
++  float s1 = hw <= 1e-6 ? step(thresholds.y, ndl) : smoothstep(thresholds.y - hw, thresholds.y + hw, ndl);
++  float f = mix(levels.x, levels.y, s0);
++  return mix(f, levels.z, s1);
++}`;
+diff --git a/research/vw_1603_a2/test_celDiffuseBands.mjs b/research/vw_1603_a2/test_celDiffuseBands.mjs
+new file mode 100644
+index 0000000..41d82be
+--- /dev/null
++++ b/research/vw_1603_a2/test_celDiffuseBands.mjs
+@@ -0,0 +1,93 @@
++import assert from 'node:assert/strict';
++import { performance } from 'node:perf_hooks';
++import { evaluateCelDiffuse, GLSL_CEL_DIFFUSE_SNIPPET } from './celDiffuseBands.mjs';
++
++const t0 = performance.now();
++let passed = 0;
++function test(name, fn) { fn(); passed += 1; }
++
++// 8 Positive
++test('pos1: lit face reaches top band', () => {
++  const r = evaluateCelDiffuse([0, 1, 0], [0, 1, 0]);
++  assert.equal(r.lit, true);
++  assert.equal(r.directFactor, 1);
++  assert.equal(r.totalIrradiance, 1);
++});
++test('pos2: backlit face retains ambient fill (not dead black)', () => {
++  const r = evaluateCelDiffuse([0, -1, 0], [0, 1, 0], { ambientFill: 0.28 });
++  assert.equal(r.lit, false);
++  assert.equal(r.directFactor, 0);
++  assert.ok(Math.abs(r.totalIrradiance - 0.28) < 1e-9);
++});
++test('pos3: grazing angle lands in middle band', () => {
++  const r = evaluateCelDiffuse([0, 0.45, 0.893], [0, 1, 0]);
++  assert.ok(Math.abs(r.directFactor - 0.55) < 1e-6);
++});
++test('pos4: 2-band mode works cleanly', () => {
++  const r = evaluateCelDiffuse([0, 0.8, 0.6], [0, 1, 0], {
++    thresholds: [0.35],
++    bandLevels: [0.0, 1.0],
++    transitionWidth: 0.04,
++  });
++  assert.equal(r.directFactor, 1);
++});
++test('pos5: smooth transition is monotonic across threshold', () => {
++  const a = evaluateCelDiffuse([0, 0.20, 0.98], [0, 1, 0]).directFactor;
++  const b = evaluateCelDiffuse([0, 0.22, 0.975], [0, 1, 0]).directFactor;
++  const c = evaluateCelDiffuse([0, 0.24, 0.97], [0, 1, 0]).directFactor;
++  assert.ok(a <= b && b <= c);
++});
++test('pos6: unnormalized inputs normalize cleanly', () => {
++  const r = evaluateCelDiffuse([0, 10, 0], [0, 5, 0]);
++  assert.equal(r.directFactor, 1);
++});
++test('pos7: hard step transitionWidth=0 works', () => {
++  const lo = evaluateCelDiffuse([0, 0.21, 0.977], [0, 1, 0], { transitionWidth: 0 }).directFactor;
++  const hi = evaluateCelDiffuse([0, 0.23, 0.973], [0, 1, 0], { transitionWidth: 0 }).directFactor;
++  assert.equal(lo, 0);
++  assert.equal(hi, 0.55);
++});
++test('pos8: GLSL snippet exposes celBandDiffuse', () => {
++  assert.ok(GLSL_CEL_DIFFUSE_SNIPPET.includes('float celBandDiffuse('));
++});
++
++// 12 Negative
++test('neg1: NaN normal rejected', () => {
++  assert.throws(() => evaluateCelDiffuse([NaN, 1, 0], [0, 1, 0]), /INVALID_VEC3/);
++});
++test('neg2: zero normal rejected', () => {
++  assert.throws(() => evaluateCelDiffuse([0, 0, 0], [0, 1, 0]), /ZERO_LENGTH_VEC3/);
++});
++test('neg3: zero sunDir rejected', () => {
++  assert.throws(() => evaluateCelDiffuse([0, 1, 0], [0, 0, 0]), /ZERO_LENGTH_VEC3/);
++});
++test('neg4: Infinity sunDir rejected', () => {
++  assert.throws(() => evaluateCelDiffuse([0, 1, 0], [0, Infinity, 0]), /INVALID_VEC3/);
++});
++test('neg5: duplicate thresholds rejected', () => {
++  assert.throws(() => evaluateCelDiffuse([0, 1, 0], [0, 1, 0], { thresholds: [0.4, 0.4] }), /NON_INCREASING_THRESHOLDS/);
++});
++test('neg6: reversed thresholds rejected', () => {
++  assert.throws(() => evaluateCelDiffuse([0, 1, 0], [0, 1, 0], { thresholds: [0.6, 0.2] }), /NON_INCREASING_THRESHOLDS/);
++});
++test('neg7: negative threshold rejected', () => {
++  assert.throws(() => evaluateCelDiffuse([0, 1, 0], [0, 1, 0], { thresholds: [-0.1, 0.5] }), /INVALID_THRESHOLD_VALUE/);
++});
++test('neg8: threshold >= 1 rejected', () => {
++  assert.throws(() => evaluateCelDiffuse([0, 1, 0], [0, 1, 0], { thresholds: [0.2, 1.0] }), /INVALID_THRESHOLD_VALUE/);
++});
++test('neg9: negative transitionWidth rejected', () => {
++  assert.throws(() => evaluateCelDiffuse([0, 1, 0], [0, 1, 0], { transitionWidth: -0.01 }), /INVALID_TRANSITION_WIDTH/);
++});
++test('neg10: excessive transitionWidth rejected', () => {
++  assert.throws(() => evaluateCelDiffuse([0, 1, 0], [0, 1, 0], { transitionWidth: 0.5 }), /INVALID_TRANSITION_WIDTH/);
++});
++test('neg11: negative ambientFill rejected', () => {
++  assert.throws(() => evaluateCelDiffuse([0, 1, 0], [0, 1, 0], { ambientFill: -0.1 }), /INVALID_AMBIENT_FILL/);
++});
++test('neg12: mismatched bandLevels length rejected', () => {
++  assert.throws(() => evaluateCelDiffuse([0, 1, 0], [0, 1, 0], { thresholds: [0.2, 0.6], bandLevels: [0, 1] }), /BAND_LEVELS_MISMATCH/);
++});
++
++const ms = performance.now() - t0;
++console.log(`PASS test_celDiffuseBands: ${passed}/20 (${ms.toFixed(3)} ms)`);
+-- 
+2.39.5
+

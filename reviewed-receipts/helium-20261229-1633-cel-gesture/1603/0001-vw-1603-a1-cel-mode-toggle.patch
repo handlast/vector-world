@@ -1,0 +1,218 @@
+From 55a8e7e414ea426507c34d200120fbc59abc4978 Mon Sep 17 00:00:00 2001
+From: Gemini Agent <agent@local>
+Date: Tue, 29 Dec 2026 08:19:19 +0000
+Subject: [PATCH] feat(vw-1603-a1): add switchable cel-shading mode reusing
+ uFc.w
+
+---
+ research/vw_1603_a1/celModeToggle.mjs      |  76 ++++++++++++++
+ research/vw_1603_a1/test_celModeToggle.mjs | 114 +++++++++++++++++++++
+ 2 files changed, 190 insertions(+)
+ create mode 100644 research/vw_1603_a1/celModeToggle.mjs
+ create mode 100644 research/vw_1603_a1/test_celModeToggle.mjs
+
+diff --git a/research/vw_1603_a1/celModeToggle.mjs b/research/vw_1603_a1/celModeToggle.mjs
+new file mode 100644
+index 0000000..06c5c22
+--- /dev/null
++++ b/research/vw_1603_a1/celModeToggle.mjs
+@@ -0,0 +1,76 @@
++// A1: Switchable Cel-Shading Mode (VW-609 / VW-431)
++// Reuses existing CITY_UNIFORMS slot uFc.w (unused in c24d267 web/tw-buildings/city/shaders.mjs).
++export const CEL_MODES = Object.freeze({
++  realistic: 0,
++  cel_soft: 1,
++  cel_crisp: 2,
++});
++
++export function createCelModeController(initialState = {}) {
++  const baselineBoard = initialState.board ?? null;
++  const baselineMaterials = initialState.materials ?? null;
++  const baselineCollision = initialState.collision ?? null;
++  const baselineCamera = initialState.camera ?? null;
++  const baselineSelection = initialState.selection ?? null;
++  const baselineUndoDepth = Number.isInteger(initialState.undoDepth) ? initialState.undoDepth : 0;
++
++  let activeMode = 'realistic';
++  let activeUniformW = 0;
++  let lastError = null;
++  const history = [];
++
++  function snapshot(uFc = [1, 1, 1, 0]) {
++    return Object.freeze({
++      mode: activeMode,
++      uniformName: 'uFc.w',
++      uFc: Object.freeze([uFc[0], uFc[1], uFc[2], activeUniformW]),
++      board: baselineBoard,
++      materials: baselineMaterials,
++      collision: baselineCollision,
++      camera: baselineCamera,
++      selection: baselineSelection,
++      undoDepth: baselineUndoDepth,
++      lastError,
++    });
++  }
++
++  function setMode(nextMode, options = {}) {
++    if (typeof nextMode !== 'string' || !Object.prototype.hasOwnProperty.call(CEL_MODES, nextMode)) {
++      lastError = `UNKNOWN_CEL_MODE:${String(nextMode)}`;
++      return { ok: false, error: lastError, keptMode: activeMode, uniformValue: activeUniformW };
++    }
++    if (options.simulateCompileFailure === true) {
++      lastError = 'COMPILE_FAILED_KEPT_PREVIOUS';
++      return { ok: false, error: lastError, keptMode: activeMode, uniformValue: activeUniformW };
++    }
++    if (nextMode === activeMode) {
++      lastError = null;
++      return { ok: true, noop: true, mode: activeMode, uniformValue: activeUniformW };
++    }
++    const prev = activeMode;
++    activeMode = nextMode;
++    activeUniformW = CEL_MODES[nextMode];
++    lastError = null;
++    history.push({ from: prev, to: nextMode });
++    return { ok: true, noop: false, prevMode: prev, mode: activeMode, uniformValue: activeUniformW };
++  }
++
++  function applyToUniforms(uniforms) {
++    if (!uniforms || !Array.isArray(uniforms.uFc) || uniforms.uFc.length !== 4) {
++      throw new TypeError('INVALID_UNIFORMS_UFC');
++    }
++    return {
++      ...uniforms,
++      uFc: [uniforms.uFc[0], uniforms.uFc[1], uniforms.uFc[2], activeUniformW],
++    };
++  }
++
++  return {
++    getMode: () => activeMode,
++    getUniformValue: () => activeUniformW,
++    getHistory: () => history.slice(),
++    setMode,
++    applyToUniforms,
++    snapshot,
++  };
++}
+diff --git a/research/vw_1603_a1/test_celModeToggle.mjs b/research/vw_1603_a1/test_celModeToggle.mjs
+new file mode 100644
+index 0000000..ba23c33
+--- /dev/null
++++ b/research/vw_1603_a1/test_celModeToggle.mjs
+@@ -0,0 +1,114 @@
++import assert from 'node:assert/strict';
++import { performance } from 'node:perf_hooks';
++import { CEL_MODES, createCelModeController } from './celModeToggle.mjs';
++
++const t0 = performance.now();
++let passed = 0;
++function test(name, fn) { fn(); passed += 1; }
++
++const baseState = {
++  board: { id: 'b-1', rev: 7 },
++  materials: ['wood', 'brick', 'concrete', 'paint', 'metal'],
++  collision: { count: 12 },
++  camera: { pos: [3, 4, 5], yaw: 0.37 },
++  selection: 'part-4',
++  undoDepth: 3,
++};
++
++// 8 Positive tests
++test('pos1: defaults to realistic mode uFc.w=0', () => {
++  const c = createCelModeController(baseState);
++  assert.equal(c.getMode(), 'realistic');
++  assert.equal(c.getUniformValue(), 0);
++});
++test('pos2: switch to cel_soft updates uFc.w=1', () => {
++  const c = createCelModeController(baseState);
++  const r = c.setMode('cel_soft');
++  assert.equal(r.ok, true);
++  assert.equal(r.uniformValue, 1);
++});
++test('pos3: switch to cel_crisp updates uFc.w=2', () => {
++  const c = createCelModeController(baseState);
++  const r = c.setMode('cel_crisp');
++  assert.equal(r.ok, true);
++  assert.equal(r.uniformValue, 2);
++});
++test('pos4: A1/B/A2 toggle restores exact uniform value', () => {
++  const c = createCelModeController(baseState);
++  const u0 = c.applyToUniforms({ uFc: [1, 1, 1, 0], uFa: [1, 1, 1, 1] });
++  c.setMode('cel_soft');
++  const u1 = c.applyToUniforms({ uFc: [1, 1, 1, 0], uFa: [1, 1, 1, 1] });
++  c.setMode('realistic');
++  const u2 = c.applyToUniforms({ uFc: [1, 1, 1, 0], uFa: [1, 1, 1, 1] });
++  assert.deepEqual(u0.uFc, [1, 1, 1, 0]);
++  assert.deepEqual(u1.uFc, [1, 1, 1, 1]);
++  assert.deepEqual(u2.uFc, u0.uFc);
++});
++test('pos5: preserves board, materials, collision, camera, selection, undoDepth', () => {
++  const c = createCelModeController(baseState);
++  c.setMode('cel_crisp');
++  const s = c.snapshot([1, 1, 1, 0]);
++  assert.equal(s.board, baseState.board);
++  assert.equal(s.materials, baseState.materials);
++  assert.equal(s.collision, baseState.collision);
++  assert.equal(s.camera, baseState.camera);
++  assert.equal(s.selection, baseState.selection);
++  assert.equal(s.undoDepth, baseState.undoDepth);
++});
++test('pos6: duplicate switch returns noop=true without extra history', () => {
++  const c = createCelModeController(baseState);
++  c.setMode('cel_soft');
++  const r2 = c.setMode('cel_soft');
++  assert.equal(r2.ok, true);
++  assert.equal(r2.noop, true);
++  assert.equal(c.getHistory().length, 1);
++});
++test('pos7: applyToUniforms does not mutate input object', () => {
++  const c = createCelModeController(baseState);
++  c.setMode('cel_soft');
++  const orig = { uFc: [1, 0, 1, 0] };
++  const out = c.applyToUniforms(orig);
++  assert.equal(orig.uFc[3], 0);
++  assert.equal(out.uFc[3], 1);
++});
++test('pos8: CEL_MODES enum is frozen and distinct', () => {
++  assert.equal(Object.isFrozen(CEL_MODES), true);
++  assert.equal(new Set(Object.values(CEL_MODES)).size, 3);
++});
++
++// 12 Negative tests
++for (const bad of ['toon', 'ghibli', '', null, undefined, 123, 'CEL_SOFT', 'realistic ']) {
++  test(`neg: rejects unknown mode ${JSON.stringify(bad)}`, () => {
++    const c = createCelModeController(baseState);
++    c.setMode('cel_soft');
++    const r = c.setMode(bad);
++    assert.equal(r.ok, false);
++    assert.equal(c.getMode(), 'cel_soft');
++    assert.equal(c.getUniformValue(), 1);
++  });
++}
++test('neg9: shader compile failure preserves previous mode', () => {
++  const c = createCelModeController(baseState);
++  c.setMode('cel_crisp');
++  const r = c.setMode('cel_soft', { simulateCompileFailure: true });
++  assert.equal(r.ok, false);
++  assert.equal(r.error, 'COMPILE_FAILED_KEPT_PREVIOUS');
++  assert.equal(c.getMode(), 'cel_crisp');
++});
++test('neg10: applyToUniforms rejects null uniforms', () => {
++  const c = createCelModeController(baseState);
++  assert.throws(() => c.applyToUniforms(null), /INVALID_UNIFORMS_UFC/);
++});
++test('neg11: applyToUniforms rejects short uFc', () => {
++  const c = createCelModeController(baseState);
++  assert.throws(() => c.applyToUniforms({ uFc: [1, 1, 1] }), /INVALID_UNIFORMS_UFC/);
++});
++test('neg12: snapshot is frozen against external writes', () => {
++  const c = createCelModeController(baseState);
++  const s = c.snapshot();
++  assert.equal(Object.isFrozen(s), true);
++  assert.equal(Object.isFrozen(s.uFc), true);
++});
++
++const ms = performance.now() - t0;
++console.log(`PASS test_celModeToggle: ${passed}/20 (${ms.toFixed(3)} ms)`);
+-- 
+2.39.5
+

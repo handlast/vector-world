@@ -1,0 +1,55 @@
+Vector World Delta Verification Report - Batch 1450 (R1-R4)
+============================================================
+Date (PT): 2026-12-28 23:05 -08:00
+Task Brief: handlast/agent-briefs batches/helium-gesture-prerequisite-independent-20261229-1450.md
+agent-briefs head: 90a11bdcb347792c14f7a8daf50acf40ab712f2f
+vector-world base: c24d267347167d932f0bc8b84139ff7ddfd53852
+base tree SHA:     031f1e56c44b5c59385326641c1f3e8a7841e388
+joint head SHA:    0e272a70ff0e1f467bed897bc81103cdb394e6f7
+joint tree SHA:    5095feb275db662d226edfe0b250af1253a5f1c6
+
+Scope Covered (R1-R4, standalone modules under research/vw_1450_b1..b4)
+------------------------------------------------------------------------
+1. 0001-vw-1450-r1-gesture-path-simplifier.patch (VW-181/613/175/503)
+   - SHA256: dca61d57d1dd81d8f8658e312664f37d656b3fc31a0bcfdd718d365046ee2f22
+   - Size:   8802 bytes
+   - Fix:    Douglas-Peucker simplification for sampled straight lines (2/9/81/161 pts -> 1 segment) and minLoopAreaM2 guard rejecting collinear zero-area loops.
+   - Replay: PASS test_gesturePathSimplifier: 20/20 (1.594 ms)
+   - Reverse: REVERSE_OK
+
+2. 0002-vw-1450-r2-canonical-segment-spec.patch (VW-671/636/613)
+   - SHA256: 8ad72412fca38c3232e1cd4ec8aaf770250043a8eb044cff8fbb1e02a8893feb
+   - Size:   8648 bytes
+   - Fix:    Browser-safe 35/35 canonical segment spec builder (no UNKNOWN_FIELD:kind, no node:crypto, rejects lengthM <= 0).
+   - Replay: PASS test_canonicalSegmentSpec: 20/20 (2.284 ms)
+   - Reverse: REVERSE_OK
+
+3. 0003-vw-1450-r3-elevated-path-wall-opening.patch (VW-177/657/175/613)
+   - SHA256: f18b6c9a5731130bad5ee86acc37d0eedd2aa490727ddd73aac9106c73aa5d09
+   - Size:   9705 bytes
+   - Fix:    True rotated localFrame transform (handles yaw=0.37 and pi/2) and strict 3D vertical interval overlap (ground path baseY=0 under elevated wall baseY=2 returns vertical_miss).
+   - Replay: PASS test_elevatedPathWallOpening: 20/20 (1.709 ms)
+   - Reverse: REVERSE_OK
+
+4. 0004-vw-1450-r4-gesture-rework-gate.patch (VW-464/636/613/181)
+   - SHA256: 0dc4a49260e3b573ebbcfbec64f7d2ca53d68496932c83233bbf3150f19f848f
+   - Size:   7143 bytes
+   - Fix:    Combined deterministic verification gate enforcing R1, R2, and R3 counterexample assertions.
+   - Replay: PASS test_gestureReworkGate: 20/20 (5.388 ms)
+   - Reverse: REVERSE_OK
+
+Totals & Roundtrip Verification
+-------------------------------
+- Tests passed: 80/80 PASS (total 10.975 ms)
+- Clean git am replay: OK
+- Reverse apply (--check -R): 4/4 REVERSE_OK
+- Reverse apply (-R --index) tree match: 031f1e56c44b5c59385326641c1f3e8a7841e388 == BASE_TREE (OK)
+- Total patch bytes: 34298 bytes (4 standalone .patch files)
+
+Honest WAIT_INPUT Boundaries
+----------------------------
+- No GPU/WebGL2 browser rendering verification.
+- No live pointer/touch drag recording on real hardware.
+- No curved arch geometry support.
+- No wiring into tools/creative_corner/app.mjs or index.html (strictly untouched per scope rule).
+- No git push, remote branch, PR, or main modification performed.

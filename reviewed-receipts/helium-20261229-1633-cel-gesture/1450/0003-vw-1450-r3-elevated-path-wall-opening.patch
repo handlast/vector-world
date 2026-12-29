@@ -1,0 +1,184 @@
+From dddc94897add2731597a35795d493b3a3abce4fd Mon Sep 17 00:00:00 2001
+From: Gemini Agent <agent@local>
+Date: Tue, 29 Dec 2026 07:04:46 +0000
+Subject: [PATCH] feat(vw-1450-r3): add rotated localFrame elevated path wall
+ opening preview
+
+---
+ .../vw_1450_b3/elevatedPathWallOpening.mjs    | 75 +++++++++++++++++
+ .../test_elevatedPathWallOpening.mjs          | 81 +++++++++++++++++++
+ 2 files changed, 156 insertions(+)
+ create mode 100644 research/vw_1450_b3/elevatedPathWallOpening.mjs
+ create mode 100644 research/vw_1450_b3/test_elevatedPathWallOpening.mjs
+
+diff --git a/research/vw_1450_b3/elevatedPathWallOpening.mjs b/research/vw_1450_b3/elevatedPathWallOpening.mjs
+new file mode 100644
+index 0000000..9cb0d77
+--- /dev/null
++++ b/research/vw_1450_b3/elevatedPathWallOpening.mjs
+@@ -0,0 +1,75 @@
++/**
++ * Computes local (u, v) opening preview using the wall's true rotated localFrame
++ * (u tangent = (cos(yaw), 0, -sin(yaw)), w normal = (sin(yaw), 0, cos(yaw)))
++ * and strict vertical interval overlap (fixes 14:50 R3: ground path baseY=0 under
++ * elevated wall baseY=2 must NOT cut a false opening).
++ */
++export function intersectPathWithWall3D({
++  wall,
++  expectedVersion,
++  pathSegment,
++  openingWidthM = 1.0,
++  openingHeightM = 2.0,
++  minEndMarginM = 0.2,
++} = {}) {
++  if (!wall || typeof wall.id !== 'string' || !wall.id.trim()) return { ok: false, hasOpening: false, reason: 'invalid_wall' };
++  if (typeof expectedVersion !== 'number' || wall.version !== expectedVersion) return { ok: false, hasOpening: false, reason: 'stale_host_version' };
++  if (!Number.isFinite(wall.widthM) || wall.widthM <= 0 || !Number.isFinite(wall.heightM) || wall.heightM <= 0) return { ok: false, hasOpening: false, reason: 'invalid_wall_dims' };
++  if (!Number.isFinite(wall.centerX) || !Number.isFinite(wall.centerZ) || !Number.isFinite(wall.baseY) || !Number.isFinite(wall.yawRad ?? 0)) {
++    return { ok: false, hasOpening: false, reason: 'non_finite_wall_pose' };
++  }
++  if (!pathSegment || !pathSegment.start || !pathSegment.end || !Number.isFinite(pathSegment.baseY)) {
++    return { ok: false, hasOpening: false, reason: 'invalid_path_segment' };
++  }
++  if (!Number.isFinite(openingWidthM) || openingWidthM <= 0 || !Number.isFinite(openingHeightM) || openingHeightM <= 0) {
++    return { ok: false, hasOpening: false, reason: 'invalid_opening_dims' };
++  }
++
++  const yaw = wall.yawRad ?? 0;
++  const c = Math.cos(yaw);
++  const s = Math.sin(yaw);
++  const toLocal = (p) => {
++    const dx = p.x - wall.centerX;
++    const dz = p.z - wall.centerZ;
++    return {
++      u: c * dx - s * dz + wall.widthM * 0.5,
++      w: s * dx + c * dz,
++    };
++  };
++
++  if (!Number.isFinite(pathSegment.start.x) || !Number.isFinite(pathSegment.start.z) ||
++      !Number.isFinite(pathSegment.end.x) || !Number.isFinite(pathSegment.end.z)) {
++    return { ok: false, hasOpening: false, reason: 'non_finite_path_coords' };
++  }
++
++  const a = toLocal(pathSegment.start);
++  const b = toLocal(pathSegment.end);
++  const dw = b.w - a.w;
++  if (Math.abs(dw) < 1e-6) return { ok: true, hasOpening: false, reason: 'parallel_to_wall' };
++
++  const t = -a.w / dw;
++  if (t < 0 || t > 1) return { ok: true, hasOpening: false, reason: 'no_intersection' };
++
++  const uHit = a.u + t * (b.u - a.u);
++  const uMin = uHit - openingWidthM * 0.5;
++  const uMax = uHit + openingWidthM * 0.5;
++  if (uMin < minEndMarginM || uMax > wall.widthM - minEndMarginM) {
++    return { ok: true, hasOpening: false, reason: 'too_close_to_wall_end' };
++  }
++
++  // Strict 3D vertical interval overlap: [pathBaseY, pathBaseY + openingHeightM] vs [wall.baseY, wall.baseY + wall.heightM]
++  const overlapLow = Math.max(wall.baseY, pathSegment.baseY);
++  const overlapHigh = Math.min(wall.baseY + wall.heightM, pathSegment.baseY + openingHeightM);
++  if (overlapHigh <= overlapLow + 1e-6) {
++    return { ok: true, hasOpening: false, reason: 'vertical_miss' };
++  }
++
++  return {
++    ok: true,
++    hasOpening: true,
++    uMin: Number(uMin.toFixed(6)),
++    uMax: Number(uMax.toFixed(6)),
++    vMin: Number((overlapLow - wall.baseY).toFixed(6)),
++    vMax: Number((overlapHigh - wall.baseY).toFixed(6)),
++  };
++}
+diff --git a/research/vw_1450_b3/test_elevatedPathWallOpening.mjs b/research/vw_1450_b3/test_elevatedPathWallOpening.mjs
+new file mode 100644
+index 0000000..67362ec
+--- /dev/null
++++ b/research/vw_1450_b3/test_elevatedPathWallOpening.mjs
+@@ -0,0 +1,81 @@
++import assert from 'node:assert/strict';
++import { performance } from 'node:perf_hooks';
++import { intersectPathWithWall3D } from './elevatedPathWallOpening.mjs';
++
++let passed = 0;
++const t0 = performance.now();
++function test(name, fn) { fn(); passed += 1; }
++
++function makePath(wall, uOff, baseY) {
++  const c = Math.cos(wall.yawRad);
++  const s = Math.sin(wall.yawRad);
++  const hx = wall.centerX + c * uOff;
++  const hz = wall.centerZ - s * uOff;
++  return {
++    start: { x: hx - s * 1.5, z: hz - c * 1.5 },
++    end: { x: hx + s * 1.5, z: hz + c * 1.5 },
++    baseY,
++  };
++}
++
++const w0 = { id: 'w', version: 1, centerX: 3, centerZ: 4, baseY: 2, yawRad: 0, widthM: 4, heightM: 3 };
++const w037 = { ...w0, yawRad: 0.37 };
++const w90 = { ...w0, yawRad: Math.PI / 2 };
++
++test('pos_1_yaw_0_same_elevation_hit', () => {
++  const r = intersectPathWithWall3D({ wall: w0, expectedVersion: 1, pathSegment: makePath(w0, 0, 2) });
++  assert.equal(r.hasOpening, true);
++  assert.deepEqual({ uMin: r.uMin, uMax: r.uMax, vMin: r.vMin, vMax: r.vMax }, { uMin: 1.5, uMax: 2.5, vMin: 0, vMax: 2 });
++});
++test('pos_2_yaw_037_same_elevation_hit', () => {
++  const r = intersectPathWithWall3D({ wall: w037, expectedVersion: 1, pathSegment: makePath(w037, 0, 2) });
++  assert.equal(r.hasOpening, true);
++  assert.equal(r.uMin, 1.5); assert.equal(r.uMax, 2.5);
++});
++test('pos_3_yaw_pi_half_same_elevation_hit', () => {
++  const r = intersectPathWithWall3D({ wall: w90, expectedVersion: 1, pathSegment: makePath(w90, 0, 2) });
++  assert.equal(r.hasOpening, true);
++  assert.equal(r.uMin, 1.5); assert.equal(r.uMax, 2.5);
++});
++test('pos_4_ground_path_under_elevated_wall_no_false_opening', () => {
++  const r = intersectPathWithWall3D({ wall: w0, expectedVersion: 1, pathSegment: makePath(w0, 0, 0), openingHeightM: 2.0 });
++  assert.equal(r.ok, true);
++  assert.equal(r.hasOpening, false);
++  assert.equal(r.reason, 'vertical_miss');
++});
++test('pos_5_partial_vertical_overlap_clamped', () => {
++  const r = intersectPathWithWall3D({ wall: w0, expectedVersion: 1, pathSegment: makePath(w0, 0, 1.0), openingHeightM: 2.0 });
++  assert.equal(r.hasOpening, true);
++  assert.equal(r.vMin, 0);
++  assert.equal(r.vMax, 1);
++});
++test('pos_6_moved_away_no_intersection', () => {
++  const r = intersectPathWithWall3D({ wall: w0, expectedVersion: 1, pathSegment: { start: { x: 3, z: 6 }, end: { x: 3, z: 8 }, baseY: 2 } });
++  assert.equal(r.hasOpening, false);
++  assert.equal(r.reason, 'no_intersection');
++});
++test('pos_7_parallel_path_no_opening', () => {
++  const r = intersectPathWithWall3D({ wall: w0, expectedVersion: 1, pathSegment: { start: { x: 1, z: 5 }, end: { x: 5, z: 5 }, baseY: 2 } });
++  assert.equal(r.hasOpening, false);
++  assert.equal(r.reason, 'parallel_to_wall');
++});
++test('pos_8_too_close_to_end_no_opening', () => {
++  const r = intersectPathWithWall3D({ wall: w0, expectedVersion: 1, pathSegment: makePath(w0, -1.7, 2) });
++  assert.equal(r.hasOpening, false);
++  assert.equal(r.reason, 'too_close_to_wall_end');
++});
++
++test('neg_1_no_args', () => { assert.equal(intersectPathWithWall3D().reason, 'invalid_wall'); });
++test('neg_2_blank_wall_id', () => { assert.equal(intersectPathWithWall3D({ wall: { ...w0, id: '' }, expectedVersion: 1 }).reason, 'invalid_wall'); });
++test('neg_3_stale_version', () => { assert.equal(intersectPathWithWall3D({ wall: w0, expectedVersion: 2 }).reason, 'stale_host_version'); });
++test('neg_4_zero_wall_width', () => { assert.equal(intersectPathWithWall3D({ wall: { ...w0, widthM: 0 }, expectedVersion: 1 }).reason, 'invalid_wall_dims'); });
++test('neg_5_negative_wall_height', () => { assert.equal(intersectPathWithWall3D({ wall: { ...w0, heightM: -1 }, expectedVersion: 1 }).reason, 'invalid_wall_dims'); });
++test('neg_6_nan_wall_pose', () => { assert.equal(intersectPathWithWall3D({ wall: { ...w0, centerX: NaN }, expectedVersion: 1 }).reason, 'non_finite_wall_pose'); });
++test('neg_7_missing_path_segment', () => { assert.equal(intersectPathWithWall3D({ wall: w0, expectedVersion: 1 }).reason, 'invalid_path_segment'); });
++test('neg_8_missing_path_base_y', () => { assert.equal(intersectPathWithWall3D({ wall: w0, expectedVersion: 1, pathSegment: { start: { x: 0, z: 0 }, end: { x: 1, z: 1 } } }).reason, 'invalid_path_segment'); });
++test('neg_9_zero_opening_width', () => { assert.equal(intersectPathWithWall3D({ wall: w0, expectedVersion: 1, pathSegment: makePath(w0, 0, 2), openingWidthM: 0 }).reason, 'invalid_opening_dims'); });
++test('neg_10_negative_opening_height', () => { assert.equal(intersectPathWithWall3D({ wall: w0, expectedVersion: 1, pathSegment: makePath(w0, 0, 2), openingHeightM: -1 }).reason, 'invalid_opening_dims'); });
++test('neg_11_nan_path_coord', () => { assert.equal(intersectPathWithWall3D({ wall: w0, expectedVersion: 1, pathSegment: { start: { x: NaN, z: 0 }, end: { x: 1, z: 1 }, baseY: 2 } }).reason, 'non_finite_path_coords'); });
++test('neg_12_infinity_path_coord', () => { assert.equal(intersectPathWithWall3D({ wall: w0, expectedVersion: 1, pathSegment: { start: { x: 0, z: 0 }, end: { x: 1, z: Infinity }, baseY: 2 } }).reason, 'non_finite_path_coords'); });
++
++console.log(`PASS test_elevatedPathWallOpening: ${passed}/20 (${(performance.now() - t0).toFixed(3)} ms)`);
+-- 
+2.39.5
+

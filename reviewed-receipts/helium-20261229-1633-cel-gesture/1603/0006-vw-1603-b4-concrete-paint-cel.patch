@@ -1,0 +1,171 @@
+From 1a8c916363c4c760e572df923738866e5fbe7e48 Mon Sep 17 00:00:00 2001
+From: Gemini Agent <agent@local>
+Date: Tue, 29 Dec 2026 08:19:19 +0000
+Subject: [PATCH] feat(vw-1603-b4): add 35-combo concrete paint cel recipe
+ preserving raw baseColorHex
+
+---
+ research/vw_1603_b4/concretePaintCel.mjs      | 47 +++++++++
+ research/vw_1603_b4/test_concretePaintCel.mjs | 96 +++++++++++++++++++
+ 2 files changed, 143 insertions(+)
+ create mode 100644 research/vw_1603_b4/concretePaintCel.mjs
+ create mode 100644 research/vw_1603_b4/test_concretePaintCel.mjs
+
+diff --git a/research/vw_1603_b4/concretePaintCel.mjs b/research/vw_1603_b4/concretePaintCel.mjs
+new file mode 100644
+index 0000000..43b144f
+--- /dev/null
++++ b/research/vw_1603_b4/concretePaintCel.mjs
+@@ -0,0 +1,47 @@
++// B4: Concrete / Plaster / Paint Cel Shading (VW-431 / 434 / 659 / 671)
++// Supports all 5 materials x 7 constructions = 35 combos (including thinRibs), preserving raw baseColorHex.
++export const MATERIALS_5 = Object.freeze(['wood', 'brick', 'concrete', 'paint', 'metal']);
++export const CONSTRUCTIONS_7 = Object.freeze([
++  'solid', 'slats', 'runningBond', 'precast', 'framed', 'thinRibs', 'corrugated',
++]);
++const ALLOWED_FIELDS = new Set([
++  'material', 'construction', 'baseColorHex', 'paintHex', 'paintEnabled', 'thicknessM', 'unitId',
++]);
++
++export function evaluateSurfaceRecipe(recipe) {
++  if (!recipe || typeof recipe !== 'object' || Array.isArray(recipe)) {
++    throw new TypeError('INVALID_RECIPE');
++  }
++  for (const k of Object.keys(recipe)) {
++    if (!ALLOWED_FIELDS.has(k)) throw new Error(`UNKNOWN_RECIPE_FIELD:${k}`);
++  }
++  const { material, construction, baseColorHex, paintHex, paintEnabled = false, thicknessM = 0.2, unitId = 'u0' } = recipe;
++  if (!MATERIALS_5.includes(material)) throw new TypeError(`UNKNOWN_MATERIAL:${String(material)}`);
++  if (!CONSTRUCTIONS_7.includes(construction)) throw new TypeError(`UNKNOWN_CONSTRUCTION:${String(construction)}`);
++  if (!Number.isInteger(baseColorHex) || baseColorHex < 0 || baseColorHex > 0xffffff) {
++    throw new RangeError('INVALID_BASE_COLOR_HEX');
++  }
++  if (paintHex !== undefined && (!Number.isInteger(paintHex) || paintHex < 0 || paintHex > 0xffffff)) {
++    throw new RangeError('INVALID_PAINT_HEX');
++  }
++  if (typeof paintEnabled !== 'boolean') throw new TypeError('INVALID_PAINT_ENABLED');
++  if (!Number.isFinite(thicknessM) || thicknessM <= 0 || thicknessM > 2.0) {
++    throw new RangeError('INVALID_THICKNESS');
++  }
++
++  const effectiveHex = paintEnabled && paintHex !== undefined ? paintHex : baseColorHex;
++  const finish = paintEnabled ? 'matte_hand_painted' : (material === 'concrete' ? 'soft_blotch_matte' : 'cel_base');
++  return Object.freeze({
++    unitId,
++    material,
++    construction,
++    comboKey: `${material}:${construction}`,
++    baseColorHex, // Raw source NEVER overwritten
++    effectiveHex,
++    paintEnabled,
++    thicknessM,
++    finish,
++    periodicMicroPoreNoise: false,
++    plasticSpecular: false,
++  });
++}
+diff --git a/research/vw_1603_b4/test_concretePaintCel.mjs b/research/vw_1603_b4/test_concretePaintCel.mjs
+new file mode 100644
+index 0000000..7213acb
+--- /dev/null
++++ b/research/vw_1603_b4/test_concretePaintCel.mjs
+@@ -0,0 +1,96 @@
++import assert from 'node:assert/strict';
++import { performance } from 'node:perf_hooks';
++import { MATERIALS_5, CONSTRUCTIONS_7, evaluateSurfaceRecipe } from './concretePaintCel.mjs';
++
++const t0 = performance.now();
++let passed = 0;
++function test(name, fn) { fn(); passed += 1; }
++
++// 8 Positive
++test('pos1: covers all 5 x 7 = 35 real combos including thinRibs', () => {
++  const seen = new Set();
++  for (const m of MATERIALS_5) {
++    for (const c of CONSTRUCTIONS_7) {
++      const r = evaluateSurfaceRecipe({ material: m, construction: c, baseColorHex: 0xaaa999 });
++      seen.add(r.comboKey);
++    }
++  }
++  assert.equal(seen.size, 35);
++  assert.ok(seen.has('concrete:thinRibs'));
++});
++test('pos2: raw baseColorHex 0xAAA999 preserved after paint enable and disable', () => {
++  const painted = evaluateSurfaceRecipe({ material: 'concrete', construction: 'solid', baseColorHex: 0xaaa999, paintHex: 0xd9c2a3, paintEnabled: true });
++  const raw = evaluateSurfaceRecipe({ material: 'concrete', construction: 'solid', baseColorHex: painted.baseColorHex, paintHex: 0xd9c2a3, paintEnabled: false });
++  assert.equal(painted.baseColorHex, 0xaaa999);
++  assert.equal(painted.effectiveHex, 0xd9c2a3);
++  assert.equal(raw.effectiveHex, 0xaaa999);
++});
++test('pos3: concrete disables periodic micro-pore noise', () => {
++  const r = evaluateSurfaceRecipe({ material: 'concrete', construction: 'precast', baseColorHex: 0x999999 });
++  assert.equal(r.periodicMicroPoreNoise, false);
++  assert.equal(r.finish, 'soft_blotch_matte');
++});
++test('pos4: paint uses matte_hand_painted without plastic specular', () => {
++  const r = evaluateSurfaceRecipe({ material: 'paint', construction: 'solid', baseColorHex: 0xf0e6d2, paintEnabled: true, paintHex: 0xe6d5b8 });
++  assert.equal(r.finish, 'matte_hand_painted');
++  assert.equal(r.plasticSpecular, false);
++});
++test('pos5: thickness change does not alter base or effective color', () => {
++  const a = evaluateSurfaceRecipe({ material: 'concrete', construction: 'solid', baseColorHex: 0xaaa999, thicknessM: 0.12 });
++  const b = evaluateSurfaceRecipe({ material: 'concrete', construction: 'solid', baseColorHex: 0xaaa999, thicknessM: 0.45 });
++  assert.equal(a.baseColorHex, b.baseColorHex);
++  assert.equal(a.effectiveHex, b.effectiveHex);
++});
++test('pos6: paintEnabled=true without paintHex falls back cleanly to baseColorHex', () => {
++  const r = evaluateSurfaceRecipe({ material: 'concrete', construction: 'solid', baseColorHex: 0xaaa999, paintEnabled: true });
++  assert.equal(r.effectiveHex, 0xaaa999);
++});
++test('pos7: output object is frozen', () => {
++  const r = evaluateSurfaceRecipe({ material: 'wood', construction: 'thinRibs', baseColorHex: 0x8b6b4a });
++  assert.equal(Object.isFrozen(r), true);
++});
++test('pos8: corrugated metal combo valid', () => {
++  const r = evaluateSurfaceRecipe({ material: 'metal', construction: 'corrugated', baseColorHex: 0x7a8086 });
++  assert.equal(r.comboKey, 'metal:corrugated');
++});
++
++// 12 Negative
++test('neg1: rejects unknown field kind', () => {
++  assert.throws(() => evaluateSurfaceRecipe({ material: 'concrete', construction: 'solid', baseColorHex: 0xaaa999, kind: 'wall' }), /UNKNOWN_RECIPE_FIELD:kind/);
++});
++test('neg2: rejects unknown material stone', () => {
++  assert.throws(() => evaluateSurfaceRecipe({ material: 'stone', construction: 'solid', baseColorHex: 0xaaa999 }), /UNKNOWN_MATERIAL/);
++});
++test('neg3: rejects fake construction plank', () => {
++  assert.throws(() => evaluateSurfaceRecipe({ material: 'wood', construction: 'plank', baseColorHex: 0xaaa999 }), /UNKNOWN_CONSTRUCTION/);
++});
++test('neg4: rejects null recipe', () => {
++  assert.throws(() => evaluateSurfaceRecipe(null), /INVALID_RECIPE/);
++});
++test('neg5: rejects array recipe', () => {
++  assert.throws(() => evaluateSurfaceRecipe([]), /INVALID_RECIPE/);
++});
++test('neg6: rejects negative baseColorHex', () => {
++  assert.throws(() => evaluateSurfaceRecipe({ material: 'concrete', construction: 'solid', baseColorHex: -1 }), /INVALID_BASE_COLOR_HEX/);
++});
++test('neg7: rejects out-of-range baseColorHex', () => {
++  assert.throws(() => evaluateSurfaceRecipe({ material: 'concrete', construction: 'solid', baseColorHex: 0x1ffffff }), /INVALID_BASE_COLOR_HEX/);
++});
++test('neg8: rejects non-integer paintHex', () => {
++  assert.throws(() => evaluateSurfaceRecipe({ material: 'concrete', construction: 'solid', baseColorHex: 0xaaa999, paintHex: 'red' }), /INVALID_PAINT_HEX/);
++});
++test('neg9: rejects non-boolean paintEnabled', () => {
++  assert.throws(() => evaluateSurfaceRecipe({ material: 'concrete', construction: 'solid', baseColorHex: 0xaaa999, paintEnabled: 'yes' }), /INVALID_PAINT_ENABLED/);
++});
++test('neg10: rejects zero thicknessM', () => {
++  assert.throws(() => evaluateSurfaceRecipe({ material: 'concrete', construction: 'solid', baseColorHex: 0xaaa999, thicknessM: 0 }), /INVALID_THICKNESS/);
++});
++test('neg11: rejects excessive thicknessM', () => {
++  assert.throws(() => evaluateSurfaceRecipe({ material: 'concrete', construction: 'solid', baseColorHex: 0xaaa999, thicknessM: 5.0 }), /INVALID_THICKNESS/);
++});
++test('neg12: rejects NaN thicknessM', () => {
++  assert.throws(() => evaluateSurfaceRecipe({ material: 'concrete', construction: 'solid', baseColorHex: 0xaaa999, thicknessM: NaN }), /INVALID_THICKNESS/);
++});
++
++const ms = performance.now() - t0;
++console.log(`PASS test_concretePaintCel: ${passed}/20 (${ms.toFixed(3)} ms)`);
+-- 
+2.39.5
+

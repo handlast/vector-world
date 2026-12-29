@@ -1,0 +1,692 @@
+{
+  "straight": [
+    {
+      "n": 2,
+      "segments": 1,
+      "actualChildren": 175,
+      "triangles": 2100
+    },
+    {
+      "n": 9,
+      "segments": 1,
+      "actualChildren": 175,
+      "triangles": 2100
+    },
+    {
+      "n": 81,
+      "segments": 1,
+      "actualChildren": 175,
+      "triangles": 2100
+    },
+    {
+      "n": 161,
+      "segments": 1,
+      "actualChildren": 175,
+      "triangles": 2100
+    }
+  ],
+  "realCombos": [
+    {
+      "role": "wood",
+      "construction": "solid",
+      "actual": 1,
+      "gesture": true,
+      "direct": {
+        "ok": false,
+        "reason": "UNKNOWN_FIELD:heightM"
+      },
+      "celRecipe": {
+        "ok": true,
+        "v": "wood:solid"
+      }
+    },
+    {
+      "role": "wood",
+      "construction": "slats",
+      "actual": 7,
+      "gesture": true,
+      "direct": {
+        "ok": false,
+        "reason": "UNKNOWN_FIELD:heightM"
+      },
+      "celRecipe": {
+        "ok": true,
+        "v": "wood:slats"
+      }
+    },
+    {
+      "role": "wood",
+      "construction": "runningBond",
+      "actual": 50,
+      "gesture": true,
+      "direct": {
+        "ok": false,
+        "reason": "UNKNOWN_FIELD:heightM"
+      },
+      "celRecipe": {
+        "ok": true,
+        "v": "wood:runningBond"
+      }
+    },
+    {
+      "role": "wood",
+      "construction": "precast",
+      "actual": 6,
+      "gesture": true,
+      "direct": {
+        "ok": false,
+        "reason": "UNKNOWN_FIELD:heightM"
+      },
+      "celRecipe": {
+        "ok": true,
+        "v": "wood:precast"
+      }
+    },
+    {
+      "role": "wood",
+      "construction": "thinRibs",
+      "actual": 8,
+      "gesture": false,
+      "direct": {
+        "ok": false,
+        "reason": "invalid_construction"
+      },
+      "celRecipe": {
+        "ok": true,
+        "v": "wood:thinRibs"
+      }
+    },
+    {
+      "role": "wood",
+      "construction": "openFrame",
+      "actual": 36,
+      "gesture": true,
+      "direct": {
+        "ok": false,
+        "reason": "UNKNOWN_FIELD:heightM"
+      },
+      "celRecipe": {
+        "ok": false,
+        "reason": "UNKNOWN_CONSTRUCTION:openFrame"
+      }
+    },
+    {
+      "role": "wood",
+      "construction": "glazedFrame",
+      "actual": 45,
+      "gesture": true,
+      "direct": {
+        "ok": false,
+        "reason": "UNKNOWN_FIELD:heightM"
+      },
+      "celRecipe": {
+        "ok": false,
+        "reason": "UNKNOWN_CONSTRUCTION:glazedFrame"
+      }
+    },
+    {
+      "role": "tile",
+      "construction": "solid",
+      "actual": 1,
+      "gesture": true,
+      "direct": {
+        "ok": false,
+        "reason": "UNKNOWN_FIELD:heightM"
+      },
+      "celRecipe": {
+        "ok": false,
+        "reason": "UNKNOWN_MATERIAL:tile"
+      }
+    },
+    {
+      "role": "tile",
+      "construction": "slats",
+      "actual": 7,
+      "gesture": true,
+      "direct": {
+        "ok": false,
+        "reason": "UNKNOWN_FIELD:heightM"
+      },
+      "celRecipe": {
+        "ok": false,
+        "reason": "UNKNOWN_MATERIAL:tile"
+      }
+    },
+    {
+      "role": "tile",
+      "construction": "runningBond",
+      "actual": 50,
+      "gesture": true,
+      "direct": {
+        "ok": false,
+        "reason": "UNKNOWN_FIELD:heightM"
+      },
+      "celRecipe": {
+        "ok": false,
+        "reason": "UNKNOWN_MATERIAL:tile"
+      }
+    },
+    {
+      "role": "tile",
+      "construction": "precast",
+      "actual": 6,
+      "gesture": true,
+      "direct": {
+        "ok": false,
+        "reason": "UNKNOWN_FIELD:heightM"
+      },
+      "celRecipe": {
+        "ok": false,
+        "reason": "UNKNOWN_MATERIAL:tile"
+      }
+    },
+    {
+      "role": "tile",
+      "construction": "thinRibs",
+      "actual": 8,
+      "gesture": false,
+      "direct": {
+        "ok": false,
+        "reason": "invalid_construction"
+      },
+      "celRecipe": {
+        "ok": false,
+        "reason": "UNKNOWN_MATERIAL:tile"
+      }
+    },
+    {
+      "role": "tile",
+      "construction": "openFrame",
+      "actual": 36,
+      "gesture": true,
+      "direct": {
+        "ok": false,
+        "reason": "UNKNOWN_FIELD:heightM"
+      },
+      "celRecipe": {
+        "ok": false,
+        "reason": "UNKNOWN_MATERIAL:tile"
+      }
+    },
+    {
+      "role": "tile",
+      "construction": "glazedFrame",
+      "actual": 45,
+      "gesture": true,
+      "direct": {
+        "ok": false,
+        "reason": "UNKNOWN_FIELD:heightM"
+      },
+      "celRecipe": {
+        "ok": false,
+        "reason": "UNKNOWN_MATERIAL:tile"
+      }
+    },
+    {
+      "role": "concrete",
+      "construction": "solid",
+      "actual": 1,
+      "gesture": true,
+      "direct": {
+        "ok": false,
+        "reason": "UNKNOWN_FIELD:heightM"
+      },
+      "celRecipe": {
+        "ok": true,
+        "v": "concrete:solid"
+      }
+    },
+    {
+      "role": "concrete",
+      "construction": "slats",
+      "actual": 7,
+      "gesture": true,
+      "direct": {
+        "ok": false,
+        "reason": "UNKNOWN_FIELD:heightM"
+      },
+      "celRecipe": {
+        "ok": true,
+        "v": "concrete:slats"
+      }
+    },
+    {
+      "role": "concrete",
+      "construction": "runningBond",
+      "actual": 50,
+      "gesture": true,
+      "direct": {
+        "ok": false,
+        "reason": "UNKNOWN_FIELD:heightM"
+      },
+      "celRecipe": {
+        "ok": true,
+        "v": "concrete:runningBond"
+      }
+    },
+    {
+      "role": "concrete",
+      "construction": "precast",
+      "actual": 6,
+      "gesture": true,
+      "direct": {
+        "ok": false,
+        "reason": "UNKNOWN_FIELD:heightM"
+      },
+      "celRecipe": {
+        "ok": true,
+        "v": "concrete:precast"
+      }
+    },
+    {
+      "role": "concrete",
+      "construction": "thinRibs",
+      "actual": 8,
+      "gesture": false,
+      "direct": {
+        "ok": false,
+        "reason": "invalid_construction"
+      },
+      "celRecipe": {
+        "ok": true,
+        "v": "concrete:thinRibs"
+      }
+    },
+    {
+      "role": "concrete",
+      "construction": "openFrame",
+      "actual": 36,
+      "gesture": true,
+      "direct": {
+        "ok": false,
+        "reason": "UNKNOWN_FIELD:heightM"
+      },
+      "celRecipe": {
+        "ok": false,
+        "reason": "UNKNOWN_CONSTRUCTION:openFrame"
+      }
+    },
+    {
+      "role": "concrete",
+      "construction": "glazedFrame",
+      "actual": 45,
+      "gesture": true,
+      "direct": {
+        "ok": false,
+        "reason": "UNKNOWN_FIELD:heightM"
+      },
+      "celRecipe": {
+        "ok": false,
+        "reason": "UNKNOWN_CONSTRUCTION:glazedFrame"
+      }
+    },
+    {
+      "role": "metal",
+      "construction": "solid",
+      "actual": 1,
+      "gesture": true,
+      "direct": {
+        "ok": false,
+        "reason": "UNKNOWN_FIELD:heightM"
+      },
+      "celRecipe": {
+        "ok": true,
+        "v": "metal:solid"
+      }
+    },
+    {
+      "role": "metal",
+      "construction": "slats",
+      "actual": 7,
+      "gesture": true,
+      "direct": {
+        "ok": false,
+        "reason": "UNKNOWN_FIELD:heightM"
+      },
+      "celRecipe": {
+        "ok": true,
+        "v": "metal:slats"
+      }
+    },
+    {
+      "role": "metal",
+      "construction": "runningBond",
+      "actual": 50,
+      "gesture": true,
+      "direct": {
+        "ok": false,
+        "reason": "UNKNOWN_FIELD:heightM"
+      },
+      "celRecipe": {
+        "ok": true,
+        "v": "metal:runningBond"
+      }
+    },
+    {
+      "role": "metal",
+      "construction": "precast",
+      "actual": 6,
+      "gesture": true,
+      "direct": {
+        "ok": false,
+        "reason": "UNKNOWN_FIELD:heightM"
+      },
+      "celRecipe": {
+        "ok": true,
+        "v": "metal:precast"
+      }
+    },
+    {
+      "role": "metal",
+      "construction": "thinRibs",
+      "actual": 8,
+      "gesture": false,
+      "direct": {
+        "ok": false,
+        "reason": "invalid_construction"
+      },
+      "celRecipe": {
+        "ok": true,
+        "v": "metal:thinRibs"
+      }
+    },
+    {
+      "role": "metal",
+      "construction": "openFrame",
+      "actual": 36,
+      "gesture": true,
+      "direct": {
+        "ok": false,
+        "reason": "UNKNOWN_FIELD:heightM"
+      },
+      "celRecipe": {
+        "ok": false,
+        "reason": "UNKNOWN_CONSTRUCTION:openFrame"
+      }
+    },
+    {
+      "role": "metal",
+      "construction": "glazedFrame",
+      "actual": 45,
+      "gesture": true,
+      "direct": {
+        "ok": false,
+        "reason": "UNKNOWN_FIELD:heightM"
+      },
+      "celRecipe": {
+        "ok": false,
+        "reason": "UNKNOWN_CONSTRUCTION:glazedFrame"
+      }
+    },
+    {
+      "role": "glass",
+      "construction": "solid",
+      "actual": 1,
+      "gesture": true,
+      "direct": {
+        "ok": false,
+        "reason": "UNKNOWN_FIELD:heightM"
+      },
+      "celRecipe": {
+        "ok": false,
+        "reason": "UNKNOWN_MATERIAL:glass"
+      }
+    },
+    {
+      "role": "glass",
+      "construction": "slats",
+      "actual": 7,
+      "gesture": true,
+      "direct": {
+        "ok": false,
+        "reason": "UNKNOWN_FIELD:heightM"
+      },
+      "celRecipe": {
+        "ok": false,
+        "reason": "UNKNOWN_MATERIAL:glass"
+      }
+    },
+    {
+      "role": "glass",
+      "construction": "runningBond",
+      "actual": 50,
+      "gesture": true,
+      "direct": {
+        "ok": false,
+        "reason": "UNKNOWN_FIELD:heightM"
+      },
+      "celRecipe": {
+        "ok": false,
+        "reason": "UNKNOWN_MATERIAL:glass"
+      }
+    },
+    {
+      "role": "glass",
+      "construction": "precast",
+      "actual": 6,
+      "gesture": true,
+      "direct": {
+        "ok": false,
+        "reason": "UNKNOWN_FIELD:heightM"
+      },
+      "celRecipe": {
+        "ok": false,
+        "reason": "UNKNOWN_MATERIAL:glass"
+      }
+    },
+    {
+      "role": "glass",
+      "construction": "thinRibs",
+      "actual": 8,
+      "gesture": false,
+      "direct": {
+        "ok": false,
+        "reason": "invalid_construction"
+      },
+      "celRecipe": {
+        "ok": false,
+        "reason": "UNKNOWN_MATERIAL:glass"
+      }
+    },
+    {
+      "role": "glass",
+      "construction": "openFrame",
+      "actual": 36,
+      "gesture": true,
+      "direct": {
+        "ok": false,
+        "reason": "UNKNOWN_FIELD:heightM"
+      },
+      "celRecipe": {
+        "ok": false,
+        "reason": "UNKNOWN_MATERIAL:glass"
+      }
+    },
+    {
+      "role": "glass",
+      "construction": "glazedFrame",
+      "actual": 45,
+      "gesture": true,
+      "direct": {
+        "ok": false,
+        "reason": "UNKNOWN_FIELD:heightM"
+      },
+      "celRecipe": {
+        "ok": false,
+        "reason": "UNKNOWN_MATERIAL:glass"
+      }
+    }
+  ],
+  "walls": [
+    {
+      "yaw": 0,
+      "got": {
+        "ok": true,
+        "hasOpening": true,
+        "uMin": 1.8,
+        "uMax": 2.8,
+        "vMin": 0,
+        "vMax": 1.5
+      },
+      "under": {
+        "ok": true,
+        "hasOpening": false,
+        "reason": "vertical_miss"
+      },
+      "hits": [
+        0,
+        0,
+        2,
+        2
+      ],
+      "boardUnchanged": true
+    },
+    {
+      "yaw": 0.37,
+      "got": {
+        "ok": true,
+        "hasOpening": true,
+        "uMin": 1.8,
+        "uMax": 2.8,
+        "vMin": 0,
+        "vMax": 1.5
+      },
+      "under": {
+        "ok": true,
+        "hasOpening": false,
+        "reason": "vertical_miss"
+      },
+      "hits": [
+        2,
+        0,
+        2,
+        2
+      ],
+      "boardUnchanged": true
+    },
+    {
+      "yaw": 1.5707963267948966,
+      "got": {
+        "ok": true,
+        "hasOpening": true,
+        "uMin": 1.8,
+        "uMax": 2.8,
+        "vMin": 0,
+        "vMax": 1.5
+      },
+      "under": {
+        "ok": true,
+        "hasOpening": false,
+        "reason": "vertical_miss"
+      },
+      "hits": [
+        0,
+        0,
+        2,
+        2
+      ],
+      "boardUnchanged": true
+    }
+  ],
+  "zeroLoop": {
+    "ok": true,
+    "closed": false,
+    "segmentCount": 2,
+    "totalLengthM": 0.18,
+    "segments": [
+      {
+        "index": 0,
+        "start": {
+          "x": 0,
+          "z": 0
+        },
+        "end": {
+          "x": 0.1,
+          "z": 0
+        },
+        "lengthM": 0.1
+      },
+      {
+        "index": 1,
+        "start": {
+          "x": 0.1,
+          "z": 0
+        },
+        "end": {
+          "x": 0.02,
+          "z": 0
+        },
+        "lengthM": 0.08
+      }
+    ]
+  },
+  "degenerate": {
+    "ok": true,
+    "closed": false,
+    "segmentCount": 1,
+    "totalLengthM": 0,
+    "segments": [
+      {
+        "index": 0,
+        "start": {
+          "x": 0,
+          "z": 0
+        },
+        "end": {
+          "x": 0,
+          "z": 0
+        },
+        "lengthM": 0
+      }
+    ]
+  },
+  "actualUniform": {
+    "ok": false,
+    "reason": "INVALID_UNIFORMS_UFC"
+  },
+  "woodActual": {
+    "ok": false,
+    "reason": "UNKNOWN_STRUCTURAL_KIND:undefined"
+  },
+  "fakeSeam": {
+    "construction": "slats",
+    "memberCount": 1,
+    "gapRayHits": 0,
+    "totalFakeInternalSeams": 0,
+    "contactShrinkM": 0,
+    "members": [
+      {
+        "index": 0,
+        "warmShift": 0.0096,
+        "internalSeams": 0,
+        "endGrainDistinct": true,
+        "contactShrinkM": 0
+      }
+    ]
+  },
+  "metalAxis": {
+    "ok": false,
+    "reason": "INVALID_UV_DERIVATIVE"
+  },
+  "overlapBands": {
+    "rawNdotL": 0.5,
+    "ndl": 0.5,
+    "directFactor": 0.5148,
+    "ambientFill": 0.24,
+    "totalIrradiance": 0.631248,
+    "lit": true
+  },
+  "overlapGLSL": 0.5829472000000001,
+  "gate": {
+    "valid": true,
+    "s2Segments": 1,
+    "s81Segments": 1,
+    "backtrackClosed": false,
+    "comboOk": 35,
+    "hitU": [
+      1.5,
+      2.5
+    ],
+    "underMissReason": "vertical_miss"
+  }
+}

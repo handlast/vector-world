@@ -1,0 +1,145 @@
+From 872f192c7fd1ddecda1c5439acc65789c750a329 Mon Sep 17 00:00:00 2001
+From: Gemini Agent <agent@local>
+Date: Tue, 29 Dec 2026 08:19:19 +0000
+Subject: [PATCH] feat(vw-1603-b3): add masonry cel kiln variation without
+ internal brick seams
+
+---
+ research/vw_1603_b3/masonryCelKiln.mjs      | 39 +++++++++++
+ research/vw_1603_b3/test_masonryCelKiln.mjs | 78 +++++++++++++++++++++
+ 2 files changed, 117 insertions(+)
+ create mode 100644 research/vw_1603_b3/masonryCelKiln.mjs
+ create mode 100644 research/vw_1603_b3/test_masonryCelKiln.mjs
+
+diff --git a/research/vw_1603_b3/masonryCelKiln.mjs b/research/vw_1603_b3/masonryCelKiln.mjs
+new file mode 100644
+index 0000000..f312029
+--- /dev/null
++++ b/research/vw_1603_b3/masonryCelKiln.mjs
+@@ -0,0 +1,39 @@
++// B3: Masonry / Terracotta Brick Cel Kiln Variation (VW-621 / 671 / 431 / 434)
++// Stable per-unitId warm/cool shift; mortar strictly in actual gap zones (blocks 494/1075 px fake internal seams).
++function unitHash(unitId, salt) {
++  let h = 2166136261 ^ salt;
++  const s = String(unitId);
++  for (let i = 0; i < s.length; i++) {
++    h ^= s.charCodeAt(i);
++    h = Math.imul(h, 16777619);
++  }
++  return ((h >>> 0) % 100000) / 100000;
++}
++
++export function evaluateBrickCelStyle(unit) {
++  if (!unit || typeof unit !== 'object') throw new TypeError('INVALID_UNIT');
++  const { unitId, pattern, isInsideSolidBody, hasMortarSeam, contactWidthM } = unit;
++  if (!unitId || typeof unitId !== 'string') throw new TypeError('INVALID_UNIT_ID');
++  if (pattern !== 'runningBond' && pattern !== 'ashlar') {
++    throw new TypeError(`UNSUPPORTED_MASONRY_PATTERN:${String(pattern)}`);
++  }
++  if (!Number.isFinite(contactWidthM) || contactWidthM <= 0) {
++    throw new RangeError('INVALID_CONTACT_WIDTH');
++  }
++  if (isInsideSolidBody === true && hasMortarSeam === true) {
++    throw new Error('FAKE_INTERNAL_BRICK_SEAM_FORBIDDEN');
++  }
++
++  const hWarm = unitHash(unitId, 13);
++  const hVal = unitHash(unitId, 29);
++  return {
++    unitId,
++    pattern,
++    warmCoolShift: Number(((hWarm - 0.5) * 0.12).toFixed(4)),
++    valueShift: Number(((hVal - 0.5) * 0.10).toFixed(4)),
++    mortarVisible: hasMortarSeam === true && isInsideSolidBody !== true,
++    fakeInternalSeamCount: 0,
++    contactWidthM, // Never shrunk by wear/mortar
++    blackOutline: false,
++  };
++}
+diff --git a/research/vw_1603_b3/test_masonryCelKiln.mjs b/research/vw_1603_b3/test_masonryCelKiln.mjs
+new file mode 100644
+index 0000000..1cd1485
+--- /dev/null
++++ b/research/vw_1603_b3/test_masonryCelKiln.mjs
+@@ -0,0 +1,78 @@
++import assert from 'node:assert/strict';
++import { performance } from 'node:perf_hooks';
++import { evaluateBrickCelStyle } from './masonryCelKiln.mjs';
++
++const t0 = performance.now();
++let passed = 0;
++function test(name, fn) { fn(); passed += 1; }
++
++// 8 Positive
++test('pos1: runningBond brick yields bounded warm/cool kiln shift', () => {
++  const r = evaluateBrickCelStyle({ unitId: 'brick-0-0', pattern: 'runningBond', isInsideSolidBody: false, hasMortarSeam: false, contactWidthM: 0.24 });
++  assert.ok(Math.abs(r.warmCoolShift) <= 0.06);
++  assert.ok(Math.abs(r.valueShift) <= 0.05);
++  assert.equal(r.blackOutline, false);
++});
++test('pos2: mortar visible only at actual seam outside solid body', () => {
++  const r = evaluateBrickCelStyle({ unitId: 'gap-0-1', pattern: 'runningBond', isInsideSolidBody: false, hasMortarSeam: true, contactWidthM: 0.01 });
++  assert.equal(r.mortarVisible, true);
++  assert.equal(r.fakeInternalSeamCount, 0);
++});
++test('pos3: contact width is never shrunk', () => {
++  const r = evaluateBrickCelStyle({ unitId: 'brick-1-2', pattern: 'runningBond', isInsideSolidBody: true, hasMortarSeam: false, contactWidthM: 0.24 });
++  assert.equal(r.contactWidthM, 0.24);
++});
++test('pos4: stable independent of camera or crop changes (pure unitId)', () => {
++  const a = evaluateBrickCelStyle({ unitId: 'brick-3-4', pattern: 'runningBond', isInsideSolidBody: false, hasMortarSeam: false, contactWidthM: 0.24, camDist: 2.5 });
++  const b = evaluateBrickCelStyle({ unitId: 'brick-3-4', pattern: 'runningBond', isInsideSolidBody: false, hasMortarSeam: false, contactWidthM: 0.24, camDist: 12.0 });
++  assert.deepEqual(a, b);
++});
++test('pos5: ashlar stone borrows shared kiln variation interface', () => {
++  const r = evaluateBrickCelStyle({ unitId: 'stone-2-1', pattern: 'ashlar', isInsideSolidBody: false, hasMortarSeam: false, contactWidthM: 0.4 });
++  assert.equal(r.pattern, 'ashlar');
++});
++test('pos6: distinct unitIds do not strictly alternate red/white', () => {
++  const vals = ['b0', 'b1', 'b2', 'b3', 'b4'].map((id) => evaluateBrickCelStyle({ unitId: id, pattern: 'runningBond', isInsideSolidBody: false, hasMortarSeam: false, contactWidthM: 0.24 }).warmCoolShift);
++  assert.ok(new Set(vals).size >= 4);
++});
++test('pos7: solid brick interior without mortar succeeds cleanly', () => {
++  const r = evaluateBrickCelStyle({ unitId: 'brick-inner', pattern: 'runningBond', isInsideSolidBody: true, hasMortarSeam: false, contactWidthM: 0.24 });
++  assert.equal(r.mortarVisible, false);
++});
++test('pos8: deterministic across repeated evaluations', () => {
++  const u = { unitId: 'brick-det', pattern: 'runningBond', isInsideSolidBody: false, hasMortarSeam: false, contactWidthM: 0.24 };
++  assert.deepEqual(evaluateBrickCelStyle(u), evaluateBrickCelStyle(u));
++});
++
++// 12 Negative
++test('neg1: blocks fake internal brick seam (494/1075 regression)', () => {
++  assert.throws(() => evaluateBrickCelStyle({ unitId: 'b-bad', pattern: 'runningBond', isInsideSolidBody: true, hasMortarSeam: true, contactWidthM: 0.24 }), /FAKE_INTERNAL_BRICK_SEAM_FORBIDDEN/);
++});
++test('neg2: blocks fake internal seam in ashlar too', () => {
++  assert.throws(() => evaluateBrickCelStyle({ unitId: 's-bad', pattern: 'ashlar', isInsideSolidBody: true, hasMortarSeam: true, contactWidthM: 0.4 }), /FAKE_INTERNAL_BRICK_SEAM_FORBIDDEN/);
++});
++for (const bad of [null, undefined, 42]) {
++  test(`neg: rejects non-object unit ${String(bad)}`, () => {
++    assert.throws(() => evaluateBrickCelStyle(bad), /INVALID_UNIT/);
++  });
++}
++for (const badId of ['', null, undefined]) {
++  test(`neg: rejects invalid unitId ${JSON.stringify(badId)}`, () => {
++    assert.throws(() => evaluateBrickCelStyle({ unitId: badId, pattern: 'runningBond', contactWidthM: 0.24 }), /INVALID_UNIT_ID/);
++  });
++}
++test('neg9: rejects unsupported pattern', () => {
++  assert.throws(() => evaluateBrickCelStyle({ unitId: 'b1', pattern: 'herringbone', contactWidthM: 0.24 }), /UNSUPPORTED_MASONRY_PATTERN/);
++});
++test('neg10: rejects zero contactWidthM', () => {
++  assert.throws(() => evaluateBrickCelStyle({ unitId: 'b1', pattern: 'runningBond', contactWidthM: 0 }), /INVALID_CONTACT_WIDTH/);
++});
++test('neg11: rejects negative contactWidthM', () => {
++  assert.throws(() => evaluateBrickCelStyle({ unitId: 'b1', pattern: 'runningBond', contactWidthM: -0.2 }), /INVALID_CONTACT_WIDTH/);
++});
++test('neg12: rejects NaN contactWidthM', () => {
++  assert.throws(() => evaluateBrickCelStyle({ unitId: 'b1', pattern: 'runningBond', contactWidthM: NaN }), /INVALID_CONTACT_WIDTH/);
++});
++
++const ms = performance.now() - t0;
++console.log(`PASS test_masonryCelKiln: ${passed}/20 (${ms.toFixed(3)} ms)`);
+-- 
+2.39.5
+
