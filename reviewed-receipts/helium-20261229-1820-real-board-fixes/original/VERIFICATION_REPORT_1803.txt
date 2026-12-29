@@ -1,0 +1,43 @@
+Vector World 18:03 Real-Board Counterexample Fixes Verification Report (Batch 19)
+=================================================================================
+Generated: 2026-12-29T02:12-08:00 (America/Los_Angeles)
+Source Brief Repo: handlast/agent-briefs main @ dbf1063744f634f1d21ea5a048b3b63ae19e6928
+Audit Source: archive/verified-tools @ 0e7d00ad61b1f59f9609df78665e48d17c887a9d (17:58 INDEPENDENT.md + 18:08 WebGL2 fixed-camera)
+Base Tree (Batch 18): 604d1054fa2711cc04cab4eb7b7995c13bf66b53 (built cleanly from exact 5dd4c1943d799a302a314c49ae98295d1d745831)
+Product Main (untouched): c24d267347167d932f0bc8b84139ff7ddfd53852
+Branch Isolation: scratch/batch-1803 (local only; zero git push, zero PR, main/app.mjs/index.html untouched)
+
+Joint Replay & Roundtrip Gate
+-----------------------------
+Joint Head: 8eaa3797690a395b19582d229a85f2618d496d82
+Joint Tree: ec2ddcfa9c07697f48ce0735a590c6fad0acaa2c
+Clean Baseline git am Replay (5dd4c1943 -> 604d1054 -> ec2ddcfa9c07697f48ce0735a590c6fad0acaa2c): CLEAN_AM_TREE_MATCH=OK
+Reverse Check: 4/4 REVERSE_OK
+Roundtrip Tree: 604d1054fa2711cc04cab4eb7b7995c13bf66b53 (ROUNDTRIP_INDEX_MATCH=OK)
+
+Test Execution (Node.js v18.20.4 + vendored three loader ./tools/vw138_three_loader.mjs)
+---------------------------------------------------------------------------------------
+Total: 126/126 PASS (0 fail, 0 skipped) | Wall time: 6570.175 ms
+
+Patch Manifest (4 standalone .patch + 1 .txt report, NO .zip / .mjs / merged .patch)
+------------------------------------------------------------------------------------
+- 0001-vw-1803-g04-midpoint-origin-and-backtrack-safe-bound.patch | 6488 B | SHA256: f6b7fe066ef9bd9c1cd7a092d4de43a51a809762819a0b865fba5732b0998c3b
+- 0002-vw-1803-g05-real-board-hostScope-live-980-245-budget.patch | 13212 B | SHA256: 6ff0fd51ca90ad6fbf90533446a4d61f896e84af45c79555a1bd686374f2812b
+- 0003-vw-1803-m01-m08-quantize-macro-geometric-normal-ndg-.patch | 2497 B | SHA256: 3f4296ac482bf43cdeda1204b41fe2d388669e0d50c3dbd4221878d4b3760cd1
+- 0004-vw-1803-j01-live-4-cell-toggled-2x2-ablation-matrix-.patch | 12541 B | SHA256: 8cd08fa06a4c48a6aa454c321b30def243b40a235925da7c57286acb719cc6de
+
+Fixed 17:58 Audit Counterexamples
+---------------------------------
+1. G04 midpoint origin: 8m wall [0,0]->[8,0] now spans world [0, 8] (previously [-4, 4]).
+2. G04 backtrack-safe bounded DP: [[0,0],[8,0],[1,0]] preserves [8,0] (previously collapsed to [0,0]->[1,0]).
+3. G05 real board scope: default idPrefix uses board.hostScope (creative_corner/drag_...) eliminating CROSS_SCOPE_ID.
+4. G05 live board budget: reads real board.list() existing children via deriveCreativeParts; 980+245=1225>1024 REJECTED with 0 writes.
+5. G05 stale revision & atomic stroke undo: checks board.revision via dispatchAt(); undoLastStroke() reverts both L segments atomically to 0 parts.
+6. M01/M08 macro geometric normal: shaders.mjs quantizes ndg=dot(Ng,uSunDir) with smooth shadow mix(.35,1.,sh) instead of perturbed N.
+7. J01 live 4-cell 2x2 matrices: replaces hardcoded interaction text with live toggled (0,0)/(1,0)/(0,1)/(1,1) numeric evaluations on real board.
+
+Honest WAIT_INPUT Boundaries
+----------------------------
+- Real UI controls (app.mjs / index.html) & touch drag events: WAIT_INPUT (kept untouched per isolation rule).
+- Native GPU / mobile WebGL2 re-render after ndg quantization update: WAIT_INPUT.
+- M05 true geometry seam face-ID/raycast labeling: not claimed complete in this batch.

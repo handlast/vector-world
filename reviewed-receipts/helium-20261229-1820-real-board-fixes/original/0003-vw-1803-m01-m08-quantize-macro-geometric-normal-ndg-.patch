@@ -1,0 +1,55 @@
+From 04dfd359bbeadca3b3d030493a62c78496f1a7a1 Mon Sep 17 00:00:00 2001
+From: Gemini Agent <agent@local>
+Date: Tue, 29 Dec 2026 10:12:28 +0000
+Subject: [PATCH 3/4] vw-1803(m01,m08): quantize macro geometric normal ndg
+ instead of perturbed N
+
+---
+ .../creative_corner/cel_macro_ng_1803.test.mjs | 18 ++++++++++++++++++
+ web/tw-buildings/city/shaders.mjs              |  5 +++--
+ 2 files changed, 21 insertions(+), 2 deletions(-)
+ create mode 100644 tools/creative_corner/cel_macro_ng_1803.test.mjs
+
+diff --git a/tools/creative_corner/cel_macro_ng_1803.test.mjs b/tools/creative_corner/cel_macro_ng_1803.test.mjs
+new file mode 100644
+index 0000000..4ecae85
+--- /dev/null
++++ b/tools/creative_corner/cel_macro_ng_1803.test.mjs
+@@ -0,0 +1,18 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import fs from 'node:fs';
++
++const shadersSrc = fs.readFileSync('web/tw-buildings/city/shaders.mjs', 'utf8');
++
++test('POS-1: 17:58 fix - shaders.mjs quantizes macro ndg (not perturbed ndl)', () => {
++  assert.match(shadersSrc, /floor\(clamp\(max\(ndg,0\.\),0\.,1\.\)\*celBands\+\.5\)\/celBands/);
++});
++test('POS-2: shadow term sh modulates macro cel band smoothly via mix(.35,1.,sh) instead of hard multiply', () => {
++  assert.match(shadersSrc, /mix\(\.35,1\.,sh\)/);
++});
++test('POS-3: PBR mode (celBands==0) retains original max(ndl,0.)*sh path untouched', () => {
++  assert.match(shadersSrc, /:max\(ndl,0\.\)\*sh;/);
++});
++test('POS-4: uFc.w celMode contract remains intact', () => {
++  assert.match(shadersSrc, /uniform vec4 uFc;.*celMode/);
++});
+diff --git a/web/tw-buildings/city/shaders.mjs b/web/tw-buildings/city/shaders.mjs
+index 7455718..d070310 100644
+--- a/web/tw-buildings/city/shaders.mjs
++++ b/web/tw-buildings/city/shaders.mjs
+@@ -111,8 +111,9 @@ vec3 shadeUrban(S s,vec3 Ng,vec3 N,vec3 wp,vec2 uv){
+  float sh=1.;
+  if(uFa.w>.5&&uFb.x>.5&&ndg>-.1)sh=sunShadow(wp,Ng,ndg);
+  float celBands=uFc.w>1.5?3.:(uFc.w>.5?2.:0.);
+- float rawSun=clamp(max(ndl,0.)*sh,0.,1.);
+- float sunT=(celBands>0.?floor(rawSun*celBands+.5)/celBands:rawSun)*uFa.w;
++ // Quantize macro geometric normal ndg (not perturbed bump N) to avoid micro-detail band jitter.
++ float celSun=celBands>0.?floor(clamp(max(ndg,0.),0.,1.)*celBands+.5)/celBands*mix(.35,1.,sh):max(ndl,0.)*sh;
++ float sunT=celSun*uFa.w;
+  float aov=volAO(wp,Ng);
+  vec3 hemi=mix(uGndCol,uSkyCol,N.y*.5+.5)*uAmbI*(uFa.w>.5?1.:1.42);
+  // Subtle warm-cool urban canyon bounce so dark night facades read crisply
+-- 
+2.39.5
+

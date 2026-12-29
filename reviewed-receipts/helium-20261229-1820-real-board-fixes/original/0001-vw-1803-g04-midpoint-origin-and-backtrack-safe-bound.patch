@@ -1,0 +1,138 @@
+From 13c8162e23003d525fdc24e901dd0e06df357037 Mon Sep 17 00:00:00 2001
+From: Gemini Agent <agent@local>
+Date: Tue, 29 Dec 2026 10:12:28 +0000
+Subject: [PATCH 1/4] vw-1803(g04): midpoint origin and backtrack-safe bounded
+ DP simplification
+
+---
+ .../creative_budget_preflight.mjs             |  8 ++-
+ tools/creative_corner/diagonal_wall_path.mjs  |  2 +-
+ .../diagonal_wall_path.test.mjs               |  2 +-
+ .../midpoint_backtrack_1803.test.mjs          | 70 +++++++++++++++++++
+ 4 files changed, 77 insertions(+), 5 deletions(-)
+ create mode 100644 tools/creative_corner/midpoint_backtrack_1803.test.mjs
+
+diff --git a/tools/creative_corner/creative_budget_preflight.mjs b/tools/creative_corner/creative_budget_preflight.mjs
+index d70fe8f..cb35b7b 100644
+--- a/tools/creative_corner/creative_budget_preflight.mjs
++++ b/tools/creative_corner/creative_budget_preflight.mjs
+@@ -30,9 +30,11 @@ export function simplifyStrokeDP(points, { epsilonM = 0.04, stepM = 0.05 } = {})
+   if (dedup.length < 2) throw new Error('DEGENERATE_ZERO_LENGTH_STROKE');
+   const perpDist = (p, a, b) => {
+     const dx = b[0] - a[0], dz = b[1] - a[1];
+-    const len = Math.hypot(dx, dz);
+-    if (len <= EPS) return Math.hypot(p[0] - a[0], p[1] - a[1]);
+-    return Math.abs(dz * p[0] - dx * p[1] + b[0] * a[1] - b[1] * a[0]) / len;
++    const len2 = dx * dx + dz * dz;
++    if (len2 <= EPS * EPS) return Math.hypot(p[0] - a[0], p[1] - a[1]);
++    // Bounded segment projection so backtracking vertices (e.g. 0->8->1) measure true overshoot > epsilonM.
++    const t = Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dz) / len2));
++    return Math.hypot(p[0] - (a[0] + t * dx), p[1] - (a[1] + t * dz));
+   };
+   const dp = (pts) => {
+     if (pts.length <= 2) return pts;
+diff --git a/tools/creative_corner/diagonal_wall_path.mjs b/tools/creative_corner/diagonal_wall_path.mjs
+index b8aef40..ac89b46 100644
+--- a/tools/creative_corner/diagonal_wall_path.mjs
++++ b/tools/creative_corner/diagonal_wall_path.mjs
+@@ -42,7 +42,7 @@ export function buildWallSpecFromSegment({
+     widthM,
+     height,
+     depthM,
+-    origin: [p0[0], p0[1]],
++    origin: [(p0[0] + p1[0]) * 0.5, (p0[1] + p1[1]) * 0.5],
+     baseY,
+     yawRad,
+     construction,
+diff --git a/tools/creative_corner/diagonal_wall_path.test.mjs b/tools/creative_corner/diagonal_wall_path.test.mjs
+index 343c14a..5e377ba 100644
+--- a/tools/creative_corner/diagonal_wall_path.test.mjs
++++ b/tools/creative_corner/diagonal_wall_path.test.mjs
+@@ -32,7 +32,7 @@ test('POS-3: reversed segment p1->p0 keeps identical geometry band within half-t
+ test('POS-4: origin and baseY are preserved verbatim on diagonal walls', () => {
+   const p0 = [4.2, -7.1], p1 = [6.2, -5.9];
+   const res = buildAndVerifyDiagonalWall({ id: 'orig_y', p0, p1, baseY: 3.2, depthM: 0.12 });
+-  assert.deepEqual(res.part.origin, p0);
++  assert.deepEqual(res.part.origin, [(p0[0] + p1[0]) * 0.5, (p0[1] + p1[1]) * 0.5]);
+   assert.equal(res.part.meta.baseY, 3.2);
+ });
+ test('POS-5: all four quadrants align within half-thickness', () => {
+diff --git a/tools/creative_corner/midpoint_backtrack_1803.test.mjs b/tools/creative_corner/midpoint_backtrack_1803.test.mjs
+new file mode 100644
+index 0000000..577bff3
+--- /dev/null
++++ b/tools/creative_corner/midpoint_backtrack_1803.test.mjs
+@@ -0,0 +1,70 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import { bakeCreativeParts } from './creative_material_consumer.mjs';
++import { simplifyStrokeDP } from './creative_budget_preflight.mjs';
++import { buildAndVerifyDiagonalWall } from './diagonal_wall_path.mjs';
++
++function bakedXRange(part) {
++  const g = bakeCreativeParts([part]);
++  try {
++    const arr = g.geometry.attributes.position.array;
++    let minX = Infinity, maxX = -Infinity;
++    for (let i = 0; i < arr.length; i += 3) {
++      if (arr[i] < minX) minX = arr[i];
++      if (arr[i] > maxX) maxX = arr[i];
++    }
++    return { minX, maxX };
++  } finally {
++    g.geometry.dispose();
++  }
++}
++
++test('POS-1: 17:58 counterexample - 8m wall [0,0]->[8,0] spans [0, 8] (NOT [-4, 4])', () => {
++  const res = buildAndVerifyDiagonalWall({ id: 'w8', p0: [0, 0], p1: [8, 0], depthM: 0.12 });
++  assert.deepEqual(res.part.origin, [4, 0]);
++  const xr = bakedXRange(res.part);
++  assert.ok(Math.abs(xr.minX - 0) < 1e-5, `minX=${xr.minX}`);
++  assert.ok(Math.abs(xr.maxX - 8) < 1e-5, `maxX=${xr.maxX}`);
++});
++test('POS-2: 17:58 counterexample - 2m wall [0,0]->[2,0] spans [0, 2] (NOT [-1, 1])', () => {
++  const res = buildAndVerifyDiagonalWall({ id: 'w2', p0: [0, 0], p1: [2, 0], depthM: 0.12 });
++  const xr = bakedXRange(res.part);
++  assert.ok(Math.abs(xr.minX - 0) < 1e-5);
++  assert.ok(Math.abs(xr.maxX - 2) < 1e-5);
++});
++test('POS-3: 17:58 counterexample - backtracking stroke [[0,0],[8,0],[1,0]] preserves [8,0]', () => {
++  const out = simplifyStrokeDP([[0, 0], [8, 0], [1, 0]]);
++  assert.equal(out.length, 3);
++  assert.deepEqual(out[0], [0, 0]);
++  assert.deepEqual(out[1], [8, 0]);
++  assert.deepEqual(out[2], [1, 0]);
++});
++test('POS-4: diagonal wall [3,4] + 2m at +0.37 rad centers origin accurately', () => {
++  const p0 = [3, 4], p1 = [3 + 2 * Math.cos(0.37), 4 - 2 * Math.sin(0.37)];
++  const res = buildAndVerifyDiagonalWall({ id: 'd34', p0, p1, depthM: 0.12 });
++  assert.ok(res.metrics.maxLateral <= 0.06 + 1e-6);
++  assert.ok(Math.abs(res.part.origin[0] - (p0[0] + p1[0]) * 0.5) < 1e-12);
++});
++test('POS-5: negative-direction backtrack [[0,0],[-6,0],[-1,0]] preserves [-6,0]', () => {
++  const out = simplifyStrokeDP([[0, 0], [-6, 0], [-1, 0]]);
++  assert.equal(out.length, 3);
++  assert.deepEqual(out[1], [-6, 0]);
++});
++test('POS-6: vertical backtrack [[0,0],[0,5],[0,2]] preserves [0,5]', () => {
++  const out = simplifyStrokeDP([[0, 0], [0, 5], [0, 2]]);
++  assert.equal(out.length, 3);
++  assert.deepEqual(out[1], [0, 5]);
++});
++test('POS-7: collinear forward stroke 2/9/81/161 samples still collapses to [0,0]->[8,0]', () => {
++  for (const n of [2, 9, 81, 161]) {
++    const pts = Array.from({ length: n }, (_, i) => [(8 * i) / (n - 1), 0]);
++    const out = simplifyStrokeDP(pts);
++    assert.deepEqual(out, [[0, 0], [8, 0]]);
++  }
++});
++test('POS-8: reversed segment [8,0]->[0,0] spans identical world [0,8]', () => {
++  const res = buildAndVerifyDiagonalWall({ id: 'w8r', p0: [8, 0], p1: [0, 0], depthM: 0.12 });
++  const xr = bakedXRange(res.part);
++  assert.ok(Math.abs(xr.minX - 0) < 1e-5);
++  assert.ok(Math.abs(xr.maxX - 8) < 1e-5);
++});
+-- 
+2.39.5
+

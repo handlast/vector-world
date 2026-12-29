@@ -1,0 +1,9 @@
+f6b7fe066ef9bd9c1cd7a092d4de43a51a809762819a0b865fba5732b0998c3b  original/0001-vw-1803-g04-midpoint-origin-and-backtrack-safe-bound.patch
+6ff0fd51ca90ad6fbf90533446a4d61f896e84af45c79555a1bd686374f2812b  original/0002-vw-1803-g05-real-board-hostScope-live-980-245-budget.patch
+3f4296ac482bf43cdeda1204b41fe2d388669e0d50c3dbd4221878d4b3760cd1  original/0003-vw-1803-m01-m08-quantize-macro-geometric-normal-ndg-.patch
+8cd08fa06a4c48a6aa454c321b30def243b40a235925da7c57286acb719cc6de  original/0004-vw-1803-j01-live-4-cell-toggled-2x2-ablation-matrix-.patch
+27bbdea65950f67b877983c3f8907c9e1df3ffaf714a2fe13296a14b68744fbb  original/VERIFICATION_REPORT_1803.txt
+640eae3e447790ea36cbbc656a21ebf31f8cb461c7d3013a2e4681918bc89249  probe.mjs
+9cfa4c41f1ed6418e167cde96210d53cee83ff3fb4b121198655ad75dbcfd6a7  probe.json
+db5342f2bafa50a7795c8ef99894dfbb1effcfdce7f5432018eacf736ac538dd  test.tap
+08cc48fbe949a5482459bd30399f0b93510b4fdc80ba77cb70667a9d98a34545  INDEPENDENT.md

@@ -1,0 +1,386 @@
+{
+  "samples": [
+    {
+      "n": 2,
+      "r": {
+        "ok": true,
+        "value": {
+          "state": "COMMITTED",
+          "committed": 1,
+          "existingChildren": 0,
+          "totalNewChildren": 175,
+          "totalChildren": 175,
+          "totalTriangles": 2100,
+          "ids": [
+            "creative_corner/drag_1_s0"
+          ]
+        }
+      },
+      "data": {
+        "rev": 1,
+        "ids": [
+          "creative_corner/drag_1_s0"
+        ]
+      },
+      "children": 175,
+      "min": 0,
+      "max": 8
+    },
+    {
+      "n": 9,
+      "r": {
+        "ok": true,
+        "value": {
+          "state": "COMMITTED",
+          "committed": 1,
+          "existingChildren": 0,
+          "totalNewChildren": 175,
+          "totalChildren": 175,
+          "totalTriangles": 2100,
+          "ids": [
+            "creative_corner/drag_1_s0"
+          ]
+        }
+      },
+      "data": {
+        "rev": 1,
+        "ids": [
+          "creative_corner/drag_1_s0"
+        ]
+      },
+      "children": 175,
+      "min": 0,
+      "max": 8
+    },
+    {
+      "n": 81,
+      "r": {
+        "ok": true,
+        "value": {
+          "state": "COMMITTED",
+          "committed": 1,
+          "existingChildren": 0,
+          "totalNewChildren": 175,
+          "totalChildren": 175,
+          "totalTriangles": 2100,
+          "ids": [
+            "creative_corner/drag_1_s0"
+          ]
+        }
+      },
+      "data": {
+        "rev": 1,
+        "ids": [
+          "creative_corner/drag_1_s0"
+        ]
+      },
+      "children": 175,
+      "min": 0,
+      "max": 8
+    },
+    {
+      "n": 161,
+      "r": {
+        "ok": true,
+        "value": {
+          "state": "COMMITTED",
+          "committed": 1,
+          "existingChildren": 0,
+          "totalNewChildren": 175,
+          "totalChildren": 175,
+          "totalTriangles": 2100,
+          "ids": [
+            "creative_corner/drag_1_s0"
+          ]
+        }
+      },
+      "data": {
+        "rev": 1,
+        "ids": [
+          "creative_corner/drag_1_s0"
+        ]
+      },
+      "children": 175,
+      "min": 0,
+      "max": 8
+    }
+  ],
+  "L": {
+    "r": {
+      "ok": true,
+      "value": {
+        "state": "COMMITTED",
+        "committed": 2,
+        "existingChildren": 0,
+        "totalNewChildren": 2,
+        "totalChildren": 2,
+        "totalTriangles": 24,
+        "ids": [
+          "creative_corner/drag_1_s0",
+          "creative_corner/drag_1_s1"
+        ]
+      }
+    },
+    "after": {
+      "rev": 2,
+      "ids": [
+        "creative_corner/drag_1_s0",
+        "creative_corner/drag_1_s1"
+      ]
+    },
+    "rawUndo": {
+      "ok": true,
+      "value": {
+        "type": "add",
+        "instanceId": "creative_corner/drag_1_s1",
+        "generation": 2,
+        "snapshot": {
+          "id": "creative_corner/drag_1_s1",
+          "sourceId": "creative_corner/drag_1_s1",
+          "part": {
+            "id": "creative_corner/drag_1_s1",
+            "role": "concrete",
+            "color": 10134186,
+            "poly": [
+              [
+                -1,
+                0
+              ],
+              [
+                1,
+                0
+              ],
+              [
+                1,
+                2.4
+              ],
+              [
+                -1,
+                2.4
+              ]
+            ],
+            "z": [
+              -0.06,
+              0.06
+            ],
+            "origin": [
+              2,
+              1
+            ],
+            "yaw": -1.5707963267948966,
+            "lod": "detail",
+            "seedVal": 0.1,
+            "meta": {
+              "yawRad": -1.5707963267948966,
+              "widthM": 2,
+              "depthM": 0.12,
+              "height": 2.4,
+              "baseY": 0,
+              "origin": [
+                2,
+                1
+              ],
+              "construction": "solid"
+            }
+          },
+          "generation": 2,
+          "version": 2
+        }
+      }
+    },
+    "afterRawUndo": {
+      "rev": 3,
+      "ids": [
+        "creative_corner/drag_1_s0"
+      ]
+    }
+  },
+  "intervening": {
+    "r": {
+      "ok": true,
+      "value": {
+        "state": "COMMITTED",
+        "committed": 2,
+        "existingChildren": 0,
+        "totalNewChildren": 2,
+        "totalChildren": 2,
+        "totalTriangles": 24,
+        "ids": [
+          "creative_corner/drag_1_s0",
+          "creative_corner/drag_1_s1"
+        ]
+      }
+    },
+    "after": {
+      "rev": 2,
+      "ids": [
+        "creative_corner/drag_1_s0",
+        "creative_corner/drag_1_s1"
+      ]
+    },
+    "beforeUndo": {
+      "rev": 3,
+      "ids": [
+        "creative_corner/drag_1_s0",
+        "creative_corner/drag_1_s1",
+        "creative_corner/unrelated"
+      ]
+    },
+    "undo": {
+      "ok": true,
+      "value": {
+        "state": "STROKE_UNDONE",
+        "undoneSegments": 2,
+        "ids": [
+          "creative_corner/drag_1_s0",
+          "creative_corner/drag_1_s1"
+        ]
+      }
+    },
+    "afterUndo": {
+      "rev": 5,
+      "ids": [
+        "creative_corner/drag_1_s0"
+      ]
+    }
+  },
+  "reopen": {
+    "first": {
+      "ok": true,
+      "value": {
+        "state": "COMMITTED",
+        "committed": 1,
+        "existingChildren": 0,
+        "totalNewChildren": 50,
+        "totalChildren": 50,
+        "totalTriangles": 600,
+        "ids": [
+          "creative_corner/drag_1_s0"
+        ]
+      }
+    },
+    "second": {
+      "ok": false,
+      "error": "DUPLICATE_INSTANCE_ID:creative_corner/drag_1_s0"
+    },
+    "after": {
+      "rev": 1,
+      "ids": [
+        "creative_corner/drag_1_s0"
+      ]
+    }
+  },
+  "budget": {
+    "before": {
+      "rev": 4,
+      "ids": [
+        "creative_corner/e0",
+        "creative_corner/e1",
+        "creative_corner/e2",
+        "creative_corner/e3"
+      ]
+    },
+    "stroke": {
+      "ok": true,
+      "value": {
+        "state": "REJECTED_BUDGET",
+        "committed": 0,
+        "code": "CREATIVE_BOARD_CHILD_BUDGET",
+        "existingChildren": 980,
+        "totalChildren": 1225
+      }
+    },
+    "after": {
+      "rev": 4,
+      "ids": [
+        "creative_corner/e0",
+        "creative_corner/e1",
+        "creative_corner/e2",
+        "creative_corner/e3"
+      ]
+    }
+  },
+  "backtracking": [
+    [
+      0,
+      0
+    ],
+    [
+      8,
+      0
+    ],
+    [
+      1,
+      0
+    ]
+  ],
+  "abl": {
+    "baselineTree": "604d1054fa2711cc04cab4eb7b7995c13bf66b53",
+    "totalCpuMs": 680.0655,
+    "gpuScreenshots": "WAIT_INPUT",
+    "gpuStatus": "WAIT_INPUT_NO_WEBGL2",
+    "simplifyBudget2x2": [
+      {
+        "simp": 0,
+        "budget": 0,
+        "segments": 160,
+        "rejectsOverBudget": false
+      },
+      {
+        "simp": 1,
+        "budget": 0,
+        "segments": 1,
+        "rejectsOverBudget": false
+      },
+      {
+        "simp": 0,
+        "budget": 1,
+        "segments": 160,
+        "rejectsOverBudget": true
+      },
+      {
+        "simp": 1,
+        "budget": 1,
+        "segments": 1,
+        "rejectsOverBudget": true
+      }
+    ],
+    "celFilter2x2": [
+      {
+        "cel": 0,
+        "filter": 0,
+        "sunOut": 0.37,
+        "attenPos": 1,
+        "attenNeg": 1
+      },
+      {
+        "cel": 1,
+        "filter": 0,
+        "sunOut": 0.3333333333333333,
+        "attenPos": 1,
+        "attenNeg": 1
+      },
+      {
+        "cel": 0,
+        "filter": 1,
+        "sunOut": 0.37,
+        "attenPos": 1,
+        "attenNeg": 1
+      },
+      {
+        "cel": 1,
+        "filter": 1,
+        "sunOut": 0.3333333333333333,
+        "attenPos": 0.7338771051433773,
+        "attenNeg": 0.7338771051433773
+      }
+    ],
+    "yawCheck": {
+      "oldLateralM": 1.080211,
+      "wiredLateralM": 0.06
+    },
+    "grainCheck": {
+      "wiredAxis": "y"
+    }
+  }
+}

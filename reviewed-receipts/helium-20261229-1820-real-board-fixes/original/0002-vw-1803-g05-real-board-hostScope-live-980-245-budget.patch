@@ -1,0 +1,292 @@
+From 76d46013eb37df7ac8e4c750497a92b4fce87edf Mon Sep 17 00:00:00 2001
+From: Gemini Agent <agent@local>
+Date: Tue, 29 Dec 2026 10:12:28 +0000
+Subject: [PATCH 2/4] vw-1803(g05): real board hostScope, live 980+245 budget
+ gate, stale rev & atomic stroke undo
+
+---
+ .../drag_preview_controller.mjs               | 113 +++++++++++++++---
+ .../drag_real_board_1803.test.mjs             | 100 ++++++++++++++++
+ 2 files changed, 197 insertions(+), 16 deletions(-)
+ create mode 100644 tools/creative_corner/drag_real_board_1803.test.mjs
+
+diff --git a/tools/creative_corner/drag_preview_controller.mjs b/tools/creative_corner/drag_preview_controller.mjs
+index 62ae710..8fcb0ed 100644
+--- a/tools/creative_corner/drag_preview_controller.mjs
++++ b/tools/creative_corner/drag_preview_controller.mjs
+@@ -1,14 +1,39 @@
+-// Real G05 continuous drag-draw preview controller (VW-181/613/636/671).
+-// Guarantees zero authoritative board writes during pointerdown/pointermove/cancel;
+-// commits atomically on pointerup using real G01 DP, G02 real budget, and G04 yaw.
++// Real G05 continuous drag-draw preview controller (VW-1803 / VW-181/613/636/671).
++// Wired to REAL ManualPartTransactionPort:
++// - defaults ID prefix to `${board.hostScope}/drag` (fixes CROSS_SCOPE_ID)
++// - reads LIVE existingChildren from board.list() via deriveCreativeParts (fixes 980+245=1225 bug)
++// - tracks atomic stroke groups so undoLastStroke() rolls back ALL segments of an L-stroke
++// - supports optimistic concurrency expectedRevision via board.dispatchAt()
+ import { simplifyStrokeDP, preflightCreativeBudget } from './creative_budget_preflight.mjs';
+ import { buildWallSpecFromSegment } from './diagonal_wall_path.mjs';
+ import { buildManualPartFromSpec } from '../../research/vw_636/manualPartTransaction.mjs';
++import { deriveCreativeParts } from './creative_material_consumer.mjs';
+ 
+-export function createDragPreviewController({ board, role = 'tile', height = 2.4, depthM = 0.12, baseY = 0, construction = 'runningBond', idPrefix = 'drag_wall' } = {}) {
++function countLiveBoardChildren(board) {
++  if (typeof board.list !== 'function') return 0;
++  let total = 0;
++  for (const rec of board.list()) {
++    const part = rec?.part ?? rec;
++    total += deriveCreativeParts(part).length;
++  }
++  return total;
++}
++
++export function createDragPreviewController({
++  board,
++  role = 'tile',
++  height = 2.4,
++  depthM = 0.12,
++  baseY = 0,
++  construction = 'runningBond',
++  idPrefix,
++} = {}) {
+   if (!board || typeof board.dispatch !== 'function') throw new Error('INVALID_TRANSACTION_BOARD');
++  const scope = typeof board.hostScope === 'string' && board.hostScope ? board.hostScope : null;
++  const resolvedPrefix = idPrefix ?? (scope ? `${scope}/drag` : 'drag_wall');
+   let active = null;
+   let seq = 0;
++  const strokeHistory = [];
+ 
+   function buildPreview(points) {
+     const simplified = simplifyStrokeDP(points);
+@@ -16,7 +41,7 @@ export function createDragPreviewController({ board, role = 'tile', height = 2.4
+     const specs = [];
+     for (let i = 0; i < simplified.length - 1; i++) {
+       const spec = buildWallSpecFromSegment({
+-        id: `${idPrefix}_${seq}_s${i}`,
++        id: `${resolvedPrefix}_${seq}_s${i}`,
+         p0: simplified[i],
+         p1: simplified[i + 1],
+         role,
+@@ -28,17 +53,24 @@ export function createDragPreviewController({ board, role = 'tile', height = 2.4
+       specs.push(spec);
+       parts.push(buildManualPartFromSpec(spec));
+     }
+-    const budget = preflightCreativeBudget(parts, { existingChildren: 0 });
+-    return { simplified, specs, parts, budget };
++    const existingChildren = countLiveBoardChildren(board);
++    const budget = preflightCreativeBudget(parts, { existingChildren });
++    return { simplified, specs, parts, budget, existingChildren };
+   }
+ 
+   return {
+     get isActive() { return active !== null; },
++    get idPrefix() { return resolvedPrefix; },
++    get strokeCount() { return strokeHistory.length; },
+     pointerDown(pt) {
+       if (active) throw new Error('DRAG_ALREADY_ACTIVE');
+       if (!Array.isArray(pt) || pt.length !== 2 || !pt.every(Number.isFinite)) throw new Error('INVALID_POINTER_POINT');
+       seq++;
+-      active = { points: [[pt[0], pt[1]]], lastPreview: null };
++      active = {
++        points: [[pt[0], pt[1]]],
++        capturedRevision: typeof board.revision === 'number' ? board.revision : undefined,
++        lastPreview: null,
++      };
+       return { state: 'ACTIVE', points: active.points.length };
+     },
+     pointerMove(pt) {
+@@ -48,7 +80,13 @@ export function createDragPreviewController({ board, role = 'tile', height = 2.4
+       if (active.points.length >= 2) {
+         try {
+           active.lastPreview = buildPreview(active.points);
+-          return { state: 'PREVIEW_UPDATED', ok: active.lastPreview.budget.ok, totalNewChildren: active.lastPreview.budget.totalNewChildren ?? null, segments: active.lastPreview.parts.length };
++          return {
++            state: 'PREVIEW_UPDATED',
++            ok: active.lastPreview.budget.ok,
++            totalNewChildren: active.lastPreview.budget.totalNewChildren ?? null,
++            existingChildren: active.lastPreview.existingChildren,
++            segments: active.lastPreview.parts.length,
++          };
+         } catch (err) {
+           return { state: 'PREVIEW_DEGENERATE', ok: false, error: err.message };
+         }
+@@ -60,20 +98,63 @@ export function createDragPreviewController({ board, role = 'tile', height = 2.4
+       active = null;
+       return { state: 'CANCELLED', boardWrites: 0 };
+     },
+-    pointerUp() {
++    pointerUp({ expectedRevision } = {}) {
+       if (!active) throw new Error('NO_ACTIVE_DRAG');
++      const revCheck = expectedRevision !== undefined ? expectedRevision : active.capturedRevision;
++      if (revCheck !== undefined && typeof board.revision === 'number' && board.revision !== revCheck) {
++        active = null;
++        throw new Error('STALE_BOARD_REVISION');
++      }
+       const preview = buildPreview(active.points);
+       if (!preview.budget.ok) {
+         active = null;
+-        return { state: 'REJECTED_BUDGET', committed: 0, code: preview.budget.code, totalChildren: preview.budget.totalChildren };
++        return {
++          state: 'REJECTED_BUDGET',
++          committed: 0,
++          code: preview.budget.code,
++          existingChildren: preview.existingChildren,
++          totalChildren: preview.budget.totalChildren,
++        };
+       }
+-      const committed = [];
+-      for (const spec of preview.specs) {
+-        const res = board.dispatch({ op: 'add', hostScope: 'creative_corner', spec });
+-        committed.push(res);
++      const hostScope = scope ?? 'creative_corner';
++      const ids = [];
++      let committedCount = 0;
++      try {
++        for (const spec of preview.specs) {
++          if (typeof board.dispatchAt === 'function' && typeof board.revision === 'number') {
++            board.dispatchAt(board.revision, { op: 'add', hostScope, spec });
++          } else {
++            board.dispatch({ op: 'add', hostScope, spec });
++          }
++          ids.push(spec.id);
++          committedCount++;
++        }
++      } catch (err) {
++        // Atomic rollback of any partial writes in this stroke
++        if (typeof board.undo === 'function') {
++          for (let k = 0; k < committedCount; k++) board.undo();
++        }
++        active = null;
++        throw err;
+       }
++      strokeHistory.push({ ids, count: committedCount });
+       active = null;
+-      return { state: 'COMMITTED', committed: committed.length, totalNewChildren: preview.budget.totalNewChildren, totalTriangles: preview.budget.totalTriangles, ids: preview.specs.map((s) => s.id) };
++      return {
++        state: 'COMMITTED',
++        committed: committedCount,
++        existingChildren: preview.existingChildren,
++        totalNewChildren: preview.budget.totalNewChildren,
++        totalChildren: preview.budget.totalChildren,
++        totalTriangles: preview.budget.totalTriangles,
++        ids,
++      };
++    },
++    undoLastStroke() {
++      if (!strokeHistory.length) throw new Error('NO_STROKE_TO_UNDO');
++      if (typeof board.undo !== 'function') throw new Error('BOARD_UNDO_UNSUPPORTED');
++      const group = strokeHistory.pop();
++      for (let i = 0; i < group.count; i++) board.undo();
++      return { state: 'STROKE_UNDONE', undoneSegments: group.count, ids: group.ids };
+     },
+   };
+ }
+diff --git a/tools/creative_corner/drag_real_board_1803.test.mjs b/tools/creative_corner/drag_real_board_1803.test.mjs
+new file mode 100644
+index 0000000..dd2ffcd
+--- /dev/null
++++ b/tools/creative_corner/drag_real_board_1803.test.mjs
+@@ -0,0 +1,100 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import { ManualPartTransactionPort as Board } from '../../research/vw_636/manualPartTransaction.mjs';
++import { bakeCreativeParts } from './creative_material_consumer.mjs';
++import { createDragPreviewController } from './drag_preview_controller.mjs';
++
++test('POS-1: 17:58 counterexample - default idPrefix uses real board.hostScope (no CROSS_SCOPE_ID)', () => {
++  const b = new Board('creative_corner');
++  const c = createDragPreviewController({ board: b });
++  assert.ok(c.idPrefix.startsWith('creative_corner/'));
++  c.pointerDown([0, 0]);
++  c.pointerMove([2, 0]);
++  const r = c.pointerUp();
++  assert.equal(r.state, 'COMMITTED');
++  assert.equal(b.list().length, 1);
++});
++test('POS-2: 17:58 counterexample - 8m drag across 2/9/81/161 samples bakes exactly [0, 8] and 175 children', () => {
++  for (const n of [2, 9, 81, 161]) {
++    const b = new Board('creative_corner');
++    const c = createDragPreviewController({ board: b });
++    c.pointerDown([0, 0]);
++    for (let i = 1; i < n; i++) c.pointerMove([(8 * i) / (n - 1), 0]);
++    c.pointerUp();
++    const g = bakeCreativeParts(b.list().map((x) => x.part));
++    try {
++      const a = g.geometry.attributes.position.array;
++      let minX = Infinity, maxX = -Infinity;
++      for (let i = 0; i < a.length; i += 3) {
++        if (a[i] < minX) minX = a[i];
++        if (a[i] > maxX) maxX = a[i];
++      }
++      assert.equal(g.totalChildren, 175);
++      assert.ok(Math.abs(minX - 0) < 1e-5, `n=${n} minX=${minX}`);
++      assert.ok(Math.abs(maxX - 8) < 1e-5, `n=${n} maxX=${maxX}`);
++    } finally {
++      g.geometry.dispose();
++    }
++  }
++});
++test('POS-3: 17:58 counterexample - L-stroke undoLastStroke atomically reverts BOTH segments to 0 parts', () => {
++  const b = new Board('creative_corner');
++  const c = createDragPreviewController({ board: b, construction: 'solid', role: 'concrete' });
++  c.pointerDown([0, 0]);
++  c.pointerMove([2, 0]);
++  c.pointerMove([2, 2]);
++  const r = c.pointerUp();
++  assert.equal(r.committed, 2);
++  assert.equal(b.list().length, 2);
++  const u = c.undoLastStroke();
++  assert.equal(u.undoneSegments, 2);
++  assert.equal(b.list().length, 0);
++});
++test('POS-4: cancel leaves real board completely untouched (same revision, 0 parts)', () => {
++  const b = new Board('creative_corner');
++  const rev0 = b.revision;
++  const c = createDragPreviewController({ board: b });
++  c.pointerDown([0, 0]);
++  c.pointerMove([8, 0]);
++  c.cancel();
++  assert.equal(b.list().length, 0);
++  assert.equal(b.revision, rev0);
++});
++test('NEG-1: 17:58 counterexample - real board with 980 children REJECTS adding 245 (1225>1024) with 0 writes', () => {
++  const b = new Board('creative_corner');
++  for (let i = 0; i < 4; i++) {
++    b.create({ id: `creative_corner/e${i}`, role: 'tile', widthM: 8, height: 3.2, depthM: 0.12, construction: 'runningBond' });
++  }
++  const revBefore = b.revision;
++  const c = createDragPreviewController({ board: b, role: 'tile', height: 3.2, construction: 'runningBond' });
++  c.pointerDown([0, 0]);
++  c.pointerMove([8, 0]);
++  const r = c.pointerUp();
++  assert.equal(r.state, 'REJECTED_BUDGET');
++  assert.equal(r.existingChildren, 980);
++  assert.equal(r.totalChildren, 1225);
++  assert.equal(b.list().length, 4);
++  assert.equal(b.revision, revBefore);
++});
++test('NEG-2: stale board revision during drag throws STALE_BOARD_REVISION with 0 writes', () => {
++  const b = new Board('creative_corner');
++  const c = createDragPreviewController({ board: b, construction: 'solid', role: 'concrete' });
++  c.pointerDown([0, 0]);
++  c.pointerMove([2, 0]);
++  b.create({ id: 'creative_corner/interloper', role: 'concrete', widthM: 1, height: 1, depthM: 0.12, construction: 'solid' });
++  assert.throws(() => c.pointerUp(), /STALE_BOARD_REVISION/);
++  assert.equal(b.list().length, 1);
++});
++test('NEG-3: explicit wrong idPrefix still rejected by real board CROSS_SCOPE_ID', () => {
++  const b = new Board('creative_corner');
++  const c = createDragPreviewController({ board: b, idPrefix: 'other_scope/bad' });
++  c.pointerDown([0, 0]);
++  c.pointerMove([2, 0]);
++  assert.throws(() => c.pointerUp(), /CROSS_SCOPE_ID/);
++  assert.equal(b.list().length, 0);
++});
++test('NEG-4: undoLastStroke when empty throws NO_STROKE_TO_UNDO', () => {
++  const b = new Board('creative_corner');
++  const c = createDragPreviewController({ board: b });
++  assert.throws(() => c.undoLastStroke(), /NO_STROKE_TO_UNDO/);
++});
+-- 
+2.39.5
+
