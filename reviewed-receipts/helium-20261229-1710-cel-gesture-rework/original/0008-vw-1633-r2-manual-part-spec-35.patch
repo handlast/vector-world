@@ -1,0 +1,163 @@
+From e507a24f48743b991040401d521d739db575e9c3 Mon Sep 17 00:00:00 2001
+From: Gemini Agent <agent@local>
+Date: Tue, 29 Dec 2026 08:53:37 +0000
+Subject: [PATCH] fix(vw-1633-r2): align manual part spec to
+ height/depthM/origin and 35/35
+
+---
+ research/vw_1633_r2/manualPartSpec35.mjs      | 42 +++++++++
+ research/vw_1633_r2/test_manualPartSpec35.mjs | 93 +++++++++++++++++++
+ 2 files changed, 135 insertions(+)
+ create mode 100644 research/vw_1633_r2/manualPartSpec35.mjs
+ create mode 100644 research/vw_1633_r2/test_manualPartSpec35.mjs
+
+diff --git a/research/vw_1633_r2/manualPartSpec35.mjs b/research/vw_1633_r2/manualPartSpec35.mjs
+new file mode 100644
+index 0000000..391d63c
+--- /dev/null
++++ b/research/vw_1633_r2/manualPartSpec35.mjs
+@@ -0,0 +1,42 @@
++// 1633 R2 Rework (VW-671 / 636 / 613)
++// Matches real buildManualPartFromSpec contract (height, depthM, origin) & 35/35 real CONSTRUCTION_LABELS.
++// Recomputes length strictly from endpoints; rejects claimedLengthM mismatch and plank.
++export const REAL_MATERIALS = Object.freeze(['wood', 'tile', 'concrete', 'metal', 'glass']);
++export const REAL_CONSTRUCTIONS = Object.freeze([
++  'solid', 'slats', 'runningBond', 'precast', 'thinRibs', 'openFrame', 'glazedFrame',
++]);
++
++export function buildCanonicalManualSpec(input) {
++  if (!input || typeof input !== 'object') throw new TypeError('INVALID_INPUT');
++  const { start, end, height, depthM, material, construction, claimedLengthM } = input;
++  if (!Array.isArray(start) || start.length !== 3 || !start.every(Number.isFinite)) {
++    throw new TypeError('INVALID_START_ORIGIN');
++  }
++  if (!Array.isArray(end) || end.length !== 3 || !end.every(Number.isFinite)) {
++    throw new TypeError('INVALID_END_ORIGIN');
++  }
++  if (!REAL_MATERIALS.includes(material)) throw new TypeError(`UNKNOWN_MATERIAL:${String(material)}`);
++  if (!REAL_CONSTRUCTIONS.includes(construction)) throw new TypeError(`UNKNOWN_CONSTRUCTION:${String(construction)}`);
++  if (!Number.isFinite(height) || height <= 0 || height > 20) throw new RangeError('INVALID_HEIGHT');
++  if (!Number.isFinite(depthM) || depthM <= 0 || depthM > 5) throw new RangeError('INVALID_DEPTH_M');
++
++  const dx = end[0] - start[0];
++  const dz = end[2] - start[2];
++  const trueLengthM = Math.hypot(dx, dz);
++  if (trueLengthM <= 1e-3) throw new RangeError('ZERO_LENGTH_SEGMENT');
++  if (claimedLengthM !== undefined) {
++    if (!Number.isFinite(claimedLengthM) || Math.abs(claimedLengthM - trueLengthM) > 1e-3) {
++      throw new Error('CLAIMED_LENGTH_MISMATCH');
++    }
++  }
++  return Object.freeze({
++    origin: Object.freeze([(start[0] + end[0]) * 0.5, start[1], (start[2] + end[2]) * 0.5]),
++    yaw: Number(Math.atan2(dz, dx).toFixed(6)),
++    widthM: Number(trueLengthM.toFixed(6)),
++    height,
++    depthM,
++    material,
++    construction,
++    comboKey: `${material}:${construction}`,
++  });
++}
+diff --git a/research/vw_1633_r2/test_manualPartSpec35.mjs b/research/vw_1633_r2/test_manualPartSpec35.mjs
+new file mode 100644
+index 0000000..c3c954a
+--- /dev/null
++++ b/research/vw_1633_r2/test_manualPartSpec35.mjs
+@@ -0,0 +1,93 @@
++import assert from 'node:assert/strict';
++import { performance } from 'node:perf_hooks';
++import { REAL_MATERIALS, REAL_CONSTRUCTIONS, buildCanonicalManualSpec } from './manualPartSpec35.mjs';
++
++const t0 = performance.now();
++let passed = 0;
++function test(name, fn) { fn(); passed += 1; }
++
++// 8 Positive
++test('pos1: accepts ALL 35/35 real combos including thinRibs', () => {
++  const seen = new Set();
++  for (const m of REAL_MATERIALS) {
++    for (const c of REAL_CONSTRUCTIONS) {
++      seen.add(buildCanonicalManualSpec({ start: [0, 0, 0], end: [4, 0, 0], height: 2.4, depthM: 0.24, material: m, construction: c }).comboKey);
++    }
++  }
++  assert.equal(seen.size, 35);
++  assert.ok(seen.has('concrete:thinRibs'));
++});
++test('pos2: computes midpoint origin and yaw for diagonal segment', () => {
++  const s = buildCanonicalManualSpec({ start: [0, 1, 0], end: [3, 1, 4], height: 2.4, depthM: 0.2, material: 'tile', construction: 'runningBond' });
++  assert.deepEqual([...s.origin], [1.5, 1, 2]);
++  assert.equal(s.widthM, 5);
++});
++test('pos3: accepts matching claimedLengthM', () => {
++  const s = buildCanonicalManualSpec({ start: [0, 0, 0], end: [6, 0, 0], height: 2.4, depthM: 0.2, material: 'wood', construction: 'solid', claimedLengthM: 6 });
++  assert.equal(s.widthM, 6);
++});
++test('pos4: uses real height and depthM field names (no UNKNOWN_FIELD:kind)', () => {
++  const s = buildCanonicalManualSpec({ start: [0, 0, 0], end: [2, 0, 0], height: 1.2, depthM: 0.15, material: 'metal', construction: 'openFrame' });
++  assert.equal(s.height, 1.2);
++  assert.equal(s.depthM, 0.15);
++  assert.equal('kind' in s, false);
++});
++test('pos5: glass:glazedFrame valid', () => {
++  const s = buildCanonicalManualSpec({ start: [0, 0, 0], end: [2, 0, 0], height: 2.0, depthM: 0.08, material: 'glass', construction: 'glazedFrame' });
++  assert.equal(s.comboKey, 'glass:glazedFrame');
++});
++test('pos6: reverse direction yields exact same widthM', () => {
++  const a = buildCanonicalManualSpec({ start: [0, 0, 0], end: [4, 0, 0], height: 2, depthM: 0.2, material: 'wood', construction: 'slats' });
++  const b = buildCanonicalManualSpec({ start: [4, 0, 0], end: [0, 0, 0], height: 2, depthM: 0.2, material: 'wood', construction: 'slats' });
++  assert.equal(a.widthM, b.widthM);
++});
++test('pos7: output is frozen', () => {
++  const s = buildCanonicalManualSpec({ start: [0, 0, 0], end: [2, 0, 0], height: 2, depthM: 0.2, material: 'concrete', construction: 'precast' });
++  assert.equal(Object.isFrozen(s), true);
++  assert.equal(Object.isFrozen(s.origin), true);
++});
++test('pos8: elevated start Y preserved in origin', () => {
++  const s = buildCanonicalManualSpec({ start: [0, 3.2, 0], end: [2, 3.2, 0], height: 2.4, depthM: 0.2, material: 'tile', construction: 'solid' });
++  assert.equal(s.origin[1], 3.2);
++});
++
++// 12 Negative
++test('neg1: rejects inflated claimedLengthM mismatch', () => {
++  assert.throws(() => buildCanonicalManualSpec({ start: [0, 0, 0], end: [2, 0, 0], height: 2, depthM: 0.2, material: 'wood', construction: 'solid', claimedLengthM: 8 }), /CLAIMED_LENGTH_MISMATCH/);
++});
++test('neg2: rejects negative claimedLengthM', () => {
++  assert.throws(() => buildCanonicalManualSpec({ start: [0, 0, 0], end: [2, 0, 0], height: 2, depthM: 0.2, material: 'wood', construction: 'solid', claimedLengthM: -2 }), /CLAIMED_LENGTH_MISMATCH/);
++});
++test('neg3: rejects fake construction plank', () => {
++  assert.throws(() => buildCanonicalManualSpec({ start: [0, 0, 0], end: [2, 0, 0], height: 2, depthM: 0.2, material: 'wood', construction: 'plank' }), /UNKNOWN_CONSTRUCTION/);
++});
++test('neg4: rejects fake material brick', () => {
++  assert.throws(() => buildCanonicalManualSpec({ start: [0, 0, 0], end: [2, 0, 0], height: 2, depthM: 0.2, material: 'brick', construction: 'solid' }), /UNKNOWN_MATERIAL/);
++});
++test('neg5: rejects zero-length segment', () => {
++  assert.throws(() => buildCanonicalManualSpec({ start: [1, 0, 1], end: [1, 0, 1], height: 2, depthM: 0.2, material: 'wood', construction: 'solid' }), /ZERO_LENGTH_SEGMENT/);
++});
++test('neg6: rejects null input', () => {
++  assert.throws(() => buildCanonicalManualSpec(null), /INVALID_INPUT/);
++});
++test('neg7: rejects invalid start', () => {
++  assert.throws(() => buildCanonicalManualSpec({ start: [0, 0], end: [2, 0, 0], height: 2, depthM: 0.2, material: 'wood', construction: 'solid' }), /INVALID_START_ORIGIN/);
++});
++test('neg8: rejects NaN end', () => {
++  assert.throws(() => buildCanonicalManualSpec({ start: [0, 0, 0], end: [NaN, 0, 0], height: 2, depthM: 0.2, material: 'wood', construction: 'solid' }), /INVALID_END_ORIGIN/);
++});
++test('neg9: rejects zero height', () => {
++  assert.throws(() => buildCanonicalManualSpec({ start: [0, 0, 0], end: [2, 0, 0], height: 0, depthM: 0.2, material: 'wood', construction: 'solid' }), /INVALID_HEIGHT/);
++});
++test('neg10: rejects negative height', () => {
++  assert.throws(() => buildCanonicalManualSpec({ start: [0, 0, 0], end: [2, 0, 0], height: -2, depthM: 0.2, material: 'wood', construction: 'solid' }), /INVALID_HEIGHT/);
++});
++test('neg11: rejects zero depthM', () => {
++  assert.throws(() => buildCanonicalManualSpec({ start: [0, 0, 0], end: [2, 0, 0], height: 2, depthM: 0, material: 'wood', construction: 'solid' }), /INVALID_DEPTH_M/);
++});
++test('neg12: rejects huge depthM', () => {
++  assert.throws(() => buildCanonicalManualSpec({ start: [0, 0, 0], end: [2, 0, 0], height: 2, depthM: 10, material: 'wood', construction: 'solid' }), /INVALID_DEPTH_M/);
++});
++
++const ms = performance.now() - t0;
++console.log(`PASS test_manualPartSpec35: ${passed}/20 (${ms.toFixed(3)} ms)`);
+-- 
+2.39.5
+

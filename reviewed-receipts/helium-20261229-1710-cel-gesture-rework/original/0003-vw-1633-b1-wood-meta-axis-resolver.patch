@@ -1,0 +1,150 @@
+From 2ed753ae590038fc8bf3c4c0488b4fb923edab76 Mon Sep 17 00:00:00 2001
+From: Gemini Agent <agent@local>
+Date: Tue, 29 Dec 2026 08:53:37 +0000
+Subject: [PATCH] fix(vw-1633-b1): resolve wood axis from real role/partType
+ metadata
+
+---
+ .../vw_1633_b1/test_woodMetaAxisResolver.mjs  | 78 +++++++++++++++++++
+ research/vw_1633_b1/woodMetaAxisResolver.mjs  | 44 +++++++++++
+ 2 files changed, 122 insertions(+)
+ create mode 100644 research/vw_1633_b1/test_woodMetaAxisResolver.mjs
+ create mode 100644 research/vw_1633_b1/woodMetaAxisResolver.mjs
+
+diff --git a/research/vw_1633_b1/test_woodMetaAxisResolver.mjs b/research/vw_1633_b1/test_woodMetaAxisResolver.mjs
+new file mode 100644
+index 0000000..6016048
+--- /dev/null
++++ b/research/vw_1633_b1/test_woodMetaAxisResolver.mjs
+@@ -0,0 +1,78 @@
++import assert from 'node:assert/strict';
++import { performance } from 'node:perf_hooks';
++import { resolveRealWoodAxis, classifyFaceFromAxis } from './woodMetaAxisResolver.mjs';
++
++const t0 = performance.now();
++let passed = 0;
++function test(name, fn) { fn(); passed += 1; }
++
++// 8 Positive
++test('pos1: maps real post without structuralKind via role', () => {
++  assert.deepEqual(resolveRealWoodAxis({ id: 'p1', role: 'post' }), [0, 1, 0]);
++});
++test('pos2: maps real beam via partType', () => {
++  assert.deepEqual(resolveRealWoodAxis({ id: 'b1', partType: 'beam' }), [1, 0, 0]);
++});
++test('pos3: maps structuralKind pillar', () => {
++  assert.deepEqual(resolveRealWoodAxis({ structuralKind: 'pillar' }), [0, 1, 0]);
++});
++test('pos4: explicitAxis overrides role and normalizes', () => {
++  const a = resolveRealWoodAxis({ role: 'post', explicitAxis: [0, 0, 5] });
++  assert.deepEqual(a, [0, 0, 1]);
++});
++test('pos5: top face of vertical pillar is end_grain', () => {
++  const axis = resolveRealWoodAxis({ role: 'post' });
++  assert.equal(classifyFaceFromAxis([0, 1, 0], axis), 'end_grain');
++});
++test('pos6: side face of vertical pillar is side', () => {
++  const axis = resolveRealWoodAxis({ role: 'post' });
++  assert.equal(classifyFaceFromAxis([1, 0, 0], axis), 'side');
++});
++test('pos7: slat maps to vertical axis', () => {
++  assert.deepEqual(resolveRealWoodAxis({ partType: 'slat' }), [0, 1, 0]);
++});
++test('pos8: lintel/rail map to horizontal axis', () => {
++  assert.deepEqual(resolveRealWoodAxis({ role: 'lintel' }), [1, 0, 0]);
++  assert.deepEqual(resolveRealWoodAxis({ role: 'rail' }), [1, 0, 0]);
++});
++
++// 12 Negative
++test('neg1: refuses bare dims without metadata (no aspect ratio guess)', () => {
++  assert.throws(() => resolveRealWoodAxis({ dims: [0.28, 2.09, 0.28] }), /MISSING_WOOD_AXIS_METADATA/);
++});
++test('neg2: rejects null part', () => {
++  assert.throws(() => resolveRealWoodAxis(null), /INVALID_PART/);
++});
++test('neg3: rejects unknown role wall', () => {
++  assert.throws(() => resolveRealWoodAxis({ role: 'wall' }), /MISSING_WOOD_AXIS_METADATA/);
++});
++test('neg4: rejects unknown partType roof', () => {
++  assert.throws(() => resolveRealWoodAxis({ partType: 'roof' }), /MISSING_WOOD_AXIS_METADATA/);
++});
++test('neg5: rejects non-array explicitAxis', () => {
++  assert.throws(() => resolveRealWoodAxis({ explicitAxis: 'y' }), /INVALID_EXPLICIT_AXIS/);
++});
++test('neg6: rejects short explicitAxis', () => {
++  assert.throws(() => resolveRealWoodAxis({ explicitAxis: [1, 0] }), /INVALID_EXPLICIT_AXIS/);
++});
++test('neg7: rejects NaN explicitAxis', () => {
++  assert.throws(() => resolveRealWoodAxis({ explicitAxis: [NaN, 1, 0] }), /INVALID_EXPLICIT_AXIS/);
++});
++test('neg8: rejects zero explicitAxis', () => {
++  assert.throws(() => resolveRealWoodAxis({ explicitAxis: [0, 0, 0] }), /ZERO_EXPLICIT_AXIS/);
++});
++test('neg9: rejects non-array faceNormal', () => {
++  assert.throws(() => classifyFaceFromAxis(null, [0, 1, 0]), /INVALID_FACE_NORMAL/);
++});
++test('neg10: rejects NaN faceNormal', () => {
++  assert.throws(() => classifyFaceFromAxis([0, NaN, 1], [0, 1, 0]), /INVALID_FACE_NORMAL/);
++});
++test('neg11: rejects zero faceNormal', () => {
++  assert.throws(() => classifyFaceFromAxis([0, 0, 0], [0, 1, 0]), /ZERO_FACE_NORMAL/);
++});
++test('neg12: rejects prototype key toString as role', () => {
++  assert.throws(() => resolveRealWoodAxis({ role: 'toString' }), /MISSING_WOOD_AXIS_METADATA/);
++});
++
++const ms = performance.now() - t0;
++console.log(`PASS test_woodMetaAxisResolver: ${passed}/20 (${ms.toFixed(3)} ms)`);
+diff --git a/research/vw_1633_b1/woodMetaAxisResolver.mjs b/research/vw_1633_b1/woodMetaAxisResolver.mjs
+new file mode 100644
+index 0000000..2637d71
+--- /dev/null
++++ b/research/vw_1633_b1/woodMetaAxisResolver.mjs
+@@ -0,0 +1,44 @@
++// 1633 B1 Rework (VW-187 / 393 / 430 / 431 / 671)
++// Real engine pillars lack structuralKind; maps from existing source metadata (role/partType/explicitAxis).
++// NEVER guesses grain axis from bounding-box aspect ratio (2.09 -> 2.11 safe).
++const ROLE_TO_AXIS = Object.freeze({
++  pillar: [0, 1, 0],
++  post: [0, 1, 0],
++  column_post: [0, 1, 0],
++  beam: [1, 0, 0],
++  lintel: [1, 0, 0],
++  rail: [1, 0, 0],
++  panel: [1, 0, 0],
++  slat: [0, 1, 0],
++});
++
++export function resolveRealWoodAxis(part) {
++  if (!part || typeof part !== 'object') throw new TypeError('INVALID_PART');
++  if (part.explicitAxis !== undefined) {
++    if (!Array.isArray(part.explicitAxis) || part.explicitAxis.length !== 3 || !part.explicitAxis.every(Number.isFinite)) {
++      throw new TypeError('INVALID_EXPLICIT_AXIS');
++    }
++    const len = Math.hypot(part.explicitAxis[0], part.explicitAxis[1], part.explicitAxis[2]);
++    if (len <= 1e-6) throw new RangeError('ZERO_EXPLICIT_AXIS');
++    return [part.explicitAxis[0] / len, part.explicitAxis[1] / len, part.explicitAxis[2] / len];
++  }
++  const key = part.structuralKind ?? part.role ?? part.partType;
++  if (typeof key !== 'string' || !Object.prototype.hasOwnProperty.call(ROLE_TO_AXIS, key)) {
++    throw new Error(`MISSING_WOOD_AXIS_METADATA:${String(key)}`);
++  }
++  return ROLE_TO_AXIS[key].slice();
++}
++
++export function classifyFaceFromAxis(faceNormal, grainAxis) {
++  if (!Array.isArray(faceNormal) || faceNormal.length !== 3 || !faceNormal.every(Number.isFinite)) {
++    throw new TypeError('INVALID_FACE_NORMAL');
++  }
++  const nLen = Math.hypot(faceNormal[0], faceNormal[1], faceNormal[2]);
++  if (nLen <= 1e-6) throw new RangeError('ZERO_FACE_NORMAL');
++  const dot = Math.abs(
++    (faceNormal[0] / nLen) * grainAxis[0] +
++    (faceNormal[1] / nLen) * grainAxis[1] +
++    (faceNormal[2] / nLen) * grainAxis[2]
++  );
++  return dot > 0.7071 ? 'end_grain' : 'side';
++}
+-- 
+2.39.5
+

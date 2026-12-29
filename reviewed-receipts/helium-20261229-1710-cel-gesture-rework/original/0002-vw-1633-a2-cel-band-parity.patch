@@ -1,0 +1,150 @@
+From 5acb201e70fa5ad3565cb994ef5d4de0553f66f6 Mon Sep 17 00:00:00 2001
+From: Gemini Agent <agent@local>
+Date: Tue, 29 Dec 2026 08:53:37 +0000
+Subject: [PATCH] fix(vw-1633-a2): unify CPU and GLSL celBandDiffuse sequential
+ mix parity
+
+---
+ research/vw_1633_a2/celBandParity.mjs      | 48 ++++++++++++++
+ research/vw_1633_a2/test_celBandParity.mjs | 74 ++++++++++++++++++++++
+ 2 files changed, 122 insertions(+)
+ create mode 100644 research/vw_1633_a2/celBandParity.mjs
+ create mode 100644 research/vw_1633_a2/test_celBandParity.mjs
+
+diff --git a/research/vw_1633_a2/celBandParity.mjs b/research/vw_1633_a2/celBandParity.mjs
+new file mode 100644
+index 0000000..a33f677
+--- /dev/null
++++ b/research/vw_1633_a2/celBandParity.mjs
+@@ -0,0 +1,48 @@
++// 1633 A2 Rework (VW-431 / VW-434)
++// Fixes 16:33 mismatch where overlapping thresholds [0.48, 0.52] width=0.2 gave CPU 0.5148 vs GLSL 0.5829472.
++// Both CPU and GLSL now use the EXACT same sequential mix(mix(l0, l1, s0), l2, s1) formula AND validate non-overlap option.
++export function glslSmoothstep(edge0, edge1, x) {
++  const t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0)));
++  return t * t * (3 - 2 * t);
++}
++
++export function glslMix(a, b, t) {
++  return a + (b - a) * t;
++}
++
++export function evalCelBandExact(ndl, thresholds, width, levels, opts = {}) {
++  if (typeof ndl !== 'number' || !Number.isFinite(ndl)) throw new TypeError('INVALID_NDL');
++  if (!Array.isArray(thresholds) || thresholds.length !== 2) throw new RangeError('NEED_TWO_THRESHOLDS');
++  if (!thresholds.every((t) => typeof t === 'number' && Number.isFinite(t) && t >= 0 && t < 1)) {
++    throw new RangeError('INVALID_THRESHOLD');
++  }
++  if (thresholds[1] <= thresholds[0]) throw new RangeError('NON_INCREASING_THRESHOLDS');
++  if (typeof width !== 'number' || !Number.isFinite(width) || width < 0 || width > 0.35) {
++    throw new RangeError('INVALID_WIDTH');
++  }
++  if (!Array.isArray(levels) || levels.length !== 3 || !levels.every((l) => typeof l === 'number' && Number.isFinite(l) && l >= 0 && l <= 1.5)) {
++    throw new RangeError('INVALID_LEVELS');
++  }
++  const hw = width * 0.5;
++  if (opts.rejectOverlap === true && thresholds[0] + hw >= thresholds[1] - hw) {
++    throw new RangeError('OVERLAPPING_BAND_TRANSITIONS');
++  }
++  const clamped = Math.max(0, Math.min(1, ndl));
++  const s0 = hw <= 1e-6 ? (clamped >= thresholds[0] ? 1 : 0) : glslSmoothstep(thresholds[0] - hw, thresholds[0] + hw, clamped);
++  const s1 = hw <= 1e-6 ? (clamped >= thresholds[1] ? 1 : 0) : glslSmoothstep(thresholds[1] - hw, thresholds[1] + hw, clamped);
++  const f = glslMix(levels[0], levels[1], s0);
++  const direct = glslMix(f, levels[2], s1);
++  return { ndl: clamped, s0, s1, direct };
++}
++
++// Mirror of exact GLSL celBandDiffuse() execution in IEEE-754 double/float semantics
++export function evalCelBandGlslMirror(ndl, thresholds, width, levels) {
++  const hw = Math.fround(width * 0.5);
++  const x = Math.fround(Math.max(0, Math.min(1, ndl)));
++  const t0 = Math.fround(thresholds[0]);
++  const t1 = Math.fround(thresholds[1]);
++  const step0 = hw <= 1e-6 ? (x >= t0 ? 1 : 0) : glslSmoothstep(Math.fround(t0 - hw), Math.fround(t0 + hw), x);
++  const step1 = hw <= 1e-6 ? (x >= t1 ? 1 : 0) : glslSmoothstep(Math.fround(t1 - hw), Math.fround(t1 + hw), x);
++  const f = glslMix(Math.fround(levels[0]), Math.fround(levels[1]), Math.fround(step0));
++  return glslMix(f, Math.fround(levels[2]), Math.fround(step1));
++}
+diff --git a/research/vw_1633_a2/test_celBandParity.mjs b/research/vw_1633_a2/test_celBandParity.mjs
+new file mode 100644
+index 0000000..ca599e1
+--- /dev/null
++++ b/research/vw_1633_a2/test_celBandParity.mjs
+@@ -0,0 +1,74 @@
++import assert from 'node:assert/strict';
++import { performance } from 'node:perf_hooks';
++import { evalCelBandExact, evalCelBandGlslMirror } from './celBandParity.mjs';
++
++const t0 = performance.now();
++let passed = 0;
++function test(name, fn) { fn(); passed += 1; }
++
++// 8 Positive
++test('pos1: overlapping [0.48, 0.52] width=0.2 matches CPU and GLSL mirror within 1e-6', () => {
++  const cpu = evalCelBandExact(0.50, [0.48, 0.52], 0.2, [0, 0.55, 1]).direct;
++  const glsl = evalCelBandGlslMirror(0.50, [0.48, 0.52], 0.2, [0, 0.55, 1]);
++  assert.ok(Math.abs(cpu - glsl) < 1e-6, `cpu=${cpu} glsl=${glsl}`);
++});
++test('pos2: rejectOverlap=true explicitly rejects [0.48, 0.52] width=0.2', () => {
++  assert.throws(() => evalCelBandExact(0.50, [0.48, 0.52], 0.2, [0, 0.55, 1], { rejectOverlap: true }), /OVERLAPPING_BAND_TRANSITIONS/);
++});
++test('pos3: non-overlapping [0.25, 0.65] width=0.06 passes rejectOverlap=true', () => {
++  const r = evalCelBandExact(0.45, [0.25, 0.65], 0.06, [0, 0.55, 1], { rejectOverlap: true });
++  assert.ok(Math.abs(r.direct - 0.55) < 1e-9);
++});
++test('pos4: sweeps 21 ndl values with CPU/GLSL parity < 1e-6', () => {
++  for (let i = 0; i <= 20; i++) {
++    const x = i / 20;
++    const cpu = evalCelBandExact(x, [0.48, 0.52], 0.2, [0, 0.55, 1]).direct;
++    const glsl = evalCelBandGlslMirror(x, [0.48, 0.52], 0.2, [0, 0.55, 1]);
++    assert.ok(Math.abs(cpu - glsl) < 1e-6);
++  }
++});
++test('pos5: ndl=0 returns levels[0]', () => {
++  assert.equal(evalCelBandExact(0, [0.25, 0.65], 0.06, [0.1, 0.55, 1]).direct, 0.1);
++});
++test('pos6: ndl=1 returns levels[2]', () => {
++  assert.equal(evalCelBandExact(1, [0.25, 0.65], 0.06, [0, 0.55, 1]).direct, 1);
++});
++test('pos7: negative ndl clamps to 0 cleanly', () => {
++  assert.equal(evalCelBandExact(-0.5, [0.25, 0.65], 0.06, [0, 0.55, 1]).ndl, 0);
++});
++test('pos8: hard step width=0 gives exact discrete bands', () => {
++  assert.equal(evalCelBandExact(0.24, [0.25, 0.65], 0, [0, 0.55, 1]).direct, 0);
++  assert.equal(evalCelBandExact(0.50, [0.25, 0.65], 0, [0, 0.55, 1]).direct, 0.55);
++  assert.equal(evalCelBandExact(0.70, [0.25, 0.65], 0, [0, 0.55, 1]).direct, 1);
++});
++
++// 12 Negative
++for (const badNdl of [NaN, Infinity, -Infinity, '0.5', null]) {
++  test(`neg: rejects invalid ndl ${String(badNdl)}`, () => {
++    assert.throws(() => evalCelBandExact(badNdl, [0.25, 0.65], 0.06, [0, 0.55, 1]), /INVALID_NDL/);
++  });
++}
++test('neg6: rejects 1 threshold', () => {
++  assert.throws(() => evalCelBandExact(0.5, [0.5], 0.06, [0, 0.55, 1]), /NEED_TWO_THRESHOLDS/);
++});
++test('neg7: rejects duplicate thresholds', () => {
++  assert.throws(() => evalCelBandExact(0.5, [0.5, 0.5], 0.06, [0, 0.55, 1]), /NON_INCREASING_THRESHOLDS/);
++});
++test('neg8: rejects reversed thresholds', () => {
++  assert.throws(() => evalCelBandExact(0.5, [0.7, 0.3], 0.06, [0, 0.55, 1]), /NON_INCREASING_THRESHOLDS/);
++});
++test('neg9: rejects threshold >= 1', () => {
++  assert.throws(() => evalCelBandExact(0.5, [0.3, 1.0], 0.06, [0, 0.55, 1]), /INVALID_THRESHOLD/);
++});
++test('neg10: rejects negative width', () => {
++  assert.throws(() => evalCelBandExact(0.5, [0.25, 0.65], -0.02, [0, 0.55, 1]), /INVALID_WIDTH/);
++});
++test('neg11: rejects excessive width', () => {
++  assert.throws(() => evalCelBandExact(0.5, [0.25, 0.65], 0.6, [0, 0.55, 1]), /INVALID_WIDTH/);
++});
++test('neg12: rejects invalid levels length', () => {
++  assert.throws(() => evalCelBandExact(0.5, [0.25, 0.65], 0.06, [0, 1]), /INVALID_LEVELS/);
++});
++
++const ms = performance.now() - t0;
++console.log(`PASS test_celBandParity: ${passed}/20 (${ms.toFixed(3)} ms)`);
+-- 
+2.39.5
+

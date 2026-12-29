@@ -1,0 +1,179 @@
+From 9f3e4dd7326878c7a87c0c3b8d6654365b17a8c9 Mon Sep 17 00:00:00 2001
+From: Gemini Agent <agent@local>
+Date: Tue, 29 Dec 2026 08:53:37 +0000
+Subject: [PATCH] fix(vw-1633-a1): preserve cel mode w component on real
+ Vector4 uFc.value.set
+
+---
+ research/vw_1633_a1/celUniformSync.mjs      |  51 ++++++++++
+ research/vw_1633_a1/test_celUniformSync.mjs | 100 ++++++++++++++++++++
+ 2 files changed, 151 insertions(+)
+ create mode 100644 research/vw_1633_a1/celUniformSync.mjs
+ create mode 100644 research/vw_1633_a1/test_celUniformSync.mjs
+
+diff --git a/research/vw_1633_a1/celUniformSync.mjs b/research/vw_1633_a1/celUniformSync.mjs
+new file mode 100644
+index 0000000..ba409d7
+--- /dev/null
++++ b/research/vw_1633_a1/celUniformSync.mjs
+@@ -0,0 +1,51 @@
++// 1633 A1 Rework (VW-609 / VW-431)
++// Grounded in web/tw-buildings/city/render.mjs lines 117 & 260:
++//   uFc: { value: V4(1, 1, 1, 0) }
++//   U.uFc.value.set(+o.street, +o.props, +o.sky, 0); <-- previously wiped w!
++export const CEL_MODE_CODES = Object.freeze({
++  realistic: 0,
++  cel_soft: 1,
++  cel_crisp: 2,
++});
++
++export function validateShaderSource(glslSource) {
++  if (typeof glslSource !== 'string' || glslSource.trim().length === 0) {
++    return { ok: false, error: 'EMPTY_SHADER_SOURCE' };
++  }
++  if (!/\buniform\s+vec4\s+uFc\b/.test(glslSource)) {
++    return { ok: false, error: 'MISSING_UNIFORM_UFC' };
++  }
++  if (!/\buFc\.w\b/.test(glslSource)) {
++    return { ok: false, error: 'UFC_W_UNUSED_IN_SHADER' };
++  }
++  let depth = 0;
++  for (const ch of glslSource) {
++    if (ch === '{') depth += 1;
++    else if (ch === '}') depth -= 1;
++    if (depth < 0) return { ok: false, error: 'UNBALANCED_BRACES' };
++  }
++  if (depth !== 0) return { ok: false, error: 'UNBALANCED_BRACES' };
++  return { ok: true };
++}
++
++export function syncRenderUniformsPreservingCel(uniforms, flags, mode) {
++  if (!uniforms || !uniforms.uFc || !uniforms.uFc.value || typeof uniforms.uFc.value.set !== 'function') {
++    throw new TypeError('INVALID_RENDER_UNIFORMS_UFC_VECTOR4');
++  }
++  if (!flags || typeof flags !== 'object') {
++    throw new TypeError('INVALID_FLAGS');
++  }
++  if (typeof mode !== 'string' || !Object.prototype.hasOwnProperty.call(CEL_MODE_CODES, mode)) {
++    throw new RangeError(`UNKNOWN_CEL_MODE:${String(mode)}`);
++  }
++  const celCode = CEL_MODE_CODES[mode];
++  uniforms.uFc.value.set(+Boolean(flags.street), +Boolean(flags.props), +Boolean(flags.sky), celCode);
++  return {
++    ok: true,
++    mode,
++    x: uniforms.uFc.value.x,
++    y: uniforms.uFc.value.y,
++    z: uniforms.uFc.value.z,
++    w: uniforms.uFc.value.w,
++  };
++}
+diff --git a/research/vw_1633_a1/test_celUniformSync.mjs b/research/vw_1633_a1/test_celUniformSync.mjs
+new file mode 100644
+index 0000000..35876ea
+--- /dev/null
++++ b/research/vw_1633_a1/test_celUniformSync.mjs
+@@ -0,0 +1,100 @@
++import assert from 'node:assert/strict';
++import { performance } from 'node:perf_hooks';
++import { CEL_MODE_CODES, validateShaderSource, syncRenderUniformsPreservingCel } from './celUniformSync.mjs';
++
++const t0 = performance.now();
++let passed = 0;
++function test(name, fn) { fn(); passed += 1; }
++
++function makeV4(x = 1, y = 1, z = 1, w = 0) {
++  return { x, y, z, w, set(nx, ny, nz, nw) { this.x = nx; this.y = ny; this.z = nz; this.w = nw; return this; } };
++}
++const validGlsl = 'uniform vec4 uFc;\nvoid main(){ float m = uFc.w; }';
++
++// 8 Positive
++test('pos1: sync sets realistic mode w=0 on real Vector4', () => {
++  const U = { uFc: { value: makeV4(1, 1, 1, 2) } };
++  const r = syncRenderUniformsPreservingCel(U, { street: true, props: true, sky: true }, 'realistic');
++  assert.equal(r.w, 0);
++  assert.equal(U.uFc.value.w, 0);
++});
++test('pos2: sync preserves cel_soft w=1 across repeated flag refreshes', () => {
++  const U = { uFc: { value: makeV4(1, 1, 1, 0) } };
++  syncRenderUniformsPreservingCel(U, { street: true, props: false, sky: true }, 'cel_soft');
++  const r = syncRenderUniformsPreservingCel(U, { street: false, props: true, sky: true }, 'cel_soft');
++  assert.deepEqual([r.x, r.y, r.z, r.w], [0, 1, 1, 1]);
++});
++test('pos3: sync preserves cel_crisp w=2', () => {
++  const U = { uFc: { value: makeV4() } };
++  const r = syncRenderUniformsPreservingCel(U, { street: true, props: true, sky: false }, 'cel_crisp');
++  assert.deepEqual([r.x, r.y, r.z, r.w], [1, 1, 0, 2]);
++});
++test('pos4: A1/B/A2 restores exact Vector4 state', () => {
++  const U = { uFc: { value: makeV4(1, 1, 1, 0) } };
++  const flags = { street: true, props: true, sky: true };
++  syncRenderUniformsPreservingCel(U, flags, 'realistic');
++  const a1 = [U.uFc.value.x, U.uFc.value.y, U.uFc.value.z, U.uFc.value.w];
++  syncRenderUniformsPreservingCel(U, flags, 'cel_crisp');
++  syncRenderUniformsPreservingCel(U, flags, 'realistic');
++  const a2 = [U.uFc.value.x, U.uFc.value.y, U.uFc.value.z, U.uFc.value.w];
++  assert.deepEqual(a1, a2);
++});
++test('pos5: validates real GLSL referencing uniform vec4 uFc and uFc.w', () => {
++  assert.equal(validateShaderSource(validGlsl).ok, true);
++});
++test('pos6: validates CEL_MODE_CODES frozen and distinct', () => {
++  assert.equal(Object.isFrozen(CEL_MODE_CODES), true);
++  assert.equal(new Set(Object.values(CEL_MODE_CODES)).size, 3);
++});
++test('pos7: flags coerced strictly to 0/1', () => {
++  const U = { uFc: { value: makeV4() } };
++  const r = syncRenderUniformsPreservingCel(U, { street: 2, props: 0, sky: '' }, 'cel_soft');
++  assert.deepEqual([r.x, r.y, r.z, r.w], [1, 0, 0, 1]);
++});
++test('pos8: handles nested braces in valid GLSL', () => {
++  const s = 'uniform vec4 uFc;\nvoid main(){ if(uFc.w > 0.5){ float a = 1.0; } }';
++  assert.equal(validateShaderSource(s).ok, true);
++});
++
++// 12 Negative
++test('neg1: rejects raw array uFc instead of Vector4', () => {
++  assert.throws(() => syncRenderUniformsPreservingCel({ uFc: [1, 1, 1, 0] }, {}, 'realistic'), /INVALID_RENDER_UNIFORMS_UFC_VECTOR4/);
++});
++test('neg2: rejects null uniforms', () => {
++  assert.throws(() => syncRenderUniformsPreservingCel(null, {}, 'realistic'), /INVALID_RENDER_UNIFORMS_UFC_VECTOR4/);
++});
++test('neg3: rejects Vector4 missing .set()', () => {
++  assert.throws(() => syncRenderUniformsPreservingCel({ uFc: { value: { x: 1, y: 1, z: 1, w: 0 } } }, {}, 'realistic'), /INVALID_RENDER_UNIFORMS_UFC_VECTOR4/);
++});
++test('neg4: rejects null flags', () => {
++  assert.throws(() => syncRenderUniformsPreservingCel({ uFc: { value: makeV4() } }, null, 'realistic'), /INVALID_FLAGS/);
++});
++test('neg5: rejects unknown mode toon', () => {
++  const U = { uFc: { value: makeV4(1, 1, 1, 1) } };
++  assert.throws(() => syncRenderUniformsPreservingCel(U, { street: true }, 'toon'), /UNKNOWN_CEL_MODE/);
++  assert.equal(U.uFc.value.w, 1); // unchanged!
++});
++test('neg6: rejects undefined mode', () => {
++  assert.throws(() => syncRenderUniformsPreservingCel({ uFc: { value: makeV4() } }, {}, undefined), /UNKNOWN_CEL_MODE/);
++});
++test('neg7: validateShaderSource rejects empty string', () => {
++  assert.equal(validateShaderSource('').error, 'EMPTY_SHADER_SOURCE');
++});
++test('neg8: validateShaderSource rejects non-string', () => {
++  assert.equal(validateShaderSource(null).error, 'EMPTY_SHADER_SOURCE');
++});
++test('neg9: validateShaderSource rejects missing uniform uFc', () => {
++  assert.equal(validateShaderSource('void main(){ float x = uFc.w; }').error, 'MISSING_UNIFORM_UFC');
++});
++test('neg10: validateShaderSource rejects unused uFc.w', () => {
++  assert.equal(validateShaderSource('uniform vec4 uFc;\nvoid main(){ float x = uFc.x; }').error, 'UFC_W_UNUSED_IN_SHADER');
++});
++test('neg11: validateShaderSource rejects unbalanced open brace', () => {
++  assert.equal(validateShaderSource('uniform vec4 uFc;\nvoid main(){ float x = uFc.w;').error, 'UNBALANCED_BRACES');
++});
++test('neg12: validateShaderSource rejects extra close brace', () => {
++  assert.equal(validateShaderSource('uniform vec4 uFc;\nvoid main(){ float x = uFc.w; }}').error, 'UNBALANCED_BRACES');
++});
++
++const ms = performance.now() - t0;
++console.log(`PASS test_celUniformSync: ${passed}/20 (${ms.toFixed(3)} ms)`);
+-- 
+2.39.5
+

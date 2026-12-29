@@ -1,0 +1,604 @@
+{
+  "combos": [
+    {
+      "material": "wood",
+      "construction": "solid",
+      "actual": 1,
+      "direct": {
+        "ok": false,
+        "reason": "UNKNOWN_FIELD:yaw"
+      },
+      "recipe": {
+        "ok": true,
+        "v": "wood:solid"
+      }
+    },
+    {
+      "material": "wood",
+      "construction": "slats",
+      "actual": 7,
+      "direct": {
+        "ok": false,
+        "reason": "UNKNOWN_FIELD:yaw"
+      },
+      "recipe": {
+        "ok": true,
+        "v": "wood:slats"
+      }
+    },
+    {
+      "material": "wood",
+      "construction": "runningBond",
+      "actual": 50,
+      "direct": {
+        "ok": false,
+        "reason": "UNKNOWN_FIELD:yaw"
+      },
+      "recipe": {
+        "ok": true,
+        "v": "wood:runningBond"
+      }
+    },
+    {
+      "material": "wood",
+      "construction": "precast",
+      "actual": 6,
+      "direct": {
+        "ok": false,
+        "reason": "UNKNOWN_FIELD:yaw"
+      },
+      "recipe": {
+        "ok": true,
+        "v": "wood:precast"
+      }
+    },
+    {
+      "material": "wood",
+      "construction": "thinRibs",
+      "actual": 8,
+      "direct": {
+        "ok": false,
+        "reason": "UNKNOWN_FIELD:yaw"
+      },
+      "recipe": {
+        "ok": true,
+        "v": "wood:thinRibs"
+      }
+    },
+    {
+      "material": "wood",
+      "construction": "openFrame",
+      "actual": 36,
+      "direct": {
+        "ok": false,
+        "reason": "UNKNOWN_FIELD:yaw"
+      },
+      "recipe": {
+        "ok": true,
+        "v": "wood:openFrame"
+      }
+    },
+    {
+      "material": "wood",
+      "construction": "glazedFrame",
+      "actual": 45,
+      "direct": {
+        "ok": false,
+        "reason": "UNKNOWN_FIELD:yaw"
+      },
+      "recipe": {
+        "ok": true,
+        "v": "wood:glazedFrame"
+      }
+    },
+    {
+      "material": "tile",
+      "construction": "solid",
+      "actual": 1,
+      "direct": {
+        "ok": false,
+        "reason": "UNKNOWN_FIELD:yaw"
+      },
+      "recipe": {
+        "ok": true,
+        "v": "tile:solid"
+      }
+    },
+    {
+      "material": "tile",
+      "construction": "slats",
+      "actual": 7,
+      "direct": {
+        "ok": false,
+        "reason": "UNKNOWN_FIELD:yaw"
+      },
+      "recipe": {
+        "ok": true,
+        "v": "tile:slats"
+      }
+    },
+    {
+      "material": "tile",
+      "construction": "runningBond",
+      "actual": 50,
+      "direct": {
+        "ok": false,
+        "reason": "UNKNOWN_FIELD:yaw"
+      },
+      "recipe": {
+        "ok": true,
+        "v": "tile:runningBond"
+      }
+    },
+    {
+      "material": "tile",
+      "construction": "precast",
+      "actual": 6,
+      "direct": {
+        "ok": false,
+        "reason": "UNKNOWN_FIELD:yaw"
+      },
+      "recipe": {
+        "ok": true,
+        "v": "tile:precast"
+      }
+    },
+    {
+      "material": "tile",
+      "construction": "thinRibs",
+      "actual": 8,
+      "direct": {
+        "ok": false,
+        "reason": "UNKNOWN_FIELD:yaw"
+      },
+      "recipe": {
+        "ok": true,
+        "v": "tile:thinRibs"
+      }
+    },
+    {
+      "material": "tile",
+      "construction": "openFrame",
+      "actual": 36,
+      "direct": {
+        "ok": false,
+        "reason": "UNKNOWN_FIELD:yaw"
+      },
+      "recipe": {
+        "ok": true,
+        "v": "tile:openFrame"
+      }
+    },
+    {
+      "material": "tile",
+      "construction": "glazedFrame",
+      "actual": 45,
+      "direct": {
+        "ok": false,
+        "reason": "UNKNOWN_FIELD:yaw"
+      },
+      "recipe": {
+        "ok": true,
+        "v": "tile:glazedFrame"
+      }
+    },
+    {
+      "material": "concrete",
+      "construction": "solid",
+      "actual": 1,
+      "direct": {
+        "ok": false,
+        "reason": "UNKNOWN_FIELD:yaw"
+      },
+      "recipe": {
+        "ok": true,
+        "v": "concrete:solid"
+      }
+    },
+    {
+      "material": "concrete",
+      "construction": "slats",
+      "actual": 7,
+      "direct": {
+        "ok": false,
+        "reason": "UNKNOWN_FIELD:yaw"
+      },
+      "recipe": {
+        "ok": true,
+        "v": "concrete:slats"
+      }
+    },
+    {
+      "material": "concrete",
+      "construction": "runningBond",
+      "actual": 50,
+      "direct": {
+        "ok": false,
+        "reason": "UNKNOWN_FIELD:yaw"
+      },
+      "recipe": {
+        "ok": true,
+        "v": "concrete:runningBond"
+      }
+    },
+    {
+      "material": "concrete",
+      "construction": "precast",
+      "actual": 6,
+      "direct": {
+        "ok": false,
+        "reason": "UNKNOWN_FIELD:yaw"
+      },
+      "recipe": {
+        "ok": true,
+        "v": "concrete:precast"
+      }
+    },
+    {
+      "material": "concrete",
+      "construction": "thinRibs",
+      "actual": 8,
+      "direct": {
+        "ok": false,
+        "reason": "UNKNOWN_FIELD:yaw"
+      },
+      "recipe": {
+        "ok": true,
+        "v": "concrete:thinRibs"
+      }
+    },
+    {
+      "material": "concrete",
+      "construction": "openFrame",
+      "actual": 36,
+      "direct": {
+        "ok": false,
+        "reason": "UNKNOWN_FIELD:yaw"
+      },
+      "recipe": {
+        "ok": true,
+        "v": "concrete:openFrame"
+      }
+    },
+    {
+      "material": "concrete",
+      "construction": "glazedFrame",
+      "actual": 45,
+      "direct": {
+        "ok": false,
+        "reason": "UNKNOWN_FIELD:yaw"
+      },
+      "recipe": {
+        "ok": true,
+        "v": "concrete:glazedFrame"
+      }
+    },
+    {
+      "material": "metal",
+      "construction": "solid",
+      "actual": 1,
+      "direct": {
+        "ok": false,
+        "reason": "UNKNOWN_FIELD:yaw"
+      },
+      "recipe": {
+        "ok": true,
+        "v": "metal:solid"
+      }
+    },
+    {
+      "material": "metal",
+      "construction": "slats",
+      "actual": 7,
+      "direct": {
+        "ok": false,
+        "reason": "UNKNOWN_FIELD:yaw"
+      },
+      "recipe": {
+        "ok": true,
+        "v": "metal:slats"
+      }
+    },
+    {
+      "material": "metal",
+      "construction": "runningBond",
+      "actual": 50,
+      "direct": {
+        "ok": false,
+        "reason": "UNKNOWN_FIELD:yaw"
+      },
+      "recipe": {
+        "ok": true,
+        "v": "metal:runningBond"
+      }
+    },
+    {
+      "material": "metal",
+      "construction": "precast",
+      "actual": 6,
+      "direct": {
+        "ok": false,
+        "reason": "UNKNOWN_FIELD:yaw"
+      },
+      "recipe": {
+        "ok": true,
+        "v": "metal:precast"
+      }
+    },
+    {
+      "material": "metal",
+      "construction": "thinRibs",
+      "actual": 8,
+      "direct": {
+        "ok": false,
+        "reason": "UNKNOWN_FIELD:yaw"
+      },
+      "recipe": {
+        "ok": true,
+        "v": "metal:thinRibs"
+      }
+    },
+    {
+      "material": "metal",
+      "construction": "openFrame",
+      "actual": 36,
+      "direct": {
+        "ok": false,
+        "reason": "UNKNOWN_FIELD:yaw"
+      },
+      "recipe": {
+        "ok": true,
+        "v": "metal:openFrame"
+      }
+    },
+    {
+      "material": "metal",
+      "construction": "glazedFrame",
+      "actual": 45,
+      "direct": {
+        "ok": false,
+        "reason": "UNKNOWN_FIELD:yaw"
+      },
+      "recipe": {
+        "ok": true,
+        "v": "metal:glazedFrame"
+      }
+    },
+    {
+      "material": "glass",
+      "construction": "solid",
+      "actual": 1,
+      "direct": {
+        "ok": false,
+        "reason": "UNKNOWN_FIELD:yaw"
+      },
+      "recipe": {
+        "ok": true,
+        "v": "glass:solid"
+      }
+    },
+    {
+      "material": "glass",
+      "construction": "slats",
+      "actual": 7,
+      "direct": {
+        "ok": false,
+        "reason": "UNKNOWN_FIELD:yaw"
+      },
+      "recipe": {
+        "ok": true,
+        "v": "glass:slats"
+      }
+    },
+    {
+      "material": "glass",
+      "construction": "runningBond",
+      "actual": 50,
+      "direct": {
+        "ok": false,
+        "reason": "UNKNOWN_FIELD:yaw"
+      },
+      "recipe": {
+        "ok": true,
+        "v": "glass:runningBond"
+      }
+    },
+    {
+      "material": "glass",
+      "construction": "precast",
+      "actual": 6,
+      "direct": {
+        "ok": false,
+        "reason": "UNKNOWN_FIELD:yaw"
+      },
+      "recipe": {
+        "ok": true,
+        "v": "glass:precast"
+      }
+    },
+    {
+      "material": "glass",
+      "construction": "thinRibs",
+      "actual": 8,
+      "direct": {
+        "ok": false,
+        "reason": "UNKNOWN_FIELD:yaw"
+      },
+      "recipe": {
+        "ok": true,
+        "v": "glass:thinRibs"
+      }
+    },
+    {
+      "material": "glass",
+      "construction": "openFrame",
+      "actual": 36,
+      "direct": {
+        "ok": false,
+        "reason": "UNKNOWN_FIELD:yaw"
+      },
+      "recipe": {
+        "ok": true,
+        "v": "glass:openFrame"
+      }
+    },
+    {
+      "material": "glass",
+      "construction": "glazedFrame",
+      "actual": 45,
+      "direct": {
+        "ok": false,
+        "reason": "UNKNOWN_FIELD:yaw"
+      },
+      "recipe": {
+        "ok": true,
+        "v": "glass:glazedFrame"
+      }
+    }
+  ],
+  "straight": [
+    {
+      "n": 2,
+      "segments": 1,
+      "estimate": 176,
+      "ok": true,
+      "actual": {
+        "ok": true,
+        "v": {
+          "children": 175,
+          "triangles": 2100
+        }
+      }
+    },
+    {
+      "n": 9,
+      "segments": 8,
+      "estimate": 176,
+      "ok": true,
+      "actual": {
+        "ok": true,
+        "v": {
+          "children": 240,
+          "triangles": 2880
+        }
+      }
+    },
+    {
+      "n": 81,
+      "segments": 80,
+      "estimate": 176,
+      "ok": true,
+      "actual": {
+        "ok": true,
+        "v": {
+          "children": 800,
+          "triangles": 9600
+        }
+      }
+    },
+    {
+      "n": 161,
+      "segments": 98,
+      "estimate": 175,
+      "ok": true,
+      "actual": {
+        "ok": true,
+        "v": {
+          "children": 980,
+          "triangles": 11760
+        }
+      }
+    }
+  ],
+  "vector4": {
+    "ok": true,
+    "v": {
+      "ok": true,
+      "mode": "cel_soft",
+      "x": 1,
+      "y": 0,
+      "z": 1,
+      "w": 1
+    }
+  },
+  "bogusShader": {
+    "ok": true
+  },
+  "overlap": {
+    "ndl": 0.5,
+    "s0": 0.6480000000000001,
+    "s1": 0.35199999999999987,
+    "direct": 0.5829472
+  },
+  "woodMeta": {
+    "yawRad": 0,
+    "widthM": 0.28,
+    "depthM": 0.28,
+    "height": 2.4,
+    "baseY": 0,
+    "origin": [
+      0,
+      0
+    ],
+    "construction": "solid"
+  },
+  "woodActual": {
+    "ok": false,
+    "reason": "MISSING_WOOD_AXIS_METADATA:wood"
+  },
+  "woodWorldNormal": {
+    "ok": false,
+    "reason": "MISSING_WOOD_AXIS_METADATA:wood"
+  },
+  "tiny": {
+    "ok": false,
+    "reason": "ZERO_LENGTH_AFTER_QUANTIZE"
+  },
+  "forgedBudget": {
+    "ok": true,
+    "v": {
+      "ok": true,
+      "segmentCount": 1,
+      "totalLengthM": 1000,
+      "estimatedChildren": 0,
+      "maxChildren": 256,
+      "points": [
+        [
+          0,
+          0
+        ],
+        [
+          1000,
+          0
+        ]
+      ]
+    }
+  },
+  "badQuant": {
+    "ok": false,
+    "reason": "ZERO_LENGTH_AFTER_QUANTIZE"
+  },
+  "zeroDerivative": {
+    "ok": true,
+    "v": {
+      "material": "metal",
+      "brushDir": "x",
+      "footprint": 0.0065,
+      "attenPrimary": 0.642406,
+      "attenSecondary": 0.999915,
+      "streakGain": 0.778259,
+      "ringingSuppressed": false
+    }
+  },
+  "signedDerivative": {
+    "ok": false,
+    "reason": "INVALID_UV_DERIVATIVE"
+  },
+  "seam": {
+    "childId": "a",
+    "classification": "surface_face",
+    "mortarAllowed": true,
+    "minNeighborGapM": 0.1,
+    "fakeSeamBlocked": false
+  }
+}

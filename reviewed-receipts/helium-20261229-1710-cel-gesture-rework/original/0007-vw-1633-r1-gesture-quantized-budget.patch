@@ -1,0 +1,179 @@
+From d5cf087a73a18e20f78e7de8a626c383288e6df5 Mon Sep 17 00:00:00 2001
+From: Gemini Agent <agent@local>
+Date: Tue, 29 Dec 2026 08:53:37 +0000
+Subject: [PATCH] fix(vw-1633-r1): reject quantized 4e-7m segments and enforce
+ 256/1024 budget
+
+---
+ .../vw_1633_r1/gestureQuantizedBudget.mjs     | 58 ++++++++++++
+ .../test_gestureQuantizedBudget.mjs           | 93 +++++++++++++++++++
+ 2 files changed, 151 insertions(+)
+ create mode 100644 research/vw_1633_r1/gestureQuantizedBudget.mjs
+ create mode 100644 research/vw_1633_r1/test_gestureQuantizedBudget.mjs
+
+diff --git a/research/vw_1633_r1/gestureQuantizedBudget.mjs b/research/vw_1633_r1/gestureQuantizedBudget.mjs
+new file mode 100644
+index 0000000..b386a99
+--- /dev/null
++++ b/research/vw_1633_r1/gestureQuantizedBudget.mjs
+@@ -0,0 +1,58 @@
++// 1633 R1 Rework (VW-181 / 613 / 175 / 503)
++// Rejects quantized 4e-7m zero-length segments, collapses backtracks, enforces fixed 256/1024 child budget.
++export const MAX_PREVIEW_CHILDREN = 256;
++export const MAX_COMMIT_CHILDREN = 1024;
++export const MIN_SEG_LENGTH_M = 0.05;
++
++export function sanitizeAndBudgetGesture(rawPoints, opts = {}) {
++  if (!Array.isArray(rawPoints) || rawPoints.length < 2) throw new RangeError('NEED_MIN_TWO_POINTS');
++  const quantM = opts.quantizeM ?? 0.001;
++  const maxChildren = opts.mode === 'preview' ? MAX_PREVIEW_CHILDREN : MAX_COMMIT_CHILDREN;
++  const childrenPerMeter = opts.childrenPerMeter ?? 22;
++
++  const qPts = [];
++  for (const p of rawPoints) {
++    if (!Array.isArray(p) || p.length !== 2 || !p.every(Number.isFinite)) {
++      throw new TypeError('INVALID_POINT_2D');
++    }
++    const qx = Math.round(p[0] / quantM) * quantM;
++    const qy = Math.round(p[1] / quantM) * quantM;
++    const prev = qPts[qPts.length - 1];
++    if (!prev || Math.hypot(qx - prev[0], qy - prev[1]) >= MIN_SEG_LENGTH_M) {
++      qPts.push([qx, qy]);
++    }
++  }
++  if (qPts.length < 2) throw new RangeError('ZERO_LENGTH_AFTER_QUANTIZE');
++
++  // Collapse exact 180-degree backtrack A -> B -> A
++  const clean = [qPts[0]];
++  for (let i = 1; i < qPts.length; i++) {
++    const cur = qPts[i];
++    if (clean.length >= 2) {
++      const prev2 = clean[clean.length - 2];
++      if (Math.hypot(cur[0] - prev2[0], cur[1] - prev2[1]) < MIN_SEG_LENGTH_M) {
++        clean.pop();
++        continue;
++      }
++    }
++    clean.push(cur);
++  }
++  if (clean.length < 2) throw new RangeError('COLLAPSED_BACKTRACK');
++
++  let totalLengthM = 0;
++  for (let i = 1; i < clean.length; i++) {
++    totalLengthM += Math.hypot(clean[i][0] - clean[i - 1][0], clean[i][1] - clean[i - 1][1]);
++  }
++  const estimatedChildren = Math.ceil(totalLengthM * childrenPerMeter);
++  if (estimatedChildren > maxChildren) {
++    return { ok: false, error: `BUDGET_EXCEEDED:${estimatedChildren}>${maxChildren}`, estimatedChildren, maxChildren };
++  }
++  return {
++    ok: true,
++    segmentCount: clean.length - 1,
++    totalLengthM: Number(totalLengthM.toFixed(4)),
++    estimatedChildren,
++    maxChildren,
++    points: clean,
++  };
++}
+diff --git a/research/vw_1633_r1/test_gestureQuantizedBudget.mjs b/research/vw_1633_r1/test_gestureQuantizedBudget.mjs
+new file mode 100644
+index 0000000..19caaec
+--- /dev/null
++++ b/research/vw_1633_r1/test_gestureQuantizedBudget.mjs
+@@ -0,0 +1,93 @@
++import assert from 'node:assert/strict';
++import { performance } from 'node:perf_hooks';
++import { sanitizeAndBudgetGesture, MAX_PREVIEW_CHILDREN, MAX_COMMIT_CHILDREN } from './gestureQuantizedBudget.mjs';
++
++const t0 = performance.now();
++let passed = 0;
++function test(name, fn) { fn(); passed += 1; }
++
++// 8 Positive
++test('pos1: 8m line sampled with 2 points -> 1 segment', () => {
++  const r = sanitizeAndBudgetGesture([[0, 0], [8, 0]], { mode: 'preview' });
++  assert.equal(r.ok, true);
++  assert.equal(r.segmentCount, 1);
++  assert.equal(r.maxChildren, MAX_PREVIEW_CHILDREN);
++});
++test('pos2: 8m line sampled with 81 points collapses cleanly', () => {
++  const pts = Array.from({ length: 81 }, (_, i) => [i * 0.1, 0]);
++  const r = sanitizeAndBudgetGesture(pts, { mode: 'commit' });
++  assert.equal(r.ok, true);
++  assert.equal(r.totalLengthM, 8);
++  assert.equal(r.maxChildren, MAX_COMMIT_CHILDREN);
++});
++test('pos3: commit budget rejects > 1024 children', () => {
++  const r = sanitizeAndBudgetGesture([[0, 0], [60, 0]], { mode: 'commit', childrenPerMeter: 22 });
++  assert.equal(r.ok, false);
++  assert.match(r.error, /BUDGET_EXCEEDED/);
++});
++test('pos4: preview budget rejects > 256 children', () => {
++  const r = sanitizeAndBudgetGesture([[0, 0], [20, 0]], { mode: 'preview', childrenPerMeter: 22 });
++  assert.equal(r.ok, false);
++  assert.match(r.error, /BUDGET_EXCEEDED/);
++});
++test('pos5: L-shape keeps 2 segments', () => {
++  const r = sanitizeAndBudgetGesture([[0, 0], [4, 0], [4, 4]], { mode: 'commit' });
++  assert.equal(r.ok, true);
++  assert.equal(r.segmentCount, 2);
++});
++test('pos6: partial backtrack preserves valid remainder', () => {
++  const r = sanitizeAndBudgetGesture([[0, 0], [3, 0], [0, 0], [2, 0]], { mode: 'commit' });
++  assert.equal(r.ok, true);
++  assert.equal(r.segmentCount, 1);
++});
++test('pos7: micro-jitter below 5cm skipped', () => {
++  const r = sanitizeAndBudgetGesture([[0, 0], [0.01, 0], [4, 0]], { mode: 'commit' });
++  assert.equal(r.ok, true);
++  assert.equal(r.segmentCount, 1);
++});
++test('pos8: exact 256 preview boundary allowed', () => {
++  const r = sanitizeAndBudgetGesture([[0, 0], [8, 0]], { mode: 'preview', childrenPerMeter: 32 });
++  assert.equal(r.ok, true);
++  assert.equal(r.estimatedChildren, 256);
++});
++
++// 12 Negative
++test('neg1: rejects quantized zero-length 4e-7m segment', () => {
++  assert.throws(() => sanitizeAndBudgetGesture([[0, 0], [4e-7, 0]]), /ZERO_LENGTH_AFTER_QUANTIZE/);
++});
++test('neg2: rejects full backtrack A->B->A', () => {
++  assert.throws(() => sanitizeAndBudgetGesture([[0, 0], [2, 0], [0, 0]]), /COLLAPSED_BACKTRACK/);
++});
++test('neg3: rejects empty array', () => {
++  assert.throws(() => sanitizeAndBudgetGesture([]), /NEED_MIN_TWO_POINTS/);
++});
++test('neg4: rejects single point', () => {
++  assert.throws(() => sanitizeAndBudgetGesture([[0, 0]]), /NEED_MIN_TWO_POINTS/);
++});
++test('neg5: rejects non-array', () => {
++  assert.throws(() => sanitizeAndBudgetGesture(null), /NEED_MIN_TWO_POINTS/);
++});
++test('neg6: rejects 3D point where 2D required', () => {
++  assert.throws(() => sanitizeAndBudgetGesture([[0, 0, 0], [1, 0, 0]]), /INVALID_POINT_2D/);
++});
++test('neg7: rejects NaN point', () => {
++  assert.throws(() => sanitizeAndBudgetGesture([[0, 0], [NaN, 1]]), /INVALID_POINT_2D/);
++});
++test('neg8: rejects Infinity point', () => {
++  assert.throws(() => sanitizeAndBudgetGesture([[0, 0], [1, Infinity]]), /INVALID_POINT_2D/);
++});
++test('neg9: rejects string coordinate', () => {
++  assert.throws(() => sanitizeAndBudgetGesture([[0, 0], ['1', 0]]), /INVALID_POINT_2D/);
++});
++test('neg10: rejects duplicate identical points', () => {
++  assert.throws(() => sanitizeAndBudgetGesture([[1, 1], [1, 1], [1, 1]]), /ZERO_LENGTH_AFTER_QUANTIZE/);
++});
++test('neg11: rejects 0.04m sub-threshold micro-drag', () => {
++  assert.throws(() => sanitizeAndBudgetGesture([[0, 0], [0.04, 0]]), /ZERO_LENGTH_AFTER_QUANTIZE/);
++});
++test('neg12: rejects negative micro-drag', () => {
++  assert.throws(() => sanitizeAndBudgetGesture([[0, 0], [-0.01, -0.01]]), /ZERO_LENGTH_AFTER_QUANTIZE/);
++});
++
++const ms = performance.now() - t0;
++console.log(`PASS test_gestureQuantizedBudget: ${passed}/20 (${ms.toFixed(3)} ms)`);
+-- 
+2.39.5
+

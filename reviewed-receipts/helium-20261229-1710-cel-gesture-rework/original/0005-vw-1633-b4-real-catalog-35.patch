@@ -1,0 +1,167 @@
+From b26f7a32fbda4fe6c840c6f4b625829b91b74c85 Mon Sep 17 00:00:00 2001
+From: Gemini Agent <agent@local>
+Date: Tue, 29 Dec 2026 08:53:37 +0000
+Subject: [PATCH] fix(vw-1633-b4): align 35/35 catalog to
+ wood/tile/concrete/metal/glass
+
+---
+ research/vw_1633_b4/realCatalog35.mjs      | 47 +++++++++++
+ research/vw_1633_b4/test_realCatalog35.mjs | 92 ++++++++++++++++++++++
+ 2 files changed, 139 insertions(+)
+ create mode 100644 research/vw_1633_b4/realCatalog35.mjs
+ create mode 100644 research/vw_1633_b4/test_realCatalog35.mjs
+
+diff --git a/research/vw_1633_b4/realCatalog35.mjs b/research/vw_1633_b4/realCatalog35.mjs
+new file mode 100644
+index 0000000..85af633
+--- /dev/null
++++ b/research/vw_1633_b4/realCatalog35.mjs
+@@ -0,0 +1,47 @@
++// 1633 B4 Rework (VW-431 / 434 / 659 / 671)
++// Real engine catalog: wood/tile/concrete/metal/glass x solid/slats/runningBond/precast/thinRibs/openFrame/glazedFrame.
++// paint is a SURFACE FINISH, NOT a 6th material!
++export const REAL_MATERIALS_5 = Object.freeze(['wood', 'tile', 'concrete', 'metal', 'glass']);
++export const REAL_CONSTRUCTIONS_7 = Object.freeze([
++  'solid', 'slats', 'runningBond', 'precast', 'thinRibs', 'openFrame', 'glazedFrame',
++]);
++const ALLOWED = new Set(['material', 'construction', 'baseColorHex', 'paintFinish', 'thicknessM', 'unitId']);
++
++export function buildRealSurface35(recipe) {
++  if (!recipe || typeof recipe !== 'object' || Array.isArray(recipe)) throw new TypeError('INVALID_RECIPE');
++  for (const k of Object.keys(recipe)) {
++    if (!ALLOWED.has(k)) throw new Error(`UNKNOWN_FIELD:${k}`);
++  }
++  const { material, construction, baseColorHex, paintFinish = null, thicknessM = 0.2, unitId = 'u0' } = recipe;
++  if (!REAL_MATERIALS_5.includes(material)) throw new TypeError(`UNKNOWN_MATERIAL:${String(material)}`);
++  if (!REAL_CONSTRUCTIONS_7.includes(construction)) throw new TypeError(`UNKNOWN_CONSTRUCTION:${String(construction)}`);
++  if (!Number.isInteger(baseColorHex) || baseColorHex < 0 || baseColorHex > 0xffffff) {
++    throw new RangeError('INVALID_BASE_COLOR_HEX');
++  }
++  if (!Number.isFinite(thicknessM) || thicknessM <= 0 || thicknessM > 2.0) {
++    throw new RangeError('INVALID_THICKNESS');
++  }
++  let effectiveHex = baseColorHex;
++  let paintActive = false;
++  if (paintFinish !== null) {
++    if (typeof paintFinish !== 'object' || Array.isArray(paintFinish)) throw new TypeError('INVALID_PAINT_FINISH');
++    if (typeof paintFinish.enabled !== 'boolean') throw new TypeError('INVALID_PAINT_ENABLED');
++    if (paintFinish.enabled) {
++      if (!Number.isInteger(paintFinish.colorHex) || paintFinish.colorHex < 0 || paintFinish.colorHex > 0xffffff) {
++        throw new RangeError('INVALID_PAINT_COLOR_HEX');
++      }
++      effectiveHex = paintFinish.colorHex;
++      paintActive = true;
++    }
++  }
++  return Object.freeze({
++    unitId,
++    material,
++    construction,
++    comboKey: `${material}:${construction}`,
++    baseColorHex,
++    effectiveHex,
++    paintActive,
++    thicknessM,
++  });
++}
+diff --git a/research/vw_1633_b4/test_realCatalog35.mjs b/research/vw_1633_b4/test_realCatalog35.mjs
+new file mode 100644
+index 0000000..58d0ef6
+--- /dev/null
++++ b/research/vw_1633_b4/test_realCatalog35.mjs
+@@ -0,0 +1,92 @@
++import assert from 'node:assert/strict';
++import { performance } from 'node:perf_hooks';
++import { REAL_MATERIALS_5, REAL_CONSTRUCTIONS_7, buildRealSurface35 } from './realCatalog35.mjs';
++
++const t0 = performance.now();
++let passed = 0;
++function test(name, fn) { fn(); passed += 1; }
++
++// 8 Positive
++test('pos1: accepts ALL 35/35 real engine combos', () => {
++  const seen = new Set();
++  for (const m of REAL_MATERIALS_5) {
++    for (const c of REAL_CONSTRUCTIONS_7) {
++      seen.add(buildRealSurface35({ material: m, construction: c, baseColorHex: 0xaaa999 }).comboKey);
++    }
++  }
++  assert.equal(seen.size, 35);
++  assert.ok(seen.has('tile:runningBond'));
++  assert.ok(seen.has('glass:glazedFrame'));
++  assert.ok(seen.has('wood:openFrame'));
++  assert.ok(seen.has('concrete:thinRibs'));
++});
++test('pos2: raw -> paint -> raw restores exact 0xAAA999', () => {
++  const painted = buildRealSurface35({ material: 'concrete', construction: 'solid', baseColorHex: 0xaaa999, paintFinish: { enabled: true, colorHex: 0xe6d3b3 } });
++  const raw = buildRealSurface35({ material: 'concrete', construction: 'solid', baseColorHex: painted.baseColorHex, paintFinish: { enabled: false, colorHex: 0xe6d3b3 } });
++  assert.equal(painted.baseColorHex, 0xaaa999);
++  assert.equal(painted.effectiveHex, 0xe6d3b3);
++  assert.equal(raw.effectiveHex, 0xaaa999);
++});
++test('pos3: glass:glazedFrame supported cleanly', () => {
++  const r = buildRealSurface35({ material: 'glass', construction: 'glazedFrame', baseColorHex: 0x99bbcc });
++  assert.equal(r.comboKey, 'glass:glazedFrame');
++});
++test('pos4: paintFinish disabled ignores colorHex', () => {
++  const r = buildRealSurface35({ material: 'wood', construction: 'slats', baseColorHex: 0x886644, paintFinish: { enabled: false, colorHex: 0xff0000 } });
++  assert.equal(r.effectiveHex, 0x886644);
++  assert.equal(r.paintActive, false);
++});
++test('pos5: metal:thinRibs preserves thicknessM', () => {
++  const r = buildRealSurface35({ material: 'metal', construction: 'thinRibs', baseColorHex: 0x777777, thicknessM: 0.08 });
++  assert.equal(r.thicknessM, 0.08);
++});
++test('pos6: tile:precast valid', () => {
++  assert.equal(buildRealSurface35({ material: 'tile', construction: 'precast', baseColorHex: 0xbb5533 }).comboKey, 'tile:precast');
++});
++test('pos7: output is frozen', () => {
++  assert.equal(Object.isFrozen(buildRealSurface35({ material: 'wood', construction: 'solid', baseColorHex: 0x112233 })), true);
++});
++test('pos8: default paintFinish is null', () => {
++  assert.equal(buildRealSurface35({ material: 'metal', construction: 'openFrame', baseColorHex: 0x444444 }).paintActive, false);
++});
++
++// 12 Negative (rejects old fake material/construction names!)
++test('neg1: rejects paint as material (paint is finish, not 6th material)', () => {
++  assert.throws(() => buildRealSurface35({ material: 'paint', construction: 'solid', baseColorHex: 0xaaa999 }), /UNKNOWN_MATERIAL/);
++});
++test('neg2: rejects brick as material (real name is tile)', () => {
++  assert.throws(() => buildRealSurface35({ material: 'brick', construction: 'runningBond', baseColorHex: 0xaaa999 }), /UNKNOWN_MATERIAL/);
++});
++test('neg3: rejects fake construction plank', () => {
++  assert.throws(() => buildRealSurface35({ material: 'wood', construction: 'plank', baseColorHex: 0xaaa999 }), /UNKNOWN_CONSTRUCTION/);
++});
++test('neg4: rejects fake construction framed', () => {
++  assert.throws(() => buildRealSurface35({ material: 'wood', construction: 'framed', baseColorHex: 0xaaa999 }), /UNKNOWN_CONSTRUCTION/);
++});
++test('neg5: rejects fake construction corrugated', () => {
++  assert.throws(() => buildRealSurface35({ material: 'metal', construction: 'corrugated', baseColorHex: 0xaaa999 }), /UNKNOWN_CONSTRUCTION/);
++});
++test('neg6: rejects unknown field kind', () => {
++  assert.throws(() => buildRealSurface35({ material: 'wood', construction: 'solid', baseColorHex: 0xaaa999, kind: 'wall' }), /UNKNOWN_FIELD:kind/);
++});
++test('neg7: rejects null recipe', () => {
++  assert.throws(() => buildRealSurface35(null), /INVALID_RECIPE/);
++});
++test('neg8: rejects invalid baseColorHex', () => {
++  assert.throws(() => buildRealSurface35({ material: 'wood', construction: 'solid', baseColorHex: -1 }), /INVALID_BASE_COLOR_HEX/);
++});
++test('neg9: rejects non-object paintFinish', () => {
++  assert.throws(() => buildRealSurface35({ material: 'wood', construction: 'solid', baseColorHex: 0xaaa999, paintFinish: 'matte' }), /INVALID_PAINT_FINISH/);
++});
++test('neg10: rejects invalid paint enabled', () => {
++  assert.throws(() => buildRealSurface35({ material: 'wood', construction: 'solid', baseColorHex: 0xaaa999, paintFinish: { enabled: 1 } }), /INVALID_PAINT_ENABLED/);
++});
++test('neg11: rejects invalid paint colorHex when enabled', () => {
++  assert.throws(() => buildRealSurface35({ material: 'wood', construction: 'solid', baseColorHex: 0xaaa999, paintFinish: { enabled: true, colorHex: 0x9999999 } }), /INVALID_PAINT_COLOR_HEX/);
++});
++test('neg12: rejects zero thicknessM', () => {
++  assert.throws(() => buildRealSurface35({ material: 'wood', construction: 'solid', baseColorHex: 0xaaa999, thicknessM: 0 }), /INVALID_THICKNESS/);
++});
++
++const ms = performance.now() - t0;
++console.log(`PASS test_realCatalog35: ${passed}/20 (${ms.toFixed(3)} ms)`);
+-- 
+2.39.5
+

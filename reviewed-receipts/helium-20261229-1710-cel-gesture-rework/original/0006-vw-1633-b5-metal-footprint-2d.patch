@@ -1,0 +1,137 @@
+From 19f39145f1514916adef1439c32bb1a8f1cfb11c Mon Sep 17 00:00:00 2001
+From: Gemini Agent <agent@local>
+Date: Tue, 29 Dec 2026 08:53:37 +0000
+Subject: [PATCH] fix(vw-1633-b5): allow zero single-axis UV derivative via 2D
+ footprint
+
+---
+ .../vw_1633_b5/metalFootprintFilter2D.mjs     | 29 +++++++
+ .../test_metalFootprintFilter2D.mjs           | 80 +++++++++++++++++++
+ 2 files changed, 109 insertions(+)
+ create mode 100644 research/vw_1633_b5/metalFootprintFilter2D.mjs
+ create mode 100644 research/vw_1633_b5/test_metalFootprintFilter2D.mjs
+
+diff --git a/research/vw_1633_b5/metalFootprintFilter2D.mjs b/research/vw_1633_b5/metalFootprintFilter2D.mjs
+new file mode 100644
+index 0000000..6feb5bd
+--- /dev/null
++++ b/research/vw_1633_b5/metalFootprintFilter2D.mjs
+@@ -0,0 +1,29 @@
++// 1633 B5 Rework (VW-434 / 671)
++// Real orthogonal UV legitimately has one axis derivative == 0.
++// Uses 2D footprint hypot(duvDx, duvDy) * sampleMultiplier; safe when footprint == 0.
++export function evalMetalFootprint2D(input) {
++  if (!input || typeof input !== 'object') throw new TypeError('INVALID_INPUT');
++  const { material, brushDir, duvDx, duvDy, sampleMultiplier = 1.0 } = input;
++  if (material !== 'metal') throw new TypeError(`NON_METAL:${String(material)}`);
++  if (brushDir !== 'x' && brushDir !== 'y') throw new TypeError(`INVALID_BRUSH_DIR:${String(brushDir)}`);
++  if (!Number.isFinite(duvDx) || !Number.isFinite(duvDy) || duvDx < 0 || duvDy < 0) {
++    throw new RangeError('INVALID_UV_DERIVATIVE');
++  }
++  if (!Number.isFinite(sampleMultiplier) || sampleMultiplier <= 0 || sampleMultiplier > 64) {
++    throw new RangeError('INVALID_SAMPLE_MULTIPLIER');
++  }
++  const freqPrimary = brushDir === 'x' ? 138.0 : 220.0;
++  const freqSecondary = brushDir === 'x' ? 2.4 : 7.0;
++  const footprint = Math.hypot(duvDx, duvDy) * sampleMultiplier;
++  const attenPrimary = Math.exp(-0.55 * (freqPrimary * footprint) ** 2);
++  const attenSecondary = Math.exp(-0.35 * (freqSecondary * footprint) ** 2);
++  return {
++    material: 'metal',
++    brushDir,
++    footprint: Number(footprint.toFixed(6)),
++    attenPrimary: Number(attenPrimary.toFixed(6)),
++    attenSecondary: Number(attenSecondary.toFixed(6)),
++    streakGain: Number((0.62 * attenPrimary + 0.38 * attenSecondary).toFixed(6)),
++    ringingSuppressed: attenPrimary < 0.25,
++  };
++}
+diff --git a/research/vw_1633_b5/test_metalFootprintFilter2D.mjs b/research/vw_1633_b5/test_metalFootprintFilter2D.mjs
+new file mode 100644
+index 0000000..341c1e0
+--- /dev/null
++++ b/research/vw_1633_b5/test_metalFootprintFilter2D.mjs
+@@ -0,0 +1,80 @@
++import assert from 'node:assert/strict';
++import { performance } from 'node:perf_hooks';
++import { evalMetalFootprint2D } from './metalFootprintFilter2D.mjs';
++
++const t0 = performance.now();
++let passed = 0;
++function test(name, fn) { fn(); passed += 1; }
++
++// 8 Positive
++test('pos1: orthogonal UV with duvDy=0 is LEGAL', () => {
++  const r = evalMetalFootprint2D({ material: 'metal', brushDir: 'x', duvDx: 0.005, duvDy: 0 });
++  assert.equal(r.footprint, 0.005);
++  assert.ok(Number.isFinite(r.streakGain));
++});
++test('pos2: orthogonal UV with duvDx=0 is LEGAL', () => {
++  const r = evalMetalFootprint2D({ material: 'metal', brushDir: 'y', duvDx: 0, duvDy: 0.004 });
++  assert.equal(r.footprint, 0.004);
++});
++test('pos3: zero-zero footprint is safe (returns full gain 1)', () => {
++  const r = evalMetalFootprint2D({ material: 'metal', brushDir: 'x', duvDx: 0, duvDy: 0 });
++  assert.equal(r.footprint, 0);
++  assert.equal(r.streakGain, 1);
++});
++test('pos4: sampleMultiplier multiplies 2D footprint correctly', () => {
++  const a = evalMetalFootprint2D({ material: 'metal', brushDir: 'x', duvDx: 0.003, duvDy: 0.004, sampleMultiplier: 2 });
++  assert.ok(Math.abs(a.footprint - 0.01) < 1e-6);
++});
++test('pos5: monotonic attenuation 2.5m / 5m / 10m', () => {
++  const g1 = evalMetalFootprint2D({ material: 'metal', brushDir: 'x', duvDx: 0.003, duvDy: 0 }).streakGain;
++  const g2 = evalMetalFootprint2D({ material: 'metal', brushDir: 'x', duvDx: 0.006, duvDy: 0 }).streakGain;
++  const g3 = evalMetalFootprint2D({ material: 'metal', brushDir: 'x', duvDx: 0.012, duvDy: 0 }).streakGain;
++  assert.ok(g1 > g2 && g2 > g3);
++});
++test('pos6: suppresses ringing at far footprint', () => {
++  const r = evalMetalFootprint2D({ material: 'metal', brushDir: 'y', duvDx: 0.02, duvDy: 0 });
++  assert.equal(r.ringingSuppressed, true);
++});
++test('pos7: y-direction attenuates stronger than x at same footprint', () => {
++  const rx = evalMetalFootprint2D({ material: 'metal', brushDir: 'x', duvDx: 0.007, duvDy: 0 });
++  const ry = evalMetalFootprint2D({ material: 'metal', brushDir: 'y', duvDx: 0.007, duvDy: 0 });
++  assert.ok(ry.attenPrimary < rx.attenPrimary);
++});
++test('pos8: isotropic 3-4-5 triangle derivative uses Euclidean hypot', () => {
++  const r = evalMetalFootprint2D({ material: 'metal', brushDir: 'x', duvDx: 0.003, duvDy: 0.004 });
++  assert.ok(Math.abs(r.footprint - 0.005) < 1e-6);
++});
++
++// 12 Negative
++for (const m of ['wood', 'tile', 'concrete', 'glass']) {
++  test(`neg: rejects non-metal ${m}`, () => {
++    assert.throws(() => evalMetalFootprint2D({ material: m, brushDir: 'x', duvDx: 0.002, duvDy: 0 }), /NON_METAL/);
++  });
++}
++test('neg5: rejects null input', () => {
++  assert.throws(() => evalMetalFootprint2D(null), /INVALID_INPUT/);
++});
++test('neg6: rejects invalid brushDir', () => {
++  assert.throws(() => evalMetalFootprint2D({ material: 'metal', brushDir: 'z', duvDx: 0.002, duvDy: 0 }), /INVALID_BRUSH_DIR/);
++});
++test('neg7: rejects negative duvDx', () => {
++  assert.throws(() => evalMetalFootprint2D({ material: 'metal', brushDir: 'x', duvDx: -0.001, duvDy: 0 }), /INVALID_UV_DERIVATIVE/);
++});
++test('neg8: rejects negative duvDy', () => {
++  assert.throws(() => evalMetalFootprint2D({ material: 'metal', brushDir: 'x', duvDx: 0, duvDy: -0.001 }), /INVALID_UV_DERIVATIVE/);
++});
++test('neg9: rejects NaN duvDx', () => {
++  assert.throws(() => evalMetalFootprint2D({ material: 'metal', brushDir: 'x', duvDx: NaN, duvDy: 0 }), /INVALID_UV_DERIVATIVE/);
++});
++test('neg10: rejects Infinity duvDy', () => {
++  assert.throws(() => evalMetalFootprint2D({ material: 'metal', brushDir: 'x', duvDx: 0, duvDy: Infinity }), /INVALID_UV_DERIVATIVE/);
++});
++test('neg11: rejects zero sampleMultiplier', () => {
++  assert.throws(() => evalMetalFootprint2D({ material: 'metal', brushDir: 'x', duvDx: 0.002, duvDy: 0, sampleMultiplier: 0 }), /INVALID_SAMPLE_MULTIPLIER/);
++});
++test('neg12: rejects huge sampleMultiplier', () => {
++  assert.throws(() => evalMetalFootprint2D({ material: 'metal', brushDir: 'x', duvDx: 0.002, duvDy: 0, sampleMultiplier: 128 }), /INVALID_SAMPLE_MULTIPLIER/);
++});
++
++const ms = performance.now() - t0;
++console.log(`PASS test_metalFootprintFilter2D: ${passed}/20 (${ms.toFixed(3)} ms)`);
+-- 
+2.39.5
+

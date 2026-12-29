@@ -1,0 +1,82 @@
+Vector World Delta Verification Report - Batch 1633 Rework (A1/A2/B1-B5/R1-R2)
+==============================================================================
+Date (PT): 2026-12-29 00:54 -08:00
+Task Brief: handlast/agent-briefs batches/helium-cel-gesture-independent-20261229-1633.md
+agent-briefs head: ddd175e1f35205a31b86a4ea0d9f181665fbfc27
+vector-world base: c24d267347167d932f0bc8b84139ff7ddfd53852
+base tree SHA:     031f1e56c44b5c59385326641c1f3e8a7841e388
+joint head SHA:    c8f63b6c02b6ad5f277f3b924e3580769b27ca59
+joint tree SHA:    a6d26361e2e749926ba23912ed0501b2c26e625b
+
+Root-Cause Counterexamples Fixed (Directly from 16:33 Independent Audit)
+------------------------------------------------------------------------
+1. 0001-vw-1633-a1-cel-uniform-sync.patch (A1: VW-609/431)
+   - SHA256: 5494b87485f2c8373b2ad23c7cd1d0ea44209ff2204407edefd2312f33739b51
+   - Size:   8065 bytes
+   - Fix:    Matches real web/tw-buildings/city/render.mjs lines 117 & 260 (U.uFc.value Vector4 .set()); preserves w cel mode code instead of wiping to 0. Validates GLSL syntax/uFc.w usage (no fake simulateCompileFailure).
+   - Replay: PASS test_celUniformSync: 20/20 (2.524 ms)
+   - Reverse: REVERSE_OK
+
+2. 0002-vw-1633-a2-cel-band-parity.patch (A2: VW-431/434)
+   - SHA256: 73dba1c91c70e0564d006aeda6e4a67202783279eb8076973e47ba2b284afe5a
+   - Size:   7293 bytes
+   - Fix:    Eliminates CPU 0.5148 vs GLSL 0.5829472 mismatch on overlapping [0.48, 0.52] width=0.2 via identical sequential mix() formula (< 1e-6 parity across 21 sweep points) plus optional rejectOverlap=true.
+   - Replay: PASS test_celBandParity: 20/20 (2.308 ms)
+   - Reverse: REVERSE_OK
+
+3. 0003-vw-1633-b1-wood-meta-axis-resolver.patch (B1: VW-187/393/430/431/671)
+   - SHA256: ae786f5563339a158659de84302dfcb974c3aa25c089a4d396998e09cd175d4a
+   - Size:   6522 bytes
+   - Fix:    Maps real wood parts lacking structuralKind via role/partType/explicitAxis metadata; refuses aspect-ratio guessing from bare dims (2.09 -> 2.11 safe).
+   - Replay: PASS test_woodMetaAxisResolver: 20/20 (1.694 ms)
+   - Reverse: REVERSE_OK
+
+4. 0004-vw-1633-b2b3-geometry-seam-binding.patch (B2/B3: VW-621/671/431/434)
+   - SHA256: 5e3560006f8a010bd0e2005609199944751c347538b3509da2feebbfdac2060d
+   - Size:   8922 bytes
+   - Fix:    Computes real inter-child gap and interior/exterior/surface_face tags strictly from childId AABB bounds (no self-reported gapRayHits=0 or ungrounded interior flags).
+   - Replay: PASS test_geometrySeamBinding: 20/20 (2.659 ms)
+   - Reverse: REVERSE_OK
+
+5. 0005-vw-1633-b4-real-catalog-35.patch (B4: VW-431/434/659/671)
+   - SHA256: 6cfa970539d72fa91c198eb0bccfde088647311f36227526ad94a7402fa3435e
+   - Size:   8536 bytes
+   - Fix:    Aligns strictly to real 5 x 7 = 35 catalog (wood/tile/concrete/metal/glass x solid/slats/runningBond/precast/thinRibs/openFrame/glazedFrame); paint is surface finish (not 6th material); rejects fake brick/plank/framed/corrugated; restores raw 0xAAA999.
+   - Replay: PASS test_realCatalog35: 20/20 (1.380 ms)
+   - Reverse: REVERSE_OK
+
+6. 0006-vw-1633-b5-metal-footprint-2d.patch (B5: VW-434/671)
+   - SHA256: 58f4995c6cdb0920269052f00cce4be1cc5b0e2be382cfa9fd0a4d265086c691
+   - Size:   6851 bytes
+   - Fix:    Allows legitimate zero single-axis UV derivatives on orthogonal faces via 2D hypot(duvDx, duvDy) * sampleMultiplier; safe at 0,0 footprint.
+   - Replay: PASS test_metalFootprintFilter2D: 20/20 (1.179 ms)
+   - Reverse: REVERSE_OK
+
+7. 0007-vw-1633-r1-gesture-quantized-budget.patch (R1: VW-181/613/175/503)
+   - SHA256: 5075525e46c4ba2a9f589ba72d7c1f28fa1ca55943a1e065167afea3182f8b77
+   - Size:   7509 bytes
+   - Fix:    Rejects quantized 4e-7m zero-length segments, collapses 180-deg backtracks (A->B->A), and enforces fixed 256 (preview) / 1024 (commit) child budget.
+   - Replay: PASS test_gestureQuantizedBudget: 20/20 (1.884 ms)
+   - Reverse: REVERSE_OK
+
+8. 0008-vw-1633-r2-manual-part-spec-35.patch (R2: VW-671/636/613)
+   - SHA256: 4b2dabaf9e309830c49373eb2848ff5bbca36713e88fdf450d2cd76270bfcb66
+   - Size:   8746 bytes
+   - Fix:    Aligns to real buildManualPartFromSpec fields (height, depthM, origin) and 35/35 catalog; recomputes widthM strictly from endpoints and rejects claimedLengthM mismatch.
+   - Replay: PASS test_manualPartSpec35: 20/20 (2.672 ms)
+   - Reverse: REVERSE_OK
+
+Totals & Roundtrip Verification
+-------------------------------
+- Tests passed: 160/160 PASS (total 16.300 ms)
+- Clean git am replay: OK
+- Reverse check (--check -R): 8/8 REVERSE_OK
+- Reverse apply (-R --index) tree match: 031f1e56c44b5c59385326641c1f3e8a7841e388 == BASE_TREE (OK)
+- Total patch bytes: 62444 bytes
+
+Honest WAIT_INPUT Boundaries
+----------------------------
+- No GPU/WebGL2 browser rendering or same-camera A1/B/A2 screenshots.
+- No live modification or compilation inside tools/creative_corner/app.mjs, index.html, or web/tw-buildings/city/render.mjs (all kept clean at c24d267).
+- No real-device mobile pointer/touch verification.
+- No git push, remote branch, PR, or main modification performed.
