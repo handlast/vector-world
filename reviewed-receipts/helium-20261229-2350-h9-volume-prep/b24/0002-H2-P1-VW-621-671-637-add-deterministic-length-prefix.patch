@@ -1,0 +1,321 @@
+From 1a473141100aa0601fcfbca079544905dbc387d5 Mon Sep 17 00:00:00 2001
+From: Vector World Bot <bot@vector-world.local>
+Date: Tue, 29 Dec 2026 15:31:15 +0000
+Subject: [PATCH 2/4] H2 P1 (VW-621/671/637): add deterministic length-prefixed
+ per-subpart variation
+
+---
+ .../subpart_stable_variation.mjs              | 135 +++++++++++++++
+ .../subpart_stable_variation.test.mjs         | 158 ++++++++++++++++++
+ 2 files changed, 293 insertions(+)
+ create mode 100644 tools/creative_corner/subpart_stable_variation.mjs
+ create mode 100644 tools/creative_corner/subpart_stable_variation.test.mjs
+
+diff --git a/tools/creative_corner/subpart_stable_variation.mjs b/tools/creative_corner/subpart_stable_variation.mjs
+new file mode 100644
+index 0000000..8a52aed
+--- /dev/null
++++ b/tools/creative_corner/subpart_stable_variation.mjs
+@@ -0,0 +1,135 @@
++// H2 (VW-621/671/635/637/638): Deterministic length-prefixed per-subpart variation.
++// Separates color/roughness micro-variation from exposed-edge geometry jitter;
++// mating/contact/opening/support faces are always pinned to exact 0 jitter.
++const VALID_FACES = new Set(['-x', '+x', '-y', '+y', '-z', '+z']);
++
++function fnv1a32(str, seed = 0x811c9dc5) {
++  let h = seed >>> 0;
++  for (let i = 0; i < str.length; i++) {
++    h ^= str.charCodeAt(i);
++    h = Math.imul(h, 0x01000193) >>> 0;
++  }
++  return h >>> 0;
++}
++
++function unitFromSeed(seed, salt) {
++  const mixed = fnv1a32(`${salt.length}:${salt}|${seed >>> 0}`, seed ^ 0x9e3779b9);
++  return (mixed >>> 0) / 0x100000000;
++}
++
++/**
++ * Length-prefixed deterministic identity hash so "ab"+"c" never collides with "a"+"bc".
++ */
++export function stableSubpartSeed(sourceId, childId, role) {
++  if (typeof sourceId !== 'string' || !sourceId.trim()) throw Error('INVALID_SOURCE_ID');
++  if (typeof childId !== 'string' || !childId.trim()) throw Error('INVALID_CHILD_ID');
++  if (typeof role !== 'string' || !role.trim()) throw Error('INVALID_ROLE');
++  const key = `${sourceId.length}:${sourceId}|${childId.length}:${childId}|${role.length}:${role}`;
++  return fnv1a32(key);
++}
++
++const ROLE_PROFILES = Object.freeze({
++  wood: Object.freeze({
++    lumaSpan: 0.06,
++    warmthSpan: 0.04,
++    roughnessSpan: 0.08,
++    maxEdgeJitterM: 0.004,
++    defaultBevelM: 0.004,
++    minThicknessForJitterM: 0.025,
++  }),
++  tile: Object.freeze({
++    lumaSpan: 0.07,
++    warmthSpan: 0.05,
++    roughnessSpan: 0.07,
++    maxEdgeJitterM: 0.005,
++    defaultBevelM: 0.005,
++    minThicknessForJitterM: 0.02,
++  }),
++  concrete: Object.freeze({
++    lumaSpan: 0.04,
++    warmthSpan: 0.025,
++    roughnessSpan: 0.06,
++    maxEdgeJitterM: 0.003,
++    defaultBevelM: 0.004,
++    minThicknessForJitterM: 0.03,
++  }),
++  metal: Object.freeze({
++    lumaSpan: 0.025,
++    warmthSpan: 0.015,
++    roughnessSpan: 0.05,
++    maxEdgeJitterM: 0.001,
++    defaultBevelM: 0.002,
++    minThicknessForJitterM: 0.02,
++  }),
++  glass: Object.freeze({
++    lumaSpan: 0.01,
++    warmthSpan: 0.01,
++    roughnessSpan: 0.01,
++    maxEdgeJitterM: 0,
++    defaultBevelM: 0,
++    minThicknessForJitterM: Infinity,
++  }),
++});
++
++export function computeStableSubpartVariation({
++  sourceId,
++  childId,
++  role,
++  depthM,
++  widthM = 0.2,
++  contactFaces = [],
++  hasOpeningBoundary = false,
++}) {
++  const seed = stableSubpartSeed(sourceId, childId, role);
++  if (!Object.hasOwn(ROLE_PROFILES, role)) throw Error(`UNSUPPORTED_ROLE:${role}`);
++  if (!Number.isFinite(depthM) || depthM <= 0 || depthM > 20) throw Error('INVALID_DEPTH_M');
++  if (!Number.isFinite(widthM) || widthM <= 0 || widthM > 20) throw Error('INVALID_WIDTH_M');
++  if (!Array.isArray(contactFaces)) throw Error('INVALID_CONTACT_FACES');
++  for (const f of contactFaces) {
++    if (!VALID_FACES.has(f)) throw Error(`UNKNOWN_FACE:${f}`);
++  }
++
++  const profile = ROLE_PROFILES[role];
++  const colorVariation = {
++    lumaDelta: (unitFromSeed(seed, 'luma') * 2 - 1) * profile.lumaSpan,
++    warmthDelta: (unitFromSeed(seed, 'warmth') * 2 - 1) * profile.warmthSpan,
++    roughnessDelta: (unitFromSeed(seed, 'rough') * 2 - 1) * profile.roughnessSpan,
++  };
++
++  const allowGeometryJitter =
++    !hasOpeningBoundary &&
++    profile.maxEdgeJitterM > 0 &&
++    Math.min(depthM, widthM) >= profile.minThicknessForJitterM;
++
++  const locked = new Set(contactFaces);
++  const exposedFaceOffsetM = {};
++  for (const face of ['-x', '+x', '-y', '+y', '-z', '+z']) {
++    if (!allowGeometryJitter || locked.has(face)) {
++      exposedFaceOffsetM[face] = 0;
++    } else {
++      exposedFaceOffsetM[face] = (unitFromSeed(seed, `geo:${face}`) * 2 - 1) * profile.maxEdgeJitterM;
++    }
++  }
++
++  const safeBevelM = allowGeometryJitter
++    ? Math.min(profile.defaultBevelM, Math.min(depthM, widthM) * 0.12)
++    : 0;
++
++  return {
++    seed,
++    role,
++    colorVariation,
++    geometryJitter: {
++      enabled: allowGeometryJitter,
++      disabledReason: hasOpeningBoundary
++        ? 'opening_boundary'
++        : profile.maxEdgeJitterM === 0
++          ? 'role_disallows_jitter'
++          : Math.min(depthM, widthM) < profile.minThicknessForJitterM
++            ? 'below_min_thickness'
++            : null,
++      bevelM: safeBevelM,
++      exposedFaceOffsetM,
++    },
++  };
++}
+diff --git a/tools/creative_corner/subpart_stable_variation.test.mjs b/tools/creative_corner/subpart_stable_variation.test.mjs
+new file mode 100644
+index 0000000..bdf9104
+--- /dev/null
++++ b/tools/creative_corner/subpart_stable_variation.test.mjs
+@@ -0,0 +1,158 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import {
++  stableSubpartSeed,
++  computeStableSubpartVariation,
++} from './subpart_stable_variation.mjs';
++
++// --- Positive tests (8) ---
++test('H2 POS-1: length-prefixed seed prevents boundary collisions ("ab"+"c" !== "a"+"bc")', () => {
++  const s1 = stableSubpartSeed('ab', 'c', 'wood');
++  const s2 = stableSubpartSeed('a', 'bc', 'wood');
++  assert.notEqual(s1, s2);
++});
++
++test('H2 POS-2: identical identity yields bit-identical color and geometry across calls', () => {
++  const a = computeStableSubpartVariation({ sourceId: 'wall/1', childId: 'brick/4', role: 'tile', depthM: 0.2 });
++  const b = computeStableSubpartVariation({ sourceId: 'wall/1', childId: 'brick/4', role: 'tile', depthM: 0.2 });
++  assert.deepEqual(a, b);
++});
++
++test('H2 POS-3: distinct child IDs produce distinct non-identical subtle variation', () => {
++  const a = computeStableSubpartVariation({ sourceId: 'wall/1', childId: 'plank/1', role: 'wood', depthM: 0.16 });
++  const b = computeStableSubpartVariation({ sourceId: 'wall/1', childId: 'plank/2', role: 'wood', depthM: 0.16 });
++  assert.notEqual(a.seed, b.seed);
++  assert.notEqual(a.colorVariation.lumaDelta, b.colorVariation.lumaDelta);
++});
++
++test('H2 POS-4: mating/contact faces are pinned to exact zero jitter while exposed faces vary', () => {
++  const res = computeStableSubpartVariation({
++    sourceId: 'wall/2',
++    childId: 'brick/7',
++    role: 'tile',
++    depthM: 0.2,
++    contactFaces: ['-x', '+x', '-y'],
++  });
++  assert.equal(res.geometryJitter.enabled, true);
++  assert.equal(res.geometryJitter.exposedFaceOffsetM['-x'], 0);
++  assert.equal(res.geometryJitter.exposedFaceOffsetM['+x'], 0);
++  assert.equal(res.geometryJitter.exposedFaceOffsetM['-y'], 0);
++  assert.ok(Math.abs(res.geometryJitter.exposedFaceOffsetM['+z']) <= 0.005);
++});
++
++test('H2 POS-5: opening boundary disables geometry jitter while keeping color variation active', () => {
++  const res = computeStableSubpartVariation({
++    sourceId: 'wall/3',
++    childId: 'lintel/1',
++    role: 'concrete',
++    depthM: 0.2,
++    hasOpeningBoundary: true,
++  });
++  assert.equal(res.geometryJitter.enabled, false);
++  assert.equal(res.geometryJitter.disabledReason, 'opening_boundary');
++  assert.equal(res.geometryJitter.bevelM, 0);
++  assert.ok(Math.abs(res.colorVariation.lumaDelta) <= 0.04);
++});
++
++test('H2 POS-6: thin subpart below role threshold cleanly disables geometry jitter', () => {
++  const res = computeStableSubpartVariation({
++    sourceId: 'wall/4',
++    childId: 'slat/1',
++    role: 'wood',
++    depthM: 0.015,
++  });
++  assert.equal(res.geometryJitter.enabled, false);
++  assert.equal(res.geometryJitter.disabledReason, 'below_min_thickness');
++});
++
++test('H2 POS-7: glass keeps zero geometry jitter and strictly bounded subtle tint variation', () => {
++  const res = computeStableSubpartVariation({
++    sourceId: 'win/1',
++    childId: 'pane/1',
++    role: 'glass',
++    depthM: 0.05,
++  });
++  assert.equal(res.geometryJitter.enabled, false);
++  assert.equal(res.geometryJitter.disabledReason, 'role_disallows_jitter');
++  assert.ok(Math.abs(res.colorVariation.lumaDelta) <= 0.01);
++});
++
++test('H2 POS-8: variation amplitude stays strictly within physical craft envelope across 50 seeds', () => {
++  for (let i = 0; i < 50; i++) {
++    const res = computeStableSubpartVariation({
++      sourceId: 'wall/env',
++      childId: `b/${i}`,
++      role: 'tile',
++      depthM: 0.2,
++      widthM: 0.24,
++    });
++    assert.ok(Math.abs(res.colorVariation.lumaDelta) <= 0.07 + 1e-12);
++    assert.ok(Math.abs(res.geometryJitter.exposedFaceOffsetM['+z']) <= 0.005 + 1e-12);
++    assert.ok(res.geometryJitter.bevelM <= 0.005 + 1e-12);
++  }
++});
++
++// --- Negative tests (12) ---
++test('H2 NEG-1: empty sourceId throws INVALID_SOURCE_ID', () => {
++  assert.throws(() => stableSubpartSeed('', 'c1', 'wood'), /INVALID_SOURCE_ID/);
++});
++
++test('H2 NEG-2: empty childId throws INVALID_CHILD_ID', () => {
++  assert.throws(() => stableSubpartSeed('s1', '  ', 'wood'), /INVALID_CHILD_ID/);
++});
++
++test('H2 NEG-3: empty role throws INVALID_ROLE', () => {
++  assert.throws(() => stableSubpartSeed('s1', 'c1', ''), /INVALID_ROLE/);
++});
++
++test('H2 NEG-4: unsupported role throws UNSUPPORTED_ROLE', () => {
++  assert.throws(() => computeStableSubpartVariation({
++    sourceId: 's1', childId: 'c1', role: 'obsidian', depthM: 0.2,
++  }), /UNSUPPORTED_ROLE/);
++});
++
++test('H2 NEG-5: zero depthM throws INVALID_DEPTH_M', () => {
++  assert.throws(() => computeStableSubpartVariation({
++    sourceId: 's1', childId: 'c1', role: 'wood', depthM: 0,
++  }), /INVALID_DEPTH_M/);
++});
++
++test('H2 NEG-6: negative depthM throws INVALID_DEPTH_M', () => {
++  assert.throws(() => computeStableSubpartVariation({
++    sourceId: 's1', childId: 'c1', role: 'wood', depthM: -0.1,
++  }), /INVALID_DEPTH_M/);
++});
++
++test('H2 NEG-7: zero widthM throws INVALID_WIDTH_M', () => {
++  assert.throws(() => computeStableSubpartVariation({
++    sourceId: 's1', childId: 'c1', role: 'wood', depthM: 0.2, widthM: 0,
++  }), /INVALID_WIDTH_M/);
++});
++
++test('H2 NEG-8: non-array contactFaces throws INVALID_CONTACT_FACES', () => {
++  assert.throws(() => computeStableSubpartVariation({
++    sourceId: 's1', childId: 'c1', role: 'wood', depthM: 0.2, contactFaces: '+x',
++  }), /INVALID_CONTACT_FACES/);
++});
++
++test('H2 NEG-9: unknown face name in contactFaces throws UNKNOWN_FACE', () => {
++  assert.throws(() => computeStableSubpartVariation({
++    sourceId: 's1', childId: 'c1', role: 'wood', depthM: 0.2, contactFaces: ['front'],
++  }), /UNKNOWN_FACE/);
++});
++
++test('H2 NEG-10: non-string sourceId throws INVALID_SOURCE_ID', () => {
++  assert.throws(() => stableSubpartSeed(123, 'c1', 'wood'), /INVALID_SOURCE_ID/);
++});
++
++test('H2 NEG-11: excessive depthM > 20 throws INVALID_DEPTH_M', () => {
++  assert.throws(() => computeStableSubpartVariation({
++    sourceId: 's1', childId: 'c1', role: 'concrete', depthM: 25,
++  }), /INVALID_DEPTH_M/);
++});
++
++test('H2 NEG-12: NaN widthM throws INVALID_WIDTH_M', () => {
++  assert.throws(() => computeStableSubpartVariation({
++    sourceId: 's1', childId: 'c1', role: 'wood', depthM: 0.2, widthM: NaN,
++  }), /INVALID_WIDTH_M/);
++});
+-- 
+2.39.5
+

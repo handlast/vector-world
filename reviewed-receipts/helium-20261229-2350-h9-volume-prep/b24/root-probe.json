@@ -1,0 +1,207 @@
+{
+  "realChildren": 20,
+  "actualChild": [
+    "corner/board",
+    "corner/board/derived/panel/r0c0/whole",
+    "tile"
+  ],
+  "actualSeed": 0.2844929670682177,
+  "newSeed": 2080708785,
+  "bySeed": [
+    {
+      "source": "seed/a",
+      "offset": {
+        "-x": -0.0032498223474249246,
+        "+x": 0.0021515159867703916,
+        "-y": 0.0025637709139846266,
+        "+y": 0.004972773243207484,
+        "-z": -0.003307956010103226,
+        "+z": 0.0037222729297354817
+      },
+      "bevel": 0.005,
+      "luma": -0.037393446783535185,
+      "geomHash": "5148981b2759569cfaadd80643b01deebad102b0b7ff6d0e85b4d16960e23656"
+    },
+    {
+      "source": "seed/b",
+      "offset": {
+        "-x": 0.002534181121736765,
+        "+x": 0.004738261359743774,
+        "-y": -0.004864805999677629,
+        "+y": 0.003069957464467734,
+        "-z": -0.0033242290979251265,
+        "+z": 0.0027075483929365875
+      },
+      "bevel": 0.005,
+      "luma": 0.05648283563088626,
+      "geomHash": "5148981b2759569cfaadd80643b01deebad102b0b7ff6d0e85b4d16960e23656"
+    },
+    {
+      "source": "seed/c",
+      "offset": {
+        "-x": -0.00219854204216972,
+        "+x": -0.0019304453185759484,
+        "-y": 0.00011769558768719435,
+        "+y": 0.0020743297412991525,
+        "-z": 0.0042292911768890915,
+        "+z": -0.0012444726773537696
+      },
+      "bevel": 0.005,
+      "luma": 0.03144726456142962,
+      "geomHash": "5148981b2759569cfaadd80643b01deebad102b0b7ff6d0e85b4d16960e23656"
+    }
+  ],
+  "zero": {
+    "tri": 16,
+    "delta": 4
+  },
+  "bevel": {
+    "tri": 32
+  },
+  "actualAttributes": [
+    "position",
+    "normal",
+    "aCol",
+    "aUv",
+    "aSem",
+    "color"
+  ],
+  "newAttributes": [
+    "position",
+    "normal"
+  ],
+  "contact0": {
+    "yaw": 0,
+    "boxes": [
+      {
+        "id": "corner/brick0",
+        "min": [
+          -0.11999999731779099,
+          0,
+          -0.05999999865889549
+        ],
+        "max": [
+          0.11999999731779099,
+          0.05999999865889549,
+          0.05999999865889549
+        ]
+      },
+      {
+        "id": "corner/brick1",
+        "min": [
+          0.11999999731779099,
+          0,
+          -0.05999999865889549
+        ],
+        "max": [
+          0.36000001430511475,
+          0.05999999865889549,
+          0.05999999865889549
+        ]
+      }
+    ],
+    "result": [
+      {
+        "id": "corner/brick0",
+        "matingFaces": [
+          "+x"
+        ],
+        "exposedFaces": [
+          "-x",
+          "-y",
+          "+y",
+          "-z",
+          "+z"
+        ],
+        "contactPairs": [
+          {
+            "neighborId": "corner/brick1",
+            "face": "+x"
+          }
+        ],
+        "fullySealed": false
+      },
+      {
+        "id": "corner/brick1",
+        "matingFaces": [
+          "-x"
+        ],
+        "exposedFaces": [
+          "+x",
+          "-y",
+          "+y",
+          "-z",
+          "+z"
+        ],
+        "contactPairs": [
+          {
+            "neighborId": "corner/brick0",
+            "face": "-x"
+          }
+        ],
+        "fullySealed": false
+      }
+    ]
+  },
+  "contact47": {
+    "yaw": 0.47,
+    "boxes": [
+      {
+        "id": "corner/brick0",
+        "min": [
+          -0.13416136801242828,
+          0,
+          -0.10784044861793518
+        ],
+        "max": [
+          0.13416136801242828,
+          0.05999999865889549,
+          0.10784044861793518
+        ]
+      },
+      {
+        "id": "corner/brick1",
+        "min": [
+          0.07981501519680023,
+          0,
+          -0.21653315424919128
+        ],
+        "max": [
+          0.348137766122818,
+          0.05999999865889549,
+          -0.0008522569551132619
+        ]
+      }
+    ],
+    "result": [
+      {
+        "id": "corner/brick0",
+        "matingFaces": [],
+        "exposedFaces": [
+          "-x",
+          "+x",
+          "-y",
+          "+y",
+          "-z",
+          "+z"
+        ],
+        "contactPairs": [],
+        "fullySealed": false
+      },
+      {
+        "id": "corner/brick1",
+        "matingFaces": [],
+        "exposedFaces": [
+          "-x",
+          "+x",
+          "-y",
+          "+y",
+          "-z",
+          "+z"
+        ],
+        "contactPairs": [],
+        "fullySealed": false
+      }
+    ]
+  }
+}

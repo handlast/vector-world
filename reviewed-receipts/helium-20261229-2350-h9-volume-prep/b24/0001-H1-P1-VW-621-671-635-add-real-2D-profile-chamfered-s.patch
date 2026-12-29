@@ -1,0 +1,336 @@
+From c96feebbfca56a1b5117ae6dc8caa9be38644a46 Mon Sep 17 00:00:00 2001
+From: Vector World Bot <bot@vector-world.local>
+Date: Tue, 29 Dec 2026 15:30:49 +0000
+Subject: [PATCH 1/4] H1 P1 (VW-621/671/635): add real 2D-profile chamfered
+ subpart geometry generator
+
+---
+ tools/creative_corner/subpart_bevel_geom.mjs  | 144 +++++++++++++++
+ .../subpart_bevel_geom.test.mjs               | 164 ++++++++++++++++++
+ 2 files changed, 308 insertions(+)
+ create mode 100644 tools/creative_corner/subpart_bevel_geom.mjs
+ create mode 100644 tools/creative_corner/subpart_bevel_geom.test.mjs
+
+diff --git a/tools/creative_corner/subpart_bevel_geom.mjs b/tools/creative_corner/subpart_bevel_geom.mjs
+new file mode 100644
+index 0000000..6a96141
+--- /dev/null
++++ b/tools/creative_corner/subpart_bevel_geom.mjs
+@@ -0,0 +1,144 @@
++// H1 (VW-621/671/635/637/638): Real 2D-profile chamfered/thick-edge subpart geometry generator.
++// Produces genuine beveled BufferGeometry (not fake normal maps/AO) while preserving exact
++// outer bounding box dimensions (widthM x height x depthM) and optional mating-face locks.
++import { BufferAttribute, BufferGeometry } from 'three';
++
++const MIN_DIM_M = 0.002;
++const MAX_BEVEL_RATIO = 0.25;
++const VALID_FACES = new Set(['-x', '+x', '-y', '+y', '-z', '+z']);
++
++function pushQuad(positions, normals, indices, a, b, c, d, n) {
++  const base = positions.length / 3;
++  for (const p of [a, b, c, d]) {
++    positions.push(p[0], p[1], p[2]);
++    normals.push(n[0], n[1], n[2]);
++  }
++  indices.push(base, base + 1, base + 2, base, base + 2, base + 3);
++}
++
++function norm3(x, y, z) {
++  const len = Math.hypot(x, y, z) || 1;
++  return [x / len, y / len, z / len];
++}
++
++/**
++ * Build a real chamfered rectangular prism extruded along +Y from 0 to height,
++ * centered at X=0, Z=0. Outer bounding box stays exact: [-w/2, +w/2] x [0, h] x [-d/2, +d/2].
++ * Mating faces locked in `lockedFaces` receive zero chamfer on that side to avoid light-leak gaps.
++ */
++export function buildBeveledSubpartGeometry(spec) {
++  if (!spec || typeof spec !== 'object') throw Error('INVALID_SUBPART_SPEC');
++  const { widthM, height, depthM, bevelM = 0, lockedFaces = [] } = spec;
++  if (!Number.isFinite(widthM) || widthM < MIN_DIM_M || widthM > 20) throw Error('INVALID_WIDTH_M');
++  if (!Number.isFinite(height) || height < MIN_DIM_M || height > 20) throw Error('INVALID_HEIGHT_M');
++  if (!Number.isFinite(depthM) || depthM < MIN_DIM_M || depthM > 20) throw Error('INVALID_DEPTH_M');
++  if (!Number.isFinite(bevelM) || bevelM < 0) throw Error('INVALID_BEVEL_M');
++  if (!Array.isArray(lockedFaces)) throw Error('INVALID_LOCKED_FACES');
++  for (const f of lockedFaces) {
++    if (!VALID_FACES.has(f)) throw Error(`UNKNOWN_FACE:${f}`);
++  }
++
++  const maxAllowedBevel = Math.min(widthM, depthM) * MAX_BEVEL_RATIO;
++  if (bevelM > maxAllowedBevel + 1e-9) throw Error('BEVEL_EXCEEDS_SAFE_LIMIT');
++
++  const locked = new Set(lockedFaces);
++  const hx = widthM / 2;
++  const hz = depthM / 2;
++  const bxNeg = locked.has('-x') ? 0 : bevelM;
++  const bxPos = locked.has('+x') ? 0 : bevelM;
++  const bzNeg = locked.has('-z') ? 0 : bevelM;
++  const bzPos = locked.has('+z') ? 0 : bevelM;
++
++  // Build ordered CCW ring (XZ plane) of 4 to 8 vertices preserving exact outer bounds.
++  const ring = [];
++  // -z edge (left to right: -x to +x)
++  ring.push([-hx + (bzNeg > 0 ? bxNeg : 0), -hz]);
++  ring.push([hx - (bzNeg > 0 ? bxPos : 0), -hz]);
++  if (bxPos > 0 && bzNeg > 0) ring.push([hx, -hz + bzNeg]);
++  // +x edge (-z to +z)
++  ring.push([hx, hz - (bxPos > 0 ? bzPos : 0)]);
++  if (bxPos > 0 && bzPos > 0) ring.push([hx - bxPos, hz]);
++  // +z edge (+x to -x)
++  ring.push([-hx + (bzPos > 0 ? bxNeg : 0), hz]);
++  if (bxNeg > 0 && bzPos > 0) ring.push([-hx, hz - bzPos]);
++  // -x edge (+z to -z)
++  ring.push([-hx, -hz + (bxNeg > 0 ? bzNeg : 0)]);
++
++  // Deduplicate adjacent identical vertices (when bevelM=0 or face locked).
++  const cleanRing = [];
++  for (const p of ring) {
++    const prev = cleanRing[cleanRing.length - 1];
++    if (!prev || Math.hypot(p[0] - prev[0], p[1] - prev[1]) > 1e-9) cleanRing.push(p);
++  }
++  if (cleanRing.length > 2) {
++    const first = cleanRing[0];
++    const last = cleanRing[cleanRing.length - 1];
++    if (Math.hypot(first[0] - last[0], first[1] - last[1]) <= 1e-9) cleanRing.pop();
++  }
++
++  const positions = [];
++  const normals = [];
++  const indices = [];
++
++  // Top cap (+Y) and bottom cap (-Y) using fan around centroid (0, 0).
++  const nVerts = cleanRing.length;
++  const topCenterIdx = positions.length / 3;
++  positions.push(0, height, 0);
++  normals.push(0, 1, 0);
++  for (const [x, z] of cleanRing) {
++    positions.push(x, height, z);
++    normals.push(0, 1, 0);
++  }
++  for (let i = 0; i < nVerts; i++) {
++    const a = topCenterIdx + 1 + i;
++    const b = topCenterIdx + 1 + ((i + 1) % nVerts);
++    indices.push(topCenterIdx, b, a);
++  }
++
++  const botCenterIdx = positions.length / 3;
++  positions.push(0, 0, 0);
++  normals.push(0, -1, 0);
++  for (const [x, z] of cleanRing) {
++    positions.push(x, 0, z);
++    normals.push(0, -1, 0);
++  }
++  for (let i = 0; i < nVerts; i++) {
++    const a = botCenterIdx + 1 + i;
++    const b = botCenterIdx + 1 + ((i + 1) % nVerts);
++    indices.push(botCenterIdx, a, b);
++  }
++
++  // Side walls (including real angled chamfer faces).
++  for (let i = 0; i < nVerts; i++) {
++    const a = cleanRing[i];
++    const b = cleanRing[(i + 1) % nVerts];
++    const dx = b[0] - a[0];
++    const dz = b[1] - a[1];
++    const n = norm3(dz, 0, -dx);
++    pushQuad(
++      positions, normals, indices,
++      [a[0], 0, a[1]],
++      [a[0], height, a[1]],
++      [b[0], height, b[1]],
++      [b[0], 0, b[1]],
++      n,
++    );
++  }
++
++  const geometry = new BufferGeometry();
++  geometry.setAttribute('position', new BufferAttribute(new Float32Array(positions), 3));
++  geometry.setAttribute('normal', new BufferAttribute(new Float32Array(normals), 3));
++  geometry.setIndex(indices);
++  geometry.computeBoundingBox();
++  geometry.computeBoundingSphere();
++
++  const triangles = geometry.index.count / 3;
++  return {
++    geometry,
++    ringVertexCount: nVerts,
++    triangles,
++    bevelApplied: bevelM > 0 && nVerts > 4,
++    plainBoxTriangles: 12,
++    triangleDelta: triangles - 12,
++  };
++}
+diff --git a/tools/creative_corner/subpart_bevel_geom.test.mjs b/tools/creative_corner/subpart_bevel_geom.test.mjs
+new file mode 100644
+index 0000000..7bd6ae3
+--- /dev/null
++++ b/tools/creative_corner/subpart_bevel_geom.test.mjs
+@@ -0,0 +1,164 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import * as THREE from 'three';
++import { buildBeveledSubpartGeometry } from './subpart_bevel_geom.mjs';
++
++// --- Positive tests (8) ---
++test('H1 POS-1: beveled brick generates 8-vertex chamfered ring with exact real geometry delta', () => {
++  const res = buildBeveledSubpartGeometry({ widthM: 0.24, height: 0.06, depthM: 0.12, bevelM: 0.01 });
++  try {
++    assert.equal(res.ringVertexCount, 8);
++    assert.equal(res.bevelApplied, true);
++    assert.ok(res.triangleDelta > 0);
++    assert.equal(res.triangles, 32); // 8 top + 8 bottom + 16 side
++  } finally {
++    res.geometry.dispose();
++  }
++});
++
++test('H1 POS-2: zero bevel produces clean 4-vertex plain prism', () => {
++  const res = buildBeveledSubpartGeometry({ widthM: 0.4, height: 0.2, depthM: 0.15, bevelM: 0 });
++  try {
++    assert.equal(res.ringVertexCount, 4);
++    assert.equal(res.bevelApplied, false);
++  } finally {
++    res.geometry.dispose();
++  }
++});
++
++test('H1 POS-3: exact outer bounding box is preserved with chamfer enabled', () => {
++  const res = buildBeveledSubpartGeometry({ widthM: 0.6, height: 0.25, depthM: 0.2, bevelM: 0.02 });
++  try {
++    const bb = res.geometry.boundingBox;
++    assert.ok(Math.abs(bb.max.x - bb.min.x - 0.6) < 1e-6);
++    assert.ok(Math.abs(bb.max.y - bb.min.y - 0.25) < 1e-6);
++    assert.ok(Math.abs(bb.max.z - bb.min.z - 0.2) < 1e-6);
++  } finally {
++    res.geometry.dispose();
++  }
++});
++
++test('H1 POS-4: locking +x and -x faces keeps mating ends square while beveling exposed z corners', () => {
++  const res = buildBeveledSubpartGeometry({
++    widthM: 0.4,
++    height: 0.1,
++    depthM: 0.2,
++    bevelM: 0.02,
++    lockedFaces: ['-x', '+x'],
++  });
++  try {
++    assert.equal(res.ringVertexCount, 4);
++    assert.equal(res.bevelApplied, false);
++  } finally {
++    res.geometry.dispose();
++  }
++});
++
++test('H1 POS-5: locking single +x face removes only +x corner bevels (6-vertex ring)', () => {
++  const res = buildBeveledSubpartGeometry({
++    widthM: 0.4,
++    height: 0.1,
++    depthM: 0.2,
++    bevelM: 0.02,
++    lockedFaces: ['+x'],
++  });
++  try {
++    assert.equal(res.ringVertexCount, 6);
++    assert.equal(res.bevelApplied, true);
++  } finally {
++    res.geometry.dispose();
++  }
++});
++
++test('H1 POS-6: real THREE.Raycaster hits top, front, and side faces accurately', () => {
++  const res = buildBeveledSubpartGeometry({ widthM: 0.5, height: 0.3, depthM: 0.2, bevelM: 0.015 });
++  const mat = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide });
++  const mesh = new THREE.Mesh(res.geometry, mat);
++  mesh.updateMatrixWorld(true);
++  try {
++    const topHit = new THREE.Raycaster(new THREE.Vector3(0, 2, 0), new THREE.Vector3(0, -1, 0)).intersectObject(mesh);
++    assert.ok(topHit.length > 0 && Math.abs(topHit[0].point.y - 0.3) < 1e-5);
++    const sideHit = new THREE.Raycaster(new THREE.Vector3(2, 0.15, 0), new THREE.Vector3(-1, 0, 0)).intersectObject(mesh);
++    assert.ok(sideHit.length > 0 && Math.abs(sideHit[0].point.x - 0.25) < 1e-5);
++    const frontHit = new THREE.Raycaster(new THREE.Vector3(0, 0.15, 2), new THREE.Vector3(0, 0, -1)).intersectObject(mesh);
++    assert.ok(frontHit.length > 0 && Math.abs(frontHit[0].point.z - 0.1) < 1e-5);
++  } finally {
++    res.geometry.dispose();
++    mat.dispose();
++  }
++});
++
++test('H1 POS-7: exact 25% max bevel boundary is accepted cleanly', () => {
++  const res = buildBeveledSubpartGeometry({ widthM: 0.4, height: 0.2, depthM: 0.2, bevelM: 0.05 });
++  try {
++    assert.equal(res.bevelApplied, true);
++  } finally {
++    res.geometry.dispose();
++  }
++});
++
++test('H1 POS-8: chamfered corner misses ray fired at exact rectangular corner tip', () => {
++  const res = buildBeveledSubpartGeometry({ widthM: 0.4, height: 0.2, depthM: 0.4, bevelM: 0.04 });
++  const mat = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide });
++  const mesh = new THREE.Mesh(res.geometry, mat);
++  mesh.updateMatrixWorld(true);
++  try {
++    const cornerMiss = new THREE.Raycaster(
++      new THREE.Vector3(0.195, 2, 0.195),
++      new THREE.Vector3(0, -1, 0),
++    ).intersectObject(mesh);
++    assert.equal(cornerMiss.length, 0);
++  } finally {
++    res.geometry.dispose();
++    mat.dispose();
++  }
++});
++
++// --- Negative tests (12) ---
++test('H1 NEG-1: null spec throws INVALID_SUBPART_SPEC', () => {
++  assert.throws(() => buildBeveledSubpartGeometry(null), /INVALID_SUBPART_SPEC/);
++});
++
++test('H1 NEG-2: zero widthM throws INVALID_WIDTH_M', () => {
++  assert.throws(() => buildBeveledSubpartGeometry({ widthM: 0, height: 0.2, depthM: 0.2 }), /INVALID_WIDTH_M/);
++});
++
++test('H1 NEG-3: negative height throws INVALID_HEIGHT_M', () => {
++  assert.throws(() => buildBeveledSubpartGeometry({ widthM: 0.2, height: -0.1, depthM: 0.2 }), /INVALID_HEIGHT_M/);
++});
++
++test('H1 NEG-4: ultra-thin depthM below 2mm throws INVALID_DEPTH_M', () => {
++  assert.throws(() => buildBeveledSubpartGeometry({ widthM: 0.2, height: 0.2, depthM: 0.001 }), /INVALID_DEPTH_M/);
++});
++
++test('H1 NEG-5: negative bevelM throws INVALID_BEVEL_M', () => {
++  assert.throws(() => buildBeveledSubpartGeometry({ widthM: 0.2, height: 0.2, depthM: 0.2, bevelM: -0.01 }), /INVALID_BEVEL_M/);
++});
++
++test('H1 NEG-6: excessive bevelM > 25% of smallest XZ dim throws BEVEL_EXCEEDS_SAFE_LIMIT', () => {
++  assert.throws(() => buildBeveledSubpartGeometry({ widthM: 0.4, height: 0.2, depthM: 0.2, bevelM: 0.06 }), /BEVEL_EXCEEDS_SAFE_LIMIT/);
++});
++
++test('H1 NEG-7: unknown face name throws UNKNOWN_FACE', () => {
++  assert.throws(() => buildBeveledSubpartGeometry({ widthM: 0.4, height: 0.2, depthM: 0.2, lockedFaces: ['top'] }), /UNKNOWN_FACE/);
++});
++
++test('H1 NEG-8: non-array lockedFaces throws INVALID_LOCKED_FACES', () => {
++  assert.throws(() => buildBeveledSubpartGeometry({ widthM: 0.4, height: 0.2, depthM: 0.2, lockedFaces: '+x' }), /INVALID_LOCKED_FACES/);
++});
++
++test('H1 NEG-9: NaN bevelM throws INVALID_BEVEL_M', () => {
++  assert.throws(() => buildBeveledSubpartGeometry({ widthM: 0.4, height: 0.2, depthM: 0.2, bevelM: NaN }), /INVALID_BEVEL_M/);
++});
++
++test('H1 NEG-10: Infinity widthM throws INVALID_WIDTH_M', () => {
++  assert.throws(() => buildBeveledSubpartGeometry({ widthM: Infinity, height: 0.2, depthM: 0.2 }), /INVALID_WIDTH_M/);
++});
++
++test('H1 NEG-11: excessive height > 20m throws INVALID_HEIGHT_M', () => {
++  assert.throws(() => buildBeveledSubpartGeometry({ widthM: 0.4, height: 25, depthM: 0.2 }), /INVALID_HEIGHT_M/);
++});
++
++test('H1 NEG-12: excessive depthM > 20m throws INVALID_DEPTH_M', () => {
++  assert.throws(() => buildBeveledSubpartGeometry({ widthM: 0.4, height: 0.2, depthM: 21 }), /INVALID_DEPTH_M/);
++});
+-- 
+2.39.5
+

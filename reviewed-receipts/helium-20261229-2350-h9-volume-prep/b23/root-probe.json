@@ -1,0 +1,122 @@
+{
+  "actualRoles": [
+    "tile",
+    "tile"
+  ],
+  "actualCode": {
+    "specs": [
+      {
+        "id": "corner/probe/1",
+        "role": "tile",
+        "widthM": 1,
+        "construction": "runningBond"
+      },
+      {
+        "id": "corner/probe/2",
+        "role": "tile",
+        "widthM": 1,
+        "construction": "runningBond"
+      }
+    ],
+    "span": {
+      "closed": false,
+      "seamGapM": 0,
+      "totalArcM": 2,
+      "spans": [
+        {
+          "id": "corner/probe/1",
+          "role": "tile",
+          "surfaceFinish": null,
+          "construction": "runningBond",
+          "widthM": 1,
+          "depthM": 0.2,
+          "height": 2.4,
+          "baseY": 0,
+          "arcStartM": 0,
+          "arcEndM": 1,
+          "seamGapBeforeM": 0,
+          "trimStart": "cap",
+          "trimEnd": "joined"
+        },
+        {
+          "id": "corner/probe/2",
+          "role": "tile",
+          "surfaceFinish": null,
+          "construction": "runningBond",
+          "widthM": 1,
+          "depthM": 0.2,
+          "height": 2.4,
+          "baseY": 0,
+          "arcStartM": 1,
+          "arcEndM": 2,
+          "seamGapBeforeM": 0,
+          "trimStart": "joined",
+          "trimEnd": "cap"
+        }
+      ],
+      "interfaces": [
+        {
+          "fromId": "corner/probe/1",
+          "toId": "corner/probe/2",
+          "compatible": true,
+          "joinPolicy": "continuous_arc_length",
+          "mismatches": [],
+          "preserveMortarPhase": false,
+          "preservePlankPhase": false
+        }
+      ],
+      "closedLoopInterface": null
+    }
+  },
+  "differentColorInterface": {
+    "fromId": "corner/probe/1",
+    "toId": "corner/probe/2",
+    "compatible": true,
+    "joinPolicy": "continuous_arc_length",
+    "mismatches": [],
+    "preserveMortarPhase": false,
+    "preservePlankPhase": false
+  },
+  "oldJoinKey": "join:o:1:10000,0:d2000:miter",
+  "translatedJoinKey": "join:o:1:50000,80000:d2000:miter",
+  "baseAttributes": [
+    "position",
+    "normal",
+    "aCol",
+    "aUv",
+    "aSem",
+    "color"
+  ],
+  "joinAttributes": [
+    "position",
+    "normal"
+  ],
+  "bakedChildren": 60,
+  "joinTriangles": 12,
+  "shots": [
+    [
+      1.05,
+      -0.05,
+      0,
+      2
+    ],
+    [
+      1.025,
+      -0.025,
+      0,
+      2
+    ],
+    [
+      1.08,
+      -0.08,
+      0,
+      2
+    ],
+    [
+      1.2,
+      -0.2,
+      0,
+      0
+    ]
+  ]
+}

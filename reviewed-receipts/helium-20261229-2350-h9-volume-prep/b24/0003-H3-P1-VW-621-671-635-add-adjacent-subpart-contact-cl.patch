@@ -1,0 +1,253 @@
+From b6fccaa3d9cd3966518e3e2b7a391073e322c92f Mon Sep 17 00:00:00 2001
+From: Vector World Bot <bot@vector-world.local>
+Date: Tue, 29 Dec 2026 15:31:38 +0000
+Subject: [PATCH 3/4] H3 P1 (VW-621/671/635): add adjacent subpart contact
+ classification for light-leak prevention
+
+---
+ .../subpart_contact_integrity.mjs             |  87 +++++++++++
+ .../subpart_contact_integrity.test.mjs        | 138 ++++++++++++++++++
+ 2 files changed, 225 insertions(+)
+ create mode 100644 tools/creative_corner/subpart_contact_integrity.mjs
+ create mode 100644 tools/creative_corner/subpart_contact_integrity.test.mjs
+
+diff --git a/tools/creative_corner/subpart_contact_integrity.mjs b/tools/creative_corner/subpart_contact_integrity.mjs
+new file mode 100644
+index 0000000..bfa9b27
+--- /dev/null
++++ b/tools/creative_corner/subpart_contact_integrity.mjs
+@@ -0,0 +1,87 @@
++// H3 (VW-621/671/635/637/638): Adjacent subpart contact classification for light-leak prevention.
++// Contacting faces are locked to zero chamfer/jitter shrinkage; only exposed faces receive craft relief.
++const EPS_DEFAULT = 1e-4;
++
++function validateBox(item, idx) {
++  if (!item || typeof item !== 'object') throw Error(`INVALID_BOX_ITEM:${idx}`);
++  if (typeof item.id !== 'string' || !item.id.trim()) throw Error(`INVALID_BOX_ID:${idx}`);
++  for (const k of ['min', 'max']) {
++    if (!Array.isArray(item[k]) || item[k].length !== 3 || !item[k].every(Number.isFinite)) {
++      throw Error(`INVALID_BOX_VEC:${idx}:${k}`);
++    }
++  }
++  for (let a = 0; a < 3; a++) {
++    if (item.max[a] - item.min[a] <= 1e-9) throw Error(`ZERO_OR_INVERTED_BOX:${item.id}`);
++  }
++}
++
++function overlap1D(a0, a1, b0, b1, eps) {
++  return Math.min(a1, b1) - Math.max(a0, b0) > eps;
++}
++
++/**
++ * Classify each subpart's 6 faces as mating (locked) or exposed based on real AABB contacts.
++ * Does not mutate inputs. Rejects duplicate IDs and degenerate/inverted boxes.
++ */
++export function classifySubpartContactFaces(items, options = {}) {
++  if (!Array.isArray(items) || items.length === 0) throw Error('ITEMS_ARRAY_REQUIRED');
++  const { toleranceM = EPS_DEFAULT } = options;
++  if (!Number.isFinite(toleranceM) || toleranceM < 0 || toleranceM > 0.05) {
++    throw Error('INVALID_TOLERANCE_M');
++  }
++
++  const seen = new Set();
++  for (let i = 0; i < items.length; i++) {
++    validateBox(items[i], i);
++    if (seen.has(items[i].id)) throw Error(`DUPLICATE_SUBPART_ID:${items[i].id}`);
++    seen.add(items[i].id);
++  }
++
++  const result = items.map(item => ({
++    id: item.id,
++    matingFaces: new Set(),
++    contactPairs: [],
++  }));
++
++  const faces = [
++    ['-x', '+x', 0, 1, 2],
++    ['-y', '+y', 1, 0, 2],
++    ['-z', '+z', 2, 0, 1],
++  ];
++
++  for (let i = 0; i < items.length; i++) {
++    for (let j = i + 1; j < items.length; j++) {
++      const a = items[i];
++      const b = items[j];
++      for (const [negFace, posFace, axis, o1, o2] of faces) {
++        const tangOverlap =
++          overlap1D(a.min[o1], a.max[o1], b.min[o1], b.max[o1], toleranceM) &&
++          overlap1D(a.min[o2], a.max[o2], b.min[o2], b.max[o2], toleranceM);
++        if (!tangOverlap) continue;
++        if (Math.abs(a.max[axis] - b.min[axis]) <= toleranceM) {
++          result[i].matingFaces.add(posFace);
++          result[j].matingFaces.add(negFace);
++          result[i].contactPairs.push({ neighborId: b.id, face: posFace });
++          result[j].contactPairs.push({ neighborId: a.id, face: negFace });
++        } else if (Math.abs(b.max[axis] - a.min[axis]) <= toleranceM) {
++          result[i].matingFaces.add(negFace);
++          result[j].matingFaces.add(posFace);
++          result[i].contactPairs.push({ neighborId: b.id, face: negFace });
++          result[j].contactPairs.push({ neighborId: a.id, face: posFace });
++        }
++      }
++    }
++  }
++
++  return result.map(r => {
++    const matingFaces = ['-x', '+x', '-y', '+y', '-z', '+z'].filter(f => r.matingFaces.has(f));
++    const exposedFaces = ['-x', '+x', '-y', '+y', '-z', '+z'].filter(f => !r.matingFaces.has(f));
++    return {
++      id: r.id,
++      matingFaces,
++      exposedFaces,
++      contactPairs: r.contactPairs,
++      fullySealed: exposedFaces.length === 0,
++    };
++  });
++}
+diff --git a/tools/creative_corner/subpart_contact_integrity.test.mjs b/tools/creative_corner/subpart_contact_integrity.test.mjs
+new file mode 100644
+index 0000000..a7e232c
+--- /dev/null
++++ b/tools/creative_corner/subpart_contact_integrity.test.mjs
+@@ -0,0 +1,138 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import { classifySubpartContactFaces } from './subpart_contact_integrity.mjs';
++
++const box = (id, min, max) => ({ id, min, max });
++
++// --- Positive tests (8) ---
++test('H3 POS-1: two side-by-side bricks lock only their touching +x/-x faces', () => {
++  const res = classifySubpartContactFaces([
++    box('b1', [0, 0, 0], [0.24, 0.06, 0.12]),
++    box('b2', [0.24, 0, 0], [0.48, 0.06, 0.12]),
++  ]);
++  assert.deepEqual(res[0].matingFaces, ['+x']);
++  assert.deepEqual(res[1].matingFaces, ['-x']);
++  assert.ok(res[0].exposedFaces.includes('+z'));
++  assert.ok(res[0].exposedFaces.includes('+y'));
++});
++
++test('H3 POS-2: stacked vertical bricks lock +y/-y bed joint without hiding front/back', () => {
++  const res = classifySubpartContactFaces([
++    box('bot', [0, 0, 0], [0.24, 0.06, 0.12]),
++    box('top', [0, 0.06, 0], [0.24, 0.12, 0.12]),
++  ]);
++  assert.deepEqual(res[0].matingFaces, ['+y']);
++  assert.deepEqual(res[1].matingFaces, ['-y']);
++  assert.ok(res[0].exposedFaces.includes('-z'));
++  assert.ok(res[1].exposedFaces.includes('+y'));
++});
++
++test('H3 POS-3: separated bricks with 5mm mortar gap remain exposed on all faces', () => {
++  const res = classifySubpartContactFaces([
++    box('b1', [0, 0, 0], [0.24, 0.06, 0.12]),
++    box('b2', [0.245, 0, 0], [0.485, 0.06, 0.12]),
++  ]);
++  assert.deepEqual(res[0].matingFaces, []);
++  assert.deepEqual(res[1].matingFaces, []);
++});
++
++test('H3 POS-4: running-bond staggered course locks both left/right and upper/lower overlaps', () => {
++  const res = classifySubpartContactFaces([
++    box('a', [0, 0, 0], [0.2, 0.1, 0.1]),
++    box('b', [0.2, 0, 0], [0.4, 0.1, 0.1]),
++    box('c', [0.1, 0.1, 0], [0.3, 0.2, 0.1]),
++  ]);
++  assert.deepEqual(res[2].matingFaces, ['-y']);
++  assert.equal(res[2].contactPairs.length, 2);
++});
++
++test('H3 POS-5: fully surrounded core brick reports fullySealed=true', () => {
++  const res = classifySubpartContactFaces([
++    box('core', [0, 0, 0], [1, 1, 1]),
++    box('nx', [-1, 0, 0], [0, 1, 1]),
++    box('px', [1, 0, 0], [2, 1, 1]),
++    box('ny', [0, -1, 0], [1, 0, 1]),
++    box('py', [0, 1, 0], [1, 2, 1]),
++    box('nz', [0, 0, -1], [1, 1, 0]),
++    box('pz', [0, 0, 1], [1, 1, 2]),
++  ]);
++  assert.equal(res[0].fullySealed, true);
++  assert.equal(res[0].exposedFaces.length, 0);
++});
++
++test('H3 POS-6: single isolated brick has zero mating faces and 6 exposed faces', () => {
++  const res = classifySubpartContactFaces([box('solo', [0, 0, 0], [0.2, 0.1, 0.1])]);
++  assert.deepEqual(res[0].matingFaces, []);
++  assert.equal(res[0].exposedFaces.length, 6);
++  assert.equal(res[0].fullySealed, false);
++});
++
++test('H3 POS-7: front/back double-wythe wall locks +z/-z collar joint cleanly', () => {
++  const res = classifySubpartContactFaces([
++    box('front', [0, 0, 0], [0.5, 0.2, 0.1]),
++    box('back', [0, 0, 0.1], [0.5, 0.2, 0.2]),
++  ]);
++  assert.deepEqual(res[0].matingFaces, ['+z']);
++  assert.deepEqual(res[1].matingFaces, ['-z']);
++});
++
++test('H3 POS-8: corner-only point touch without area overlap does NOT falsely lock faces', () => {
++  const res = classifySubpartContactFaces([
++    box('a', [0, 0, 0], [1, 1, 1]),
++    box('b', [1, 1, 1], [2, 2, 2]),
++  ]);
++  assert.deepEqual(res[0].matingFaces, []);
++  assert.deepEqual(res[1].matingFaces, []);
++});
++
++// --- Negative tests (12) ---
++test('H3 NEG-1: empty items array throws ITEMS_ARRAY_REQUIRED', () => {
++  assert.throws(() => classifySubpartContactFaces([]), /ITEMS_ARRAY_REQUIRED/);
++});
++
++test('H3 NEG-2: non-array items throws ITEMS_ARRAY_REQUIRED', () => {
++  assert.throws(() => classifySubpartContactFaces(null), /ITEMS_ARRAY_REQUIRED/);
++});
++
++test('H3 NEG-3: negative toleranceM throws INVALID_TOLERANCE_M', () => {
++  assert.throws(() => classifySubpartContactFaces([box('a', [0, 0, 0], [1, 1, 1])], { toleranceM: -1e-4 }), /INVALID_TOLERANCE_M/);
++});
++
++test('H3 NEG-4: excessive toleranceM > 0.05 throws INVALID_TOLERANCE_M', () => {
++  assert.throws(() => classifySubpartContactFaces([box('a', [0, 0, 0], [1, 1, 1])], { toleranceM: 0.1 }), /INVALID_TOLERANCE_M/);
++});
++
++test('H3 NEG-5: duplicate subpart ID throws DUPLICATE_SUBPART_ID', () => {
++  assert.throws(() => classifySubpartContactFaces([
++    box('dup', [0, 0, 0], [1, 1, 1]),
++    box('dup', [1, 0, 0], [2, 1, 1]),
++  ]), /DUPLICATE_SUBPART_ID/);
++});
++
++test('H3 NEG-6: empty id throws INVALID_BOX_ID', () => {
++  assert.throws(() => classifySubpartContactFaces([box('', [0, 0, 0], [1, 1, 1])]), /INVALID_BOX_ID/);
++});
++
++test('H3 NEG-7: null item throws INVALID_BOX_ITEM', () => {
++  assert.throws(() => classifySubpartContactFaces([null]), /INVALID_BOX_ITEM/);
++});
++
++test('H3 NEG-8: malformed min vector throws INVALID_BOX_VEC', () => {
++  assert.throws(() => classifySubpartContactFaces([{ id: 'a', min: [0, 0], max: [1, 1, 1] }]), /INVALID_BOX_VEC/);
++});
++
++test('H3 NEG-9: NaN max vector throws INVALID_BOX_VEC', () => {
++  assert.throws(() => classifySubpartContactFaces([box('a', [0, 0, 0], [1, NaN, 1])]), /INVALID_BOX_VEC/);
++});
++
++test('H3 NEG-10: zero-thickness box throws ZERO_OR_INVERTED_BOX', () => {
++  assert.throws(() => classifySubpartContactFaces([box('flat', [0, 0, 0], [1, 0, 1])]), /ZERO_OR_INVERTED_BOX/);
++});
++
++test('H3 NEG-11: inverted box (min > max) throws ZERO_OR_INVERTED_BOX', () => {
++  assert.throws(() => classifySubpartContactFaces([box('inv', [1, 0, 0], [0, 1, 1])]), /ZERO_OR_INVERTED_BOX/);
++});
++
++test('H3 NEG-12: non-finite toleranceM throws INVALID_TOLERANCE_M', () => {
++  assert.throws(() => classifySubpartContactFaces([box('a', [0, 0, 0], [1, 1, 1])], { toleranceM: Infinity }), /INVALID_TOLERANCE_M/);
++});
+-- 
+2.39.5
+

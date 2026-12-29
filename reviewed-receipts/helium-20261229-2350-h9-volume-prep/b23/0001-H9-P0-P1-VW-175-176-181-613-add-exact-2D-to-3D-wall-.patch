@@ -1,0 +1,441 @@
+From a2af2c253b2dff603fab5c65eb14b474bf966502 Mon Sep 17 00:00:00 2001
+From: Vector World Bot <bot@vector-world.local>
+Date: Tue, 29 Dec 2026 15:23:18 +0000
+Subject: [PATCH 1/4] H9 P0/P1 (VW-175/176/181/613): add exact 2D-to-3D wall
+ corner outer-gap join engine
+
+---
+ tools/creative_corner/wall_corner_join.mjs    | 263 ++++++++++++++++++
+ .../creative_corner/wall_corner_join.test.mjs | 150 ++++++++++
+ 2 files changed, 413 insertions(+)
+ create mode 100644 tools/creative_corner/wall_corner_join.mjs
+ create mode 100644 tools/creative_corner/wall_corner_join.test.mjs
+
+diff --git a/tools/creative_corner/wall_corner_join.mjs b/tools/creative_corner/wall_corner_join.mjs
+new file mode 100644
+index 0000000..3da78a3
+--- /dev/null
++++ b/tools/creative_corner/wall_corner_join.mjs
+@@ -0,0 +1,263 @@
++// H9 (VW-175/176/181/613/637/638/671): Exact 2D-to-3D wall corner outer-gap join generator.
++// References (concept only; no external code copied):
++// - Clipper2 JoinType (miter / bevel / round & miter limit)
++// - W3C SVG2 painting stroke-linejoin
++// - Godot Line2D closed-loop seam & sharp-angle fallback
++import { BufferAttribute, BufferGeometry } from 'three';
++
++export const JOIN_TYPES = Object.freeze(['miter', 'bevel', 'round']);
++export const DEFAULT_MITER_LIMIT = 2.0;
++export const DEFAULT_ROUND_SEGMENTS = 6;
++const MAX_ROUND_SEGMENTS = 16;
++const EPS = 1e-9;
++
++function equal2(a, b) {
++  return Math.abs(a[0] - b[0]) <= 1e-7 && Math.abs(a[1] - b[1]) <= 1e-7;
++}
++
++function norm2(dx, dz) {
++  const len = Math.hypot(dx, dz);
++  if (!Number.isFinite(len) || len <= EPS) throw Error('ZERO_LENGTH_SEGMENT');
++  return [dx / len, dz / len];
++}
++
++function cross2(a, b) {
++  return a[0] * b[1] - a[1] * b[0];
++}
++
++function dot2(a, b) {
++  return a[0] * b[0] + a[1] * b[1];
++}
++
++// Compute outer normal facing away from the turn interior.
++// In XZ plane, cross(u0, u1) > 0 turns from +X toward +Z, so outer normal is right(u) = [u.z, -u.x].
++function outerNormal(u, turnSign) {
++  return turnSign > 0 ? [u[1], -u[0]] : [-u[1], u[0]];
++}
++
++// Intersect line p0 + t*u0 with line p1 - s*u1.
++function intersectLines(p0, u0, p1, u1) {
++  const denom = cross2(u0, u1);
++  if (Math.abs(denom) <= EPS) return null;
++  const dx = p1[0] - p0[0];
++  const dz = p1[1] - p0[1];
++  const t = cross2([dx, dz], u1) / denom;
++  return [p0[0] + t * u0[0], p0[1] + t * u0[1]];
++}
++
++function roundArcPoints(vertex, p0, p1, half, turnSign, segments) {
++  const a0 = Math.atan2(p0[1] - vertex[1], p0[0] - vertex[0]);
++  const a1 = Math.atan2(p1[1] - vertex[1], p1[0] - vertex[0]);
++  let delta = a1 - a0;
++  // Choose the shorter exterior sweep matching the turn orientation.
++  if (turnSign > 0) {
++    while (delta < 0) delta += Math.PI * 2;
++    while (delta > Math.PI * 2) delta -= Math.PI * 2;
++    if (delta > Math.PI) delta -= Math.PI * 2;
++  } else {
++    while (delta > 0) delta -= Math.PI * 2;
++    while (delta < -Math.PI * 2) delta += Math.PI * 2;
++    if (delta < -Math.PI) delta += Math.PI * 2;
++  }
++  const pts = [p0];
++  for (let i = 1; i < segments; i++) {
++    const a = a0 + (delta * i) / segments;
++    pts.push([vertex[0] + Math.cos(a) * half, vertex[1] + Math.sin(a) * half]);
++  }
++  pts.push(p1);
++  return pts;
++}
++
++export function stableCornerJoinKey(index, closed, vertex, depthM, joinType) {
++  const qx = Math.round(vertex[0] * 1e4);
++  const qz = Math.round(vertex[1] * 1e4);
++  const qd = Math.round(depthM * 1e4);
++  return `join:${closed ? 'c' : 'o'}:${index}:${qx},${qz}:d${qd}:${joinType}`;
++}
++
++/**
++ * Compute exact outer-corner fill polygons (XZ) for a wall centerline polyline.
++ * Does not mutate inputs. Collinear forward joints produce zero fill polygons.
++ */
++export function buildWallCornerJoins(points, options = {}) {
++  if (!Array.isArray(points) || points.length < 2) {
++    throw Error('NEED_MIN_TWO_POINTS');
++  }
++  for (const p of points) {
++    if (!Array.isArray(p) || p.length !== 2 || !Number.isFinite(p[0]) || !Number.isFinite(p[1])) {
++      throw Error('INVALID_POINT_2D');
++    }
++  }
++  const {
++    depthM = 0.2,
++    height = 2.4,
++    baseY = 0,
++    joinType = 'miter',
++    miterLimit = DEFAULT_MITER_LIMIT,
++    roundSegments = DEFAULT_ROUND_SEGMENTS,
++    closed: closedOpt,
++  } = options;
++
++  if (!Number.isFinite(depthM) || depthM <= 0 || depthM > 5) throw Error('INVALID_DEPTH_M');
++  if (!Number.isFinite(height) || height <= 0 || height > 20) throw Error('INVALID_HEIGHT');
++  if (!Number.isFinite(baseY)) throw Error('INVALID_BASE_Y');
++  if (!JOIN_TYPES.includes(joinType)) throw Error('INVALID_JOIN_TYPE');
++  if (!Number.isFinite(miterLimit) || miterLimit < 1 || miterLimit > 16) throw Error('INVALID_MITER_LIMIT');
++  if (!Number.isInteger(roundSegments) || roundSegments < 2 || roundSegments > MAX_ROUND_SEGMENTS) {
++    throw Error('INVALID_ROUND_SEGMENTS');
++  }
++
++  const closed = closedOpt !== undefined ? Boolean(closedOpt) : equal2(points[0], points[points.length - 1]);
++  const ring = closed && equal2(points[0], points[points.length - 1]) ? points.slice(0, -1) : points.slice();
++  if (closed && ring.length < 3) throw Error('DEGENERATE_LOOP');
++
++  const half = depthM / 2;
++  const joins = [];
++  const count = closed ? ring.length : ring.length;
++  const startIdx = closed ? 0 : 1;
++  const endIdx = closed ? count - 1 : ring.length - 2;
++
++  for (let i = startIdx; i <= endIdx; i++) {
++    const a = ring[(i - 1 + ring.length) % ring.length];
++    const v = ring[i];
++    const b = ring[(i + 1) % ring.length];
++    const u0 = norm2(v[0] - a[0], v[1] - a[1]);
++    const u1 = norm2(b[0] - v[0], b[1] - v[1]);
++    const c = cross2(u0, u1);
++    const d = dot2(u0, u1);
++
++    if (Math.abs(c) <= 1e-6) {
++      if (d < 0) throw Error('BACKTRACK_CORNER');
++      continue; // Collinear forward continuation: segments already share exact end face.
++    }
++
++    const turnSign = c > 0 ? 1 : -1;
++    const n0 = outerNormal(u0, turnSign);
++    const n1 = outerNormal(u1, turnSign);
++    const p0 = [v[0] + n0[0] * half, v[1] + n0[1] * half];
++    const p1 = [v[0] + n1[0] * half, v[1] + n1[1] * half];
++    const turnAngleRad = Math.atan2(Math.abs(c), d);
++
++    let effectiveJoin = joinType;
++    let miterRatio = null;
++    let outerArc;
++
++    if (joinType === 'miter') {
++      const m = intersectLines(p0, u0, p1, u1);
++      if (!m) {
++        effectiveJoin = 'bevel';
++        outerArc = [p0, p1];
++      } else {
++        miterRatio = Math.hypot(m[0] - v[0], m[1] - v[1]) / half;
++        if (miterRatio > miterLimit + 1e-9) {
++          effectiveJoin = 'bevel';
++          outerArc = [p0, p1];
++        } else {
++          outerArc = [p0, m, p1];
++        }
++      }
++    } else if (joinType === 'bevel') {
++      outerArc = [p0, p1];
++    } else {
++      outerArc = roundArcPoints(v, p0, p1, half, turnSign, roundSegments);
++    }
++
++    const polygonXZ = [v, ...outerArc];
++    joins.push({
++      key: stableCornerJoinKey(i, closed, v, depthM, effectiveJoin),
++      vertexIndex: i,
++      vertex: [v[0], v[1]],
++      depthM,
++      height,
++      baseY,
++      requestedJoin: joinType,
++      effectiveJoin,
++      turnSign,
++      turnAngleRad,
++      miterRatio,
++      polygonXZ,
++    });
++  }
++
++  return {
++    closed,
++    depthM,
++    height,
++    baseY,
++    joinType,
++    miterLimit,
++    joins,
++  };
++}
++
++function ensureCCW(poly) {
++  let area2 = 0;
++  for (let i = 0; i < poly.length; i++) {
++    const a = poly[i];
++    const b = poly[(i + 1) % poly.length];
++    area2 += a[0] * b[1] - b[0] * a[1];
++  }
++  return area2 < 0 ? poly.slice().reverse() : poly;
++}
++
++/**
++ * Triangulate wall corner outer-fill prisms into a real Three.js BufferGeometry.
++ * Top face sits at y = baseY + height with upward normal (0, 1, 0) for accurate Raycaster hits.
++ */
++export function buildCornerJoinGeometry(joins) {
++  if (!Array.isArray(joins)) throw Error('JOINS_ARRAY_REQUIRED');
++  const positions = [];
++  const normals = [];
++  const indices = [];
++
++  const pushTri = (a, b, c, n) => {
++    const base = positions.length / 3;
++    for (const p of [a, b, c]) {
++      positions.push(p[0], p[1], p[2]);
++      normals.push(n[0], n[1], n[2]);
++    }
++    indices.push(base, base + 1, base + 2);
++  };
++
++  for (const join of joins) {
++    const y0 = join.baseY;
++    const y1 = join.baseY + join.height;
++    const poly = ensureCCW(join.polygonXZ);
++    const v0 = poly[0];
++
++    // Fan triangulation for convex outer-corner wedge (top + bottom).
++    for (let i = 1; i < poly.length - 1; i++) {
++      const p1 = poly[i];
++      const p2 = poly[i + 1];
++      // In right-handed XZ with +Y up, (x0,z0)->(x2,z2)->(x1,z1) yields +Y normal for CCW XZ.
++      pushTri([v0[0], y1, v0[1]], [p2[0], y1, p2[1]], [p1[0], y1, p1[1]], [0, 1, 0]);
++      pushTri([v0[0], y0, v0[1]], [p1[0], y0, p1[1]], [p2[0], y0, p2[1]], [0, -1, 0]);
++    }
++
++    // Side faces for closed solid volume.
++    for (let i = 0; i < poly.length; i++) {
++      const a = poly[i];
++      const b = poly[(i + 1) % poly.length];
++      const dx = b[0] - a[0];
++      const dz = b[1] - a[1];
++      const len = Math.hypot(dx, dz);
++      if (len <= EPS) continue;
++      // Outward side normal for CCW polygon in XZ plane (Y up): [dz/len, 0, -dx/len]
++      const n = [dz / len, 0, -dx / len];
++      const a0 = [a[0], y0, a[1]];
++      const b0 = [b[0], y0, b[1]];
++      const b1 = [b[0], y1, b[1]];
++      const a1 = [a[0], y1, a[1]];
++      pushTri(a0, a1, b1, n);
++      pushTri(a0, b1, b0, n);
++    }
++  }
++
++  const geometry = new BufferGeometry();
++  geometry.setAttribute('position', new BufferAttribute(new Float32Array(positions), 3));
++  geometry.setAttribute('normal', new BufferAttribute(new Float32Array(normals), 3));
++  geometry.setIndex(indices);
++  geometry.computeBoundingBox();
++  geometry.computeBoundingSphere();
++  return geometry;
++}
+diff --git a/tools/creative_corner/wall_corner_join.test.mjs b/tools/creative_corner/wall_corner_join.test.mjs
+new file mode 100644
+index 0000000..e5c22b5
+--- /dev/null
++++ b/tools/creative_corner/wall_corner_join.test.mjs
+@@ -0,0 +1,150 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import {
++  buildWallCornerJoins,
++  buildCornerJoinGeometry,
++  stableCornerJoinKey,
++} from './wall_corner_join.mjs';
++
++// --- Positive tests (8) ---
++test('WCJ POS-1: 90-degree right turn miter fills exact outer corner quadrant', () => {
++  const res = buildWallCornerJoins([[0, 0], [1, 0], [1, 1]], { depthM: 0.2, height: 2.4, joinType: 'miter' });
++  assert.equal(res.closed, false);
++  assert.equal(res.joins.length, 1);
++  const j = res.joins[0];
++  assert.equal(j.effectiveJoin, 'miter');
++  assert.ok(Math.abs(j.miterRatio - Math.SQRT2) < 1e-6);
++  const miterPt = j.polygonXZ[2];
++  assert.ok(Math.abs(miterPt[0] - 1.1) < 1e-6);
++  assert.ok(Math.abs(miterPt[1] - (-0.1)) < 1e-6);
++});
++
++test('WCJ POS-2: reversed winding produces symmetric outer corner fill', () => {
++  const fwd = buildWallCornerJoins([[0, 0], [1, 0], [1, 1]], { depthM: 0.2, joinType: 'miter' });
++  const rev = buildWallCornerJoins([[1, 1], [1, 0], [0, 0]], { depthM: 0.2, joinType: 'miter' });
++  assert.equal(rev.joins.length, 1);
++  const mf = fwd.joins[0].polygonXZ[2];
++  const mr = rev.joins[0].polygonXZ[2];
++  assert.ok(Math.abs(mf[0] - mr[0]) < 1e-6);
++  assert.ok(Math.abs(mf[1] - mr[1]) < 1e-6);
++});
++
++test('WCJ POS-3: acute 150-degree turn automatically falls back from miter to bevel under miterLimit', () => {
++  const res = buildWallCornerJoins([[0, 0], [2, 0], [0.2, 0.3]], {
++    depthM: 0.2,
++    joinType: 'miter',
++    miterLimit: 2.0,
++  });
++  assert.equal(res.joins.length, 1);
++  assert.equal(res.joins[0].requestedJoin, 'miter');
++  assert.equal(res.joins[0].effectiveJoin, 'bevel');
++  assert.equal(res.joins[0].polygonXZ.length, 3);
++});
++
++test('WCJ POS-4: explicit round join generates smooth arc points at radius depthM/2', () => {
++  const res = buildWallCornerJoins([[0, 0], [1, 0], [1, 1]], {
++    depthM: 0.4,
++    joinType: 'round',
++    roundSegments: 6,
++  });
++  const j = res.joins[0];
++  assert.equal(j.effectiveJoin, 'round');
++  assert.equal(j.polygonXZ.length, 8); // vertex + 7 arc samples
++  for (let i = 1; i < j.polygonXZ.length; i++) {
++    const r = Math.hypot(j.polygonXZ[i][0] - 1, j.polygonXZ[i][1] - 0);
++    assert.ok(Math.abs(r - 0.2) < 1e-6);
++  }
++});
++
++test('WCJ POS-5: closed square loop generates exactly 4 corner joins matching start seam', () => {
++  const sq = [[0, 0], [2, 0], [2, 2], [0, 2], [0, 0]];
++  const res = buildWallCornerJoins(sq, { depthM: 0.2, joinType: 'miter' });
++  assert.equal(res.closed, true);
++  assert.equal(res.joins.length, 4);
++  const first = res.joins[0].vertex;
++  assert.deepEqual(first, [0, 0]);
++});
++
++test('WCJ POS-6: S-curve polyline handles both left and right outer turns cleanly', () => {
++  const sCurve = [[0, 0], [1, 0], [1, 1], [2, 1]];
++  const res = buildWallCornerJoins(sCurve, { depthM: 0.2, joinType: 'miter' });
++  assert.equal(res.joins.length, 2);
++  assert.equal(res.joins[0].turnSign, -res.joins[1].turnSign);
++});
++
++test('WCJ POS-7: collinear forward segments emit zero redundant corner polygons', () => {
++  const line = [[0, 0], [1, 0], [2.5, 0], [4, 0]];
++  const res = buildWallCornerJoins(line, { depthM: 0.2 });
++  assert.equal(res.joins.length, 0);
++});
++
++test('WCJ POS-8: BufferGeometry output is solid, finite, and deterministic for identical inputs', () => {
++  const res = buildWallCornerJoins([[0, 0], [1, 0], [1, 1]], { depthM: 0.2, height: 2.4, baseY: 0.18 });
++  const geo = buildCornerJoinGeometry(res.joins);
++  try {
++    assert.ok(geo.index.count > 0 && geo.index.count % 3 === 0);
++    assert.equal(geo.attributes.position.count, geo.attributes.normal.count);
++    assert.ok(Math.abs(geo.boundingBox.min.y - 0.18) < 1e-6);
++    assert.ok(Math.abs(geo.boundingBox.max.y - 2.58) < 1e-6);
++    const k1 = stableCornerJoinKey(1, false, [1, 0], 0.2, 'miter');
++    const k2 = stableCornerJoinKey(1, false, [1, 0], 0.2, 'miter');
++    assert.equal(k1, k2);
++  } finally {
++    geo.dispose();
++  }
++});
++
++// --- Negative tests (12) ---
++test('WCJ NEG-1: single point rejects with NEED_MIN_TWO_POINTS', () => {
++  assert.throws(() => buildWallCornerJoins([[0, 0]]), /NEED_MIN_TWO_POINTS/);
++});
++
++test('WCJ NEG-2: non-finite point coordinate rejects with INVALID_POINT_2D', () => {
++  assert.throws(() => buildWallCornerJoins([[0, 0], [NaN, 1]]), /INVALID_POINT_2D/);
++  assert.throws(() => buildWallCornerJoins([[0, 0], [Infinity, 0]]), /INVALID_POINT_2D/);
++});
++
++test('WCJ NEG-3: exact 180-degree collinear backtrack rejects with BACKTRACK_CORNER', () => {
++  assert.throws(() => buildWallCornerJoins([[0, 0], [1, 0], [0.5, 0]]), /BACKTRACK_CORNER/);
++});
++
++test('WCJ NEG-4: zero-length duplicate adjacent segment rejects with ZERO_LENGTH_SEGMENT', () => {
++  assert.throws(() => buildWallCornerJoins([[0, 0], [1, 0], [1, 0], [1, 1]]), /ZERO_LENGTH_SEGMENT/);
++});
++
++test('WCJ NEG-5: degenerate 2-vertex closed loop rejects with DEGENERATE_LOOP', () => {
++  assert.throws(() => buildWallCornerJoins([[0, 0], [1, 0], [0, 0]]), /DEGENERATE_LOOP/);
++});
++
++test('WCJ NEG-6: zero or negative depthM rejects with INVALID_DEPTH_M', () => {
++  assert.throws(() => buildWallCornerJoins([[0, 0], [1, 0]], { depthM: 0 }), /INVALID_DEPTH_M/);
++  assert.throws(() => buildWallCornerJoins([[0, 0], [1, 0]], { depthM: -0.2 }), /INVALID_DEPTH_M/);
++});
++
++test('WCJ NEG-7: excessive depthM > 5 rejects with INVALID_DEPTH_M', () => {
++  assert.throws(() => buildWallCornerJoins([[0, 0], [1, 0]], { depthM: 6 }), /INVALID_DEPTH_M/);
++});
++
++test('WCJ NEG-8: zero or excessive height rejects with INVALID_HEIGHT', () => {
++  assert.throws(() => buildWallCornerJoins([[0, 0], [1, 0]], { height: 0 }), /INVALID_HEIGHT/);
++  assert.throws(() => buildWallCornerJoins([[0, 0], [1, 0]], { height: 25 }), /INVALID_HEIGHT/);
++});
++
++test('WCJ NEG-9: unsupported joinType rejects with INVALID_JOIN_TYPE', () => {
++  assert.throws(() => buildWallCornerJoins([[0, 0], [1, 0]], { joinType: 'spike' }), /INVALID_JOIN_TYPE/);
++});
++
++test('WCJ NEG-10: miterLimit below 1 or above 16 rejects with INVALID_MITER_LIMIT', () => {
++  assert.throws(() => buildWallCornerJoins([[0, 0], [1, 0]], { miterLimit: 0.5 }), /INVALID_MITER_LIMIT/);
++  assert.throws(() => buildWallCornerJoins([[0, 0], [1, 0]], { miterLimit: 20 }), /INVALID_MITER_LIMIT/);
++});
++
++test('WCJ NEG-11: roundSegments outside [2,16] integer rejects with INVALID_ROUND_SEGMENTS', () => {
++  assert.throws(() => buildWallCornerJoins([[0, 0], [1, 0]], { roundSegments: 1 }), /INVALID_ROUND_SEGMENTS/);
++  assert.throws(() => buildWallCornerJoins([[0, 0], [1, 0]], { roundSegments: 17 }), /INVALID_ROUND_SEGMENTS/);
++  assert.throws(() => buildWallCornerJoins([[0, 0], [1, 0]], { roundSegments: 4.5 }), /INVALID_ROUND_SEGMENTS/);
++});
++
++test('WCJ NEG-12: buildCornerJoinGeometry rejects non-array input', () => {
++  assert.throws(() => buildCornerJoinGeometry(null), /JOINS_ARRAY_REQUIRED/);
++});
+-- 
+2.39.5
+

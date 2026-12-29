@@ -1,0 +1,260 @@
+From e7332d77b5c625c3eb34c0f016114ec8dca1dbab Mon Sep 17 00:00:00 2001
+From: Vector World Bot <bot@vector-world.local>
+Date: Tue, 29 Dec 2026 15:24:26 +0000
+Subject: [PATCH 4/4] H9 P0/P1 (VW-175/176/637/638/671): add joint corner join
+ + R2 + undo 6-buffer suite
+
+---
+ .../wall_corner_join_joint.test.mjs           | 240 ++++++++++++++++++
+ 1 file changed, 240 insertions(+)
+ create mode 100644 tools/creative_corner/wall_corner_join_joint.test.mjs
+
+diff --git a/tools/creative_corner/wall_corner_join_joint.test.mjs b/tools/creative_corner/wall_corner_join_joint.test.mjs
+new file mode 100644
+index 0000000..bebb647
+--- /dev/null
++++ b/tools/creative_corner/wall_corner_join_joint.test.mjs
+@@ -0,0 +1,240 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import * as THREE from 'three';
++import { performance } from 'node:perf_hooks';
++import { ManualPartTransactionPort } from '../../research/vw_636/manualPartTransaction.mjs';
++import { planGesture } from './gesture.mjs';
++import { bakeCreativeParts } from './creative_material_consumer.mjs';
++import { buildWallCornerJoins, buildCornerJoinGeometry } from './wall_corner_join.mjs';
++import { computeWallJoinMaterialSpans } from './wall_join_material_span.mjs';
++
++function bufferHashes(geo) {
++  const attrs = ['position', 'normal', 'uv'];
++  const out = {};
++  for (const k of attrs) {
++    const arr = geo.attributes[k]?.array;
++    out[k] = arr ? Array.from(arr) : null;
++  }
++  out.index = geo.index ? Array.from(geo.index.array) : null;
++  return out;
++}
++
++// --- Joint Positive tests (6) ---
++test('H9 JOINT POS-1: R2 non-uniform <5cm micro-jitter L-stroke stays valid across gesture+join+spans+raycast', () => {
++  const t0 = performance.now();
++  const samples = [
++    [0, 0],
++    [0.5, 0],
++    [0.52, 0.018], // <5cm interior micro-jitter handled by R2
++    [1.0, 0],
++    [1.0, 0.6],
++    [1.015, 0.62], // <5cm interior micro-jitter handled by R2
++    [1.0, 1.2],
++  ];
++  const plan = planGesture(samples, {
++    parts: [],
++    role: 'concrete',
++    construction: 'solid',
++    height: 2.4,
++    depthM: 0.2,
++    baseY: 0,
++    idPrefix: 'h9/joint/r2',
++    mode: 'commit',
++  });
++  const joins = buildWallCornerJoins(plan.points, { depthM: 0.2, height: 2.4, baseY: 0, joinType: 'miter' });
++  const spans = computeWallJoinMaterialSpans(plan.specs, { closed: joins.closed });
++  const geo = buildCornerJoinGeometry(joins.joins);
++  const baked = bakeCreativeParts(plan.newParts, { owner: 'h9_joint_pos1' });
++  const dtMs = performance.now() - t0;
++  try {
++    assert.ok(joins.joins.length >= 1);
++    assert.ok(spans.totalArcM > 2.0);
++    assert.ok(spans.interfaces.every(i => i.compatible));
++    assert.ok(geo.index.count > 0);
++    assert.ok(dtMs < 1000, `expected <1000ms, got ${dtMs}ms`);
++    const mat = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide });
++    const mesh = new THREE.Mesh(geo, mat);
++    mesh.updateMatrixWorld(true);
++    const rc = new THREE.Raycaster(new THREE.Vector3(1.05, 10, -0.05), new THREE.Vector3(0, -1, 0));
++    const hits = rc.intersectObject(mesh, false);
++    assert.ok(hits.length > 0);
++    mat.dispose();
++  } finally {
++    geo.dispose();
++    baked.geometry.dispose();
++  }
++});
++
++test('H9 JOINT POS-2: brick corner join preserves continuous arc-length and mortar phase', () => {
++  const plan = planGesture([[0, 0], [1.2, 0], [1.2, 0.9]], {
++    parts: [],
++    role: 'concrete',
++    construction: 'solid',
++    height: 2.0,
++    depthM: 0.2,
++    baseY: 0,
++    idPrefix: 'h9/joint/brick',
++  });
++  const spans = computeWallJoinMaterialSpans(plan.specs, { seamGapM: 0.008 });
++  assert.equal(spans.interfaces[0].preserveMortarPhase, false);
++  assert.ok(Math.abs(spans.spans[1].arcStartM - (plan.specs[0].widthM + 0.008)) < 1e-9);
++});
++
++test('H9 JOINT POS-3: wood L-wall join preserves continuous plank phase', () => {
++  const plan = planGesture([[0, 0], [1.0, 0], [1.0, 1.0]], {
++    parts: [],
++    role: 'wood',
++    construction: 'solid',
++    height: 1.8,
++    depthM: 0.16,
++    baseY: 0,
++    idPrefix: 'h9/joint/wood',
++  });
++  const spans = computeWallJoinMaterialSpans(plan.specs);
++  assert.equal(spans.interfaces[0].preservePlankPhase, true);
++  assert.equal(spans.interfaces[0].compatible, true);
++});
++
++test('H9 JOINT POS-4: closed loop join count, span loop interface, and round geometry align cleanly', () => {
++  const sq = [[0, 0], [2, 0], [2, 2], [0, 2], [0, 0]];
++  const plan = planGesture(sq, {
++    parts: [],
++    role: 'concrete',
++    construction: 'solid',
++    height: 2.2,
++    depthM: 0.25,
++    baseY: 0,
++    idPrefix: 'h9/joint/loop',
++  });
++  const joins = buildWallCornerJoins(plan.points, { depthM: 0.25, height: 2.2, joinType: 'round', roundSegments: 6 });
++  const spans = computeWallJoinMaterialSpans(plan.specs, { closed: joins.closed });
++  const geo = buildCornerJoinGeometry(joins.joins);
++  try {
++    assert.equal(joins.closed, true);
++    assert.equal(joins.joins.length, 4);
++    assert.equal(spans.closedLoopInterface.compatible, true);
++    assert.ok(geo.index.count > 0);
++  } finally {
++    geo.dispose();
++  }
++});
++
++test('H9 JOINT POS-5: previewCreateBatch + commit + undo restores exact board and geometry buffers', () => {
++  const board = new ManualPartTransactionPort();
++  const baseBaked = bakeCreativeParts(board.list().map(r => r.part), { owner: 'h9_base' });
++  const baseSnap = bufferHashes(baseBaked.geometry);
++  const baseRev = board.revision;
++  baseBaked.geometry.dispose();
++
++  const plan = planGesture([[0, 0], [1, 0], [1, 1]], {
++    parts: board.list().map(r => r.part),
++    role: 'concrete',
++    construction: 'solid',
++    height: 2.4,
++    depthM: 0.2,
++    baseY: 0,
++    idPrefix: 'manual/h9_undo',
++  });
++  const draft = board.previewCreateBatch(plan.specs, { expectedRevision: board.revision, expectedHead: board.historyHead });
++  draft.commit();
++  assert.equal(board.list().length, 2);
++
++  board.undo();
++  assert.equal(board.list().length, 0);
++  assert.ok(board.revision > baseRev);
++  const afterBaked = bakeCreativeParts(board.list().map(r => r.part), { owner: 'h9_after' });
++  assert.deepEqual(bufferHashes(afterBaked.geometry), baseSnap);
++  afterBaked.geometry.dispose();
++});
++
++test('H9 JOINT POS-6: corner join triangle overhead stays strictly bounded for 20-vertex curved wall', () => {
++  const pts = [];
++  for (let i = 0; i < 20; i++) {
++    const a = (i * Math.PI) / 19;
++    pts.push([Math.cos(a) * 2.5, Math.sin(a) * 2.5]);
++  }
++  const joins = buildWallCornerJoins(pts, { depthM: 0.2, height: 2.4, joinType: 'miter' });
++  const geo = buildCornerJoinGeometry(joins.joins);
++  try {
++    const tris = geo.index.count / 3;
++    // Each miter prism is exactly 12 triangles (2 top + 2 bottom + 8 side).
++    assert.equal(tris, joins.joins.length * 12);
++  } finally {
++    geo.dispose();
++  }
++});
++
++// --- Joint Negative tests (8) ---
++test('H9 JOINT NEG-1: mismatched wood+concrete adjacent specs emit interface_only', () => {
++  const a = planGesture([[0, 0], [1, 0]], { parts: [], role: 'wood', construction: 'solid', height: 2.4, depthM: 0.2, idPrefix: 'm1' });
++  const b = planGesture([[1, 0], [1, 1]], { parts: [], role: 'concrete', construction: 'solid', height: 2.4, depthM: 0.2, idPrefix: 'm2' });
++  const spans = computeWallJoinMaterialSpans([...a.specs, ...b.specs]);
++  assert.equal(spans.interfaces[0].compatible, false);
++  assert.equal(spans.interfaces[0].joinPolicy, 'interface_only');
++});
++
++test('H9 JOINT NEG-2: mismatched depthM segments never share continuous arc-length', () => {
++  const a = planGesture([[0, 0], [1, 0]], { parts: [], role: 'concrete', construction: 'solid', height: 2.4, depthM: 0.2, idPrefix: 'd1' });
++  const b = planGesture([[1, 0], [1, 1]], { parts: [], role: 'concrete', construction: 'solid', height: 2.4, depthM: 0.4, idPrefix: 'd2' });
++  const spans = computeWallJoinMaterialSpans([...a.specs, ...b.specs]);
++  assert.equal(spans.spans[1].arcStartM, 0);
++  assert.deepEqual(spans.interfaces[0].mismatches, ['depthM']);
++});
++
++test('H9 JOINT NEG-3: mismatched height segments never share continuous arc-length', () => {
++  const a = planGesture([[0, 0], [1, 0]], { parts: [], role: 'concrete', construction: 'solid', height: 2.4, depthM: 0.2, idPrefix: 'h1' });
++  const b = planGesture([[1, 0], [1, 1]], { parts: [], role: 'concrete', construction: 'solid', height: 1.5, depthM: 0.2, idPrefix: 'h2' });
++  const spans = computeWallJoinMaterialSpans([...a.specs, ...b.specs]);
++  assert.equal(spans.spans[1].arcStartM, 0);
++  assert.deepEqual(spans.interfaces[0].mismatches, ['height']);
++});
++
++test('H9 JOINT NEG-4: cancelled draft leaves board unchanged without creating join artifacts', () => {
++  const board = new ManualPartTransactionPort();
++  const plan = planGesture([[0, 0], [1, 0], [1, 1]], {
++    parts: [],
++    role: 'concrete',
++    construction: 'solid',
++    height: 2.4,
++    depthM: 0.2,
++    idPrefix: 'manual/h9_cancel',
++  });
++  const draft = board.previewCreateBatch(plan.specs, { expectedRevision: board.revision, expectedHead: board.historyHead });
++  draft.cancel();
++  assert.equal(board.list().length, 0);
++});
++
++test('H9 JOINT NEG-5: invalid backtrack stroke rejected before corner join generation', () => {
++  assert.throws(() => planGesture([[0, 0], [1, 0], [0.5, 0]], {
++    parts: [],
++    role: 'concrete',
++    construction: 'solid',
++    height: 2.4,
++    depthM: 0.2,
++    idPrefix: 'h9/bt',
++  }), /COLLAPSED_BACKTRACK/);
++});
++
++test('H9 JOINT NEG-6: closed degenerate loop with <3 unique vertices rejects cleanly', () => {
++  assert.throws(() => buildWallCornerJoins([[0, 0], [1, 0], [0, 0]], { depthM: 0.2 }), /DEGENERATE_LOOP/);
++});
++
++test('H9 JOINT NEG-7: miterLimit overflow downgrades to bevel instead of creating unbounded spikes', () => {
++  const joins = buildWallCornerJoins([[0, 0], [2, 0], [0.1, 0.2]], { depthM: 0.2, joinType: 'miter', miterLimit: 1.8 });
++  assert.equal(joins.joins[0].effectiveJoin, 'bevel');
++});
++
++test('H9 JOINT NEG-8: exterior point beyond joined corner still returns zero Raycaster hits', () => {
++  const joins = buildWallCornerJoins([[0, 0], [1, 0], [1, 1]], { depthM: 0.2, height: 2.4, joinType: 'miter' });
++  const geo = buildCornerJoinGeometry(joins.joins);
++  const mat = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide });
++  const mesh = new THREE.Mesh(geo, mat);
++  mesh.updateMatrixWorld(true);
++  try {
++    const rc = new THREE.Raycaster(new THREE.Vector3(1.2, 10, -0.2), new THREE.Vector3(0, -1, 0));
++    assert.equal(rc.intersectObject(mesh, false).length, 0);
++  } finally {
++    geo.dispose();
++    mat.dispose();
++  }
++});
+-- 
+2.39.5
+

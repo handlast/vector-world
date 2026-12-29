@@ -1,0 +1,60 @@
+VECTOR WORLD — BATCH 24 VERIFICATION REPORT (H1-H3 P1: 真实倒角几何、稳定每子件微差与接触面无漏光锁定)
+================================================================================
+Date: 2026-12-29
+Task Range: H1-H3 (VW-621 / VW-671 / VW-635 / VW-637 / VW-638)
+Priority: P1
+Status: VERIFIED_LOCAL_UNIT_AND_RAYCAST / WAIT_INPUT (GPU/Browser/Real-Device)
+
+1. SOURCE & BASELINE GROUNDING (ZERO MAIN MODIFICATION / ZERO GIT PUSH)
+- handlast/agent-briefs main: a99ab8c57bf6c3ec1d2e1c692a99c5b66ea0912b
+- handlast/vector-world archive/verified-tools: fa015dba370f01df9bb2a0bd6a6e7b91e14319b0
+- handlast/vector-world main: c24d267347167d932f0bc8b84139ff7ddfd53852 (unchanged)
+- Exact Reconstructed Baseline Tree:
+  754fd43538a82a850921c900cc053cf67258cbfd (CREATIVE-MATERIAL-CRAFT-2)
+- Joint Candidate Tree (after 4 standalone patches via git am):
+  e85f4dca9ed6de52b630c54c0049c48b5aa90c10
+- Clean-Baseline Roundtrip Check:
+  REPLAY_TREE=e85f4dca9ed6de52b630c54c0049c48b5aa90c10 (TREE_MATCH=OK)
+  ROUND_TREE=754fd43538a82a850921c900cc053cf67258cbfd (ROUNDTRIP_INDEX_MATCH=OK)
+  REAPPLY_TREE=e85f4dca9ed6de52b630c54c0049c48b5aa90c10
+- Disjoint from Batch 23 (H9), main, app.mjs, index.html, and shaders.
+
+2. STANDALONE PATCH MANIFEST (4 PATCHES, TOTAL 44694 BYTES, NO .zip / NO .mjs / NO MERGED .patch)
+0001-H1-P1-VW-621-671-635-add-real-2D-profile-chamfered-s.patch
+  Bytes: 13216
+  SHA256: 5bf4ae34f19662fab1cf7ef1338ac762186dcc3b0f1d30c95f1ecef2500e1544
+  Scope: tools/creative_corner/subpart_bevel_geom.mjs + subpart_bevel_geom.test.mjs (8 pos + 12 neg)
+  Purpose: Real 2D-profile chamfered extrusion BufferGeometry preserving exact outer bounds, locked mating faces, explicit triangle delta (32 vs 12 plain box tris), and THREE.Raycaster hits.
+
+0002-H2-P1-VW-621-671-637-add-deterministic-length-prefix.patch
+  Bytes: 11729
+  SHA256: 6f796e5231b702d87930bed59f62c4f6a0b4b882ecc54670692d5d9127fa1b7a
+  Scope: tools/creative_corner/subpart_stable_variation.mjs + subpart_stable_variation.test.mjs (8 pos + 12 neg)
+  Purpose: Length-prefixed deterministic FNV-1a hash (stableSubpartSeed), separating color/roughness micro-variation from exposed-edge geometry jitter, locking contact/opening faces to 0 jitter, disabling jitter on glass & thin slats.
+
+0003-H3-P1-VW-621-671-635-add-adjacent-subpart-contact-cl.patch
+  Bytes: 10179
+  SHA256: d9cd2743a664234657f13e3f6ec52cbffcbd2033694f5578ad90e845e737f852
+  Scope: tools/creative_corner/subpart_contact_integrity.mjs + subpart_contact_integrity.test.mjs (8 pos + 12 neg)
+  Purpose: Adjacent subpart AABB contact classifier locking touching faces against light-leak shrinkage while leaving exposed faces relief-ready.
+
+0004-H1-H3-P1-VW-621-671-635-637-add-joint-volume-craft-l.patch
+  Bytes: 9570
+  SHA256: 9c861df9565b7eabf1f754e8539074a6f40112e7ca6e7db1adf80c532140097c
+  Scope: tools/creative_corner/volume_craft_h1_h3_joint.test.mjs (6 pos + 8 neg)
+  Purpose: Joint H1-H3 pipeline verification across 3 distinct seeds, real THREE.Raycaster zero light-leak check at x=0.24 brick seam, reload determinism, and thin/opening/glass guardrails.
+
+3. 6-STEP VERIFICATION GATE & REGRESSION RESULTS (ALL TIMINGS IN ms)
+- Patch 1 (subpart_bevel_geom.test.mjs): 20/20 PASS (308.615289 ms)
+- Patch 2 (subpart_stable_variation.test.mjs): 20/20 PASS (253.76836 ms)
+- Patch 3 (subpart_contact_integrity.test.mjs): 20/20 PASS (255.828229 ms)
+- Patch 4 (volume_craft_h1_h3_joint.test.mjs): 14/14 PASS (295.820739 ms)
+- Full Replay Regression (13 suites): 259/259 PASS, 0 fail, 0 skipped, 4696.575564 ms
+- Runtime: Node.js v18.20.4 with --experimental-loader ./tools/vw138_three_loader.mjs.
+
+4. HONEST WAIT_INPUT / UNTESTED BOUNDARIES
+- app.mjs / shader / bakeSector consumer integration deferred to Astra after Sol review.
+- Real WebGL2 GPU captures & native 3D multi-face beveling: WAIT_INPUT.
+- Real human mouse/trackpad feel & physical mobile touch: OWNER_RETEST / WAIT_INPUT.
+- Remaining queued items: H4-H8 (shadow receiving chain, contact AO, directional shading), H10-H15.
+- Excluded paused/held items untouched: VW-088, VW-100-103, VW-039, VW-017/031/032/037/053/059. P3+ not executed.

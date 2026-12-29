@@ -1,0 +1,68 @@
+VECTOR WORLD — BATCH 23 VERIFICATION REPORT (H9 P0/P1: 真实墙体转角外缝填充与连续弧长接口)
+========================================================================
+Date: 2026-12-29
+Task Range: H9 (VW-175 / VW-176 / VW-181 / VW-613 / VW-637 / VW-638 / VW-671)
+Priority: P0/P1
+Status: VERIFIED_LOCAL_UNIT_AND_RAYCAST / WAIT_INPUT (GPU/Browser/Real-Device)
+
+1. SOURCE & BASELINE GROUNDING (ZERO MAIN MODIFICATION / ZERO GIT PUSH)
+- handlast/agent-briefs main: a99ab8c57bf6c3ec1d2e1c692a99c5b66ea0912b
+- handlast/vector-world archive/verified-tools: fa015dba370f01df9bb2a0bd6a6e7b91e14319b0
+- handlast/vector-world main: c24d267347167d932f0bc8b84139ff7ddfd53852 (unchanged)
+- Exact Reconstructed Baseline Tree:
+  754fd43538a82a850921c900cc053cf67258cbfd (CREATIVE-MATERIAL-CRAFT-2)
+  Rebuilt via R2 tree 79bb1d5dfa0ee27a29c9c4fd9815f972a6f23017
+  + CRAFT-2 forward.patch (76894 B, SHA256 c3cb32af79b5dbadbb06b1e26c3fa35a22196e38bb1727af2bc31864ec91b5fa)
+- Joint Candidate Tree (after 4 standalone patches via git am):
+  b0ca6398dc53930b39cb967d1e9b7e572586f1d6
+- Clean-Baseline Roundtrip Check:
+  REPLAY_TREE=b0ca6398dc53930b39cb967d1e9b7e572586f1d6 (TREE_MATCH=OK)
+  ROUND_TREE=754fd43538a82a850921c900cc053cf67258cbfd (ROUNDTRIP_INDEX_MATCH=OK)
+  REAPPLY_TREE=b0ca6398dc53930b39cb967d1e9b7e572586f1d6
+- Untouched files: main, app.mjs, index.html, shaders, existing R2/CRAFT-2 logic.
+
+2. STANDALONE PATCH MANIFEST (4 PATCHES, TOTAL 49842 BYTES, NO .zip / NO .mjs / NO MERGED .patch)
+0001-H9-P0-P1-VW-175-176-181-613-add-exact-2D-to-3D-wall-.patch
+  Bytes: 17012
+  SHA256: b8a37f9755ebd0733da6e694fb5686dd0165457dcbbaa18382ee7d024c984973
+  Scope: tools/creative_corner/wall_corner_join.mjs + wall_corner_join.test.mjs (8 pos + 12 neg)
+  Purpose: Exact 2D-to-3D outer-corner join engine (miter / bevel / round, miterLimit clamp to bevel, closed loop seam, S-curve & reversed winding, BufferGeometry triangulation).
+
+0002-H9-P0-P1-VW-175-176-637-638-add-continuous-arc-lengt.patch
+  Bytes: 11673
+  SHA256: 43c1c7e8a2c7c0f1314d7de7a198d5a4b40363c4f39840c6456b22c028f086cd
+  Scope: tools/creative_corner/wall_join_material_span.mjs + wall_join_material_span.test.mjs (8 pos + 12 neg)
+  Purpose: Continuous cumulative arc-length spans for compatible adjacent wall specs; explicit interface_only descriptors for mismatched role/surfaceFinish/construction/depthM/height/baseY.
+
+0003-H9-P0-P1-VW-181-613-671-verify-754fd435-outer-gap-fi.patch
+  Bytes: 10491
+  SHA256: 0fb18c72e865a769cc1ff1908731fa8740a6db09403e299276242e28f7d8f844
+  Scope: tools/creative_corner/wall_corner_ray_probe.test.mjs (8 pos + 12 neg)
+  Purpose: Reproduces exact 21:24 754fd435 outer-gap counterexample (path (0,0)->(1,0)->(1,1), 0.2m x 2.4m concrete: outer (1.05,-0.05), (1.025,-0.025), (1.08,-0.08) = 0 hit on raw wall), then proves real THREE.Raycaster hits all 3 at y=2.4 after join prism while (1.2,-0.2) and (1.12,-0.12) stay 0 hit.
+
+0004-H9-P0-P1-VW-175-176-637-638-671-add-joint-corner-joi.patch
+  Bytes: 10666
+  SHA256: 77064f4ae9f02185142b9cf66eb0f38b53da5d11ad1ff1dda650deca6c21de2c
+  Scope: tools/creative_corner/wall_corner_join_joint.test.mjs (6 pos + 8 neg)
+  Purpose: Joint H9 integration with R2 micro-jitter planGesture, continuous spans, interface_only negatives, ManualPartTransactionPort commit/undo 6-buffer restoration, and bounded triangle overhead (exact 12 tris per miter prism).
+
+3. 6-STEP VERIFICATION GATE & REGRESSION RESULTS (ALL TIMINGS IN ms)
+- Patch 1 (wall_corner_join.test.mjs): 20/20 PASS (367.330687 ms)
+- Patch 2 (wall_join_material_span.test.mjs): 20/20 PASS (253.419531 ms)
+- Patch 3 (wall_corner_ray_probe.test.mjs): 20/20 PASS (370.931044 ms)
+- Patch 4 (wall_corner_join_joint.test.mjs): 14/14 PASS (349.614125 ms)
+- Full Replay Regression (13 suites: 4 new H9 + gesture + camera_keyboard + r1/r2/r3/r4 + night_cel + move_preview + counterexamples_1840_1920):
+  259/259 PASS, 0 fail, 0 skipped, 4744.558932 ms
+- Runtime: Node.js v18.20.4 with --experimental-loader ./tools/vw138_three_loader.mjs.
+
+4. DESIGN REFERENCES (CONCEPT ONLY; NO EXTERNAL CODE COPIED)
+- Clipper2 JoinType: https://www.angusj.com/clipper2/Docs/Units/Clipper/Types/JoinType.htm
+- W3C SVG2 stroke-linejoin: https://www.w3.org/TR/SVG/painting
+- Godot Line2D: https://docs.godotengine.org/en/latest/classes/class_line2d.html
+
+5. HONEST WAIT_INPUT / UNTESTED BOUNDARIES
+- app.mjs / index.html consumer wiring for corner join meshes is intentionally deferred to Astra integration after Sol review of these standalone modules.
+- Real WebGL2 GPU browser captures (near/mid/far) of joined walls with CRAFT-2 shaders: WAIT_INPUT.
+- Real human mouse/trackpad feel & physical mobile touch (360x740 / 430x900): OWNER_RETEST / WAIT_INPUT.
+- Remaining H1-H8 (real chamfer/micro-variation/contact AO/directional shading), H10-H15 queued for subsequent batches.
+- Excluded paused/held items untouched: VW-088, VW-100-103, VW-039, VW-017/031/032/037/053/059. P3+ not executed.

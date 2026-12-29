@@ -1,0 +1,280 @@
+From 71ce52ce24b1711aa150c8f5f5af18922571f84f Mon Sep 17 00:00:00 2001
+From: Vector World Bot <bot@vector-world.local>
+Date: Tue, 29 Dec 2026 15:23:41 +0000
+Subject: [PATCH 2/4] H9 P0/P1 (VW-175/176/637/638): add continuous arc-length
+ spans and interface descriptors
+
+---
+ .../wall_join_material_span.mjs               | 109 +++++++++++++
+ .../wall_join_material_span.test.mjs          | 143 ++++++++++++++++++
+ 2 files changed, 252 insertions(+)
+ create mode 100644 tools/creative_corner/wall_join_material_span.mjs
+ create mode 100644 tools/creative_corner/wall_join_material_span.test.mjs
+
+diff --git a/tools/creative_corner/wall_join_material_span.mjs b/tools/creative_corner/wall_join_material_span.mjs
+new file mode 100644
+index 0000000..c22ec09
+--- /dev/null
++++ b/tools/creative_corner/wall_join_material_span.mjs
+@@ -0,0 +1,109 @@
++// H9 (VW-175/176/637/638): Continuous arc-length material spans & public join interface rules.
++// Same-material/thickness/height walls share cumulative arc-length phase across joins;
++// mismatched neighbours emit explicit interface_only descriptors without forced merging.
++const EPS = 1e-6;
++
++function near(a, b) {
++  return Math.abs(a - b) <= EPS;
++}
++
++function validateSpec(spec, index) {
++  if (!spec || typeof spec !== 'object') throw Error(`INVALID_SEGMENT_SPEC:${index}`);
++  if (typeof spec.id !== 'string' || !spec.id.trim()) throw Error(`INVALID_SEGMENT_ID:${index}`);
++  if (typeof spec.role !== 'string' || !spec.role.trim()) throw Error(`INVALID_SEGMENT_ROLE:${index}`);
++  if (!Number.isFinite(spec.widthM) || spec.widthM <= 0) throw Error(`INVALID_SEGMENT_WIDTH:${index}`);
++  if (!Number.isFinite(spec.depthM) || spec.depthM <= 0) throw Error(`INVALID_SEGMENT_DEPTH:${index}`);
++  if (!Number.isFinite(spec.height) || spec.height <= 0) throw Error(`INVALID_SEGMENT_HEIGHT:${index}`);
++  const baseY = spec.baseY ?? 0;
++  if (!Number.isFinite(baseY)) throw Error(`INVALID_SEGMENT_BASE_Y:${index}`);
++}
++
++export function describeWallJoinInterface(prev, next) {
++  const mismatches = [];
++  if (prev.role !== next.role) mismatches.push('role');
++  if ((prev.surfaceFinish ?? null) !== (next.surfaceFinish ?? null)) mismatches.push('surfaceFinish');
++  if ((prev.construction ?? null) !== (next.construction ?? null)) mismatches.push('construction');
++  if (!near(prev.depthM, next.depthM)) mismatches.push('depthM');
++  if (!near(prev.height, next.height)) mismatches.push('height');
++  if (!near(prev.baseY ?? 0, next.baseY ?? 0)) mismatches.push('baseY');
++
++  const compatible = mismatches.length === 0;
++  return {
++    fromId: prev.id,
++    toId: next.id,
++    compatible,
++    joinPolicy: compatible ? 'continuous_arc_length' : 'interface_only',
++    mismatches,
++    preserveMortarPhase: compatible && (prev.role === 'brick' || prev.role === 'stone'),
++    preservePlankPhase: compatible && prev.role === 'wood',
++  };
++}
++
++/**
++ * Compute cumulative arc-length spans for an ordered array of planGesture segment specs.
++ * Compatible neighbours continue arc-length s from the previous segment's end;
++ * incompatible neighbours reset s to 0 with an explicit interface_only descriptor.
++ */
++export function computeWallJoinMaterialSpans(specs, options = {}) {
++  if (!Array.isArray(specs) || specs.length === 0) throw Error('SPECS_ARRAY_REQUIRED');
++  const { closed = false, seamGapM = 0 } = options;
++  if (!Number.isFinite(seamGapM) || seamGapM < 0 || seamGapM > 0.25) throw Error('INVALID_SEAM_GAP_M');
++  specs.forEach(validateSpec);
++
++  const spans = [];
++  const interfaces = [];
++  let cursor = 0;
++
++  for (let i = 0; i < specs.length; i++) {
++    const spec = specs[i];
++    if (i > 0) {
++      const iface = describeWallJoinInterface(specs[i - 1], spec);
++      interfaces.push(iface);
++      if (iface.compatible) {
++        cursor += seamGapM;
++      } else {
++        cursor = 0;
++      }
++    }
++    const arcStartM = cursor;
++    const arcEndM = cursor + spec.widthM;
++    spans.push({
++      id: spec.id,
++      role: spec.role,
++      surfaceFinish: spec.surfaceFinish ?? null,
++      construction: spec.construction ?? null,
++      widthM: spec.widthM,
++      depthM: spec.depthM,
++      height: spec.height,
++      baseY: spec.baseY ?? 0,
++      arcStartM,
++      arcEndM,
++      seamGapBeforeM: i > 0 && interfaces[i - 1].compatible ? seamGapM : 0,
++      trimStart: i === 0 ? (closed ? 'joined' : 'cap') : (interfaces[i - 1].compatible ? 'joined' : 'interface_cap'),
++      trimEnd: i === specs.length - 1 ? (closed ? 'joined' : 'cap') : 'pending',
++    });
++    if (i > 0) {
++      spans[i - 1].trimEnd = interfaces[i - 1].compatible ? 'joined' : 'interface_cap';
++    }
++    cursor = arcEndM;
++  }
++
++  let closedLoopInterface = null;
++  if (closed && specs.length >= 2) {
++    closedLoopInterface = describeWallJoinInterface(specs[specs.length - 1], specs[0]);
++    if (!closedLoopInterface.compatible) {
++      spans[spans.length - 1].trimEnd = 'interface_cap';
++      spans[0].trimStart = 'interface_cap';
++    }
++  }
++
++  const totalArcM = spans.reduce((acc, s) => acc + s.widthM + s.seamGapBeforeM, 0);
++  return {
++    closed: Boolean(closed),
++    seamGapM,
++    totalArcM,
++    spans,
++    interfaces,
++    closedLoopInterface,
++  };
++}
+diff --git a/tools/creative_corner/wall_join_material_span.test.mjs b/tools/creative_corner/wall_join_material_span.test.mjs
+new file mode 100644
+index 0000000..e7e7941
+--- /dev/null
++++ b/tools/creative_corner/wall_join_material_span.test.mjs
+@@ -0,0 +1,143 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import {
++  computeWallJoinMaterialSpans,
++  describeWallJoinInterface,
++} from './wall_join_material_span.mjs';
++
++const seg = (id, widthM, overrides = {}) => ({
++  id,
++  role: 'brick',
++  surfaceFinish: undefined,
++  construction: 'solid',
++  widthM,
++  depthM: 0.2,
++  height: 2.4,
++  baseY: 0,
++  ...overrides,
++});
++
++// --- Positive tests (8) ---
++test('WMS POS-1: matching brick walls accumulate continuous arc-length across corners', () => {
++  const res = computeWallJoinMaterialSpans([seg('a', 1.2), seg('b', 0.8), seg('c', 1.5)]);
++  assert.equal(res.spans[0].arcStartM, 0);
++  assert.ok(Math.abs(res.spans[0].arcEndM - 1.2) < 1e-9);
++  assert.ok(Math.abs(res.spans[1].arcStartM - 1.2) < 1e-9);
++  assert.ok(Math.abs(res.spans[2].arcEndM - 3.5) < 1e-9);
++  assert.ok(res.interfaces.every(i => i.compatible && i.preserveMortarPhase));
++});
++
++test('WMS POS-2: seamGapM advances arc-length strictly between compatible neighbours', () => {
++  const res = computeWallJoinMaterialSpans([seg('a', 1.0), seg('b', 1.0)], { seamGapM: 0.01 });
++  assert.ok(Math.abs(res.spans[1].arcStartM - 1.01) < 1e-9);
++  assert.ok(Math.abs(res.spans[1].arcEndM - 2.01) < 1e-9);
++  assert.ok(Math.abs(res.totalArcM - 2.01) < 1e-9);
++});
++
++test('WMS POS-3: mismatched role emits interface_only and resets arc-length phase', () => {
++  const res = computeWallJoinMaterialSpans([
++    seg('w1', 1.5, { role: 'wood' }),
++    seg('b1', 1.2, { role: 'brick' }),
++  ]);
++  assert.equal(res.interfaces[0].compatible, false);
++  assert.equal(res.interfaces[0].joinPolicy, 'interface_only');
++  assert.deepEqual(res.interfaces[0].mismatches, ['role']);
++  assert.equal(res.spans[1].arcStartM, 0);
++  assert.equal(res.spans[0].trimEnd, 'interface_cap');
++  assert.equal(res.spans[1].trimStart, 'interface_cap');
++});
++
++test('WMS POS-4: mismatched thickness reports depthM mismatch without forced merge', () => {
++  const iface = describeWallJoinInterface(seg('a', 1, { depthM: 0.2 }), seg('b', 1, { depthM: 0.4 }));
++  assert.equal(iface.compatible, false);
++  assert.deepEqual(iface.mismatches, ['depthM']);
++});
++
++test('WMS POS-5: mismatched height reports height mismatch without forced merge', () => {
++  const iface = describeWallJoinInterface(seg('a', 1, { height: 2.4 }), seg('b', 1, { height: 1.8 }));
++  assert.equal(iface.compatible, false);
++  assert.deepEqual(iface.mismatches, ['height']);
++});
++
++test('WMS POS-6: closed compatible loop marks both seam endpoints joined', () => {
++  const res = computeWallJoinMaterialSpans([seg('a', 1), seg('b', 1), seg('c', 1), seg('d', 1)], { closed: true });
++  assert.equal(res.closedLoopInterface.compatible, true);
++  assert.equal(res.spans[0].trimStart, 'joined');
++  assert.equal(res.spans[3].trimEnd, 'joined');
++});
++
++test('WMS POS-7: wood walls flag preservePlankPhase=true and preserveMortarPhase=false', () => {
++  const res = computeWallJoinMaterialSpans([seg('w1', 1, { role: 'wood' }), seg('w2', 1, { role: 'wood' })]);
++  assert.equal(res.interfaces[0].preservePlankPhase, true);
++  assert.equal(res.interfaces[0].preserveMortarPhase, false);
++});
++
++test('WMS POS-8: mismatched closed loop seam caps both start and end segments cleanly', () => {
++  const res = computeWallJoinMaterialSpans([
++    seg('a', 1, { role: 'brick' }),
++    seg('b', 1, { role: 'brick' }),
++    seg('c', 1, { role: 'concrete' }),
++  ], { closed: true });
++  assert.equal(res.closedLoopInterface.compatible, false);
++  assert.equal(res.spans[0].trimStart, 'interface_cap');
++  assert.equal(res.spans[2].trimEnd, 'interface_cap');
++});
++
++// --- Negative tests (12) ---
++test('WMS NEG-1: empty specs array throws SPECS_ARRAY_REQUIRED', () => {
++  assert.throws(() => computeWallJoinMaterialSpans([]), /SPECS_ARRAY_REQUIRED/);
++});
++
++test('WMS NEG-2: non-array specs throws SPECS_ARRAY_REQUIRED', () => {
++  assert.throws(() => computeWallJoinMaterialSpans(null), /SPECS_ARRAY_REQUIRED/);
++});
++
++test('WMS NEG-3: negative seamGapM throws INVALID_SEAM_GAP_M', () => {
++  assert.throws(() => computeWallJoinMaterialSpans([seg('a', 1)], { seamGapM: -0.01 }), /INVALID_SEAM_GAP_M/);
++});
++
++test('WMS NEG-4: excessive seamGapM > 0.25 throws INVALID_SEAM_GAP_M', () => {
++  assert.throws(() => computeWallJoinMaterialSpans([seg('a', 1)], { seamGapM: 0.5 }), /INVALID_SEAM_GAP_M/);
++});
++
++test('WMS NEG-5: missing segment id throws INVALID_SEGMENT_ID', () => {
++  assert.throws(() => computeWallJoinMaterialSpans([seg('', 1)]), /INVALID_SEGMENT_ID/);
++});
++
++test('WMS NEG-6: missing segment role throws INVALID_SEGMENT_ROLE', () => {
++  assert.throws(() => computeWallJoinMaterialSpans([seg('a', 1, { role: '' })]), /INVALID_SEGMENT_ROLE/);
++});
++
++test('WMS NEG-7: zero widthM throws INVALID_SEGMENT_WIDTH', () => {
++  assert.throws(() => computeWallJoinMaterialSpans([seg('a', 0)]), /INVALID_SEGMENT_WIDTH/);
++});
++
++test('WMS NEG-8: negative depthM throws INVALID_SEGMENT_DEPTH', () => {
++  assert.throws(() => computeWallJoinMaterialSpans([seg('a', 1, { depthM: -0.1 })]), /INVALID_SEGMENT_DEPTH/);
++});
++
++test('WMS NEG-9: zero height throws INVALID_SEGMENT_HEIGHT', () => {
++  assert.throws(() => computeWallJoinMaterialSpans([seg('a', 1, { height: 0 })]), /INVALID_SEGMENT_HEIGHT/);
++});
++
++test('WMS NEG-10: non-finite baseY throws INVALID_SEGMENT_BASE_Y', () => {
++  assert.throws(() => computeWallJoinMaterialSpans([seg('a', 1, { baseY: NaN })]), /INVALID_SEGMENT_BASE_Y/);
++});
++
++test('WMS NEG-11: surfaceFinish mismatch is never silently ignored', () => {
++  const iface = describeWallJoinInterface(
++    seg('a', 1, { role: 'wood', surfaceFinish: 'oak' }),
++    seg('b', 1, { role: 'wood', surfaceFinish: 'walnut' }),
++  );
++  assert.equal(iface.compatible, false);
++  assert.deepEqual(iface.mismatches, ['surfaceFinish']);
++});
++
++test('WMS NEG-12: construction mismatch is never silently ignored', () => {
++  const iface = describeWallJoinInterface(
++    seg('a', 1, { construction: 'solid' }),
++    seg('b', 1, { construction: 'framed' }),
++  );
++  assert.equal(iface.compatible, false);
++  assert.deepEqual(iface.mismatches, ['construction']);
++});
+-- 
+2.39.5
+

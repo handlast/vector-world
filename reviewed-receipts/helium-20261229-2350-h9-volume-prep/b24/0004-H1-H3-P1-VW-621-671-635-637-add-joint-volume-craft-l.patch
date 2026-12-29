@@ -1,0 +1,234 @@
+From e8f9882a8a72b1d098fea9fa45573caefdd2c2e2 Mon Sep 17 00:00:00 2001
+From: Vector World Bot <bot@vector-world.local>
+Date: Tue, 29 Dec 2026 15:32:00 +0000
+Subject: [PATCH 4/4] H1-H3 P1 (VW-621/671/635/637): add joint volume craft +
+ light-leak raycast suite
+
+---
+ .../volume_craft_h1_h3_joint.test.mjs         | 214 ++++++++++++++++++
+ 1 file changed, 214 insertions(+)
+ create mode 100644 tools/creative_corner/volume_craft_h1_h3_joint.test.mjs
+
+diff --git a/tools/creative_corner/volume_craft_h1_h3_joint.test.mjs b/tools/creative_corner/volume_craft_h1_h3_joint.test.mjs
+new file mode 100644
+index 0000000..74033a3
+--- /dev/null
++++ b/tools/creative_corner/volume_craft_h1_h3_joint.test.mjs
+@@ -0,0 +1,214 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import * as THREE from 'three';
++import { performance } from 'node:perf_hooks';
++import { buildBeveledSubpartGeometry } from './subpart_bevel_geom.mjs';
++import { computeStableSubpartVariation } from './subpart_stable_variation.mjs';
++import { classifySubpartContactFaces } from './subpart_contact_integrity.mjs';
++
++function buildCoursePipeline(sourceId, boxes, role = 'tile') {
++  const t0 = performance.now();
++  const contacts = classifySubpartContactFaces(boxes);
++  const built = boxes.map((b, i) => {
++    const widthM = b.max[0] - b.min[0];
++    const height = b.max[1] - b.min[1];
++    const depthM = b.max[2] - b.min[2];
++    const variation = computeStableSubpartVariation({
++      sourceId,
++      childId: b.id,
++      role,
++      depthM,
++      widthM,
++      contactFaces: contacts[i].matingFaces,
++    });
++    const geomRes = buildBeveledSubpartGeometry({
++      widthM,
++      height,
++      depthM,
++      bevelM: variation.geometryJitter.bevelM,
++      lockedFaces: contacts[i].matingFaces,
++    });
++    return { id: b.id, contact: contacts[i], variation, geomRes, box: b };
++  });
++  return { built, elapsedMs: performance.now() - t0 };
++}
++
++const twoBricks = [
++  { id: 'b1', min: [0, 0, 0], max: [0.24, 0.06, 0.12] },
++  { id: 'b2', min: [0.24, 0, 0], max: [0.48, 0.06, 0.12] },
++];
++
++// --- Joint Positive tests (6) ---
++test('H1-H3 JOINT POS-1: 3-brick touching course locks interior joints and bevels outer faces', () => {
++  const bricks = [
++    { id: 'b1', min: [0, 0, 0], max: [0.24, 0.06, 0.12] },
++    { id: 'b2', min: [0.24, 0, 0], max: [0.48, 0.06, 0.12] },
++    { id: 'b3', min: [0.48, 0, 0], max: [0.72, 0.06, 0.12] },
++  ];
++  const { built, elapsedMs } = buildCoursePipeline('wall/j1', bricks, 'tile');
++  try {
++    assert.ok(elapsedMs < 500, `expected <500ms, got ${elapsedMs}ms`);
++    assert.deepEqual(built[0].contact.matingFaces, ['+x']);
++    assert.deepEqual(built[1].contact.matingFaces, ['-x', '+x']);
++    assert.deepEqual(built[2].contact.matingFaces, ['-x']);
++    assert.equal(built[1].variation.geometryJitter.exposedFaceOffsetM['-x'], 0);
++    assert.equal(built[1].variation.geometryJitter.exposedFaceOffsetM['+x'], 0);
++    assert.equal(built[0].geomRes.ringVertexCount, 6);
++    assert.equal(built[1].geomRes.ringVertexCount, 4);
++    assert.equal(built[2].geomRes.ringVertexCount, 6);
++  } finally {
++    built.forEach(item => item.geomRes.geometry.dispose());
++  }
++});
++
++test('H1-H3 JOINT POS-2: 3 distinct sourceIds yield distinct micro-variation with identical contacts', () => {
++  const r1 = buildCoursePipeline('seed/alpha', twoBricks, 'tile');
++  const r2 = buildCoursePipeline('seed/beta', twoBricks, 'tile');
++  const r3 = buildCoursePipeline('seed/gamma', twoBricks, 'tile');
++  try {
++    const lumas = new Set([
++      r1.built[0].variation.colorVariation.lumaDelta,
++      r2.built[0].variation.colorVariation.lumaDelta,
++      r3.built[0].variation.colorVariation.lumaDelta,
++    ]);
++    assert.equal(lumas.size, 3);
++    assert.deepEqual(r1.built[0].contact.matingFaces, r2.built[0].contact.matingFaces);
++  } finally {
++    [...r1.built, ...r2.built, ...r3.built].forEach(item => item.geomRes.geometry.dispose());
++  }
++});
++
++test('H1-H3 JOINT POS-3: real THREE.Raycaster confirms zero light-leak gap at locked brick seam x=0.24', () => {
++  const { built } = buildCoursePipeline('wall/seam', twoBricks, 'tile');
++  const mat = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide });
++  const meshes = built.map(item => {
++    const m = new THREE.Mesh(item.geomRes.geometry, mat);
++    const cx = (item.box.min[0] + item.box.max[0]) / 2;
++    const cy = item.box.min[1];
++    const cz = (item.box.min[2] + item.box.max[2]) / 2;
++    m.position.set(cx, cy, cz);
++    m.updateMatrixWorld(true);
++    return m;
++  });
++  try {
++    const hitLeft = new THREE.Raycaster(new THREE.Vector3(0.239, 1, 0.06), new THREE.Vector3(0, -1, 0)).intersectObjects(meshes);
++    const hitRight = new THREE.Raycaster(new THREE.Vector3(0.241, 1, 0.06), new THREE.Vector3(0, -1, 0)).intersectObjects(meshes);
++    assert.ok(hitLeft.length > 0 && Math.abs(hitLeft[0].point.y - 0.06) < 1e-5);
++    assert.ok(hitRight.length > 0 && Math.abs(hitRight[0].point.y - 0.06) < 1e-5);
++  } finally {
++    built.forEach(item => item.geomRes.geometry.dispose());
++    mat.dispose();
++  }
++});
++
++test('H1-H3 JOINT POS-4: replay/reload determinism matches vertex positions bit-for-bit', () => {
++  const a = buildCoursePipeline('wall/reload', twoBricks, 'wood');
++  const b = buildCoursePipeline('wall/reload', twoBricks, 'wood');
++  try {
++    assert.deepEqual(
++      Array.from(a.built[0].geomRes.geometry.attributes.position.array),
++      Array.from(b.built[0].geomRes.geometry.attributes.position.array),
++    );
++  } finally {
++    [...a.built, ...b.built].forEach(item => item.geomRes.geometry.dispose());
++  }
++});
++
++test('H1-H3 JOINT POS-5: wood plank course scales chamfer cleanly within budget', () => {
++  const planks = Array.from({ length: 12 }, (_, i) => ({
++    id: `p/${i}`,
++    min: [i * 0.2, 0, 0],
++    max: [(i + 1) * 0.2, 0.04, 0.14],
++  }));
++  const { built } = buildCoursePipeline('wall/planks', planks, 'wood');
++  try {
++    const totalTris = built.reduce((acc, x) => acc + x.geomRes.triangles, 0);
++    assert.ok(totalTris > 0 && totalTris <= 12 * 32);
++  } finally {
++    built.forEach(item => item.geomRes.geometry.dispose());
++  }
++});
++
++test('H1-H3 JOINT POS-6: opening-boundary brick disables jitter & bevel while keeping color variance', () => {
++  const contacts = classifySubpartContactFaces(twoBricks);
++  const v = computeStableSubpartVariation({
++    sourceId: 'wall/open',
++    childId: 'b1',
++    role: 'tile',
++    depthM: 0.12,
++    widthM: 0.24,
++    contactFaces: contacts[0].matingFaces,
++    hasOpeningBoundary: true,
++  });
++  const g = buildBeveledSubpartGeometry({
++    widthM: 0.24,
++    height: 0.06,
++    depthM: 0.12,
++    bevelM: v.geometryJitter.bevelM,
++    lockedFaces: contacts[0].matingFaces,
++  });
++  try {
++    assert.equal(v.geometryJitter.enabled, false);
++    assert.equal(g.bevelApplied, false);
++  } finally {
++    g.geometry.dispose();
++  }
++});
++
++// --- Joint Negative tests (8) ---
++test('H1-H3 JOINT NEG-1: duplicate IDs abort joint pipeline before geometry creation', () => {
++  assert.throws(() => buildCoursePipeline('w', [
++    { id: 'dup', min: [0, 0, 0], max: [0.2, 0.1, 0.1] },
++    { id: 'dup', min: [0.2, 0, 0], max: [0.4, 0.1, 0.1] },
++  ]), /DUPLICATE_SUBPART_ID/);
++});
++
++test('H1-H3 JOINT NEG-2: unsupported role aborts joint pipeline cleanly', () => {
++  assert.throws(() => buildCoursePipeline('w', twoBricks, 'lava'), /UNSUPPORTED_ROLE/);
++});
++
++test('H1-H3 JOINT NEG-3: zero-thickness subpart rejected upstream by contact classifier', () => {
++  assert.throws(() => buildCoursePipeline('w', [{ id: 'f', min: [0, 0, 0], max: [0.2, 0, 0.1] }]), /ZERO_OR_INVERTED_BOX/);
++});
++
++test('H1-H3 JOINT NEG-4: glass keeps zero chamfer even when fully exposed', () => {
++  const { built } = buildCoursePipeline('w/glass', [{ id: 'g1', min: [0, 0, 0], max: [0.6, 0.8, 0.04] }], 'glass');
++  try {
++    assert.equal(built[0].geomRes.bevelApplied, false);
++    assert.equal(built[0].variation.geometryJitter.bevelM, 0);
++  } finally {
++    built[0].geomRes.geometry.dispose();
++  }
++});
++
++test('H1-H3 JOINT NEG-5: empty sourceId rejected without silent fallback', () => {
++  assert.throws(() => buildCoursePipeline('', twoBricks, 'tile'), /INVALID_SOURCE_ID/);
++});
++
++test('H1-H3 JOINT NEG-6: excessive bevel request rejected explicitly', () => {
++  assert.throws(() => buildBeveledSubpartGeometry({ widthM: 0.2, height: 0.1, depthM: 0.1, bevelM: 0.04 }), /BEVEL_EXCEEDS_SAFE_LIMIT/);
++});
++
++test('H1-H3 JOINT NEG-7: ray fired outside brick outer seam returns zero hit', () => {
++  const { built } = buildCoursePipeline('wall/miss', twoBricks, 'tile');
++  const mat = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide });
++  const m = new THREE.Mesh(built[0].geomRes.geometry, mat);
++  m.position.set(0.12, 0, 0.06);
++  m.updateMatrixWorld(true);
++  try {
++    assert.equal(new THREE.Raycaster(new THREE.Vector3(-0.2, 1, 0.06), new THREE.Vector3(0, -1, 0)).intersectObject(m).length, 0);
++  } finally {
++    built.forEach(item => item.geomRes.geometry.dispose());
++    mat.dispose();
++  }
++});
++
++test('H1-H3 JOINT NEG-8: thin slat below min thickness keeps color variance but disables geometry jitter', () => {
++  const { built } = buildCoursePipeline('wall/thin', [{ id: 's1', min: [0, 0, 0], max: [0.2, 0.1, 0.015] }], 'wood');
++  try {
++    assert.equal(built[0].variation.geometryJitter.enabled, false);
++    assert.equal(built[0].geomRes.bevelApplied, false);
++  } finally {
++    built[0].geomRes.geometry.dispose();
++  }
++});
+-- 
+2.39.5
+
