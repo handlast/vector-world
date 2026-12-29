@@ -1,0 +1,1 @@
+软件WebGL2诊断真实现有app/scene，手工调用实际city.setFlags与renderer.render固定视角（非玩家UI）。640×420 A1→B2→B3→A2，A2=原版0像素差，B2 62845、B3 61617像素变化；0GL/page/console错误，7件、revision7及相机不变。无原生GPU、真实触屏和可点击三渲二开关证据；硬量化N·L仍需艺术及稳定性改进，非最终视觉验收。旧版原图与回退PNG字节完全一致。
