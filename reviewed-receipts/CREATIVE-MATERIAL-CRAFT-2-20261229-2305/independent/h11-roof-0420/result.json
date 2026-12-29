@@ -1,0 +1,143 @@
+{
+  "fixture": "Old archived roof_generator and connection_advisor exact blobs, mixed diagnostic with current 754fd ledger/bake; old roof source not supported by current board; parent with metadata created only in isolated CPU probe, never committed. Flat roof only, not actual current UI or force-fit rule.",
+  "out": [
+    {
+      "drop": 0,
+      "loopCount": 1,
+      "diagnostic": null,
+      "eaveY": 2.58,
+      "specCurrentBoardReject": "UNKNOWN_FIELD:roof",
+      "roofTriangles": 12,
+      "wallTriangles": 48,
+      "samples": [
+        {
+          "id": "n",
+          "x": 0,
+          "z": -1.4,
+          "wallTop": 2.5799999237060547,
+          "roofBottom": 2.5799999237060547,
+          "gap": 0
+        },
+        {
+          "id": "s",
+          "x": 0,
+          "z": 1.4,
+          "wallTop": 2.5799999237060547,
+          "roofBottom": 2.5799999237060547,
+          "gap": 0
+        },
+        {
+          "id": "w",
+          "x": -1.9,
+          "z": 0,
+          "wallTop": 2.5799999237060547,
+          "roofBottom": 2.5799999237060547,
+          "gap": 0
+        },
+        {
+          "id": "e",
+          "x": 1.9,
+          "z": 0,
+          "wallTop": 2.5799999237060547,
+          "roofBottom": 2.5799999237060547,
+          "gap": 0
+        }
+      ],
+      "unchanged": true
+    },
+    {
+      "drop": 0.4,
+      "loopCount": 1,
+      "diagnostic": null,
+      "eaveY": 2.58,
+      "specCurrentBoardReject": "UNKNOWN_FIELD:roof",
+      "roofTriangles": 12,
+      "wallTriangles": 48,
+      "samples": [
+        {
+          "id": "n",
+          "x": 0,
+          "z": -1.4,
+          "wallTop": 2.5799999237060547,
+          "roofBottom": 2.5799999237060547,
+          "gap": 0
+        },
+        {
+          "id": "s",
+          "x": 0,
+          "z": 1.4,
+          "wallTop": 2.180000066757202,
+          "roofBottom": 2.5799999237060547,
+          "gap": 0.4
+        },
+        {
+          "id": "w",
+          "x": -1.9,
+          "z": 0,
+          "wallTop": 2.5799999237060547,
+          "roofBottom": 2.5799999237060547,
+          "gap": 0
+        },
+        {
+          "id": "e",
+          "x": 1.9,
+          "z": 0,
+          "wallTop": 2.5799999237060547,
+          "roofBottom": 2.5799999237060547,
+          "gap": 0
+        }
+      ],
+      "unchanged": true
+    },
+    {
+      "drop": 0.84,
+      "loopCount": 1,
+      "diagnostic": null,
+      "eaveY": 2.58,
+      "specCurrentBoardReject": "UNKNOWN_FIELD:roof",
+      "roofTriangles": 12,
+      "wallTriangles": 48,
+      "samples": [
+        {
+          "id": "n",
+          "x": 0,
+          "z": -1.4,
+          "wallTop": 2.5799999237060547,
+          "roofBottom": 2.5799999237060547,
+          "gap": 0
+        },
+        {
+          "id": "s",
+          "x": 0,
+          "z": 1.4,
+          "wallTop": 1.7400000095367432,
+          "roofBottom": 2.5799999237060547,
+          "gap": 0.84
+        },
+        {
+          "id": "w",
+          "x": -1.9,
+          "z": 0,
+          "wallTop": 2.5799999237060547,
+          "roofBottom": 2.5799999237060547,
+          "gap": 0
+        },
+        {
+          "id": "e",
+          "x": 1.9,
+          "z": 0,
+          "wallTop": 2.5799999237060547,
+          "roofBottom": 2.5799999237060547,
+          "gap": 0
+        }
+      ],
+      "unchanged": true
+    },
+    {
+      "drop": 0.86,
+      "loopCount": 0,
+      "diagnostic": "WALL_TOP_ELEVATION_MISMATCH",
+      "unchanged": true
+    }
+  ]
+}
