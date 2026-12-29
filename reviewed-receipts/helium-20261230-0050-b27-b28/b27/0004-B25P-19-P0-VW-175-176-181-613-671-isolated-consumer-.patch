@@ -1,0 +1,370 @@
+From e4ea11a0d4c8b83253eed9c7c107a34d324aaa4e Mon Sep 17 00:00:00 2001
+From: Vector World Bot <bot@vector-world.local>
+Date: Tue, 29 Dec 2026 16:26:37 +0000
+Subject: [PATCH 4/5] B25P-19 (P0, VW-175/176/181/613/671): isolated consumer
+ adapter chaining planGesture, spans, join & bake
+
+---
+ .../b25p19_consumer_adapter.test.mjs          | 171 ++++++++++++++++++
+ .../wall_corner_consumer_adapter.mjs          | 171 ++++++++++++++++++
+ 2 files changed, 342 insertions(+)
+ create mode 100644 tools/creative_corner/b25p19_consumer_adapter.test.mjs
+ create mode 100644 tools/creative_corner/wall_corner_consumer_adapter.mjs
+
+diff --git a/tools/creative_corner/b25p19_consumer_adapter.test.mjs b/tools/creative_corner/b25p19_consumer_adapter.test.mjs
+new file mode 100644
+index 0000000..fa1ed11
+--- /dev/null
++++ b/tools/creative_corner/b25p19_consumer_adapter.test.mjs
+@@ -0,0 +1,171 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import {
++  buildCornerJoinConsumerBundle,
++  probeCornerBundleRays,
++} from './wall_corner_consumer_adapter.mjs';
++
++// B25P-19 (P0, VW-175/176/181/613/671): Isolated consumer adapter — 8 pos + 12 neg
++
++const L_PTS = [[0, 0], [1, 0], [1, 1]];
++// Exact 3 outer-corner probes on a 0.2m thick L-wall turning at (1,0) from +X to +Z
++const OUTER_3 = [[1.05, -0.05], [1.08, -0.02], [1.02, -0.08]];
++const FAR_OUT = [[1.35, -0.35], [1.5, -0.5]];
++
++// --- 8 POSITIVE ---
++test('B25P-19 POS-1: enableJoin=false yields 0/3 outer corner hits (reproduces gap)', () => {
++  const b = buildCornerJoinConsumerBundle(L_PTS, { enableJoin: false });
++  try {
++    const r = probeCornerBundleRays(b, OUTER_3);
++    assert.equal(r.hitCount, 0);
++    assert.equal(r.joinHitCount, 0);
++    assert.equal(b.triangleBudget.joinTriangles, 0);
++  } finally {
++    b.dispose();
++  }
++});
++
++test('B25P-19 POS-2: enableJoin=true yields 3/3 real outer corner hits with pickMap identity', () => {
++  const b = buildCornerJoinConsumerBundle(L_PTS, { enableJoin: true });
++  try {
++    const r = probeCornerBundleRays(b, OUTER_3);
++    assert.equal(r.hitCount, 3);
++    assert.equal(r.joinHitCount, 3);
++    for (const h of r.hits) {
++      assert.ok(h.pick, 'expected pickMap entry');
++      assert.ok(h.pick.subpartId.startsWith('manual/b25p19/join/'));
++      assert.equal(h.pick.role, 'tile');
++      assert.equal(h.pick.inherited, true);
++    }
++  } finally {
++    b.dispose();
++  }
++});
++
++test('B25P-19 POS-3: far outer negative control points remain 0/2 hits after join', () => {
++  const b = buildCornerJoinConsumerBundle(L_PTS, { enableJoin: true });
++  try {
++    const r = probeCornerBundleRays(b, FAR_OUT);
++    assert.equal(r.hitCount, 0);
++  } finally {
++    b.dispose();
++  }
++});
++
++test('B25P-19 POS-4: bundle exposes exact sourceIds, subpartIds, and triangleBudget', () => {
++  const b = buildCornerJoinConsumerBundle(L_PTS);
++  try {
++    assert.equal(b.sourceIds.length, 2);
++    assert.equal(b.subpartIds.length, 1);
++    assert.ok(b.triangleBudget.baseTriangles > 0);
++    assert.ok(b.triangleBudget.joinTriangles > 0);
++    assert.equal(
++      b.triangleBudget.totalTriangles,
++      b.triangleBudget.baseTriangles + b.triangleBudget.joinTriangles
++    );
++    assert.equal(b.triangleBudget.withinBudget, true);
++  } finally {
++    b.dispose();
++  }
++});
++
++test('B25P-19 POS-5: join geometry inherits real tile aSem [1, seed, 0, 129] via canonical seed', () => {
++  const b = buildCornerJoinConsumerBundle(L_PTS, { role: 'tile', colorRgb: [0.75, 0.38, 0.28] });
++  try {
++    const aSem = b.joinGeometry.getAttribute('aSem').array;
++    assert.equal(aSem[0], 1);
++    assert.ok(aSem[1] > 0 && aSem[1] < 1);
++    assert.equal(aSem[3], 129);
++  } finally {
++    b.dispose();
++  }
++});
++
++test('B25P-19 POS-6: pickMap length matches exact joinGeometry triangle count', () => {
++  const b = buildCornerJoinConsumerBundle(L_PTS);
++  try {
++    assert.equal(b.pickMap.length, b.triangleBudget.joinTriangles);
++  } finally {
++    b.dispose();
++  }
++});
++
++test('B25P-19 POS-7: closed square loop generates 4 joined corners with 4 subpartIds', () => {
++  const sq = [[0, 0], [2, 0], [2, 2], [0, 2]];
++  const b = buildCornerJoinConsumerBundle(sq, { closed: true });
++  try {
++    assert.equal(b.subpartIds.length, 4);
++    assert.equal(b.joinResult.joins.length, 4);
++    assert.ok(b.triangleBudget.withinBudget);
++  } finally {
++    b.dispose();
++  }
++});
++
++test('B25P-19 POS-8: straight 2-point wall produces zero join geometry and clean bundle', () => {
++  const b = buildCornerJoinConsumerBundle([[0, 0], [2, 0]]);
++  try {
++    assert.equal(b.joinGeometry, null);
++    assert.equal(b.triangleBudget.joinTriangles, 0);
++    assert.equal(b.pickMap.length, 0);
++  } finally {
++    b.dispose();
++  }
++});
++
++// --- 12 NEGATIVE ---
++test('B25P-19 NEG-1: single point rejects NEED_MIN_TWO_POINTS', () => {
++  assert.throws(() => buildCornerJoinConsumerBundle([[0, 0]]), /NEED_MIN_TWO_POINTS/);
++});
++
++test('B25P-19 NEG-2: non-manual idPrefix rejects INVALID_ID_PREFIX', () => {
++  assert.throws(() => buildCornerJoinConsumerBundle(L_PTS, { idPrefix: 'system/hack' }), /INVALID_ID_PREFIX/);
++});
++
++test('B25P-19 NEG-3: zero maxJoinTriangles rejects INVALID_MAX_JOIN_TRIANGLES', () => {
++  assert.throws(() => buildCornerJoinConsumerBundle(L_PTS, { maxJoinTriangles: 0 }), /INVALID_MAX_JOIN_TRIANGLES/);
++});
++
++test('B25P-19 NEG-4: tight maxJoinTriangles=4 rejects JOIN_TRIANGLE_BUDGET_EXCEEDED', () => {
++  assert.throws(
++    () => buildCornerJoinConsumerBundle(L_PTS, { maxJoinTriangles: 4 }),
++    /JOIN_TRIANGLE_BUDGET_EXCEEDED/
++  );
++});
++
++test('B25P-19 NEG-5: null bundle in probeCornerBundleRays rejects INVALID_BUNDLE', () => {
++  assert.throws(() => probeCornerBundleRays(null, OUTER_3), /INVALID_BUNDLE/);
++});
++
++test('B25P-19 NEG-6: non-array probe points rejects INVALID_PROBE_POINTS', () => {
++  const b = buildCornerJoinConsumerBundle(L_PTS);
++  try {
++    assert.throws(() => probeCornerBundleRays(b, 'bad'), /INVALID_PROBE_POINTS/);
++  } finally {
++    b.dispose();
++  }
++});
++
++test('B25P-19 NEG-7: empty points array rejects NEED_MIN_TWO_POINTS', () => {
++  assert.throws(() => buildCornerJoinConsumerBundle([]), /NEED_MIN_TWO_POINTS/);
++});
++
++test('B25P-19 NEG-8: negative maxJoinTriangles rejects INVALID_MAX_JOIN_TRIANGLES', () => {
++  assert.throws(() => buildCornerJoinConsumerBundle(L_PTS, { maxJoinTriangles: -10 }), /INVALID_MAX_JOIN_TRIANGLES/);
++});
++
++test('B25P-19 NEG-9: fractional maxJoinTriangles rejects INVALID_MAX_JOIN_TRIANGLES', () => {
++  assert.throws(() => buildCornerJoinConsumerBundle(L_PTS, { maxJoinTriangles: 12.5 }), /INVALID_MAX_JOIN_TRIANGLES/);
++});
++
++test('B25P-19 NEG-10: unknown role rejects upstream or in material resolver', () => {
++  assert.throws(() => buildCornerJoinConsumerBundle(L_PTS, { role: 'obsidian' }));
++});
++
++test('B25P-19 NEG-11: invalid colorRgb rejects INVALID_COLOR_RGB', () => {
++  assert.throws(() => buildCornerJoinConsumerBundle(L_PTS, { colorRgb: [2, 0, 0] }), /INVALID_COLOR_RGB/);
++});
++
++test('B25P-19 NEG-12: self-intersecting stroke rejected upstream by planGesture', () => {
++  assert.throws(() => buildCornerJoinConsumerBundle([[0, 0], [2, 2], [0, 2], [2, 0]]));
++});
+diff --git a/tools/creative_corner/wall_corner_consumer_adapter.mjs b/tools/creative_corner/wall_corner_consumer_adapter.mjs
+new file mode 100644
+index 0000000..4380657
+--- /dev/null
++++ b/tools/creative_corner/wall_corner_consumer_adapter.mjs
+@@ -0,0 +1,171 @@
++// B25P-19 (P0, VW-175/176/181/613/671): Isolated consumer adapter prerequisite for Astra.
++// Chains real planGesture -> computeWallJoinMaterialSpans -> buildWallCornerJoins ->
++// buildCornerJoinGeometry (B25P-17 local UV + B25P-18 inherited material) -> bakeCreativeParts.
++// Does NOT modify formal app.mjs, index.html, or bakeSector public APIs.
++import { Mesh, MeshBasicMaterial, Raycaster, Vector3 } from 'three';
++import { planGesture } from './gesture.mjs';
++import { bakeCreativeParts } from './creative_material_consumer.mjs';
++import { stableSubpartSeed } from '../../web/tw-buildings/city/material_local.mjs';
++import { computeWallJoinMaterialSpans } from './wall_join_material_span.mjs';
++import {
++  buildWallCornerJoins,
++  buildCornerJoinGeometry,
++} from './wall_corner_join.mjs';
++
++const DEFAULT_MAX_JOIN_TRIS = 512;
++
++export function buildCornerJoinConsumerBundle(points, options = {}) {
++  if (!Array.isArray(points) || points.length < 2) {
++    throw Error('NEED_MIN_TWO_POINTS');
++  }
++  const {
++    role = 'tile',
++    construction = 'runningBond',
++    surfaceFinish = null,
++    height = 2.4,
++    depthM = 0.2,
++    baseY = 0,
++    joinType = 'miter',
++    colorRgb = [0.72, 0.41, 0.31],
++    idPrefix = 'manual/b25p19',
++    enableJoin = true,
++    maxJoinTriangles = DEFAULT_MAX_JOIN_TRIS,
++    closed = false,
++  } = options;
++
++  if (!Number.isInteger(maxJoinTriangles) || maxJoinTriangles <= 0) {
++    throw Error('INVALID_MAX_JOIN_TRIANGLES');
++  }
++  if (typeof idPrefix !== 'string' || !idPrefix.startsWith('manual/')) {
++    throw Error('INVALID_ID_PREFIX');
++  }
++
++  const plan = planGesture(points, {
++    parts: [],
++    role,
++    construction,
++    ...(surfaceFinish !== null ? { surfaceFinish } : {}),
++    height,
++    depthM,
++    idPrefix,
++  });
++
++  const spans = computeWallJoinMaterialSpans(plan.specs, { closed });
++  const sourceIds = plan.specs.map(s => s.id);
++  const arcOffsetsM = plan.points.map((_, idx) => {
++    if (idx === 0) return 0;
++    const sp = spans.spans[Math.min(idx, spans.spans.length - 1)];
++    return sp ? sp.arcStartM : 0;
++  });
++
++  const baseBaked = bakeCreativeParts(plan.newParts, { owner: `${idPrefix}_base` });
++  const baseTriangles = baseBaked.geometry.index
++    ? baseBaked.geometry.index.count / 3
++    : baseBaked.geometry.getAttribute('position').count / 3;
++
++  let joinResult = { joins: [], closed, depthM, height, baseY, joinType };
++  let joinGeometry = null;
++  const pickMap = [];
++  const subpartIds = [];
++  let joinTriangles = 0;
++
++  if (enableJoin && plan.points.length >= 3) {
++    joinResult = buildWallCornerJoins(plan.points, {
++      depthM,
++      height,
++      baseY,
++      joinType,
++      closed,
++      sourceIds,
++      arcOffsetsM,
++    });
++    for (const join of joinResult.joins) {
++      const seed = stableSubpartSeed(idPrefix, join.key, role);
++      join.neighborMaterial = { role, seed, colorRgb };
++      const subpartId = `${idPrefix}/join/${join.key}`;
++      join.subpartId = subpartId;
++      subpartIds.push(subpartId);
++    }
++    if (joinResult.joins.length > 0) {
++      joinGeometry = buildCornerJoinGeometry(joinResult.joins, { colorRgb });
++      joinTriangles = joinGeometry.index ? joinGeometry.index.count / 3 : 0;
++      if (joinTriangles > maxJoinTriangles) {
++        joinGeometry.dispose();
++        baseBaked.geometry.dispose();
++        throw Error('JOIN_TRIANGLE_BUDGET_EXCEEDED');
++      }
++      // Build deterministic pick map per join slice.
++      let triCursor = 0;
++      for (const join of joinResult.joins) {
++        const nPoly = join.polygonXZ.length;
++        const triCount = (nPoly - 2) * 2 + nPoly * 2;
++        for (let t = 0; t < triCount; t++) {
++          pickMap.push({
++            triangleIndex: triCursor + t,
++            subpartId: join.subpartId,
++            sourcePair: join.sourcePair,
++            role,
++            inherited: true,
++          });
++        }
++        triCursor += triCount;
++      }
++    }
++  }
++
++  return {
++    idPrefix,
++    sourceIds,
++    subpartIds,
++    enableJoin: Boolean(enableJoin),
++    role,
++    construction,
++    spans,
++    plan,
++    joinResult,
++    baseBaked,
++    joinGeometry,
++    triangleBudget: {
++      baseTriangles,
++      joinTriangles,
++      totalTriangles: baseTriangles + joinTriangles,
++      maxJoinTriangles,
++      withinBudget: joinTriangles <= maxJoinTriangles,
++    },
++    pickMap,
++    dispose() {
++      baseBaked.geometry.dispose();
++      if (joinGeometry) joinGeometry.dispose();
++    },
++  };
++}
++
++export function probeCornerBundleRays(bundle, probePointsXZ, options = {}) {
++  if (!bundle || !bundle.baseBaked) throw Error('INVALID_BUNDLE');
++  if (!Array.isArray(probePointsXZ)) throw Error('INVALID_PROBE_POINTS');
++  const rayStartY = options.rayStartY ?? 10;
++  const mat = new MeshBasicMaterial();
++  const targets = [new Mesh(bundle.baseBaked.geometry, mat)];
++  if (bundle.joinGeometry) targets.push(new Mesh(bundle.joinGeometry, mat));
++  for (const m of targets) m.updateMatrixWorld(true);
++
++  const raycaster = new Raycaster();
++  const dir = new Vector3(0, -1, 0);
++  const hits = probePointsXZ.map(([x, z]) => {
++    raycaster.set(new Vector3(x, rayStartY, z), dir);
++    const res = raycaster.intersectObjects(targets, false);
++    if (res.length === 0) return { x, z, hit: false, faceIndex: null, onJoin: false };
++    const top = res[0];
++    const onJoin = bundle.joinGeometry !== null && top.object.geometry === bundle.joinGeometry;
++    const pick = onJoin && top.faceIndex !== undefined ? (bundle.pickMap[top.faceIndex] ?? null) : null;
++    return { x, z, hit: true, y: top.point.y, faceIndex: top.faceIndex ?? null, onJoin, pick };
++  });
++
++  mat.dispose();
++  return {
++    totalProbes: hits.length,
++    hitCount: hits.filter(h => h.hit).length,
++    joinHitCount: hits.filter(h => h.onJoin).length,
++    hits,
++  };
++}
+-- 
+2.39.5
+

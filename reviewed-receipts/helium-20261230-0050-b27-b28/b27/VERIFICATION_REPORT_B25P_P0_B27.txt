@@ -1,0 +1,87 @@
+Vector World — Batch 27 (B25P-P0 Prerequisite Slices) Acceptance Report
+Generated: 2026-12-29T08:29:00-08:00 (America/Los_Angeles)
+Source Brief: handlast/agent-briefs main @ 69d8ff1f82227e48444e508324ab4c98aad0778a
+  batches/helium-b25-prerequisite-parallel-30-20261230-0016.md
+Product main (untouched): c24d267347167d932f0bc8b84139ff7ddfd53852
+archive/verified-tools (untouched): ba6a80431a84b07657f0bd4483495e054ec214a5
+
+=== 1. BASELINE, REPLAY & ROUNDTRIP ===
+BASE_COMMIT : d6bdab99af2f543a931b973d40804270d6f3e5cc (B25: REVISE H9/H1-H3)
+BASE_TREE   : 78e1ebd0a182f90f2379eaeafdc9614136d29eeb
+CAND_COMMIT : e493d4f66b11e7108370075b5ab2a46ea692f088
+CAND_TREE   : f76e11fa9755bd1fd7b2d75d0e083c4fb2c3fabf
+CLEAN_REPLAY: TREE_MATCH=OK (git am on detached d6bdab9)
+ROUNDTRIP   : ROUNDTRIP_INDEX_MATCH=OK (git apply -R --index == 78e1ebd0a182f90f2379eaeafdc9614136d29eeb)
+REPO_SAFETY : Zero git push, zero remote branches/PRs, product main / app.mjs / index.html untouched.
+
+=== 2. STANDALONE PATCH MANIFEST (5 .patch + 1 .txt = 81,402 patch bytes) ===
+0001-B25P-01-P0-VW-635-671-clamp-strictly-validate-expose.patch
+  Bytes : 10309
+  SHA256: a6bf5f891883fd01d51211b6e8cfc8bde172dff3fb21f3bf8a8e032bb4558581
+  Scope : B25P-01 (P0, VW-635/671) — strict exposedFaceOffsetM validation & cap (ratio 0.25, hard max 0.25m)
+  Tests : 44/44 PASS (816.868158 ms) incl. subpart_bevel_geom + h1_revise_contract
+
+0002-B25P-11-12-P0-VW-175-176-621-635-671-orthogonal-yaw-.patch
+  Bytes : 24059
+  SHA256: c6bb6b818e05b45260a8f76f79d99b94756693892774900733202c2ac67d6e39
+  Scope : B25P-11/12 (P0, VW-175/176/621/635/671) — orthogonal yaw OBB narrow-phase, exact overlapArea & strict angleTolRad <= 0.05
+  Tests : 66/66 PASS (820.384501 ms) incl. subpart_contact_integrity + h3_revise_contract
+
+0003-B25P-17-18-P0-VW-175-176-637-671-431-434-translation.patch
+  Bytes : 22659
+  SHA256: 8dd5143639383a5ac474570a9f63ba53e83ceea45bc1479d01f7b3db15bd664c
+  Scope : B25P-17/18 (P0, VW-175/176/637/671/431/434) — translation/rotation-invariant local UV (aUv) & neighbor material/aSem/aCol inheritance + ROLE_SEM_DEFAULTS + resolveJoinMaterial
+  Tests : 86/86 PASS (1432.381299 ms) incl. wall_corner_join + h9_revise_contract + wall_corner_ray_probe
+  Note  : Updated 1 assertion in h9_revise_contract.test.mjs (POS-3: v > 1.5 -> v >= 1.0 && v <= 1.6) reflecting B25P-17 removing world p[0]+p[2].
+
+0004-B25P-19-P0-VW-175-176-181-613-671-isolated-consumer-.patch
+  Bytes : 13377
+  SHA256: d6975e65bdbf55ae258578f8a9aa45d64fdba03ec761c5d0f04a5418e0851778
+  Scope : B25P-19 (P0, VW-175/176/181/613/671) — isolated consumer adapter chaining planGesture -> computeWallJoinMaterialSpans -> buildWallCornerJoins -> buildCornerJoinGeometry -> bakeCreativeParts + pickMap + ray probe
+  Tests : 20/20 PASS (629.460911 ms) — 8 pos + 12 neg
+
+0005-B25P-P0-Joint-6-pos-8-neg-integration-and-A-B-A-abla.patch
+  Bytes : 10998
+  SHA256: d7583493f8a533d51421b4f94f48bd3f40500dc7de4b488e1f1bcd54f7472b43
+  Scope : B25P-P0 Joint + A-B-A ablation across B25P-01/11/12/17/18/19
+  Tests : 14/14 PASS (632.598361 ms) — 6 pos + 8 neg
+  Key A-B-A evidence:
+    - Corner join ray probe: off=0/3 -> on=3/3 (joinHitCount=3, far negative 0/2) -> off=0/3
+    - Bevel exposedFaceOffsetM: 0 -> {+z:0.02} (distinct SHA256) -> 0 (identical SHA256)
+    - Orthogonal yaw OBB contact (yaw 0 vs PI/2): neighborFace=-z, overlapArea=0.06, normalGapM=5.55e-17
+    - Local aUv invariance under PI/3 rotation + (+123.5, -87.25) translation: maxDiff=6.02e-15 (<1e-6), quantized Int32 SHA256 match
+
+=== 3. REGRESSION SUMMARY (TIMINGS IN MS) ===
+Targeted P0 + B25 suites (13 files): 233/233 PASS (4690.540621 ms)
+All tools/creative_corner/*.test.mjs (44 files, Node 18.20.4 + vw138_three_loader.mjs):
+  643/643 runnable tests PASS (15947.835694 ms)
+  10 pre-existing files using Node 22+ registerHooks failed on unmodified baseline (untouched).
+
+=== 4. B25P-01..30 CLASSIFICATION & STATUS ===
+P0 (6 slices — ALL COMPLETED in Batch 27):
+  B25P-01 (VW-635/671)           : DONE (Patch 1)
+  B25P-11 (VW-175/176/621)       : DONE (Patch 2)
+  B25P-12 (VW-621/635/671)       : DONE (Patch 2)
+  B25P-17 (VW-175/176/637)       : DONE (Patch 3)
+  B25P-18 (VW-671/431/434)       : DONE (Patch 3)
+  B25P-19 (VW-175/176/181/613/671): DONE (Patch 4)
+  Joint A-B-A Ablation           : DONE (Patch 5)
+
+P1 (17 slices — READY for parallel dispatch after P0 owners):
+  Group A (subpart_bevel_geom): B25P-02 (VW-621/635), B25P-03 (VW-635/637), B25P-04 (VW-671/431)
+  Group B (subpart_stable_variation): B25P-06 (VW-187/393/430), B25P-07 (VW-431/434), B25P-08 (VW-393/430/637), B25P-09 (VW-621/671)
+  Group C (subpart_contact_integrity): B25P-13 (VW-175/176/637), B25P-14 (VW-635/638), B25P-15 (VW-617/657/658/621)
+  Group D (wall_corner_join/material_span): B25P-20 (VW-637/638), B25P-21 (VW-175/176/621), B25P-22 (VW-181/613/637), B25P-23 (VW-175/176/671)
+  Group E (joint): B25P-25 (VW-621/635/671 A+C), B25P-26 (VW-393/430/431/434 A+B), B25P-27 (VW-175/176/181/613/637/638 C+D)
+
+P2 (7 slices — WAIT on P1 completion):
+  B25P-05 (VW-503/504), B25P-10 (VW-431/434/671), B25P-16 (VW-503/504/671),
+  B25P-24 (VW-503/636/638), B25P-28 (VW-503/504/671), B25P-29 (VW-425/431/434/671),
+  B25P-30 (VW-636/637/638/671)
+
+=== 5. HONEST WAIT BOUNDARIES ===
+WAIT_INPUT / OWNER_RETEST:
+  - Native GPU / WebGL2 live viewport screenshots and visual seam/material inspection
+  - Physical mobile touch / drag ergonomics and human hand feel
+  - Formal product main integration (app.mjs / index.html / bakeSector) — isolated adapter delivered here
+  - Node 22+ re-run for the 10 pre-existing registerHooks test files

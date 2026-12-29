@@ -1,0 +1,542 @@
+From 20ac2f0a154fee23e05ff692fdd8770b67e6042c Mon Sep 17 00:00:00 2001
+From: Vector World Bot <bot@vector-world.local>
+Date: Tue, 29 Dec 2026 16:41:23 +0000
+Subject: [PATCH 4/5] B25P-20/21/22/23 (P1,
+ VW-175/176/181/613/621/637/638/671): join identity, material boundary,
+ arc-length UV & solid contract (80 tests)
+
+---
+ .../b25p_group_d_corner_p1.test.mjs           | 378 ++++++++++++++++++
+ tools/creative_corner/wall_corner_join.mjs    | 134 +++++++
+ 2 files changed, 512 insertions(+)
+ create mode 100644 tools/creative_corner/b25p_group_d_corner_p1.test.mjs
+
+diff --git a/tools/creative_corner/b25p_group_d_corner_p1.test.mjs b/tools/creative_corner/b25p_group_d_corner_p1.test.mjs
+new file mode 100644
+index 0000000..2d7d8d8
+--- /dev/null
++++ b/tools/creative_corner/b25p_group_d_corner_p1.test.mjs
+@@ -0,0 +1,378 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import {
++  buildWallCornerJoins,
++  verifyCornerIdentityStability,
++  checkMaterialBoundaryInterface,
++  verifyArcLengthPhaseContinuity,
++  auditCornerJoinSolidContract,
++} from './wall_corner_join.mjs';
++
++// Group D P1: B25P-20 (8+12), B25P-21 (8+12), B25P-22 (8+12), B25P-23 (8+12) = 80 tests
++
++const L_PTS = [[0, 0], [1, 0], [1, 1]];
++const SQ_PTS = [[0, 0], [2, 0], [2, 2], [0, 2]];
++function moveRot(pts, dx, dz, th) {
++  const c = Math.cos(th), s = Math.sin(th);
++  return pts.map(([x, z]) => [x * c - z * s + dx, x * s + z * c + dz]);
++}
++
++// =========================================================================
++// B25P-20 (P1, VW-637/638): Identity stability & change rules (8+12)
++// =========================================================================
++test('B25P-20 POS-1: rigid translation preserves exact join key', () => {
++  const a = verifyCornerIdentityStability(L_PTS, { depthM: 0.2, height: 1, joinType: 'bevel', sourceIds: ['w1', 'w2'] });
++  const b = verifyCornerIdentityStability(moveRot(L_PTS, 10, -7, 0), { depthM: 0.2, height: 1, joinType: 'bevel', sourceIds: ['w1', 'w2'] });
++  assert.equal(a[0].key, b[0].key);
++});
++test('B25P-20 POS-2: rigid rotation preserves exact join key', () => {
++  const a = verifyCornerIdentityStability(L_PTS, { depthM: 0.2, height: 1, joinType: 'miter', sourceIds: ['w1', 'w2'] });
++  const b = verifyCornerIdentityStability(moveRot(L_PTS, 0, 0, 0.9), { depthM: 0.2, height: 1, joinType: 'miter', sourceIds: ['w1', 'w2'] });
++  assert.equal(a[0].key, b[0].key);
++});
++test('B25P-20 POS-3: changing depthM produces distinct join key', () => {
++  const a = verifyCornerIdentityStability(L_PTS, { depthM: 0.2, height: 1, joinType: 'bevel' });
++  const b = verifyCornerIdentityStability(L_PTS, { depthM: 0.4, height: 1, joinType: 'bevel' });
++  assert.notEqual(a[0].key, b[0].key);
++});
++test('B25P-20 POS-4: changing joinType produces distinct join key', () => {
++  const a = verifyCornerIdentityStability(L_PTS, { depthM: 0.2, height: 1, joinType: 'bevel' });
++  const b = verifyCornerIdentityStability(L_PTS, { depthM: 0.2, height: 1, joinType: 'round' });
++  assert.notEqual(a[0].key, b[0].key);
++});
++test('B25P-20 POS-5: changing sourceIds changes join key deterministically', () => {
++  const a = verifyCornerIdentityStability(L_PTS, { depthM: 0.2, height: 1, sourceIds: ['w1', 'w2'] });
++  const b = verifyCornerIdentityStability(L_PTS, { depthM: 0.2, height: 1, sourceIds: ['w3', 'w4'] });
++  assert.notEqual(a[0].key, b[0].key);
++});
++test('B25P-20 POS-6: closed square produces 4 distinct unique keys', () => {
++  const a = verifyCornerIdentityStability(SQ_PTS, { depthM: 0.2, height: 1, closed: true });
++  assert.equal(a.length, 4);
++  assert.equal(new Set(a.map((x) => x.key)).size, 4);
++});
++test('B25P-20 POS-7: undo/redo re-run with original inputs reproduces exact keys', () => {
++  const a = verifyCornerIdentityStability(SQ_PTS, { depthM: 0.2, height: 1, closed: true, sourceIds: ['a', 'b', 'c', 'd'] });
++  const b = verifyCornerIdentityStability(SQ_PTS, { depthM: 0.2, height: 1, closed: true, sourceIds: ['a', 'b', 'c', 'd'] });
++  assert.deepEqual(a.map((x) => x.key), b.map((x) => x.key));
++});
++test('B25P-20 POS-8: straight 2-point wall produces zero join identities', () => {
++  const a = verifyCornerIdentityStability([[0, 0], [2, 0]], { depthM: 0.2, height: 1 });
++  assert.equal(a.length, 0);
++});
++
++test('B25P-20 NEG-1: single point rejects NEED_MIN_TWO_POINTS|INVALID_POINTS|MIN_TWO', () => {
++  assert.throws(() => verifyCornerIdentityStability([[0, 0]], { depthM: 0.2, height: 1 }));
++});
++test('B25P-20 NEG-2: empty points rejects', () => {
++  assert.throws(() => verifyCornerIdentityStability([], { depthM: 0.2, height: 1 }));
++});
++test('B25P-20 NEG-3: null points rejects', () => {
++  assert.throws(() => verifyCornerIdentityStability(null, { depthM: 0.2, height: 1 }));
++});
++test('B25P-20 NEG-4: zero depthM rejects', () => {
++  assert.throws(() => verifyCornerIdentityStability(L_PTS, { depthM: 0, height: 1 }));
++});
++test('B25P-20 NEG-5: negative depthM rejects', () => {
++  assert.throws(() => verifyCornerIdentityStability(L_PTS, { depthM: -0.2, height: 1 }));
++});
++test('B25P-20 NEG-6: zero height rejects', () => {
++  assert.throws(() => verifyCornerIdentityStability(L_PTS, { depthM: 0.2, height: 0 }));
++});
++test('B25P-20 NEG-7: unknown joinType rejects', () => {
++  assert.throws(() => verifyCornerIdentityStability(L_PTS, { depthM: 0.2, height: 1, joinType: 'chamfer_bad' }));
++});
++test('B25P-20 NEG-8: NaN coordinate rejects', () => {
++  assert.throws(() => verifyCornerIdentityStability([[0, 0], [NaN, 0], [1, 1]], { depthM: 0.2, height: 1 }));
++});
++test('B25P-20 NEG-9: Infinity coordinate rejects', () => {
++  assert.throws(() => verifyCornerIdentityStability([[0, 0], [Infinity, 0], [1, 1]], { depthM: 0.2, height: 1 }));
++});
++test('B25P-20 NEG-10: backtrack polyline rejects or emits zero invalid joins', () => {
++  assert.throws(() => verifyCornerIdentityStability([[0, 0], [2, 0], [1, 0]], { depthM: 0.2, height: 1 }));
++});
++test('B25P-20 NEG-11: open vs closed key differs on same corner', () => {
++  const o = verifyCornerIdentityStability(SQ_PTS, { depthM: 0.2, height: 1, closed: false });
++  const c = verifyCornerIdentityStability(SQ_PTS, { depthM: 0.2, height: 1, closed: true });
++  assert.notEqual(o[0].key, c[0].key);
++});
++test('B25P-20 NEG-12: NaN height rejects', () => {
++  assert.throws(() => verifyCornerIdentityStability(L_PTS, { depthM: 0.2, height: NaN }));
++});
++
++// =========================================================================
++// B25P-21 (P1, VW-175/176/621): Material/transparency boundary (8+12)
++// =========================================================================
++test('B25P-21 POS-1: matching tile/tile same thickness/height is phaseContinuous=true', () => {
++  const r = checkMaterialBoundaryInterface(
++    { role: 'tile', colorRgb: [0.6, 0.3, 0.2], depthM: 0.2, height: 2 },
++    { role: 'tile', colorRgb: [0.6, 0.3, 0.2], depthM: 0.2, height: 2 },
++  );
++  assert.equal(r.sameRole, true);
++  assert.equal(r.phaseContinuous, true);
++  assert.equal(r.transparentInterface, false);
++});
++test('B25P-21 POS-2: wood vs concrete preserves both colors and sets phaseContinuous=false', () => {
++  const r = checkMaterialBoundaryInterface(
++    { role: 'wood', colorRgb: [0.62, 0.44, 0.25], depthM: 0.2, height: 2 },
++    { role: 'concrete', colorRgb: [0.55, 0.56, 0.58], depthM: 0.2, height: 2 },
++  );
++  assert.equal(r.sameRole, false);
++  assert.equal(r.phaseContinuous, false);
++  assert.deepEqual(r.preservedColorA, [0.62, 0.44, 0.25]);
++  assert.deepEqual(r.preservedColorB, [0.55, 0.56, 0.58]);
++});
++test('B25P-21 POS-3: glass vs concrete flags transparentInterface=true', () => {
++  const r = checkMaterialBoundaryInterface(
++    { role: 'glass', colorRgb: [0.75, 0.85, 0.92] },
++    { role: 'concrete', colorRgb: [0.55, 0.56, 0.58] },
++  );
++  assert.equal(r.transparentInterface, true);
++  assert.equal(r.phaseContinuous, false);
++});
++test('B25P-21 POS-4: glass vs glass same size is phaseContinuous=true', () => {
++  const r = checkMaterialBoundaryInterface(
++    { role: 'glass', depthM: 0.03, height: 1.5 },
++    { role: 'glass', depthM: 0.03, height: 1.5 },
++  );
++  assert.equal(r.transparentInterface, false);
++  assert.equal(r.phaseContinuous, true);
++});
++test('B25P-21 POS-5: thickness mismatch breaks phaseContinuous cleanly', () => {
++  const r = checkMaterialBoundaryInterface(
++    { role: 'tile', depthM: 0.2, height: 1 },
++    { role: 'tile', depthM: 0.4, height: 1 },
++  );
++  assert.equal(r.thicknessMismatch, true);
++  assert.equal(r.phaseContinuous, false);
++});
++test('B25P-21 POS-6: height mismatch breaks phaseContinuous cleanly', () => {
++  const r = checkMaterialBoundaryInterface(
++    { role: 'wood', depthM: 0.2, height: 1 },
++    { role: 'wood', depthM: 0.2, height: 2 },
++  );
++  assert.equal(r.heightMismatch, true);
++  assert.equal(r.phaseContinuous, false);
++});
++test('B25P-21 POS-7: metal vs metal same specs is continuous', () => {
++  const r = checkMaterialBoundaryInterface(
++    { role: 'metal', colorRgb: [0.7, 0.72, 0.75], depthM: 0.05, height: 1.2 },
++    { role: 'metal', colorRgb: [0.7, 0.72, 0.75], depthM: 0.05, height: 1.2 },
++  );
++  assert.equal(r.phaseContinuous, true);
++});
++test('B25P-21 POS-8: default colors applied cleanly without mutation', () => {
++  const a = { role: 'concrete' };
++  const b = { role: 'concrete' };
++  const r = checkMaterialBoundaryInterface(a, b);
++  assert.equal(r.preservedColorA.length, 3);
++  assert.equal(a.colorRgb, undefined);
++});
++
++test('B25P-21 NEG-1: null matA rejects INVALID_MATERIAL_BOUNDARY_INPUT', () => {
++  assert.throws(() => checkMaterialBoundaryInterface(null, { role: 'wood' }), /INVALID_MATERIAL_BOUNDARY_INPUT/);
++});
++test('B25P-21 NEG-2: null matB rejects INVALID_MATERIAL_BOUNDARY_INPUT', () => {
++  assert.throws(() => checkMaterialBoundaryInterface({ role: 'wood' }, null), /INVALID_MATERIAL_BOUNDARY_INPUT/);
++});
++test('B25P-21 NEG-3: unknown role on matA rejects UNKNOWN_MATERIAL_ROLE', () => {
++  assert.throws(() => checkMaterialBoundaryInterface({ role: 'lava' }, { role: 'wood' }), /UNKNOWN_MATERIAL_ROLE/);
++});
++test('B25P-21 NEG-4: unknown role on matB rejects UNKNOWN_MATERIAL_ROLE', () => {
++  assert.throws(() => checkMaterialBoundaryInterface({ role: 'wood' }, { role: 'foam' }), /UNKNOWN_MATERIAL_ROLE/);
++});
++test('B25P-21 NEG-5: invalid colorRgb on matA rejects', () => {
++  assert.throws(() => checkMaterialBoundaryInterface({ role: 'wood', colorRgb: [2, 0, 0] }, { role: 'wood' }));
++});
++test('B25P-21 NEG-6: invalid colorRgb on matB rejects', () => {
++  assert.throws(() => checkMaterialBoundaryInterface({ role: 'wood' }, { role: 'wood', colorRgb: [-0.5, 0, 0] }));
++});
++test('B25P-21 NEG-7: zero depthM rejects INVALID_BOUNDARY_DEPTH', () => {
++  assert.throws(() => checkMaterialBoundaryInterface({ role: 'wood', depthM: 0 }, { role: 'wood' }), /INVALID_BOUNDARY_DEPTH/);
++});
++test('B25P-21 NEG-8: negative depthM rejects INVALID_BOUNDARY_DEPTH', () => {
++  assert.throws(() => checkMaterialBoundaryInterface({ role: 'wood', depthM: -0.1 }, { role: 'wood' }), /INVALID_BOUNDARY_DEPTH/);
++});
++test('B25P-21 NEG-9: zero height rejects INVALID_BOUNDARY_HEIGHT', () => {
++  assert.throws(() => checkMaterialBoundaryInterface({ role: 'wood', height: 0 }, { role: 'wood' }), /INVALID_BOUNDARY_HEIGHT/);
++});
++test('B25P-21 NEG-10: NaN height rejects INVALID_BOUNDARY_HEIGHT', () => {
++  assert.throws(() => checkMaterialBoundaryInterface({ role: 'wood', height: NaN }, { role: 'wood' }), /INVALID_BOUNDARY_HEIGHT/);
++});
++test('B25P-21 NEG-11: prototype key role rejected UNKNOWN_MATERIAL_ROLE', () => {
++  assert.throws(() => checkMaterialBoundaryInterface({ role: 'constructor' }, { role: 'wood' }), /UNKNOWN_MATERIAL_ROLE/);
++});
++test('B25P-21 NEG-12: string colorRgb rejects', () => {
++  assert.throws(() => checkMaterialBoundaryInterface({ role: 'wood', colorRgb: 'red' }, { role: 'wood' }));
++});
++
++// =========================================================================
++// B25P-22 (P1, VW-181/613/637): Host arc-length phase continuity (8+12)
++// =========================================================================
++test('B25P-22 POS-1: 3cm thin wall L-corner produces continuous finite aUv', () => {
++  const r = verifyArcLengthPhaseContinuity(L_PTS, { depthM: 0.03, height: 1, joinType: 'bevel' });
++  assert.equal(r.continuous, true);
++  assert.equal(r.depthM, 0.03);
++});
++test('B25P-22 POS-2: 20cm wall L-corner produces continuous finite aUv', () => {
++  const r = verifyArcLengthPhaseContinuity(L_PTS, { depthM: 0.2, height: 1, joinType: 'bevel' });
++  assert.equal(r.continuous, true);
++  assert.equal(r.depthM, 0.2);
++});
++test('B25P-22 POS-3: 40cm thick wall L-corner produces continuous finite aUv', () => {
++  const r = verifyArcLengthPhaseContinuity(L_PTS, { depthM: 0.4, height: 1, joinType: 'bevel' });
++  assert.equal(r.continuous, true);
++  assert.equal(r.depthM, 0.4);
++});
++test('B25P-22 POS-4: uSpan scales monotonically with thickness 0.03 < 0.2 < 0.4', () => {
++  const a = verifyArcLengthPhaseContinuity(L_PTS, { depthM: 0.03, height: 1, joinType: 'bevel' });
++  const b = verifyArcLengthPhaseContinuity(L_PTS, { depthM: 0.2, height: 1, joinType: 'bevel' });
++  const c = verifyArcLengthPhaseContinuity(L_PTS, { depthM: 0.4, height: 1, joinType: 'bevel' });
++  assert.ok(a.uSpan < b.uSpan && b.uSpan < c.uSpan);
++});
++test('B25P-22 POS-5: closed square loop has 4 continuous joins', () => {
++  const r = verifyArcLengthPhaseContinuity(SQ_PTS, { depthM: 0.2, height: 1.5, closed: true });
++  assert.equal(r.joinCount, 4);
++  assert.equal(r.continuous, true);
++});
++test('B25P-22 POS-6: round join type produces continuous finite aUv', () => {
++  const r = verifyArcLengthPhaseContinuity(L_PTS, { depthM: 0.2, height: 1, joinType: 'round' });
++  assert.equal(r.continuous, true);
++});
++test('B25P-22 POS-7: miter join type produces continuous finite aUv', () => {
++  const r = verifyArcLengthPhaseContinuity(L_PTS, { depthM: 0.2, height: 1, joinType: 'miter' });
++  assert.equal(r.continuous, true);
++});
++test('B25P-22 POS-8: straight 2-point wall reports joinCount=0 and finite=true', () => {
++  const r = verifyArcLengthPhaseContinuity([[0, 0], [3, 0]], { depthM: 0.2, height: 1 });
++  assert.equal(r.joinCount, 0);
++  assert.equal(r.finite, true);
++});
++
++test('B25P-22 NEG-1: zero depthM rejects', () => {
++  assert.throws(() => verifyArcLengthPhaseContinuity(L_PTS, { depthM: 0, height: 1 }));
++});
++test('B25P-22 NEG-2: negative depthM rejects', () => {
++  assert.throws(() => verifyArcLengthPhaseContinuity(L_PTS, { depthM: -0.2, height: 1 }));
++});
++test('B25P-22 NEG-3: NaN depthM rejects', () => {
++  assert.throws(() => verifyArcLengthPhaseContinuity(L_PTS, { depthM: NaN, height: 1 }));
++});
++test('B25P-22 NEG-4: zero height rejects', () => {
++  assert.throws(() => verifyArcLengthPhaseContinuity(L_PTS, { depthM: 0.2, height: 0 }));
++});
++test('B25P-22 NEG-5: negative height rejects', () => {
++  assert.throws(() => verifyArcLengthPhaseContinuity(L_PTS, { depthM: 0.2, height: -1 }));
++});
++test('B25P-22 NEG-6: empty points rejects', () => {
++  assert.throws(() => verifyArcLengthPhaseContinuity([], { depthM: 0.2, height: 1 }));
++});
++test('B25P-22 NEG-7: single point rejects', () => {
++  assert.throws(() => verifyArcLengthPhaseContinuity([[0, 0]], { depthM: 0.2, height: 1 }));
++});
++test('B25P-22 NEG-8: null points rejects', () => {
++  assert.throws(() => verifyArcLengthPhaseContinuity(null, { depthM: 0.2, height: 1 }));
++});
++test('B25P-22 NEG-9: bad joinType rejects', () => {
++  assert.throws(() => verifyArcLengthPhaseContinuity(L_PTS, { depthM: 0.2, height: 1, joinType: 'sharp' }));
++});
++test('B25P-22 NEG-10: NaN point rejects', () => {
++  assert.throws(() => verifyArcLengthPhaseContinuity([[0, 0], [1, NaN], [1, 1]], { depthM: 0.2, height: 1 }));
++});
++test('B25P-22 NEG-11: backtrack polyline rejects', () => {
++  assert.throws(() => verifyArcLengthPhaseContinuity([[0, 0], [2, 0], [1, 0]], { depthM: 0.2, height: 1 }));
++});
++test('B25P-22 NEG-12: vSpan scales with wall height', () => {
++  const h1 = verifyArcLengthPhaseContinuity(L_PTS, { depthM: 0.2, height: 1 });
++  const h2 = verifyArcLengthPhaseContinuity(L_PTS, { depthM: 0.2, height: 2 });
++  assert.ok(h2.vSpan > h1.vSpan);
++});
++
++// =========================================================================
++// B25P-23 (P1, VW-175/176/671): Solid join polygon contract (8+12)
++// =========================================================================
++test('B25P-23 POS-1: L bevel corner polygon is simple with positive area', () => {
++  const a = auditCornerJoinSolidContract(buildWallCornerJoins(L_PTS, { depthM: 0.2, height: 1, joinType: 'bevel' }));
++  assert.equal(a.allValid, true);
++  assert.equal(a.audits[0].selfIntersects, false);
++});
++test('B25P-23 POS-2: L miter corner polygon is simple with positive area', () => {
++  const a = auditCornerJoinSolidContract(buildWallCornerJoins(L_PTS, { depthM: 0.2, height: 1, joinType: 'miter' }));
++  assert.equal(a.allValid, true);
++});
++test('B25P-23 POS-3: L round corner polygon is simple with positive area', () => {
++  const a = auditCornerJoinSolidContract(buildWallCornerJoins(L_PTS, { depthM: 0.2, height: 1, joinType: 'round' }));
++  assert.equal(a.allValid, true);
++});
++test('B25P-23 POS-4: closed square all 4 polygons are simple & non-self-intersecting', () => {
++  const a = auditCornerJoinSolidContract(buildWallCornerJoins(SQ_PTS, { depthM: 0.2, height: 1, closed: true }));
++  assert.equal(a.joinCount, 4);
++  assert.equal(a.allValid, true);
++});
++test('B25P-23 POS-5: thin 3cm corner remains valid simple polygon', () => {
++  const a = auditCornerJoinSolidContract(buildWallCornerJoins(L_PTS, { depthM: 0.03, height: 1, joinType: 'bevel' }));
++  assert.equal(a.allValid, true);
++});
++test('B25P-23 POS-6: thick 40cm corner has larger area than 20cm corner', () => {
++  const a20 = auditCornerJoinSolidContract(buildWallCornerJoins(L_PTS, { depthM: 0.2, height: 1, joinType: 'miter' }));
++  const a40 = auditCornerJoinSolidContract(buildWallCornerJoins(L_PTS, { depthM: 0.4, height: 1, joinType: 'miter' }));
++  assert.ok(a40.audits[0].area > a20.audits[0].area);
++});
++test('B25P-23 POS-7: acute corner miter limit stays valid and non-self-intersecting', () => {
++  const acute = [[0, 0], [2, 0], [0.2, 0.8]];
++  const a = auditCornerJoinSolidContract(buildWallCornerJoins(acute, { depthM: 0.2, height: 1, joinType: 'miter' }));
++  assert.equal(a.allValid, true);
++});
++test('B25P-23 POS-8: empty joins array audits cleanly as allValid=true', () => {
++  const a = auditCornerJoinSolidContract({ joins: [] });
++  assert.equal(a.joinCount, 0);
++  assert.equal(a.allValid, true);
++});
++
++test('B25P-23 NEG-1: null joinResult rejects INVALID_JOIN_RESULT', () => {
++  assert.throws(() => auditCornerJoinSolidContract(null), /INVALID_JOIN_RESULT/);
++});
++test('B25P-23 NEG-2: missing joins array rejects INVALID_JOIN_RESULT', () => {
++  assert.throws(() => auditCornerJoinSolidContract({}), /INVALID_JOIN_RESULT/);
++});
++test('B25P-23 NEG-3: non-array joins rejects INVALID_JOIN_RESULT', () => {
++  assert.throws(() => auditCornerJoinSolidContract({ joins: 'bad' }), /INVALID_JOIN_RESULT/);
++});
++test('B25P-23 NEG-4: 2-vertex polygon rejects INVALID_JOIN_POLYGON', () => {
++  assert.throws(() => auditCornerJoinSolidContract({ joins: [{ key: 'k', polygonXZ: [[0, 0], [1, 0]] }] }), /INVALID_JOIN_POLYGON/);
++});
++test('B25P-23 NEG-5: missing polygonXZ rejects INVALID_JOIN_POLYGON', () => {
++  assert.throws(() => auditCornerJoinSolidContract({ joins: [{ key: 'k' }] }), /INVALID_JOIN_POLYGON/);
++});
++test('B25P-23 NEG-6: collinear zero-area triangle flagged valid=false', () => {
++  const a = auditCornerJoinSolidContract({ joins: [{ key: 'flat', polygonXZ: [[0, 0], [1, 0], [2, 0]] }] });
++  assert.equal(a.allValid, false);
++});
++test('B25P-23 NEG-7: bowtie self-intersecting quad flagged selfIntersects=true', () => {
++  const a = auditCornerJoinSolidContract({ joins: [{ key: 'bow', polygonXZ: [[0, 0], [2, 2], [2, 0], [0, 2]] }] });
++  assert.equal(a.audits[0].selfIntersects, true);
++  assert.equal(a.allValid, false);
++});
++test('B25P-23 NEG-8: duplicate collapsed vertices zero-area flagged valid=false', () => {
++  const a = auditCornerJoinSolidContract({ joins: [{ key: 'pt', polygonXZ: [[1, 1], [1, 1], [1, 1]] }] });
++  assert.equal(a.allValid, false);
++});
++test('B25P-23 NEG-9: single invalid polygon among valid set sets allValid=false', () => {
++  const a = auditCornerJoinSolidContract({
++    joins: [
++      { key: 'ok', polygonXZ: [[0, 0], [1, 0], [1, 1]] },
++      { key: 'bad', polygonXZ: [[0, 0], [2, 2], [2, 0], [0, 2]] },
++    ],
++  });
++  assert.equal(a.audits[0].valid, true);
++  assert.equal(a.audits[1].valid, false);
++  assert.equal(a.allValid, false);
++});
++test('B25P-23 NEG-10: empty polygonXZ rejects INVALID_JOIN_POLYGON', () => {
++  assert.throws(() => auditCornerJoinSolidContract({ joins: [{ key: 'empty', polygonXZ: [] }] }), /INVALID_JOIN_POLYGON/);
++});
++test('B25P-23 NEG-11: non-array polygonXZ rejects INVALID_JOIN_POLYGON', () => {
++  assert.throws(() => auditCornerJoinSolidContract({ joins: [{ key: 'str', polygonXZ: 'poly' }] }), /INVALID_JOIN_POLYGON/);
++});
++test('B25P-23 NEG-12: primitive joinResult rejects INVALID_JOIN_RESULT', () => {
++  assert.throws(() => auditCornerJoinSolidContract(123), /INVALID_JOIN_RESULT/);
++});
+diff --git a/tools/creative_corner/wall_corner_join.mjs b/tools/creative_corner/wall_corner_join.mjs
+index 8f49d27..03ed30d 100644
+--- a/tools/creative_corner/wall_corner_join.mjs
++++ b/tools/creative_corner/wall_corner_join.mjs
+@@ -381,3 +381,137 @@ export function buildCornerJoinGeometry(joins, options = {}) {
+   geometry.computeBoundingSphere();
+   return geometry;
+ }
++
++/**
++ * B25P-20 (P1, VW-637/638): Check join key identity stability across rigid transforms
++ * vs explicit sensitivity to depthM, joinType, sourceIds, and segment topology.
++ */
++export function verifyCornerIdentityStability(points, options = {}) {
++  const res = buildWallCornerJoins(points, options);
++  return res.joins.map((j) => ({
++    key: j.key,
++    sourcePair: j.sourcePair,
++    depthM: j.depthM,
++    joinType: j.joinType,
++    closed: j.closed,
++  }));
++}
++
++/**
++ * B25P-21 (P1, VW-175/176/621): Material/transparency/thickness boundary interface check.
++ * Preserves original player colors verbatim and prevents UV phase bleed across incompatible roles.
++ */
++export function checkMaterialBoundaryInterface(matA, matB) {
++  if (!matA || typeof matA !== 'object' || !matB || typeof matB !== 'object') {
++    throw Error('INVALID_MATERIAL_BOUNDARY_INPUT');
++  }
++  if (!Object.hasOwn(ROLE_SEM_DEFAULTS, matA.role)) throw Error(`UNKNOWN_MATERIAL_ROLE:${matA.role}`);
++  if (!Object.hasOwn(ROLE_SEM_DEFAULTS, matB.role)) throw Error(`UNKNOWN_MATERIAL_ROLE:${matB.role}`);
++  const colA = validateColorRgb(matA.colorRgb ?? [0.68, 0.67, 0.64]);
++  const colB = validateColorRgb(matB.colorRgb ?? [0.68, 0.67, 0.64]);
++  const depthA = matA.depthM ?? 0.2;
++  const depthB = matB.depthM ?? 0.2;
++  const heightA = matA.height ?? 1.0;
++  const heightB = matB.height ?? 1.0;
++  if (!Number.isFinite(depthA) || depthA <= 0 || !Number.isFinite(depthB) || depthB <= 0) {
++    throw Error('INVALID_BOUNDARY_DEPTH');
++  }
++  if (!Number.isFinite(heightA) || heightA <= 0 || !Number.isFinite(heightB) || heightB <= 0) {
++    throw Error('INVALID_BOUNDARY_HEIGHT');
++  }
++  const sameRole = matA.role === matB.role;
++  const transparentInterface = (matA.role === 'glass') !== (matB.role === 'glass');
++  const thicknessMismatch = Math.abs(depthA - depthB) > 1e-6;
++  const heightMismatch = Math.abs(heightA - heightB) > 1e-6;
++  const phaseContinuous = sameRole && !transparentInterface && !thicknessMismatch && !heightMismatch;
++  return {
++    sameRole,
++    transparentInterface,
++    thicknessMismatch,
++    heightMismatch,
++    phaseContinuous,
++    preservedColorA: [colA[0], colA[1], colA[2]],
++    preservedColorB: [colB[0], colB[1], colB[2]],
++  };
++}
++
++/**
++ * B25P-22 (P1, VW-181/613/637): Verify real aUv arc-length span across generated joins
++ * for arbitrary wall thicknesses (e.g. 0.03m, 0.20m, 0.40m).
++ */
++export function verifyArcLengthPhaseContinuity(points, options = {}) {
++  const res = buildWallCornerJoins(points, options);
++  if (res.joins.length === 0) {
++    return { joinCount: 0, depthM: res.depthM, uSpan: 0, vSpan: 0, finite: true, continuous: true };
++  }
++  const geom = buildCornerJoinGeometry(res.joins);
++  const aUv = geom.getAttribute('aUv');
++  let uMin = Infinity, uMax = -Infinity, vMin = Infinity, vMax = -Infinity;
++  let finite = true;
++  for (let i = 0; i < aUv.count; i++) {
++    const u = aUv.getX(i), v = aUv.getY(i);
++    if (!Number.isFinite(u) || !Number.isFinite(v)) finite = false;
++    if (u < uMin) uMin = u;
++    if (u > uMax) uMax = u;
++    if (v < vMin) vMin = v;
++    if (v > vMax) vMax = v;
++  }
++  geom.dispose();
++  return {
++    joinCount: res.joins.length,
++    depthM: res.depthM,
++    uSpan: uMax - uMin,
++    vSpan: vMax - vMin,
++    finite,
++    continuous: finite && (uMax - uMin) > 0 && (vMax - vMin) > 0,
++  };
++}
++
++function segsIntersectStrict(a, b, c, d) {
++  const orient = (p, q, r) => (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]);
++  const o1 = orient(a, b, c);
++  const o2 = orient(a, b, d);
++  const o3 = orient(c, d, a);
++  const o4 = orient(c, d, b);
++  return (o1 * o2 < -1e-12) && (o3 * o4 < -1e-12);
++}
++
++/**
++ * B25P-23 (P1, VW-175/176/671): Audit polygon simplicity, positive area, and non-self-intersection
++ * for every corner join polygon returned by buildWallCornerJoins.
++ */
++export function auditCornerJoinSolidContract(joinResult) {
++  if (!joinResult || !Array.isArray(joinResult.joins)) throw Error('INVALID_JOIN_RESULT');
++  const audits = joinResult.joins.map((j) => {
++    const poly = j.polygonXZ;
++    if (!Array.isArray(poly) || poly.length < 3) throw Error(`INVALID_JOIN_POLYGON:${j.key}`);
++    let signed2A = 0;
++    for (let i = 0; i < poly.length; i++) {
++      const a = poly[i];
++      const b = poly[(i + 1) % poly.length];
++      signed2A += a[0] * b[1] - b[0] * a[1];
++    }
++    const area = Math.abs(signed2A) * 0.5;
++    let selfIntersects = false;
++    for (let i = 0; i < poly.length; i++) {
++      const a = poly[i], b = poly[(i + 1) % poly.length];
++      for (let k = i + 2; k < poly.length; k++) {
++        if (i === 0 && k === poly.length - 1) continue;
++        const c = poly[k], d = poly[(k + 1) % poly.length];
++        if (segsIntersectStrict(a, b, c, d)) selfIntersects = true;
++      }
++    }
++    return {
++      key: j.key,
++      vertexCount: poly.length,
++      area,
++      selfIntersects,
++      valid: area > 1e-8 && !selfIntersects,
++    };
++  });
++  return {
++    joinCount: audits.length,
++    allValid: audits.every((a) => a.valid),
++    audits,
++  };
++}
+-- 
+2.39.5
+

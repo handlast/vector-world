@@ -1,0 +1,310 @@
+From e493d4f66b11e7108370075b5ab2a46ea692f088 Mon Sep 17 00:00:00 2001
+From: Vector World Bot <bot@vector-world.local>
+Date: Tue, 29 Dec 2026 16:28:16 +0000
+Subject: [PATCH 5/5] B25P-P0 Joint: 6 pos + 8 neg integration and A-B-A
+ ablation across B25P-01/11/12/17/18/19
+
+---
+ .../b25p_p0_joint_ablation.test.mjs           | 290 ++++++++++++++++++
+ 1 file changed, 290 insertions(+)
+ create mode 100644 tools/creative_corner/b25p_p0_joint_ablation.test.mjs
+
+diff --git a/tools/creative_corner/b25p_p0_joint_ablation.test.mjs b/tools/creative_corner/b25p_p0_joint_ablation.test.mjs
+new file mode 100644
+index 0000000..74ce37b
+--- /dev/null
++++ b/tools/creative_corner/b25p_p0_joint_ablation.test.mjs
+@@ -0,0 +1,290 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import crypto from 'node:crypto';
++import { buildBeveledSubpartGeometry } from './subpart_bevel_geom.mjs';
++import { classifyOrientedSubpartContacts } from './subpart_contact_integrity.mjs';
++import {
++  buildWallCornerJoins,
++  buildCornerJoinGeometry,
++  resolveJoinMaterial,
++} from './wall_corner_join.mjs';
++import {
++  buildCornerJoinConsumerBundle,
++  probeCornerBundleRays,
++} from './wall_corner_consumer_adapter.mjs';
++
++// B25P-P0 Joint + A-B-A Ablation (6 positive + 8 negative)
++// Chains B25P-01 (bevel offset cap) + B25P-11/12 (orthogonal OBB contacts & strict angleTolRad)
++// + B25P-17 (local UV invariance) + B25P-18 (neighbor material inheritance)
++// + B25P-19 (isolated consumer adapter + ray probe pickMap).
++
++const L_PTS = [[0, 0], [1, 0], [1, 1]];
++const OUTER_3 = [[1.05, -0.05], [1.08, -0.02], [1.02, -0.08]];
++const FAR_OUT = [[1.35, -0.35], [1.5, -0.5]];
++
++function sha256Float32(arr) {
++  const buf = Buffer.from(arr.buffer, arr.byteOffset, arr.byteLength);
++  return crypto.createHash('sha256').update(buf).digest('hex');
++}
++
++function rotatePts(pts, theta) {
++  const c = Math.cos(theta);
++  const s = Math.sin(theta);
++  return pts.map(([x, z]) => [x * c - z * s, x * s + z * c]);
++}
++
++// --- 6 POSITIVE ---
++
++test('B25P-P0 JOINT POS-1: A-B-A ablation on consumer corner join (off=0/3 -> on=3/3 -> off=0/3)', () => {
++  const a1 = buildCornerJoinConsumerBundle(L_PTS, {
++    idPrefix: 'manual/aba_a1',
++    enableJoin: false,
++    role: 'tile',
++    colorRgb: [0.65, 0.35, 0.25],
++  });
++  const a1Hits = probeCornerBundleRays(a1, OUTER_3);
++  assert.equal(a1Hits.hitCount, 0);
++  assert.equal(a1.triangleBudget.joinTriangles, 0);
++  a1.dispose();
++
++  const b = buildCornerJoinConsumerBundle(L_PTS, {
++    idPrefix: 'manual/aba_b',
++    enableJoin: true,
++    role: 'tile',
++    colorRgb: [0.65, 0.35, 0.25],
++  });
++  const bHits = probeCornerBundleRays(b, OUTER_3);
++  const bNeg = probeCornerBundleRays(b, FAR_OUT);
++  assert.equal(bHits.hitCount, 3);
++  assert.equal(bHits.joinHitCount, 3);
++  assert.equal(bNeg.hitCount, 0);
++  assert.ok(b.triangleBudget.joinTriangles > 0);
++  assert.equal(b.pickMap.length, b.triangleBudget.joinTriangles);
++  for (const h of bHits.hits) {
++    assert.equal(h.pick.subpartId, b.subpartIds[0]);
++    assert.equal(h.pick.role, 'tile');
++  }
++  b.dispose();
++
++  const a2 = buildCornerJoinConsumerBundle(L_PTS, {
++    idPrefix: 'manual/aba_a2',
++    enableJoin: false,
++    role: 'tile',
++    colorRgb: [0.65, 0.35, 0.25],
++  });
++  const a2Hits = probeCornerBundleRays(a2, OUTER_3);
++  assert.equal(a2Hits.hitCount, 0);
++  assert.equal(a2.triangleBudget.joinTriangles, 0);
++  a2.dispose();
++});
++
++test('B25P-P0 JOINT POS-2: full P0 chain (B25P-01 bevel + B25P-11/12 orthogonal OBB contact)', () => {
++  const bevelA = buildBeveledSubpartGeometry({
++    widthM: 0.4,
++    height: 0.3,
++    depthM: 0.2,
++    bevelM: 0.015,
++    exposedFaceOffsetM: { '+z': 0.02 },
++  });
++  const bevelB = buildBeveledSubpartGeometry({
++    widthM: 0.2,
++    height: 0.3,
++    depthM: 0.4,
++    bevelM: 0.015,
++    exposedFaceOffsetM: { '+x': 0.02 },
++  });
++  assert.ok(bevelA.geometry.getAttribute('position').count > 0);
++  assert.ok(bevelB.geometry.getAttribute('position').count > 0);
++
++  const items = [
++    {
++      id: 'brick_a',
++      center: [0, 0.15, 0],
++      halfExtents: [0.2, 0.15, 0.1],
++      yawRad: 0,
++    },
++    {
++      id: 'brick_b',
++      center: [0.3, 0.15, 0],
++      halfExtents: [0.2, 0.15, 0.1],
++      yawRad: Math.PI / 2,
++    },
++  ];
++  const res = classifyOrientedSubpartContacts(items, {
++    toleranceM: 0.005,
++    angleTolRad: 0.02,
++  });
++  assert.equal(res[0].contactPairs.length, 1);
++  assert.ok(res[0].contactPairs[0].overlapArea > 0);
++  assert.ok(Math.abs(res[0].contactPairs[0].normalGapM) <= 0.005);
++  assert.equal(res[0].contactPairs[0].neighborFace, '-z');
++  assert.ok(Math.abs(res[0].contactPairs[0].overlapArea - 0.06) < 1e-6);
++  bevelA.geometry.dispose();
++  bevelB.geometry.dispose();
++});
++
++test('B25P-P0 JOINT POS-3: B25P-17 local UV (aUv) SHA256 invariance under translation + rotation', () => {
++  const baseJoins = buildWallCornerJoins(L_PTS, {
++    depthM: 0.2,
++    height: 1.0,
++    baseY: 0,
++    joinType: 'bevel',
++  });
++  const movedPts = rotatePts(L_PTS, Math.PI / 3).map(([x, z]) => [x + 123.5, z - 87.25]);
++  const movedJoins = buildWallCornerJoins(movedPts, {
++    depthM: 0.2,
++    height: 1.0,
++    baseY: 0,
++    joinType: 'bevel',
++  });
++  const g0 = buildCornerJoinGeometry(baseJoins.joins);
++  const g1 = buildCornerJoinGeometry(movedJoins.joins);
++  const uv0 = g0.getAttribute('aUv').array;
++  const uv1 = g1.getAttribute('aUv').array;
++  assert.equal(uv0.length, uv1.length);
++  let maxUvDiff = 0;
++  for (let i = 0; i < uv0.length; i++) maxUvDiff = Math.max(maxUvDiff, Math.abs(uv0[i] - uv1[i]));
++  assert.ok(maxUvDiff < 1e-6, `maxUvDiff=${maxUvDiff}`);
++  const q0 = new Int32Array(Array.from(uv0, (v) => Math.round(v * 1e6)));
++  const q1 = new Int32Array(Array.from(uv1, (v) => Math.round(v * 1e6)));
++  assert.equal(crypto.createHash('sha256').update(Buffer.from(q0.buffer)).digest('hex'), crypto.createHash('sha256').update(Buffer.from(q1.buffer)).digest('hex'));
++  g0.dispose();
++  g1.dispose();
++});
++
++test('B25P-P0 JOINT POS-4: B25P-18 material inheritance feeds B25P-19 consumer bundle consistently', () => {
++  const res = buildWallCornerJoins(L_PTS, { depthM: 0.2, height: 1.0, baseY: 0, joinType: 'miter' });
++  const join = res.joins[0];
++  join.neighborMaterial = { role: 'concrete', seed: 777, colorRgb: [0.5, 0.52, 0.55] };
++  const mat = resolveJoinMaterial(join);
++  assert.equal(mat.inherited, true);
++  assert.equal(mat.semVec[0], 2);
++  assert.equal(mat.semVec[1], 777);
++
++  const bundle = buildCornerJoinConsumerBundle(L_PTS, {
++    idPrefix: 'manual/concrete_p0',
++    enableJoin: true,
++    role: 'concrete',
++    colorRgb: [0.5, 0.52, 0.55],
++  });
++  const aSem = bundle.joinGeometry.getAttribute('aSem');
++  assert.ok(aSem);
++  assert.equal(aSem.getX(0), 2);
++  bundle.dispose();
++});
++
++test('B25P-P0 JOINT POS-5: B25P-01 A-B-A offset sensitivity produces distinct geometry for 0 vs 0.02 vs 0', () => {
++  const g0 = buildBeveledSubpartGeometry({
++    widthM: 0.5, height: 0.5, depthM: 0.5, bevelM: 0.02, exposedFaceOffsetM: {},
++  });
++  const g1 = buildBeveledSubpartGeometry({
++    widthM: 0.5, height: 0.5, depthM: 0.5, bevelM: 0.02, exposedFaceOffsetM: { '+z': 0.02 },
++  });
++  const g2 = buildBeveledSubpartGeometry({
++    widthM: 0.5, height: 0.5, depthM: 0.5, bevelM: 0.02, exposedFaceOffsetM: {},
++  });
++  const h0 = sha256Float32(g0.geometry.getAttribute('position').array);
++  const h1 = sha256Float32(g1.geometry.getAttribute('position').array);
++  const h2 = sha256Float32(g2.geometry.getAttribute('position').array);
++  assert.notEqual(h0, h1);
++  assert.equal(h0, h2);
++  g0.geometry.dispose();
++  g1.geometry.dispose();
++  g2.geometry.dispose();
++});
++
++test('B25P-P0 JOINT POS-6: closed loop consumer bundle has 4 corner joins and deterministic pickMap', () => {
++  const sq = [[0, 0], [2, 0], [2, 2], [0, 2]];
++  const bundle = buildCornerJoinConsumerBundle(sq, {
++    idPrefix: 'manual/sq_p0',
++    enableJoin: true,
++    closed: true,
++    role: 'wood',
++    colorRgb: [0.6, 0.44, 0.28],
++  });
++  assert.equal(bundle.subpartIds.length, 4);
++  assert.equal(bundle.pickMap.length, bundle.triangleBudget.joinTriangles);
++  bundle.dispose();
++});
++
++// --- 8 NEGATIVE ---
++
++test('B25P-P0 JOINT NEG-1: excessive exposedFaceOffsetM rejected by B25P-01', () => {
++  assert.throws(
++    () => buildBeveledSubpartGeometry({
++      widthM: 0.4, height: 0.4, depthM: 0.4, bevelM: 0.02, exposedFaceOffsetM: { '+z': 0.5 },
++    }),
++    /EXPOSED_OFFSET_EXCEEDS_LIMIT/,
++  );
++});
++
++test('B25P-P0 JOINT NEG-2: non-finite exposedFaceOffsetM rejected by B25P-01', () => {
++  assert.throws(
++    () => buildBeveledSubpartGeometry({
++      widthM: 0.4, height: 0.4, depthM: 0.4, bevelM: 0.02, exposedFaceOffsetM: { '+z': Number.NaN },
++    }),
++    /NON_FINITE_FACE_OFFSET/,
++  );
++});
++
++test('B25P-P0 JOINT NEG-3: overly permissive angleTolRad > 0.05 rejected by B25P-12', () => {
++  assert.throws(
++    () => classifyOrientedSubpartContacts(
++      [
++        { id: 'a', center: [0, 0, 0], halfExtents: [0.5, 0.5, 0.5], yawRad: 0 },
++        { id: 'b', center: [1, 0, 0], halfExtents: [0.5, 0.5, 0.5], yawRad: 0 },
++      ],
++      { angleTolRad: 0.2 },
++    ),
++    /INVALID_ANGLE_TOL/,
++  );
++});
++
++test('B25P-P0 JOINT NEG-4: negative angleTolRad rejected by B25P-12', () => {
++  assert.throws(
++    () => classifyOrientedSubpartContacts(
++      [
++        { id: 'a', center: [0, 0, 0], halfExtents: [0.5, 0.5, 0.5], yawRad: 0 },
++        { id: 'b', center: [1, 0, 0], halfExtents: [0.5, 0.5, 0.5], yawRad: 0 },
++      ],
++      { angleTolRad: -0.01 },
++    ),
++    /INVALID_ANGLE_TOL/,
++  );
++});
++
++test('B25P-P0 JOINT NEG-5: orthogonal yaw gap mismatch does not create false flush contact', () => {
++  const res = classifyOrientedSubpartContacts(
++    [
++      { id: 'a', center: [0, 0, 0], halfExtents: [0.5, 0.5, 0.5], yawRad: 0 },
++      { id: 'b', center: [1.2, 0, 0], halfExtents: [0.5, 0.5, 0.5], yawRad: Math.PI / 2 },
++    ],
++    { toleranceM: 0.005, angleTolRad: 0.02 },
++  );
++  assert.equal(res[0].contactPairs.length, 0);
++});
++
++test('B25P-P0 JOINT NEG-6: unknown role rejected by B25P-18 material resolver', () => {
++  assert.throws(
++    () => resolveJoinMaterial({ key: 'k0', neighborMaterial: { role: 'obsidian_fake', seed: 1, colorRgb: [0.5, 0.5, 0.5] } }),
++    /UNKNOWN_MATERIAL_ROLE/,
++  );
++});
++
++test('B25P-P0 JOINT NEG-7: non-manual idPrefix rejected by B25P-19 consumer adapter', () => {
++  assert.throws(
++    () => buildCornerJoinConsumerBundle(L_PTS, { idPrefix: 'auto_illegal', enableJoin: true }),
++    /INVALID_ID_PREFIX/,
++  );
++});
++
++test('B25P-P0 JOINT NEG-8: tight join triangle budget rejected cleanly by B25P-19 consumer adapter', () => {
++  assert.throws(
++    () => buildCornerJoinConsumerBundle(L_PTS, {
++      idPrefix: 'manual/budget_fail',
++      enableJoin: true,
++      maxJoinTriangles: 2,
++    }),
++    /JOIN_TRIANGLE_BUDGET_EXCEEDED/,
++  );
++});
+-- 
+2.39.5
+

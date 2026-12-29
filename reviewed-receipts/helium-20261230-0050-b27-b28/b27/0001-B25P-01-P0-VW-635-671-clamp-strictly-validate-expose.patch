@@ -1,0 +1,272 @@
+From 31171a121771268dd5b0b969bc45f6ea900da516 Mon Sep 17 00:00:00 2001
+From: Vector World Bot <bot@vector-world.local>
+Date: Tue, 29 Dec 2026 16:21:52 +0000
+Subject: [PATCH 1/5] B25P-01 (P0, VW-635/671): clamp & strictly validate
+ exposedFaceOffsetM on bevel geometry
+
+---
+ .../b25p01_offset_clamp.test.mjs              | 179 ++++++++++++++++++
+ tools/creative_corner/subpart_bevel_geom.mjs  |  34 +++-
+ 2 files changed, 211 insertions(+), 2 deletions(-)
+ create mode 100644 tools/creative_corner/b25p01_offset_clamp.test.mjs
+
+diff --git a/tools/creative_corner/b25p01_offset_clamp.test.mjs b/tools/creative_corner/b25p01_offset_clamp.test.mjs
+new file mode 100644
+index 0000000..3c85f1d
+--- /dev/null
++++ b/tools/creative_corner/b25p01_offset_clamp.test.mjs
+@@ -0,0 +1,179 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import { buildBeveledSubpartGeometry } from './subpart_bevel_geom.mjs';
++
++// B25P-01 (P0, VW-635/671): Offset clamping & strict input validation (8 pos + 12 neg)
++
++// --- 8 POSITIVE ---
++test('B25P-01 POS-1: 0.24m brick with safe +x offset 0.01m shifts maxX exactly to 0.13m', () => {
++  const res = buildBeveledSubpartGeometry({
++    widthM: 0.24, height: 0.06, depthM: 0.12, exposedFaceOffsetM: { '+x': 0.01 },
++  });
++  assert.ok(Math.abs(res.geometry.boundingBox.max.x - 0.13) < 1e-6);
++  assert.ok(Math.abs(res.geometry.boundingBox.min.x - (-0.12)) < 1e-6);
++});
++
++test('B25P-01 POS-2: negative safe offset shrinks exposed face without collapsing', () => {
++  const res = buildBeveledSubpartGeometry({
++    widthM: 0.24, height: 0.06, depthM: 0.12, exposedFaceOffsetM: { '+x': -0.01 },
++  });
++  assert.ok(Math.abs(res.geometry.boundingBox.max.x - 0.11) < 1e-6);
++});
++
++test('B25P-01 POS-3: locked face pins exact mating plane even with safe offset present', () => {
++  const res = buildBeveledSubpartGeometry({
++    widthM: 0.24, height: 0.06, depthM: 0.12,
++    lockedFaces: ['+x'],
++    exposedFaceOffsetM: { '+x': 0.01, '-x': 0.01 },
++  });
++  assert.ok(Math.abs(res.geometry.boundingBox.max.x - 0.12) < 1e-6);
++  assert.ok(Math.abs(res.geometry.boundingBox.min.x - (-0.13)) < 1e-6);
++});
++
++test('B25P-01 POS-4: explicit maxFaceOffsetM permits controlled cap up to hard limit', () => {
++  const res = buildBeveledSubpartGeometry({
++    widthM: 0.4, height: 0.4, depthM: 0.4,
++    maxFaceOffsetM: 0.08,
++    exposedFaceOffsetM: { '+z': 0.06 },
++  });
++  assert.ok(Math.abs(res.geometry.boundingBox.max.z - 0.26) < 1e-6);
++});
++
++test('B25P-01 POS-5: zero bevel and zero offset preserves exact 12-triangle box', () => {
++  const res = buildBeveledSubpartGeometry({
++    widthM: 0.24, height: 0.06, depthM: 0.12,
++    bevelM: 0,
++    exposedFaceOffsetM: { '+x': 0, '-z': 0 },
++  });
++  assert.equal(res.triangles, 12);
++  assert.equal(res.bevelApplied, false);
++});
++
++test('B25P-01 POS-6: boundary offset exactly equal to 25% of min dim is accepted', () => {
++  const res = buildBeveledSubpartGeometry({
++    widthM: 0.24, height: 0.08, depthM: 0.12,
++    exposedFaceOffsetM: { '+x': 0.02 }, // 0.08 * 0.25 = 0.02
++  });
++  assert.ok(Math.abs(res.geometry.boundingBox.max.x - 0.14) < 1e-6);
++});
++
++test('B25P-01 POS-7: null/undefined exposedFaceOffsetM leaves bbox exact', () => {
++  const res = buildBeveledSubpartGeometry({
++    widthM: 0.24, height: 0.06, depthM: 0.12, exposedFaceOffsetM: null,
++  });
++  assert.ok(Math.abs(res.geometry.boundingBox.max.x - 0.12) < 1e-6);
++});
++
++test('B25P-01 POS-8: all 6 attributes stay intact after valid exposedFaceOffsetM', () => {
++  const res = buildBeveledSubpartGeometry({
++    widthM: 0.24, height: 0.06, depthM: 0.12,
++    bevelM: 0.01,
++    exposedFaceOffsetM: { '+y': 0.005 },
++  });
++  for (const attr of ['position', 'normal', 'aCol', 'aUv', 'aSem', 'color']) {
++    assert.ok(res.geometry.getAttribute(attr), `missing ${attr}`);
++  }
++});
++
++// --- 12 NEGATIVE ---
++test('B25P-01 NEG-1: 0.24m brick +x offset 1.0m (old maxX=1.12m) is rejected', () => {
++  assert.throws(
++    () => buildBeveledSubpartGeometry({
++      widthM: 0.24, height: 0.06, depthM: 0.12, exposedFaceOffsetM: { '+x': 1.0 },
++    }),
++    /EXPOSED_OFFSET_EXCEEDS_LIMIT/
++  );
++});
++
++test('B25P-01 NEG-2: negative oversized offset -0.5m is rejected', () => {
++  assert.throws(
++    () => buildBeveledSubpartGeometry({
++      widthM: 0.24, height: 0.06, depthM: 0.12, exposedFaceOffsetM: { '-x': -0.5 },
++    }),
++    /EXPOSED_OFFSET_EXCEEDS_LIMIT/
++  );
++});
++
++test('B25P-01 NEG-3: NaN offset is rejected', () => {
++  assert.throws(
++    () => buildBeveledSubpartGeometry({
++      widthM: 0.24, height: 0.06, depthM: 0.12, exposedFaceOffsetM: { '+x': Number.NaN },
++    }),
++    /NON_FINITE_FACE_OFFSET/
++  );
++});
++
++test('B25P-01 NEG-4: Infinity offset is rejected', () => {
++  assert.throws(
++    () => buildBeveledSubpartGeometry({
++      widthM: 0.24, height: 0.06, depthM: 0.12, exposedFaceOffsetM: { '+z': Number.POSITIVE_INFINITY },
++    }),
++    /NON_FINITE_FACE_OFFSET/
++  );
++});
++
++test('B25P-01 NEG-5: string offset is rejected', () => {
++  assert.throws(
++    () => buildBeveledSubpartGeometry({
++      widthM: 0.24, height: 0.06, depthM: 0.12, exposedFaceOffsetM: { '+x': '0.01' },
++    }),
++    /NON_FINITE_FACE_OFFSET/
++  );
++});
++
++test('B25P-01 NEG-6: unknown face key in exposedFaceOffsetM is rejected', () => {
++  assert.throws(
++    () => buildBeveledSubpartGeometry({
++      widthM: 0.24, height: 0.06, depthM: 0.12, exposedFaceOffsetM: { top: 0.01 },
++    }),
++    /UNKNOWN_OFFSET_FACE/
++  );
++});
++
++test('B25P-01 NEG-7: array passed as exposedFaceOffsetM is rejected', () => {
++  assert.throws(
++    () => buildBeveledSubpartGeometry({
++      widthM: 0.24, height: 0.06, depthM: 0.12, exposedFaceOffsetM: [0.01],
++    }),
++    /INVALID_EXPOSED_OFFSETS/
++  );
++});
++
++test('B25P-01 NEG-8: maxFaceOffsetM above hard 0.25m ceiling is rejected', () => {
++  assert.throws(
++    () => buildBeveledSubpartGeometry({
++      widthM: 2, height: 2, depthM: 2, maxFaceOffsetM: 0.5, exposedFaceOffsetM: { '+x': 0.1 },
++    }),
++    /INVALID_MAX_FACE_OFFSET_M/
++  );
++});
++
++test('B25P-01 NEG-9: negative thickness depthM is rejected', () => {
++  assert.throws(
++    () => buildBeveledSubpartGeometry({ widthM: 0.24, height: 0.06, depthM: -0.12 }),
++    /INVALID_DEPTH_M/
++  );
++});
++
++test('B25P-01 NEG-10: sub-MIN_DIM_M width is rejected', () => {
++  assert.throws(
++    () => buildBeveledSubpartGeometry({ widthM: 0.001, height: 0.06, depthM: 0.12 }),
++    /INVALID_WIDTH_M/
++  );
++});
++
++test('B25P-01 NEG-11: unknown locked face is rejected', () => {
++  assert.throws(
++    () => buildBeveledSubpartGeometry({ widthM: 0.24, height: 0.06, depthM: 0.12, lockedFaces: ['front'] }),
++    /UNKNOWN_FACE/
++  );
++});
++
++test('B25P-01 NEG-12: offset exceeding limit slightly (0.021m on 0.08m height) is rejected', () => {
++  assert.throws(
++    () => buildBeveledSubpartGeometry({
++      widthM: 0.24, height: 0.08, depthM: 0.12, exposedFaceOffsetM: { '+x': 0.021 },
++    }),
++    /EXPOSED_OFFSET_EXCEEDS_LIMIT/
++  );
++});
+diff --git a/tools/creative_corner/subpart_bevel_geom.mjs b/tools/creative_corner/subpart_bevel_geom.mjs
+index 3de793f..7c62cd2 100644
+--- a/tools/creative_corner/subpart_bevel_geom.mjs
++++ b/tools/creative_corner/subpart_bevel_geom.mjs
+@@ -1,10 +1,13 @@
+ // H1 (VW-621/671/635/637/638): Real 2D-profile chamfered/thick-edge subpart geometry generator.
+ // Produces genuine beveled BufferGeometry (not fake normal maps/AO) with all 6 city shader
+ // attributes (position, normal, aCol, aUv, aSem, color). Zero bevel / all-locked returns exact 12 tris.
++// B25P-01 (P0): Strict exposedFaceOffsetM validation & physical upper bound (zero write on failure).
+ import { BufferAttribute, BufferGeometry } from 'three';
+ 
+ const MIN_DIM_M = 0.002;
+ const MAX_BEVEL_RATIO = 0.25;
++const MAX_FACE_OFFSET_RATIO = 0.25;
++const HARD_MAX_FACE_OFFSET_M = 0.25;
+ const VALID_FACES = new Set(['-x', '+x', '-y', '+y', '-z', '+z']);
+ 
+ function norm3(x, y, z) {
+@@ -12,6 +15,31 @@ function norm3(x, y, z) {
+   return [x / len, y / len, z / len];
+ }
+ 
++function validateExposedOffsets(exposedFaceOffsetM, widthM, height, depthM, maxFaceOffsetM) {
++  if (exposedFaceOffsetM === null || exposedFaceOffsetM === undefined) return null;
++  if (typeof exposedFaceOffsetM !== 'object' || Array.isArray(exposedFaceOffsetM)) {
++    throw Error('INVALID_EXPOSED_OFFSETS');
++  }
++  const cap = maxFaceOffsetM !== undefined
++    ? maxFaceOffsetM
++    : Math.min(Math.min(widthM, depthM, height) * MAX_FACE_OFFSET_RATIO, HARD_MAX_FACE_OFFSET_M);
++  if (!Number.isFinite(cap) || cap < 0 || cap > HARD_MAX_FACE_OFFSET_M) {
++    throw Error('INVALID_MAX_FACE_OFFSET_M');
++  }
++  const clean = {};
++  for (const [face, raw] of Object.entries(exposedFaceOffsetM)) {
++    if (!VALID_FACES.has(face)) throw Error(`UNKNOWN_OFFSET_FACE:${face}`);
++    if (typeof raw !== 'number' || !Number.isFinite(raw)) {
++      throw Error(`NON_FINITE_FACE_OFFSET:${face}`);
++    }
++    if (Math.abs(raw) > cap + 1e-9) {
++      throw Error(`EXPOSED_OFFSET_EXCEEDS_LIMIT:${face}`);
++    }
++    clean[face] = raw;
++  }
++  return clean;
++}
++
+ /**
+  * Build a real chamfered rectangular prism extruded along +Y from 0 to height,
+  * centered at X=0, Z=0. Outer bounding box stays exact when exposedFaceOffsetM is absent/zero.
+@@ -26,6 +54,7 @@ export function buildBeveledSubpartGeometry(spec) {
+     bevelM = 0,
+     lockedFaces = [],
+     exposedFaceOffsetM = null,
++    maxFaceOffsetM,
+     colorRgb = [0.72, 0.45, 0.34],
+     semVec = [1, 0, 1, 0],
+   } = spec;
+@@ -41,10 +70,11 @@ export function buildBeveledSubpartGeometry(spec) {
+   const maxAllowedBevel = Math.min(widthM, depthM) * MAX_BEVEL_RATIO;
+   if (bevelM > maxAllowedBevel + 1e-9) throw Error('BEVEL_EXCEEDS_SAFE_LIMIT');
+ 
++  const validatedOffsets = validateExposedOffsets(exposedFaceOffsetM, widthM, height, depthM, maxFaceOffsetM);
+   const locked = new Set(lockedFaces);
+   const faceOff = (face) => {
+-    if (locked.has(face) || !exposedFaceOffsetM || !Number.isFinite(exposedFaceOffsetM[face])) return 0;
+-    return exposedFaceOffsetM[face];
++    if (locked.has(face) || !validatedOffsets || validatedOffsets[face] === undefined) return 0;
++    return validatedOffsets[face];
+   };
+ 
+   // Pin mating faces strictly; shift only exposed faces by H2 offset.
+-- 
+2.39.5
+

@@ -1,0 +1,73 @@
+Vector World — Batch 28 (B25P-P1 Core Queue, All 17 Slices) Acceptance Report
+Generated: 2026-12-29T08:43:00-08:00 (America/Los_Angeles)
+Source Brief: handlast/agent-briefs main @ 69d8ff1f82227e48444e508324ab4c98aad0778a
+  batches/helium-b25-prerequisite-parallel-30-20261230-0016.md
+Product main (untouched): c24d267347167d932f0bc8b84139ff7ddfd53852
+archive/verified-tools (untouched): ba6a80431a84b07657f0bd4483495e054ec214a5
+
+=== 1. BASELINE, REPLAY & ROUNDTRIP ===
+BASE_COMMIT : e493d4f66b11e7108370075b5ab2a46ea692f088 (Batch 27: B25P-P0)
+BASE_TREE   : f76e11fa9755bd1fd7b2d75d0e083c4fb2c3fabf
+CAND_COMMIT : 9e29d23bc79324f5b1b9f432fb5737b47e4819f3
+CAND_TREE   : 19d5a7c3f97da0aea4f85ce7c7d2aaf9e4922001
+CLEAN_REPLAY: TREE_MATCH=OK (git am on detached e493d4f)
+ROUNDTRIP   : ROUNDTRIP_INDEX_MATCH=OK (git apply -R --index == f76e11fa9755bd1fd7b2d75d0e083c4fb2c3fabf)
+REPO_SAFETY : Zero git push, zero remote branches/PRs, product main / app.mjs / index.html untouched.
+
+=== 2. STANDALONE PATCH MANIFEST (5 .patch + 1 .txt = 128,339 patch bytes) ===
+0001-B25P-02-03-04-P1-VW-621-635-637-671-431-bevel-health.patch
+  Bytes : 28417
+  SHA256: 4244586bd945a9b12e2e160c4a09658c25906304c8bb217209397d4f37df1728
+  Scope : Group A owner subpart_bevel_geom.mjs — B25P-02 (dimension safety/health), B25P-03 (manualPart local transform), B25P-04 (face metadata & zero-bevel 12-tri parity)
+  Tests : 60 new (3 x 8 pos + 12 neg); Group A + B25P-01 + H1 regression: 104/104 PASS (1130.236503 ms)
+
+0002-B25P-06-07-08-09-P1-VW-187-393-430-431-434-621-637-6.patch
+  Bytes : 28428
+  SHA256: 6ec0756aeeff19149bffd98042c2f53434ab22d0d88149e5143197249e3845b4
+  Scope : Group B owner subpart_stable_variation.mjs — B25P-06 (color variation consumption), B25P-07 (honest roughness adapter contract), B25P-08 (clone/move/sibling ID stability), B25P-09 (opening/thin-glass/thin-plate guard)
+  Tests : 80 new (4 x 8 pos + 12 neg); Group B + H2 regression: 83/83 PASS (589.456048 ms)
+
+0003-B25P-13-14-15-P1-VW-175-176-617-621-635-637-638-657-.patch
+  Bytes : 25354
+  SHA256: 2ebc8dffaf72830fd38f7761acb8f9596c5ea3ca6776f1436fe94522e43d51b7
+  Scope : Group C owner subpart_contact_integrity.mjs — B25P-13 (T-junction partial lock zones), B25P-14 (tilt/elevation guard), B25P-15 (opening fragment adjacency & inside-opening helper)
+  Tests : 60 new (3 x 8 pos + 12 neg); Group C + B25P-11/12 + H3 regression: 126/126 PASS (1133.362100 ms)
+
+0004-B25P-20-21-22-23-P1-VW-175-176-181-613-621-637-638-6.patch
+  Bytes : 26912
+  SHA256: cecea283db27b9f021aefdf054010f949d4c754897d4db7e5dee6399556654cf
+  Scope : Group D owner wall_corner_join.mjs — B25P-20 (sourceId-keyed join identity stability), B25P-21 (material/transparency/thickness boundary), B25P-22 (arc-length UV scaling for 3cm/20cm/40cm), B25P-23 (solid polygon simplicity & self-intersection audit)
+  Tests : 80 new (4 x 8 pos + 12 neg); Group D + B25P-17/18 + H9 + WCR regression: 166/166 PASS (1755.424166 ms)
+
+0005-B25P-25-26-27-P1-Joint-A-C-A-B-C-D-joint-integration.patch
+  Bytes : 19228
+  SHA256: 51378df90d5864d75f736b8a8b0beb4c0d1b237ba90a4ee448c6398f90713f98
+  Scope : Group E joint integration & A-B-A ablation — B25P-25 (A+C), B25P-26 (A+B), B25P-27 (C+D)
+  Tests : 42 new (3 x 6 pos + 8 neg): 42/42 PASS (335.322287 ms)
+
+=== 3. FULL REGRESSION SUMMARY (TIMINGS IN MS) ===
+All tools/creative_corner/*.test.mjs (Node 18.20.4 + vw138_three_loader.mjs):
+  965/965 runnable PASS (16531.443894 ms) — 643 prior + 322 new P1 tests, zero regressions.
+  10 pre-existing Node 22+ registerHooks files failed on unmodified baseline (untouched).
+
+=== 4. B25P-01..30 FULL STATUS ===
+P0 (6 slices — DONE, Batch 27):
+  B25P-01, B25P-11, B25P-12, B25P-17, B25P-18, B25P-19
+P1 (17 slices — ALL DONE, Batch 28):
+  Group A: B25P-02, B25P-03, B25P-04
+  Group B: B25P-06, B25P-07, B25P-08, B25P-09
+  Group C: B25P-13, B25P-14, B25P-15
+  Group D: B25P-20, B25P-21, B25P-22, B25P-23
+  Group E: B25P-25, B25P-26, B25P-27
+P2 (7 slices — NOW UNLOCKED / READY):
+  B25P-05 (VW-503/504), B25P-10 (VW-431/434/671), B25P-16 (VW-503/504/671),
+  B25P-24 (VW-503/636/638), B25P-28 (VW-503/504/671), B25P-29 (VW-425/431/434/671),
+  B25P-30 (VW-636/637/638/671)
+
+=== 5. HONEST WAIT BOUNDARIES ===
+WAIT_INPUT / OWNER_RETEST:
+  - B25P-07 live roughness binding in formal shader (ADAPTER_CONTRACT_WAIT_FORMAL_SHADER)
+  - B25P-14 arbitrary non-coplanar 3D tilted contact (WAIT_ARBITRARY_3D_CONTACT, jitterDisabled=true)
+  - Native GPU / WebGL2 screenshots, physical mobile touch, human hand feel
+  - Formal app.mjs / index.html / bakeSector integration (deferred to Astra)
+  - Node 22+ re-run for the 10 pre-existing registerHooks test files

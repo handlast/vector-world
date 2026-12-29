@@ -1,0 +1,555 @@
+From df2013725e0da2f3d508ebceeef6dc1e28b71275 Mon Sep 17 00:00:00 2001
+From: Vector World Bot <bot@vector-world.local>
+Date: Tue, 29 Dec 2026 16:38:33 +0000
+Subject: [PATCH 1/5] B25P-02/03/04 (P1, VW-621/635/637/671/431): bevel health,
+ manualPart transform & face metadata (60 tests)
+
+---
+ .../b25p_group_a_bevel_p1.test.mjs            | 345 ++++++++++++++++++
+ tools/creative_corner/subpart_bevel_geom.mjs  | 181 +++++++++
+ 2 files changed, 526 insertions(+)
+ create mode 100644 tools/creative_corner/b25p_group_a_bevel_p1.test.mjs
+
+diff --git a/tools/creative_corner/b25p_group_a_bevel_p1.test.mjs b/tools/creative_corner/b25p_group_a_bevel_p1.test.mjs
+new file mode 100644
+index 0000000..334c96e
+--- /dev/null
++++ b/tools/creative_corner/b25p_group_a_bevel_p1.test.mjs
+@@ -0,0 +1,345 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import crypto from 'node:crypto';
++import { BufferGeometry, BufferAttribute } from 'three';
++import {
++  buildBeveledSubpartGeometry,
++  verifyBevelGeometryHealth,
++  applyManualPartTransform,
++  inspectBevelFaceMetadata,
++} from './subpart_bevel_geom.mjs';
++
++// Group A P1: B25P-02 (8+12), B25P-03 (8+12), B25P-04 (8+12) = 60 tests
++
++function sha32(arr) {
++  return crypto.createHash('sha256').update(Buffer.from(arr.buffer, arr.byteOffset, arr.byteLength)).digest('hex');
++}
++
++// =========================================================================
++// B25P-02 (P1, VW-621/635): Dimension safety domain & health (8 pos + 12 neg)
++// =========================================================================
++test('B25P-02 POS-1: 0.002m ultra-thin slab plain box is healthy with positive volume', () => {
++  const res = buildBeveledSubpartGeometry({ widthM: 0.002, height: 0.002, depthM: 0.002, bevelM: 0 });
++  const h = verifyBevelGeometryHealth(res.geometry);
++  assert.equal(h.healthy, true);
++  assert.equal(h.degenerateCount, 0);
++  assert.equal(h.flippedNormalCount, 0);
++  assert.equal(res.triangles, 12);
++});
++test('B25P-02 POS-2: max legal bevelM (0.25 * min(w,d)) stays healthy & convex', () => {
++  const res = buildBeveledSubpartGeometry({ widthM: 0.24, height: 0.06, depthM: 0.12, bevelM: 0.03 });
++  const h = verifyBevelGeometryHealth(res.geometry);
++  assert.equal(h.healthy, true);
++  assert.equal(res.bevelApplied, true);
++  assert.ok(h.signedVolume > 0);
++});
++test('B25P-02 POS-3: negative exposedFaceOffsetM within cap preserves health', () => {
++  const res = buildBeveledSubpartGeometry({
++    widthM: 0.24, height: 0.06, depthM: 0.12, bevelM: 0.01,
++    exposedFaceOffsetM: { '+x': -0.01, '-z': -0.005 },
++  });
++  const h = verifyBevelGeometryHealth(res.geometry);
++  assert.equal(h.healthy, true);
++});
++test('B25P-02 POS-4: asymmetric locked faces keep beveled brick healthy', () => {
++  const res = buildBeveledSubpartGeometry({
++    widthM: 0.24, height: 0.06, depthM: 0.12, bevelM: 0.01,
++    lockedFaces: ['+x', '-y'],
++  });
++  const h = verifyBevelGeometryHealth(res.geometry);
++  assert.equal(h.healthy, true);
++  assert.equal(h.flippedNormalCount, 0);
++});
++test('B25P-02 POS-5: signed volume of beveled brick is strictly less than un-beveled box', () => {
++  const plain = verifyBevelGeometryHealth(buildBeveledSubpartGeometry({ widthM: 0.24, height: 0.06, depthM: 0.12, bevelM: 0 }).geometry);
++  const bevel = verifyBevelGeometryHealth(buildBeveledSubpartGeometry({ widthM: 0.24, height: 0.06, depthM: 0.12, bevelM: 0.015 }).geometry);
++  assert.ok(bevel.signedVolume < plain.signedVolume);
++  assert.ok(bevel.signedVolume > plain.signedVolume * 0.8);
++});
++test('B25P-02 POS-6: large 20m beam with bevel stays healthy', () => {
++  const res = buildBeveledSubpartGeometry({ widthM: 20, height: 0.5, depthM: 0.5, bevelM: 0.05 });
++  assert.equal(verifyBevelGeometryHealth(res.geometry).healthy, true);
++});
++test('B25P-02 POS-7: zero bevel with safe positive offset increases signed volume accurately', () => {
++  const base = verifyBevelGeometryHealth(buildBeveledSubpartGeometry({ widthM: 0.2, height: 0.2, depthM: 0.2 }).geometry);
++  const off = verifyBevelGeometryHealth(buildBeveledSubpartGeometry({ widthM: 0.2, height: 0.2, depthM: 0.2, exposedFaceOffsetM: { '+x': 0.02 } }).geometry);
++  assert.ok(Math.abs((off.signedVolume - base.signedVolume) - (0.02 * 0.2 * 0.2)) < 1e-6);
++});
++test('B25P-02 POS-8: all-locked brick falls back cleanly to 12 healthy triangles', () => {
++  const res = buildBeveledSubpartGeometry({
++    widthM: 0.24, height: 0.06, depthM: 0.12, bevelM: 0.02,
++    lockedFaces: ['-x', '+x', '-y', '+y', '-z', '+z'],
++  });
++  assert.equal(res.triangles, 12);
++  assert.equal(verifyBevelGeometryHealth(res.geometry).healthy, true);
++});
++
++test('B25P-02 NEG-1: widthM below 0.002 rejects INVALID_WIDTH_M', () => {
++  assert.throws(() => buildBeveledSubpartGeometry({ widthM: 0.001, height: 0.1, depthM: 0.1 }), /INVALID_WIDTH_M/);
++});
++test('B25P-02 NEG-2: height below 0.002 rejects INVALID_HEIGHT_M', () => {
++  assert.throws(() => buildBeveledSubpartGeometry({ widthM: 0.1, height: 0.0005, depthM: 0.1 }), /INVALID_HEIGHT_M/);
++});
++test('B25P-02 NEG-3: depthM below 0.002 rejects INVALID_DEPTH_M', () => {
++  assert.throws(() => buildBeveledSubpartGeometry({ widthM: 0.1, height: 0.1, depthM: 0.001 }), /INVALID_DEPTH_M/);
++});
++test('B25P-02 NEG-4: bevel exceeding 0.25*min(w,d) rejects BEVEL_EXCEEDS_SAFE_LIMIT', () => {
++  assert.throws(() => buildBeveledSubpartGeometry({ widthM: 0.24, height: 0.06, depthM: 0.12, bevelM: 0.031 }), /BEVEL_EXCEEDS_SAFE_LIMIT/);
++});
++test('B25P-02 NEG-5: negative offsets collapsing dimension below 0.002 reject', () => {
++  assert.throws(() => buildBeveledSubpartGeometry({
++    widthM: 0.003, height: 0.1, depthM: 0.1, maxFaceOffsetM: 0.001,
++    exposedFaceOffsetM: { '+x': -0.001, '-x': -0.001 },
++  }), /OFFSET_COLLAPSED_SUBPART|EXPOSED_OFFSET_EXCEEDS_LIMIT/);
++});
++test('B25P-02 NEG-6: verifyBevelGeometryHealth rejects null geometry', () => {
++  assert.throws(() => verifyBevelGeometryHealth(null), /INVALID_GEOMETRY/);
++});
++test('B25P-02 NEG-7: verifyBevelGeometryHealth rejects missing index buffer', () => {
++  const g = new BufferGeometry();
++  g.setAttribute('position', new BufferAttribute(new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]), 3));
++  assert.throws(() => verifyBevelGeometryHealth(g), /INVALID_INDEX_BUFFER/);
++});
++test('B25P-02 NEG-8: verifyBevelGeometryHealth rejects non-multiple-of-3 index buffer', () => {
++  const g = new BufferGeometry();
++  g.setAttribute('position', new BufferAttribute(new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]), 3));
++  g.setIndex([0, 1]);
++  assert.throws(() => verifyBevelGeometryHealth(g), /INVALID_INDEX_BUFFER/);
++});
++test('B25P-02 NEG-9: verifyBevelGeometryHealth rejects NaN vertex', () => {
++  const g = new BufferGeometry();
++  g.setAttribute('position', new BufferAttribute(new Float32Array([NaN, 0, 0, 1, 0, 0, 0, 1, 0]), 3));
++  g.setIndex([0, 1, 2]);
++  assert.throws(() => verifyBevelGeometryHealth(g), /NON_FINITE_VERTEX/);
++});
++test('B25P-02 NEG-10: verifyBevelGeometryHealth flags degenerate zero-area triangle unhealthy', () => {
++  const g = new BufferGeometry();
++  g.setAttribute('position', new BufferAttribute(new Float32Array([0, 0, 0, 1, 0, 0, 2, 0, 0]), 3));
++  g.setIndex([0, 1, 2]);
++  const h = verifyBevelGeometryHealth(g);
++  assert.equal(h.healthy, false);
++  assert.equal(h.degenerateCount, 1);
++});
++test('B25P-02 NEG-11: verifyBevelGeometryHealth detects flipped normal on reversed winding', () => {
++  const res = buildBeveledSubpartGeometry({ widthM: 0.2, height: 0.2, depthM: 0.2 });
++  const idx = res.geometry.index.array;
++  for (let i = 0; i < idx.length; i += 3) {
++    const tmp = idx[i + 1]; idx[i + 1] = idx[i + 2]; idx[i + 2] = tmp;
++  }
++  const h = verifyBevelGeometryHealth(res.geometry);
++  assert.equal(h.healthy, false);
++  assert.ok(h.flippedNormalCount > 0);
++});
++test('B25P-02 NEG-12: verifyBevelGeometryHealth rejects non-finite Infinity vertex', () => {
++  const g = new BufferGeometry();
++  g.setAttribute('position', new BufferAttribute(new Float32Array([Infinity, 0, 0, 1, 0, 0, 0, 1, 0]), 3));
++  g.setIndex([0, 1, 2]);
++  assert.throws(() => verifyBevelGeometryHealth(g), /NON_FINITE_VERTEX/);
++});
++
++// =========================================================================
++// B25P-03 (P1, VW-635/637): Local frame transform & invariance (8 pos + 12 neg)
++// =========================================================================
++test('B25P-03 POS-1: identity transform preserves exact vertex SHA256', () => {
++  const res = buildBeveledSubpartGeometry({ widthM: 0.24, height: 0.06, depthM: 0.12, bevelM: 0.01 });
++  const out = applyManualPartTransform(res.geometry, {});
++  assert.equal(sha32(out.getAttribute('position').array), sha32(res.geometry.getAttribute('position').array));
++  assert.notEqual(out, res.geometry);
++});
++test('B25P-03 POS-2: translation shifts boundingBox exactly without mutating source', () => {
++  const res = buildBeveledSubpartGeometry({ widthM: 0.24, height: 0.06, depthM: 0.12, bevelM: 0.01 });
++  const origMaxX = res.geometry.boundingBox.max.x;
++  const out = applyManualPartTransform(res.geometry, { translation: [3, 2, -1] });
++  assert.ok(Math.abs(out.boundingBox.max.x - (origMaxX + 3)) < 1e-6);
++  assert.equal(res.geometry.boundingBox.max.x, origMaxX);
++});
++test('B25P-03 POS-3: yaw PI/2 swaps X and Z extents symmetrically', () => {
++  const res = buildBeveledSubpartGeometry({ widthM: 0.24, height: 0.06, depthM: 0.12, bevelM: 0.01 });
++  const out = applyManualPartTransform(res.geometry, { yawRad: Math.PI / 2 });
++  const wx = out.boundingBox.max.x - out.boundingBox.min.x;
++  const wz = out.boundingBox.max.z - out.boundingBox.min.z;
++  assert.ok(Math.abs(wx - 0.12) < 1e-5);
++  assert.ok(Math.abs(wz - 0.24) < 1e-5);
++});
++test('B25P-03 POS-4: tiltRad tilts normals and preserves healthy volume', () => {
++  const res = buildBeveledSubpartGeometry({ widthM: 0.3, height: 0.1, depthM: 0.15, bevelM: 0.01 });
++  const out = applyManualPartTransform(res.geometry, { tiltRad: 0.35, yawRad: 0.4 });
++  assert.equal(verifyBevelGeometryHealth(out).healthy, true);
++});
++test('B25P-03 POS-5: transformed normals remain unit length', () => {
++  const res = buildBeveledSubpartGeometry({ widthM: 0.3, height: 0.1, depthM: 0.15, bevelM: 0.01 });
++  const out = applyManualPartTransform(res.geometry, { yawRad: 1.1, tiltRad: -0.25, translation: [1, 2, 3] });
++  const n = out.getAttribute('normal');
++  for (let i = 0; i < n.count; i++) {
++    assert.ok(Math.abs(Math.hypot(n.getX(i), n.getY(i), n.getZ(i)) - 1) < 1e-5);
++  }
++});
++test('B25P-03 POS-6: transform preserves aUv, aCol, and aSem buffers verbatim', () => {
++  const res = buildBeveledSubpartGeometry({ widthM: 0.24, height: 0.06, depthM: 0.12, bevelM: 0.01, colorRgb: [0.3, 0.4, 0.5], semVec: [2, 99, 0, 0] });
++  const out = applyManualPartTransform(res.geometry, { yawRad: 0.7, translation: [5, 1, -2] });
++  assert.equal(sha32(out.getAttribute('aUv').array), sha32(res.geometry.getAttribute('aUv').array));
++  assert.equal(sha32(out.getAttribute('aCol').array), sha32(res.geometry.getAttribute('aCol').array));
++  assert.equal(sha32(out.getAttribute('aSem').array), sha32(res.geometry.getAttribute('aSem').array));
++});
++test('B25P-03 POS-7: yaw 2*PI reproduces original bounding box within float precision', () => {
++  const res = buildBeveledSubpartGeometry({ widthM: 0.24, height: 0.06, depthM: 0.12, bevelM: 0.01 });
++  const out = applyManualPartTransform(res.geometry, { yawRad: Math.PI * 2 });
++  assert.ok(Math.abs(out.boundingBox.max.x - res.geometry.boundingBox.max.x) < 1e-5);
++  assert.ok(Math.abs(out.boundingBox.max.z - res.geometry.boundingBox.max.z) < 1e-5);
++});
++test('B25P-03 POS-8: negative tiltRad works cleanly and keeps volume positive', () => {
++  const res = buildBeveledSubpartGeometry({ widthM: 0.4, height: 0.1, depthM: 0.2, bevelM: 0.015 });
++  const out = applyManualPartTransform(res.geometry, { tiltRad: -Math.PI / 4 });
++  assert.equal(verifyBevelGeometryHealth(out).healthy, true);
++});
++
++test('B25P-03 NEG-1: null geometry rejects INVALID_GEOMETRY', () => {
++  assert.throws(() => applyManualPartTransform(null, {}), /INVALID_GEOMETRY/);
++});
++test('B25P-03 NEG-2: array transform rejects INVALID_TRANSFORM', () => {
++  const res = buildBeveledSubpartGeometry({ widthM: 0.2, height: 0.2, depthM: 0.2 });
++  assert.throws(() => applyManualPartTransform(res.geometry, []), /INVALID_TRANSFORM/);
++});
++test('B25P-03 NEG-3: null transform rejects INVALID_TRANSFORM', () => {
++  const res = buildBeveledSubpartGeometry({ widthM: 0.2, height: 0.2, depthM: 0.2 });
++  assert.throws(() => applyManualPartTransform(res.geometry, null), /INVALID_TRANSFORM/);
++});
++test('B25P-03 NEG-4: NaN yawRad rejects INVALID_YAW_RAD', () => {
++  const res = buildBeveledSubpartGeometry({ widthM: 0.2, height: 0.2, depthM: 0.2 });
++  assert.throws(() => applyManualPartTransform(res.geometry, { yawRad: NaN }), /INVALID_YAW_RAD/);
++});
++test('B25P-03 NEG-5: Infinity yawRad rejects INVALID_YAW_RAD', () => {
++  const res = buildBeveledSubpartGeometry({ widthM: 0.2, height: 0.2, depthM: 0.2 });
++  assert.throws(() => applyManualPartTransform(res.geometry, { yawRad: Infinity }), /INVALID_YAW_RAD/);
++});
++test('B25P-03 NEG-6: tiltRad > PI/2 rejects INVALID_TILT_RAD', () => {
++  const res = buildBeveledSubpartGeometry({ widthM: 0.2, height: 0.2, depthM: 0.2 });
++  assert.throws(() => applyManualPartTransform(res.geometry, { tiltRad: Math.PI }), /INVALID_TILT_RAD/);
++});
++test('B25P-03 NEG-7: tiltRad < -PI/2 rejects INVALID_TILT_RAD', () => {
++  const res = buildBeveledSubpartGeometry({ widthM: 0.2, height: 0.2, depthM: 0.2 });
++  assert.throws(() => applyManualPartTransform(res.geometry, { tiltRad: -2 }), /INVALID_TILT_RAD/);
++});
++test('B25P-03 NEG-8: NaN tiltRad rejects INVALID_TILT_RAD', () => {
++  const res = buildBeveledSubpartGeometry({ widthM: 0.2, height: 0.2, depthM: 0.2 });
++  assert.throws(() => applyManualPartTransform(res.geometry, { tiltRad: NaN }), /INVALID_TILT_RAD/);
++});
++test('B25P-03 NEG-9: translation length 2 rejects INVALID_TRANSLATION', () => {
++  const res = buildBeveledSubpartGeometry({ widthM: 0.2, height: 0.2, depthM: 0.2 });
++  assert.throws(() => applyManualPartTransform(res.geometry, { translation: [1, 2] }), /INVALID_TRANSLATION/);
++});
++test('B25P-03 NEG-10: translation with NaN rejects INVALID_TRANSLATION', () => {
++  const res = buildBeveledSubpartGeometry({ widthM: 0.2, height: 0.2, depthM: 0.2 });
++  assert.throws(() => applyManualPartTransform(res.geometry, { translation: [0, NaN, 0] }), /INVALID_TRANSLATION/);
++});
++test('B25P-03 NEG-11: translation string rejects INVALID_TRANSLATION', () => {
++  const res = buildBeveledSubpartGeometry({ widthM: 0.2, height: 0.2, depthM: 0.2 });
++  assert.throws(() => applyManualPartTransform(res.geometry, { translation: '0,0,0' }), /INVALID_TRANSLATION/);
++});
++test('B25P-03 NEG-12: empty BufferGeometry without position rejects INVALID_GEOMETRY', () => {
++  assert.throws(() => applyManualPartTransform(new BufferGeometry(), {}), /INVALID_GEOMETRY/);
++});
++
++// =========================================================================
++// B25P-04 (P1, VW-671/431): Real face metadata & zero-bevel parity (8 pos + 12 neg)
++// =========================================================================
++test('B25P-04 POS-1: metadata reports all 6 required shader attributes', () => {
++  const res = buildBeveledSubpartGeometry({ widthM: 0.24, height: 0.06, depthM: 0.12, bevelM: 0.01 });
++  const m = inspectBevelFaceMetadata(res);
++  assert.deepEqual(m.attributes, ['position', 'normal', 'aCol', 'aUv', 'aSem', 'color']);
++});
++test('B25P-04 POS-2: custom concrete colorRgb preserved without terracotta override', () => {
++  const res = buildBeveledSubpartGeometry({ widthM: 0.3, height: 0.2, depthM: 0.2, bevelM: 0.015, colorRgb: [0.55, 0.56, 0.58], semVec: [2, 12, 0, 0] });
++  const m = inspectBevelFaceMetadata(res);
++  assert.equal(m.uniformCol, true);
++  assert.ok(Math.abs(m.colorRgb[0] - 0.55) < 1e-6);
++  assert.equal(m.semVec[0], 2);
++});
++test('B25P-04 POS-3: chamfer faces inherit wood aSem tuple verbatim', () => {
++  const res = buildBeveledSubpartGeometry({ widthM: 0.4, height: 0.1, depthM: 0.1, bevelM: 0.01, colorRgb: [0.6, 0.42, 0.25], semVec: [0, 7, 1, 0] });
++  const m = inspectBevelFaceMetadata(res);
++  assert.equal(m.uniformSem, true);
++  assert.deepEqual(m.semVec, [0, 7, 1, 0]);
++});
++test('B25P-04 POS-4: metal aSem preserved across beveled geometry', () => {
++  const res = buildBeveledSubpartGeometry({ widthM: 0.2, height: 0.2, depthM: 0.2, bevelM: 0.01, colorRgb: [0.7, 0.72, 0.75], semVec: [3, 42, 0, 0] });
++  const m = inspectBevelFaceMetadata(res);
++  assert.deepEqual(m.semVec, [3, 42, 0, 0]);
++});
++test('B25P-04 POS-5: glass aSem preserved across zero-bevel 12-tri fallback', () => {
++  const res = buildBeveledSubpartGeometry({ widthM: 0.5, height: 0.8, depthM: 0.02, bevelM: 0, colorRgb: [0.75, 0.85, 0.92], semVec: [4, 5, 0, 0] });
++  const m = inspectBevelFaceMetadata(res);
++  assert.equal(m.triangles, 12);
++  assert.deepEqual(m.semVec, [4, 5, 0, 0]);
++});
++test('B25P-04 POS-6: UV bounds span real physical dimensions', () => {
++  const res = buildBeveledSubpartGeometry({ widthM: 0.4, height: 0.2, depthM: 0.3, bevelM: 0 });
++  const m = inspectBevelFaceMetadata(res);
++  assert.ok(m.uvBounds.uMax > m.uvBounds.uMin);
++  assert.ok(m.uvBounds.vMax > m.uvBounds.vMin);
++});
++test('B25P-04 POS-7: zero-bevel path matches deterministic 6-buffer parity across calls', () => {
++  const a = buildBeveledSubpartGeometry({ widthM: 0.24, height: 0.06, depthM: 0.12, bevelM: 0, colorRgb: [0.4, 0.5, 0.6], semVec: [1, 3, 0, 129] });
++  const b = buildBeveledSubpartGeometry({ widthM: 0.24, height: 0.06, depthM: 0.12, bevelM: 0, colorRgb: [0.4, 0.5, 0.6], semVec: [1, 3, 0, 129] });
++  for (const attr of ['position', 'normal', 'aCol', 'aUv', 'aSem', 'color']) {
++    assert.equal(sha32(a.geometry.getAttribute(attr).array), sha32(b.geometry.getAttribute(attr).array));
++  }
++});
++test('B25P-04 POS-8: tile phase marker aSem[3]=129 survives beveling', () => {
++  const res = buildBeveledSubpartGeometry({ widthM: 0.24, height: 0.06, depthM: 0.12, bevelM: 0.015, semVec: [1, 17, 0, 129] });
++  assert.equal(inspectBevelFaceMetadata(res).semVec[3], 129);
++});
++
++test('B25P-04 NEG-1: inspectBevelFaceMetadata rejects null', () => {
++  assert.throws(() => inspectBevelFaceMetadata(null), /INVALID_BEVEL_RESULT/);
++});
++test('B25P-04 NEG-2: inspectBevelFaceMetadata rejects missing geometry', () => {
++  assert.throws(() => inspectBevelFaceMetadata({}), /INVALID_BEVEL_RESULT/);
++});
++test('B25P-04 NEG-3: missing aCol rejects MISSING_ATTR:aCol', () => {
++  const g = new BufferGeometry();
++  g.setAttribute('position', new BufferAttribute(new Float32Array(9), 3));
++  g.setAttribute('normal', new BufferAttribute(new Float32Array(9), 3));
++  assert.throws(() => inspectBevelFaceMetadata({ geometry: g, triangles: 1, bevelApplied: false }), /MISSING_ATTR:aCol/);
++});
++test('B25P-04 NEG-4: missing aSem rejects MISSING_ATTR:aSem', () => {
++  const res = buildBeveledSubpartGeometry({ widthM: 0.2, height: 0.2, depthM: 0.2 });
++  res.geometry.deleteAttribute('aSem');
++  assert.throws(() => inspectBevelFaceMetadata(res), /MISSING_ATTR:aSem/);
++});
++test('B25P-04 NEG-5: missing aUv rejects MISSING_ATTR:aUv', () => {
++  const res = buildBeveledSubpartGeometry({ widthM: 0.2, height: 0.2, depthM: 0.2 });
++  res.geometry.deleteAttribute('aUv');
++  assert.throws(() => inspectBevelFaceMetadata(res), /MISSING_ATTR:aUv/);
++});
++test('B25P-04 NEG-6: missing color rejects MISSING_ATTR:color', () => {
++  const res = buildBeveledSubpartGeometry({ widthM: 0.2, height: 0.2, depthM: 0.2 });
++  res.geometry.deleteAttribute('color');
++  assert.throws(() => inspectBevelFaceMetadata(res), /MISSING_ATTR:color/);
++});
++test('B25P-04 NEG-7: missing normal rejects MISSING_ATTR:normal', () => {
++  const res = buildBeveledSubpartGeometry({ widthM: 0.2, height: 0.2, depthM: 0.2 });
++  res.geometry.deleteAttribute('normal');
++  assert.throws(() => inspectBevelFaceMetadata(res), /MISSING_ATTR:normal/);
++});
++test('B25P-04 NEG-8: missing position rejects MISSING_ATTR:position', () => {
++  const res = buildBeveledSubpartGeometry({ widthM: 0.2, height: 0.2, depthM: 0.2 });
++  res.geometry.deleteAttribute('position');
++  assert.throws(() => inspectBevelFaceMetadata(res), /MISSING_ATTR:position/);
++});
++test('B25P-04 NEG-9: mutated single vertex aCol flagged uniformCol=false', () => {
++  const res = buildBeveledSubpartGeometry({ widthM: 0.2, height: 0.2, depthM: 0.2, colorRgb: [0.5, 0.5, 0.5] });
++  res.geometry.getAttribute('aCol').setX(0, 0.99);
++  assert.equal(inspectBevelFaceMetadata(res).uniformCol, false);
++});
++test('B25P-04 NEG-10: mutated single vertex aSem flagged uniformSem=false', () => {
++  const res = buildBeveledSubpartGeometry({ widthM: 0.2, height: 0.2, depthM: 0.2, semVec: [1, 2, 0, 0] });
++  res.geometry.getAttribute('aSem').setX(0, 9);
++  assert.equal(inspectBevelFaceMetadata(res).uniformSem, false);
++});
++test('B25P-04 NEG-11: unknown face in lockedFaces rejects UNKNOWN_FACE', () => {
++  assert.throws(() => buildBeveledSubpartGeometry({ widthM: 0.2, height: 0.2, depthM: 0.2, lockedFaces: ['top'] }), /UNKNOWN_FACE/);
++});
++test('B25P-04 NEG-12: invalid bevelM negative rejects INVALID_BEVEL_M', () => {
++  assert.throws(() => buildBeveledSubpartGeometry({ widthM: 0.2, height: 0.2, depthM: 0.2, bevelM: -0.005 }), /INVALID_BEVEL_M/);
++});
+diff --git a/tools/creative_corner/subpart_bevel_geom.mjs b/tools/creative_corner/subpart_bevel_geom.mjs
+index 7c62cd2..12aa4ce 100644
+--- a/tools/creative_corner/subpart_bevel_geom.mjs
++++ b/tools/creative_corner/subpart_bevel_geom.mjs
+@@ -192,3 +192,184 @@ export function buildBeveledSubpartGeometry(spec) {
+     triangleDelta: triangles - 12,
+   };
+ }
++
++/**
++ * B25P-02 (P1, VW-621/635): Verify triangle winding, non-zero area, signed volume,
++ * and finite bounds on any BufferGeometry produced by buildBeveledSubpartGeometry.
++ */
++export function verifyBevelGeometryHealth(geometry) {
++  if (!geometry || !geometry.getAttribute || !geometry.getAttribute('position')) {
++    throw Error('INVALID_GEOMETRY');
++  }
++  const pos = geometry.getAttribute('position');
++  const norm = geometry.getAttribute('normal');
++  const idx = geometry.index;
++  if (!idx || idx.count === 0 || idx.count % 3 !== 0) {
++    throw Error('INVALID_INDEX_BUFFER');
++  }
++  const triCount = idx.count / 3;
++  let degenerateCount = 0;
++  let flippedNormalCount = 0;
++  let signedVolume = 0;
++  let minArea = Infinity;
++  let totalArea = 0;
++
++  for (let i = 0; i < pos.count; i++) {
++    if (!Number.isFinite(pos.getX(i)) || !Number.isFinite(pos.getY(i)) || !Number.isFinite(pos.getZ(i))) {
++      throw Error(`NON_FINITE_VERTEX:${i}`);
++    }
++  }
++
++  for (let t = 0; t < triCount; t++) {
++    const i0 = idx.getX(t * 3);
++    const i1 = idx.getX(t * 3 + 1);
++    const i2 = idx.getX(t * 3 + 2);
++    const ax = pos.getX(i0), ay = pos.getY(i0), az = pos.getZ(i0);
++    const bx = pos.getX(i1), by = pos.getY(i1), bz = pos.getZ(i1);
++    const cx = pos.getX(i2), cy = pos.getY(i2), cz = pos.getZ(i2);
++
++    const e1x = bx - ax, e1y = by - ay, e1z = bz - az;
++    const e2x = cx - ax, e2y = cy - ay, e2z = cz - az;
++    const nx = e1y * e2z - e1z * e2y;
++    const ny = e1z * e2x - e1x * e2z;
++    const nz = e1x * e2y - e1y * e2x;
++    const area = 0.5 * Math.hypot(nx, ny, nz);
++    if (area <= 1e-10) degenerateCount++;
++    if (area < minArea) minArea = area;
++    totalArea += area;
++
++    // Signed tetrahedron volume contribution
++    signedVolume += (
++      ax * (by * cz - bz * cy) -
++      ay * (bx * cz - bz * cx) +
++      az * (bx * cy - by * cx)
++    ) / 6;
++
++    if (norm && area > 1e-10) {
++      const mx = (norm.getX(i0) + norm.getX(i1) + norm.getX(i2)) / 3;
++      const my = (norm.getY(i0) + norm.getY(i1) + norm.getY(i2)) / 3;
++      const mz = (norm.getZ(i0) + norm.getZ(i1) + norm.getZ(i2)) / 3;
++      const dot = nx * mx + ny * my + nz * mz;
++      if (dot < -1e-7) flippedNormalCount++;
++    }
++  }
++
++  return {
++    triCount,
++    degenerateCount,
++    flippedNormalCount,
++    signedVolume,
++    minArea: minArea === Infinity ? 0 : minArea,
++    totalArea,
++    healthy: degenerateCount === 0 && flippedNormalCount === 0 && signedVolume > 1e-10,
++  };
++}
++
++/**
++ * B25P-03 (P1, VW-635/637): Transform local bevel geometry into manualPart world frame
++ * (yawRad in XZ + optional tiltRad around local X + translation [tx, ty, tz]).
++ * Returns a NEW cloned BufferGeometry; never mutates the input geometry or anchor spec.
++ */
++export function applyManualPartTransform(geometry, transform = {}) {
++  if (!geometry || !geometry.getAttribute || !geometry.getAttribute('position')) {
++    throw Error('INVALID_GEOMETRY');
++  }
++  if (!transform || typeof transform !== 'object' || Array.isArray(transform)) {
++    throw Error('INVALID_TRANSFORM');
++  }
++  const {
++    yawRad = 0,
++    tiltRad = 0,
++    translation = [0, 0, 0],
++  } = transform;
++  if (!Number.isFinite(yawRad)) throw Error('INVALID_YAW_RAD');
++  if (!Number.isFinite(tiltRad) || Math.abs(tiltRad) > Math.PI / 2 + 1e-9) {
++    throw Error('INVALID_TILT_RAD');
++  }
++  if (!Array.isArray(translation) || translation.length !== 3 || !translation.every(Number.isFinite)) {
++    throw Error('INVALID_TRANSLATION');
++  }
++
++  const out = geometry.clone();
++  const pos = out.getAttribute('position');
++  const norm = out.getAttribute('normal');
++  const cy = Math.cos(yawRad), sy = Math.sin(yawRad);
++  const ct = Math.cos(tiltRad), st = Math.sin(tiltRad);
++  const [tx, ty, tz] = translation;
++
++  const xformVec = (x, y, z) => {
++    // Tilt around local X
++    const y1 = y * ct - z * st;
++    const z1 = y * st + z * ct;
++    // Yaw in bakeSector XZ frame: local +X = (cos, -sin), local +Z = (sin, cos)
++    const x2 = x * cy + z1 * sy;
++    const z2 = -x * sy + z1 * cy;
++    return [x2, y1, z2];
++  };
++
++  for (let i = 0; i < pos.count; i++) {
++    const [rx, ry, rz] = xformVec(pos.getX(i), pos.getY(i), pos.getZ(i));
++    pos.setXYZ(i, rx + tx, ry + ty, rz + tz);
++    if (norm) {
++      const [nx, ny, nz] = norm3(...xformVec(norm.getX(i), norm.getY(i), norm.getZ(i)));
++      norm.setXYZ(i, nx, ny, nz);
++    }
++  }
++  pos.needsUpdate = true;
++  if (norm) norm.needsUpdate = true;
++  out.computeBoundingBox();
++  out.computeBoundingSphere();
++  return out;
++}
++
++/**
++ * B25P-04 (P1, VW-671/431): Summarize real face metadata (aUv range, aSem tuple, aCol tuple)
++ * across the geometry so consumers can verify no default clay/terracotta override occurred.
++ */
++export function inspectBevelFaceMetadata(result) {
++  if (!result || !result.geometry) throw Error('INVALID_BEVEL_RESULT');
++  const g = result.geometry;
++  const required = ['position', 'normal', 'aCol', 'aUv', 'aSem', 'color'];
++  for (const name of required) {
++    if (!g.getAttribute(name)) throw Error(`MISSING_ATTR:${name}`);
++  }
++  const aCol = g.getAttribute('aCol');
++  const aSem = g.getAttribute('aSem');
++  const aUv = g.getAttribute('aUv');
++  let uMin = Infinity, uMax = -Infinity, vMin = Infinity, vMax = -Infinity;
++  for (let i = 0; i < aUv.count; i++) {
++    const u = aUv.getX(i), v = aUv.getY(i);
++    if (u < uMin) uMin = u;
++    if (u > uMax) uMax = u;
++    if (v < vMin) vMin = v;
++    if (v > vMax) vMax = v;
++  }
++  const firstCol = [aCol.getX(0), aCol.getY(0), aCol.getZ(0)];
++  const firstSem = [aSem.getX(0), aSem.getY(0), aSem.getZ(0), aSem.getW(0)];
++  let uniformCol = true;
++  let uniformSem = true;
++  for (let i = 1; i < aCol.count; i++) {
++    if (
++      Math.abs(aCol.getX(i) - firstCol[0]) > 1e-6 ||
++      Math.abs(aCol.getY(i) - firstCol[1]) > 1e-6 ||
++      Math.abs(aCol.getZ(i) - firstCol[2]) > 1e-6
++    ) uniformCol = false;
++    if (
++      Math.abs(aSem.getX(i) - firstSem[0]) > 1e-6 ||
++      Math.abs(aSem.getY(i) - firstSem[1]) > 1e-6 ||
++      Math.abs(aSem.getZ(i) - firstSem[2]) > 1e-6 ||
++      Math.abs(aSem.getW(i) - firstSem[3]) > 1e-6
++    ) uniformSem = false;
++  }
++  return {
++    attributes: required,
++    vertexCount: g.getAttribute('position').count,
++    triangles: result.triangles,
++    bevelApplied: result.bevelApplied,
++    colorRgb: firstCol,
++    semVec: firstSem,
++    uniformCol,
++    uniformSem,
++    uvBounds: { uMin, uMax, vMin, vMax },
++  };
++}
+-- 
+2.39.5
+

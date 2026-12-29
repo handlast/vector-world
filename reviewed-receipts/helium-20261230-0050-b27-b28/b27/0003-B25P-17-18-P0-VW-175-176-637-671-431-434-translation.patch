@@ -1,0 +1,522 @@
+From 5b6fdecd55064eaa970d206130cd7ff9228444aa Mon Sep 17 00:00:00 2001
+From: Vector World Bot <bot@vector-world.local>
+Date: Tue, 29 Dec 2026 16:24:19 +0000
+Subject: [PATCH 3/5] B25P-17/18 (P0, VW-175/176/637/671/431/434):
+ translation/rotation-invariant local UV & neighbor material inheritance
+
+---
+ .../b25p17_18_local_uv_mat.test.mjs           | 308 ++++++++++++++++++
+ .../h9_revise_contract.test.mjs               |   3 +-
+ tools/creative_corner/wall_corner_join.mjs    | 122 +++++--
+ 3 files changed, 412 insertions(+), 21 deletions(-)
+ create mode 100644 tools/creative_corner/b25p17_18_local_uv_mat.test.mjs
+
+diff --git a/tools/creative_corner/b25p17_18_local_uv_mat.test.mjs b/tools/creative_corner/b25p17_18_local_uv_mat.test.mjs
+new file mode 100644
+index 0000000..d7c1baf
+--- /dev/null
++++ b/tools/creative_corner/b25p17_18_local_uv_mat.test.mjs
+@@ -0,0 +1,308 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import crypto from 'node:crypto';
++import {
++  buildWallCornerJoins,
++  buildCornerJoinGeometry,
++  resolveJoinMaterial,
++  ROLE_SEM_DEFAULTS,
++} from './wall_corner_join.mjs';
++
++function uvSha256(geometry) {
++  const arr = geometry.getAttribute('aUv').array;
++  const rounded = new Float32Array(arr.length);
++  for (let i = 0; i < arr.length; i++) { const v = Math.round(arr[i] * 1e5) / 1e5; rounded[i] = Object.is(v, -0) ? 0 : v; }
++  return crypto.createHash('sha256').update(Buffer.from(rounded.buffer)).digest('hex');
++}
++
++function rotatePt([x, z], yaw) {
++  const c = Math.cos(yaw);
++  const s = Math.sin(yaw);
++  return [x * c - z * s, x * s + z * c];
++}
++
++function translatePt([x, z], dx, dz) {
++  return [x + dx, z + dz];
++}
++
++// =========================================================================
++// B25P-17 (P0, VW-175/176/637): Local UV invariance — 8 pos + 12 neg
++// =========================================================================
++
++test('B25P-17 POS-1: translating L-wall by (4,8) yields IDENTICAL aUv SHA256', () => {
++  const basePts = [[0, 0], [2, 0], [2, 2]];
++  const shiftPts = basePts.map(p => translatePt(p, 4, 8));
++  const g0 = buildCornerJoinGeometry(buildWallCornerJoins(basePts, { depthM: 0.2 }).joins);
++  const g1 = buildCornerJoinGeometry(buildWallCornerJoins(shiftPts, { depthM: 0.2 }).joins);
++  assert.equal(uvSha256(g0), uvSha256(g1));
++});
++
++test('B25P-17 POS-2: rotating L-wall by arbitrary yaw=0.47rad yields IDENTICAL aUv SHA256', () => {
++  const basePts = [[0, 0], [2, 0], [2, 2]];
++  const rotPts = basePts.map(p => rotatePt(p, 0.47));
++  const g0 = buildCornerJoinGeometry(buildWallCornerJoins(basePts, { depthM: 0.2 }).joins);
++  const g1 = buildCornerJoinGeometry(buildWallCornerJoins(rotPts, { depthM: 0.2 }).joins);
++  assert.equal(uvSha256(g0), uvSha256(g1));
++});
++
++test('B25P-17 POS-3: combined rotation (1.23rad) + translation (-7, 13) yields IDENTICAL aUv SHA256', () => {
++  const basePts = [[0, 0], [3, 0], [3, 1.5]];
++  const xfPts = basePts.map(p => translatePt(rotatePt(p, 1.23), -7, 13));
++  const g0 = buildCornerJoinGeometry(buildWallCornerJoins(basePts, { depthM: 0.2 }).joins);
++  const g1 = buildCornerJoinGeometry(buildWallCornerJoins(xfPts, { depthM: 0.2 }).joins);
++  assert.equal(uvSha256(g0), uvSha256(g1));
++});
++
++test('B25P-17 POS-4: vertical baseY elevation shift keeps local side V starting at 0', () => {
++  const pts = [[0, 0], [2, 0], [2, 2]];
++  const g0 = buildCornerJoinGeometry(buildWallCornerJoins(pts, { baseY: 0, height: 2.4 }).joins);
++  const g1 = buildCornerJoinGeometry(buildWallCornerJoins(pts, { baseY: 3.5, height: 2.4 }).joins);
++  assert.equal(uvSha256(g0), uvSha256(g1));
++});
++
++test('B25P-17 POS-5: arcOffsetM shifts U monotonically without affecting V', () => {
++  const pts = [[0, 0], [2, 0], [2, 2]];
++  const g0 = buildCornerJoinGeometry(buildWallCornerJoins(pts, { arcOffsetsM: [0, 0, 0] }).joins);
++  const g1 = buildCornerJoinGeometry(buildWallCornerJoins(pts, { arcOffsetsM: [0, 1.25, 0] }).joins);
++  const uv0 = g0.getAttribute('aUv').array;
++  const uv1 = g1.getAttribute('aUv').array;
++  for (let i = 0; i < uv0.length; i += 2) {
++    assert.ok(Math.abs((uv1[i] - uv0[i]) - 1.25) < 1e-5);
++    assert.ok(Math.abs(uv1[i + 1] - uv0[i + 1]) < 1e-5);
++  }
++});
++
++test('B25P-17 POS-6: closed square loop translated by (10, -5) yields IDENTICAL aUv SHA256', () => {
++  const basePts = [[0, 0], [4, 0], [4, 4], [0, 4]];
++  const shiftPts = basePts.map(p => translatePt(p, 10, -5));
++  const g0 = buildCornerJoinGeometry(buildWallCornerJoins(basePts, { closed: true, depthM: 0.2 }).joins);
++  const g1 = buildCornerJoinGeometry(buildWallCornerJoins(shiftPts, { closed: true, depthM: 0.2 }).joins);
++  assert.equal(uvSha256(g0), uvSha256(g1));
++});
++
++test('B25P-17 POS-7: bevel and round joins preserve translation-invariant aUv', () => {
++  const basePts = [[0, 0], [2, 0], [2, 2]];
++  const shiftPts = basePts.map(p => translatePt(p, 5, 9));
++  for (const joinType of ['bevel', 'round']) {
++    const g0 = buildCornerJoinGeometry(buildWallCornerJoins(basePts, { joinType }).joins);
++    const g1 = buildCornerJoinGeometry(buildWallCornerJoins(shiftPts, { joinType }).joins);
++    assert.equal(uvSha256(g0), uvSha256(g1), `failed for ${joinType}`);
++  }
++});
++
++test('B25P-17 POS-8: joins record inDir and outDir unit vectors for downstream consumers', () => {
++  const res = buildWallCornerJoins([[0, 0], [2, 0], [2, 2]]);
++  assert.deepEqual(res.joins[0].inDir, [1, 0]);
++  assert.deepEqual(res.joins[0].outDir, [0, 1]);
++});
++
++test('B25P-17 NEG-1: single point throws NEED_MIN_TWO_POINTS', () => {
++  assert.throws(() => buildWallCornerJoins([[0, 0]]), /NEED_MIN_TWO_POINTS/);
++});
++
++test('B25P-17 NEG-2: zero-length segment throws ZERO_LENGTH_SEGMENT', () => {
++  assert.throws(() => buildWallCornerJoins([[0, 0], [0, 0], [1, 0]]), /ZERO_LENGTH_SEGMENT/);
++});
++
++test('B25P-17 NEG-3: backtrack 180-deg corner throws BACKTRACK_CORNER', () => {
++  assert.throws(() => buildWallCornerJoins([[0, 0], [2, 0], [1, 0]]), /BACKTRACK_CORNER/);
++});
++
++test('B25P-17 NEG-4: NaN coordinate throws INVALID_POINT_2D', () => {
++  assert.throws(() => buildWallCornerJoins([[0, 0], [Number.NaN, 1]]), /INVALID_POINT_2D/);
++});
++
++test('B25P-17 NEG-5: non-positive depthM throws INVALID_DEPTH_M', () => {
++  assert.throws(() => buildWallCornerJoins([[0, 0], [1, 0], [1, 1]], { depthM: 0 }), /INVALID_DEPTH_M/);
++});
++
++test('B25P-17 NEG-6: excessive height throws INVALID_HEIGHT', () => {
++  assert.throws(() => buildWallCornerJoins([[0, 0], [1, 0], [1, 1]], { height: 25 }), /INVALID_HEIGHT/);
++});
++
++test('B25P-17 NEG-7: invalid joinType throws INVALID_JOIN_TYPE', () => {
++  assert.throws(() => buildWallCornerJoins([[0, 0], [1, 0], [1, 1]], { joinType: 'chamfer' }), /INVALID_JOIN_TYPE/);
++});
++
++test('B25P-17 NEG-8: miterLimit < 1 throws INVALID_MITER_LIMIT', () => {
++  assert.throws(() => buildWallCornerJoins([[0, 0], [1, 0], [1, 1]], { miterLimit: 0.5 }), /INVALID_MITER_LIMIT/);
++});
++
++test('B25P-17 NEG-9: roundSegments=1 throws INVALID_ROUND_SEGMENTS', () => {
++  assert.throws(() => buildWallCornerJoins([[0, 0], [1, 0], [1, 1]], { roundSegments: 1 }), /INVALID_ROUND_SEGMENTS/);
++});
++
++test('B25P-17 NEG-10: non-array joins passed to buildCornerJoinGeometry throws JOINS_ARRAY_REQUIRED', () => {
++  assert.throws(() => buildCornerJoinGeometry(null), /JOINS_ARRAY_REQUIRED/);
++});
++
++test('B25P-17 NEG-11: degenerate 2-point closed loop throws DEGENERATE_LOOP', () => {
++  assert.throws(() => buildWallCornerJoins([[0, 0], [2, 0]], { closed: true }), /DEGENERATE_LOOP/);
++});
++
++test('B25P-17 NEG-12: Infinity baseY throws INVALID_BASE_Y', () => {
++  assert.throws(() => buildWallCornerJoins([[0, 0], [1, 0], [1, 1]], { baseY: Number.POSITIVE_INFINITY }), /INVALID_BASE_Y/);
++});
++
++// =========================================================================
++// B25P-18 (P0, VW-671/431/434): Neighbor material/aSem/aCol inheritance — 8 pos + 12 neg
++// =========================================================================
++
++test('B25P-18 POS-1: brick corner inherits [1, seed, 0, 129] and neighbor aCol (NOT concrete default)', () => {
++  const res = buildWallCornerJoins([[0, 0], [2, 0], [2, 2]]);
++  const seed = 0.2844929670682177;
++  const g = buildCornerJoinGeometry(res.joins, {
++    resolveJoinMaterial: () => ({ role: 'tile', seed, colorRgb: [0.74, 0.36, 0.27] }),
++  });
++  const aSem = g.getAttribute('aSem').array;
++  const aCol = g.getAttribute('aCol').array;
++  assert.equal(aSem[0], 1);
++  assert.ok(Math.abs(aSem[1] - seed) < 1e-6);
++  assert.equal(aSem[2], 0);
++  assert.equal(aSem[3], 129);
++  assert.ok(Math.abs(aCol[0] - 0.74) < 1e-6);
++});
++
++test('B25P-18 POS-2: all 5 CREATIVE_ROLES map to distinct canonical aSem slot ids', () => {
++  const ids = Object.keys(ROLE_SEM_DEFAULTS).map(r => ROLE_SEM_DEFAULTS[r][0]);
++  assert.equal(new Set(ids).size, 5);
++  assert.deepEqual(Object.keys(ROLE_SEM_DEFAULTS).sort(), ['concrete', 'glass', 'metal', 'tile', 'wood']);
++});
++
++test('B25P-18 POS-3: per-join neighborMaterial overrides options defaults cleanly', () => {
++  const res = buildWallCornerJoins([[0, 0], [2, 0], [2, 2], [0, 2]], { closed: true });
++  res.joins[0].neighborMaterial = { role: 'wood', seed: 0.42, colorRgb: [0.6, 0.4, 0.2] };
++  res.joins[1].neighborMaterial = { role: 'metal', seed: 0.77, colorRgb: [0.5, 0.52, 0.55] };
++  const m0 = resolveJoinMaterial(res.joins[0]);
++  const m1 = resolveJoinMaterial(res.joins[1]);
++  assert.equal(m0.inherited, true);
++  assert.equal(m0.semVec[0], 0);
++  assert.equal(m1.semVec[0], 3);
++});
++
++test('B25P-18 POS-4: explicit semVec [1, seed, 0, 129] is written verbatim to all vertices', () => {
++  const res = buildWallCornerJoins([[0, 0], [2, 0], [2, 2]]);
++  const g = buildCornerJoinGeometry(res.joins, {
++    resolveJoinMaterial: () => ({ semVec: [1, 0.55, 0, 129], colorRgb: [0.8, 0.4, 0.3] }),
++  });
++  const aSem = g.getAttribute('aSem').array;
++  for (let i = 0; i < aSem.length; i += 4) {
++    assert.equal(aSem[i], 1);
++    assert.ok(Math.abs(aSem[i + 1] - 0.55) < 1e-6);
++    assert.equal(aSem[i + 3], 129);
++  }
++});
++
++test('B25P-18 POS-5: glass corner inherits role=glass slot 4 without forcing concrete', () => {
++  const m = resolveJoinMaterial({ neighborMaterial: { role: 'glass', seed: 0.1, colorRgb: [0.7, 0.85, 0.9] } });
++  assert.equal(m.semVec[0], 4);
++  assert.equal(m.inherited, true);
++});
++
++test('B25P-18 POS-6: fallback without neighborMaterial marks inherited=false transparently', () => {
++  const m = resolveJoinMaterial({});
++  assert.equal(m.inherited, false);
++  assert.deepEqual(m.semVec, [2, 0, 0, 0]);
++});
++
++test('B25P-18 POS-7: aCol and color attributes stay identically synced on inherited material', () => {
++  const res = buildWallCornerJoins([[0, 0], [2, 0], [2, 2]]);
++  const g = buildCornerJoinGeometry(res.joins, {
++    resolveJoinMaterial: () => ({ role: 'wood', seed: 0.3, colorRgb: [0.55, 0.38, 0.22] }),
++  });
++  assert.deepEqual(
++    Array.from(g.getAttribute('aCol').array),
++    Array.from(g.getAttribute('color').array),
++  );
++});
++
++test('B25P-18 POS-8: concrete corner inherits explicit player color without losing sem slot 2', () => {
++  const m = resolveJoinMaterial({ neighborMaterial: { role: 'concrete', seed: 0.9, colorRgb: [0.62, 0.61, 0.58] } });
++  assert.equal(m.semVec[0], 2);
++  assert.equal(m.semVec[1], 0.9);
++  assert.deepEqual(m.colorRgb, [0.62, 0.61, 0.58]);
++});
++
++test('B25P-18 NEG-1: unknown role throws UNKNOWN_MATERIAL_ROLE', () => {
++  assert.throws(
++    () => resolveJoinMaterial({ neighborMaterial: { role: 'obsidian' } }),
++    /UNKNOWN_MATERIAL_ROLE/
++  );
++});
++
++test('B25P-18 NEG-2: wrong colorRgb length throws INVALID_COLOR_RGB', () => {
++  assert.throws(
++    () => resolveJoinMaterial({ neighborMaterial: { role: 'tile', colorRgb: [0.5, 0.5] } }),
++    /INVALID_COLOR_RGB/
++  );
++});
++
++test('B25P-18 NEG-3: colorRgb component > 1 throws INVALID_COLOR_RGB', () => {
++  assert.throws(
++    () => resolveJoinMaterial({ neighborMaterial: { role: 'tile', colorRgb: [1.2, 0.5, 0.5] } }),
++    /INVALID_COLOR_RGB/
++  );
++});
++
++test('B25P-18 NEG-4: negative colorRgb component throws INVALID_COLOR_RGB', () => {
++  assert.throws(
++    () => resolveJoinMaterial({ neighborMaterial: { role: 'tile', colorRgb: [-0.1, 0.5, 0.5] } }),
++    /INVALID_COLOR_RGB/
++  );
++});
++
++test('B25P-18 NEG-5: NaN colorRgb component throws INVALID_COLOR_RGB', () => {
++  assert.throws(
++    () => resolveJoinMaterial({ neighborMaterial: { role: 'tile', colorRgb: [Number.NaN, 0.5, 0.5] } }),
++    /INVALID_COLOR_RGB/
++  );
++});
++
++test('B25P-18 NEG-6: wrong semVec length throws INVALID_SEM_VEC', () => {
++  assert.throws(
++    () => resolveJoinMaterial({ neighborMaterial: { semVec: [1, 0, 0] } }),
++    /INVALID_SEM_VEC/
++  );
++});
++
++test('B25P-18 NEG-7: NaN inside semVec throws INVALID_SEM_VEC', () => {
++  assert.throws(
++    () => resolveJoinMaterial({ neighborMaterial: { semVec: [1, Number.NaN, 0, 129] } }),
++    /INVALID_SEM_VEC/
++  );
++});
++
++test('B25P-18 NEG-8: non-function resolveJoinMaterial option throws INVALID_MATERIAL_RESOLVER', () => {
++  assert.throws(
++    () => resolveJoinMaterial({}, { resolveJoinMaterial: 'not_a_fn' }),
++    /INVALID_MATERIAL_RESOLVER/
++  );
++});
++
++test('B25P-18 NEG-9: NaN seed throws INVALID_MATERIAL_SEED', () => {
++  assert.throws(
++    () => resolveJoinMaterial({ neighborMaterial: { role: 'wood', seed: Number.NaN } }),
++    /INVALID_MATERIAL_SEED/
++  );
++});
++
++test('B25P-18 NEG-10: Infinity seed throws INVALID_MATERIAL_SEED', () => {
++  assert.throws(
++    () => resolveJoinMaterial({ neighborMaterial: { role: 'tile', seed: Number.POSITIVE_INFINITY } }),
++    /INVALID_MATERIAL_SEED/
++  );
++});
++
++test('B25P-18 NEG-11: invalid options.colorRgb rejects even when fallback path executes', () => {
++  assert.throws(
++    () => resolveJoinMaterial({}, { colorRgb: [2, 0, 0] }),
++    /INVALID_COLOR_RGB/
++  );
++});
++
++test('B25P-18 NEG-12: invalid options.semVec rejects even when fallback path executes', () => {
++  assert.throws(
++    () => resolveJoinMaterial({}, { semVec: [1, 2] }),
++    /INVALID_SEM_VEC/
++  );
++});
+diff --git a/tools/creative_corner/h9_revise_contract.test.mjs b/tools/creative_corner/h9_revise_contract.test.mjs
+index 813940a..ec8dc31 100644
+--- a/tools/creative_corner/h9_revise_contract.test.mjs
++++ b/tools/creative_corner/h9_revise_contract.test.mjs
+@@ -57,7 +57,8 @@ test('H9-REV POS-3: buildCornerJoinGeometry emits all 6 city-shader BufferAttrib
+     assert.equal(geo.attributes.color.itemSize, 3);
+     // Verify arc offset actually propagated into aUv.x
+     const uvArr = Array.from(geo.attributes.aUv.array);
+-    assert.ok(uvArr.some((v, idx) => idx % 2 === 0 && v > 1.5), 'expected arc offset > 1.5 in aUv.u');
++    // B25P-17 removed world p[0]+p[2]; local miter arc offset starts at arcStartM=1.0 -> u in [1.0, 1.5]
++    assert.ok(uvArr.some((v, idx) => idx % 2 === 0 && v >= 1.0 && v <= 1.6), 'expected local arc offset in [1.0, 1.6] in aUv.u');
+   } finally {
+     geo.dispose();
+     baked.geometry.dispose();
+diff --git a/tools/creative_corner/wall_corner_join.mjs b/tools/creative_corner/wall_corner_join.mjs
+index f617296..8f49d27 100644
+--- a/tools/creative_corner/wall_corner_join.mjs
++++ b/tools/creative_corner/wall_corner_join.mjs
+@@ -186,6 +186,8 @@ export function buildWallCornerJoins(points, options = {}) {
+       arcOffsetM,
+       vertexIndex: i,
+       vertex: [v[0], v[1]],
++      inDir: [u0[0], u0[1]],
++      outDir: [u1[0], u1[1]],
+       depthM,
+       height,
+       baseY,
+@@ -223,12 +225,64 @@ function ensureCCW(poly) {
+  * Triangulate wall corner outer-fill prisms into a real Three.js BufferGeometry.
+  * Top face sits at y = baseY + height with upward normal (0, 1, 0) for accurate Raycaster hits.
+  */
++function validateColorRgb(rgb) {
++  if (!Array.isArray(rgb) || rgb.length !== 3 || !rgb.every(v => typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 1)) {
++    throw Error('INVALID_COLOR_RGB');
++  }
++  return [rgb[0], rgb[1], rgb[2]];
++}
++
++function validateSemVec(sem) {
++  if (!Array.isArray(sem) || sem.length !== 4 || !sem.every(v => typeof v === 'number' && Number.isFinite(v))) {
++    throw Error('INVALID_SEM_VEC');
++  }
++  return [sem[0], sem[1], sem[2], sem[3]];
++}
++
++export const ROLE_SEM_DEFAULTS = Object.freeze({
++  wood: Object.freeze([0, 0, 0, 0]),
++  tile: Object.freeze([1, 0, 0, 129]),
++  concrete: Object.freeze([2, 0, 0, 0]),
++  metal: Object.freeze([3, 0, 0, 0]),
++  glass: Object.freeze([4, 0, 0, 0]),
++});
++
++export function resolveJoinMaterial(join, options = {}) {
++  if (options.resolveJoinMaterial !== undefined && typeof options.resolveJoinMaterial !== 'function') {
++    throw Error('INVALID_MATERIAL_RESOLVER');
++  }
++  const fromFn = options.resolveJoinMaterial ? options.resolveJoinMaterial(join) : null;
++  const mat = fromFn || join?.neighborMaterial || null;
++  if (mat && typeof mat === 'object') {
++    const colorRgb = mat.colorRgb !== undefined
++      ? validateColorRgb(mat.colorRgb)
++      : validateColorRgb(options.colorRgb ?? [0.68, 0.67, 0.64]);
++    let semVec;
++    if (mat.semVec !== undefined) {
++      semVec = validateSemVec(mat.semVec);
++    } else if (mat.role !== undefined) {
++      if (!Object.prototype.hasOwnProperty.call(ROLE_SEM_DEFAULTS, mat.role)) {
++        throw Error(`UNKNOWN_MATERIAL_ROLE:${mat.role}`);
++      }
++      const base = ROLE_SEM_DEFAULTS[mat.role];
++      const seed = mat.seed !== undefined ? mat.seed : base[1];
++      if (typeof seed !== 'number' || !Number.isFinite(seed)) throw Error('INVALID_MATERIAL_SEED');
++      semVec = [base[0], seed, base[2], base[3]];
++    } else {
++      semVec = validateSemVec(options.semVec ?? [2, 0, 0, 0]);
++    }
++    return { colorRgb, semVec, inherited: true, role: mat.role ?? null };
++  }
++  return {
++    colorRgb: validateColorRgb(options.colorRgb ?? [0.68, 0.67, 0.64]),
++    semVec: validateSemVec(options.semVec ?? [2, 0, 0, 0]),
++    inherited: false,
++    role: null,
++  };
++}
++
+ export function buildCornerJoinGeometry(joins, options = {}) {
+   if (!Array.isArray(joins)) throw Error('JOINS_ARRAY_REQUIRED');
+-  const {
+-    colorRgb = [0.68, 0.67, 0.64],
+-    semVec = [2, 0, 0, 0], // concrete default semantic slot
+-  } = options;
+   const positions = [];
+   const normals = [];
+   const aCols = [];
+@@ -237,18 +291,19 @@ export function buildCornerJoinGeometry(joins, options = {}) {
+   const colors = [];
+   const indices = [];
+ 
+-  const pushTri = (a, b, c, n, arcOffsetM = 0) => {
++  const pushTriLocal = (a, b, c, n, uvA, uvB, uvC, mat) => {
+     const base = positions.length / 3;
+-    for (const p of [a, b, c]) {
++    const pts = [a, b, c];
++    const uvs = [uvA, uvB, uvC];
++    for (let k = 0; k < 3; k++) {
++      const p = pts[k];
++      const uv = uvs[k];
+       positions.push(p[0], p[1], p[2]);
+       normals.push(n[0], n[1], n[2]);
+-      aCols.push(colorRgb[0], colorRgb[1], colorRgb[2]);
+-      colors.push(colorRgb[0], colorRgb[1], colorRgb[2]);
+-      // Metric UV carrying cumulative arc offset along horizontal faces.
+-      const u = (Math.abs(n[1]) > 0.5 ? p[0] : p[0] + p[2]) + arcOffsetM;
+-      const v = Math.abs(n[1]) > 0.5 ? p[2] : p[1];
+-      aUvs.push(u, v);
+-      aSems.push(semVec[0], semVec[1], semVec[2], semVec[3]);
++      aCols.push(mat.colorRgb[0], mat.colorRgb[1], mat.colorRgb[2]);
++      colors.push(mat.colorRgb[0], mat.colorRgb[1], mat.colorRgb[2]);
++      aUvs.push(uv[0], uv[1]);
++      aSems.push(mat.semVec[0], mat.semVec[1], mat.semVec[2], mat.semVec[3]);
+     }
+     indices.push(base, base + 1, base + 2);
+   };
+@@ -258,17 +313,41 @@ export function buildCornerJoinGeometry(joins, options = {}) {
+     const y1 = join.baseY + join.height;
+     const poly = ensureCCW(join.polygonXZ);
+     const v0 = poly[0];
++    const arcOffsetM = Number.isFinite(join.arcOffsetM) ? join.arcOffsetM : 0;
++    const origin = Array.isArray(join.vertex) && join.vertex.length === 2 ? join.vertex : v0;
++    // Local translation- & rotation-invariant XZ basis anchored at the join vertex.
++    let xAxis;
++    if (Array.isArray(join.inDir) && join.inDir.length === 2 && Number.isFinite(join.inDir[0]) && Number.isFinite(join.inDir[1])) {
++      xAxis = norm2(join.inDir[0], join.inDir[1]);
++    } else if (poly.length >= 2) {
++      xAxis = norm2(poly[1][0] - poly[0][0], poly[1][1] - poly[0][1]);
++    } else {
++      xAxis = [1, 0];
++    }
++    const zAxis = [-xAxis[1], xAxis[0]];
++    const mat = resolveJoinMaterial(join, options);
++    const capUv = (pXZ) => {
++      const dx = pXZ[0] - origin[0];
++      const dz = pXZ[1] - origin[1];
++      return [dx * xAxis[0] + dz * xAxis[1] + arcOffsetM, dx * zAxis[0] + dz * zAxis[1]];
++    };
+ 
+     // Fan triangulation for convex outer-corner wedge (top + bottom).
+     for (let i = 1; i < poly.length - 1; i++) {
+       const p1 = poly[i];
+       const p2 = poly[i + 1];
+-      // In right-handed XZ with +Y up, (x0,z0)->(x2,z2)->(x1,z1) yields +Y normal for CCW XZ.
+-      pushTri([v0[0], y1, v0[1]], [p2[0], y1, p2[1]], [p1[0], y1, p1[1]], [0, 1, 0], join.arcOffsetM ?? 0);
+-      pushTri([v0[0], y0, v0[1]], [p1[0], y0, p1[1]], [p2[0], y0, p2[1]], [0, -1, 0], join.arcOffsetM ?? 0);
++      pushTriLocal(
++        [v0[0], y1, v0[1]], [p2[0], y1, p2[1]], [p1[0], y1, p1[1]],
++        [0, 1, 0], capUv(v0), capUv(p2), capUv(p1), mat,
++      );
++      pushTriLocal(
++        [v0[0], y0, v0[1]], [p1[0], y0, p1[1]], [p2[0], y0, p2[1]],
++        [0, -1, 0], capUv(v0), capUv(p1), capUv(p2), mat,
++      );
+     }
+ 
+-    // Side faces for closed solid volume.
++    // Side faces for closed solid volume using local cumulative perimeter arc-length.
++    let localS = 0;
+     for (let i = 0; i < poly.length; i++) {
+       const a = poly[i];
+       const b = poly[(i + 1) % poly.length];
+@@ -276,14 +355,17 @@ export function buildCornerJoinGeometry(joins, options = {}) {
+       const dz = b[1] - a[1];
+       const len = Math.hypot(dx, dz);
+       if (len <= EPS) continue;
+-      // Outward side normal for CCW polygon in XZ plane (Y up): [dz/len, 0, -dx/len]
+       const n = [dz / len, 0, -dx / len];
+       const a0 = [a[0], y0, a[1]];
+       const b0 = [b[0], y0, b[1]];
+       const b1 = [b[0], y1, b[1]];
+       const a1 = [a[0], y1, a[1]];
+-      pushTri(a0, a1, b1, n, join.arcOffsetM ?? 0);
+-      pushTri(a0, b1, b0, n, join.arcOffsetM ?? 0);
++      const u0s = localS + arcOffsetM;
++      const u1s = localS + len + arcOffsetM;
++      const h = y1 - y0;
++      pushTriLocal(a0, a1, b1, n, [u0s, 0], [u0s, h], [u1s, h], mat);
++      pushTriLocal(a0, b1, b0, n, [u0s, 0], [u1s, h], [u1s, 0], mat);
++      localS += len;
+     }
+   }
+ 
+-- 
+2.39.5
+

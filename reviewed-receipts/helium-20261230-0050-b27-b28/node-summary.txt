@@ -1,0 +1,19 @@
+lane27.node.log:
+✔ H9 JOINT POS-1: R2 non-uniform <5cm micro-jitter L-stroke stays valid across gesture+join+spans+raycast (28.710361ms)
+ℹ tests 776
+ℹ pass 776
+ℹ fail 0
+ℹ duration_ms 55538.15626
+lane28.node.log:
+✖ H9 JOINT POS-1: R2 non-uniform <5cm micro-jitter L-stroke stays valid across gesture+join+spans+raycast (1462.685528ms)
+ℹ tests 1098
+ℹ pass 1097
+ℹ fail 1
+ℹ duration_ms 62118.857612
+✖ H9 JOINT POS-1: R2 non-uniform <5cm micro-jitter L-stroke stays valid across gesture+join+spans+raycast (1462.685528ms)
+b28-rerun.log:
+✔ H9 JOINT POS-1: R2 non-uniform <5cm micro-jitter L-stroke stays valid across gesture+join+spans+raycast (39.521433ms)
+ℹ tests 14
+ℹ pass 14
+ℹ fail 0
+ℹ duration_ms 1581.979792

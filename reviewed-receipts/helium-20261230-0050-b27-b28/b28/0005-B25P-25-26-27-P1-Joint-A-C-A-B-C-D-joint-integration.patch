@@ -1,0 +1,348 @@
+From 9e29d23bc79324f5b1b9f432fb5737b47e4819f3 Mon Sep 17 00:00:00 2001
+From: Vector World Bot <bot@vector-world.local>
+Date: Tue, 29 Dec 2026 16:42:17 +0000
+Subject: [PATCH 5/5] B25P-25/26/27 (P1 Joint): A+C, A+B, C+D joint integration
+ and A-B-A ablation (42 tests)
+
+---
+ .../b25p_group_e_joint_p1.test.mjs            | 328 ++++++++++++++++++
+ 1 file changed, 328 insertions(+)
+ create mode 100644 tools/creative_corner/b25p_group_e_joint_p1.test.mjs
+
+diff --git a/tools/creative_corner/b25p_group_e_joint_p1.test.mjs b/tools/creative_corner/b25p_group_e_joint_p1.test.mjs
+new file mode 100644
+index 0000000..b34412a
+--- /dev/null
++++ b/tools/creative_corner/b25p_group_e_joint_p1.test.mjs
+@@ -0,0 +1,328 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import crypto from 'node:crypto';
++import {
++  buildBeveledSubpartGeometry,
++  verifyBevelGeometryHealth,
++  applyManualPartTransform,
++  inspectBevelFaceMetadata,
++} from './subpart_bevel_geom.mjs';
++import {
++  computeStableSubpartVariation,
++  applySubpartColorVariation,
++  buildRoughnessAdapterContract,
++  cloneVariationWithNewParent,
++  checkOpeningAndThinPlateProtection,
++} from './subpart_stable_variation.mjs';
++import {
++  computeLocalLockZones,
++  evaluateTiltedOrElevationContact,
++  classifyOpeningAdjacentLocks,
++  isPointInsideOpening,
++} from './subpart_contact_integrity.mjs';
++import {
++  buildWallCornerJoins,
++  verifyCornerIdentityStability,
++  checkMaterialBoundaryInterface,
++  verifyArcLengthPhaseContinuity,
++  auditCornerJoinSolidContract,
++} from './wall_corner_join.mjs';
++
++// Group E P1 Joint + A-B-A Ablation:
++// B25P-25 (A+C: 6+8), B25P-26 (A+B: 6+8), B25P-27 (C+D: 6+8) = 42 tests
++
++function sha32(arr) {
++  return crypto.createHash('sha256').update(Buffer.from(arr.buffer, arr.byteOffset, arr.byteLength)).digest('hex');
++}
++
++// =========================================================================
++// B25P-25 (P1, VW-621/635/671): A+C Joint + A-B-A Ablation (6 pos + 8 neg)
++// =========================================================================
++test('B25P-25 POS-1: A-B-A bevel ablation on T-junction bar preserves contact lock face', () => {
++  const zones = computeLocalLockZones([
++    { id: 'bar', center: [0, 0.1, 0], halfExtents: [0.5, 0.1, 0.1], yawRad: 0 },
++    { id: 'stem', center: [0, 0.1, 0.3], halfExtents: [0.1, 0.1, 0.2], yawRad: 0 },
++  ]);
++  const locked = zones[0].matingFaces;
++  const a1 = buildBeveledSubpartGeometry({ widthM: 1.0, height: 0.2, depthM: 0.2, bevelM: 0, lockedFaces: locked });
++  const b = buildBeveledSubpartGeometry({ widthM: 1.0, height: 0.2, depthM: 0.2, bevelM: 0.015, lockedFaces: locked });
++  const a2 = buildBeveledSubpartGeometry({ widthM: 1.0, height: 0.2, depthM: 0.2, bevelM: 0, lockedFaces: locked });
++  assert.equal(a1.triangles, 12);
++  assert.ok(b.triangles > 12);
++  assert.equal(sha32(a1.geometry.getAttribute('position').array), sha32(a2.geometry.getAttribute('position').array));
++  assert.equal(verifyBevelGeometryHealth(b.geometry).healthy, true);
++  assert.ok(Math.abs(b.geometry.boundingBox.max.z - 0.1) < 1e-6);
++});
++test('B25P-25 POS-2: vertical support pair locks bottom -y face with healthy bevel', () => {
++  const zones = computeLocalLockZones([
++    { id: 'base', center: [0, 0.1, 0], halfExtents: [0.3, 0.1, 0.3], yawRad: 0 },
++    { id: 'col', center: [0, 0.6, 0], halfExtents: [0.15, 0.4, 0.15], yawRad: 0 },
++  ]);
++  const colRes = buildBeveledSubpartGeometry({
++    widthM: 0.3, height: 0.8, depthM: 0.3, bevelM: 0.015,
++    lockedFaces: zones[1].matingFaces,
++  });
++  assert.ok(zones[1].matingFaces.includes('-y'));
++  assert.equal(verifyBevelGeometryHealth(colRes.geometry).healthy, true);
++});
++test('B25P-25 POS-3: opening adjacent fragment locks both mating & opening faces', () => {
++  const door = { xMin: -0.5, xMax: 0.5, zMin: -0.1, zMax: 0.1 };
++  const locks = classifyOpeningAdjacentLocks([
++    { id: 'jambL', center: [-1.0, 1, 0], halfExtents: [0.5, 1, 0.1] },
++    { id: 'outerL', center: [-2.0, 1, 0], halfExtents: [0.5, 1, 0.1] },
++  ], door);
++  const res = buildBeveledSubpartGeometry({
++    widthM: 1.0, height: 2.0, depthM: 0.2, bevelM: 0.01,
++    lockedFaces: locks[0].protectedFaces,
++  });
++  assert.equal(verifyBevelGeometryHealth(res.geometry).healthy, true);
++  assert.equal(isPointInsideOpening([0, 0], door), true);
++  assert.equal(isPointInsideOpening([-1.0, 0], door), false);
++});
++test('B25P-25 POS-4: coplanar orthogonal yaw bricks stay healthy after manualPart transform', () => {
++  const r = evaluateTiltedOrElevationContact(
++    { id: 'a', center: [0, 0.03, 0], halfExtents: [0.12, 0.03, 0.06], yawRad: 0 },
++    { id: 'b', center: [0.18, 0.03, 0], halfExtents: [0.12, 0.03, 0.06], yawRad: Math.PI / 2 },
++  );
++  assert.equal(r.status, 'COPLANAR_CONTACT');
++  const gB = applyManualPartTransform(
++    buildBeveledSubpartGeometry({ widthM: 0.24, height: 0.06, depthM: 0.12, bevelM: 0.01 }).geometry,
++    { yawRad: Math.PI / 2, translation: [0.18, 0, 0] },
++  );
++  assert.equal(verifyBevelGeometryHealth(gB).healthy, true);
++});
++test('B25P-25 POS-5: tilted contact returns WAIT_ARBITRARY_3D_CONTACT and suppresses jitter', () => {
++  const r = evaluateTiltedOrElevationContact(
++    { id: 'a', center: [0, 0.1, 0], halfExtents: [0.2, 0.1, 0.1], tiltRad: 0.3 },
++    { id: 'b', center: [0.4, 0.1, 0], halfExtents: [0.2, 0.1, 0.1], tiltRad: 0 },
++  );
++  assert.equal(r.status, 'WAIT_ARBITRARY_3D_CONTACT');
++  assert.equal(r.jitterDisabled, true);
++});
++test('B25P-25 POS-6: partial lock ratio matches exact contact footprint on T-bar', () => {
++  const zones = computeLocalLockZones([
++    { id: 'bar', center: [0, 0.1, 0], halfExtents: [0.5, 0.1, 0.1] },
++    { id: 'stem', center: [0, 0.1, 0.3], halfExtents: [0.1, 0.1, 0.2] },
++  ]);
++  assert.equal(zones[0].hasPartialLock, true);
++  assert.ok(zones[0].lockZones[0].coverageRatio < 0.25);
++});
++
++test('B25P-25 NEG-1: excessive offset on locked brick rejected', () => {
++  assert.throws(() => buildBeveledSubpartGeometry({ widthM: 0.24, height: 0.06, depthM: 0.12, exposedFaceOffsetM: { '+x': 1.0 } }), /EXPOSED_OFFSET_EXCEEDS_LIMIT/);
++});
++test('B25P-25 NEG-2: invalid tiltRad on contact check rejected', () => {
++  assert.throws(() => evaluateTiltedOrElevationContact(
++    { id: 'a', center: [0, 0, 0], halfExtents: [0.1, 0.1, 0.1], tiltRad: NaN },
++    { id: 'b', center: [0.2, 0, 0], halfExtents: [0.1, 0.1, 0.1] },
++  ), /INVALID_TILT_RAD/);
++});
++test('B25P-25 NEG-3: permissive angleTolRad rejected in lock zones', () => {
++  assert.throws(() => computeLocalLockZones([{ id: 'a', center: [0, 0, 0], halfExtents: [0.1, 0.1, 0.1] }], { angleTolRad: 0.5 }), /INVALID_ANGLE_TOL_RAD/);
++});
++test('B25P-25 NEG-4: invalid opening rect rejected', () => {
++  assert.throws(() => classifyOpeningAdjacentLocks([{ id: 'a', center: [0, 0, 0], halfExtents: [0.1, 0.1, 0.1] }], { xMin: 1, xMax: -1, zMin: 0, zMax: 1 }), /INVALID_OPENING_RECT/);
++});
++test('B25P-25 NEG-5: null geometry rejected by health check', () => {
++  assert.throws(() => verifyBevelGeometryHealth(null), /INVALID_GEOMETRY/);
++});
++test('B25P-25 NEG-6: bad manualPart transform tilt rejected', () => {
++  const g = buildBeveledSubpartGeometry({ widthM: 0.2, height: 0.2, depthM: 0.2 }).geometry;
++  assert.throws(() => applyManualPartTransform(g, { tiltRad: Math.PI }), /INVALID_TILT_RAD/);
++});
++test('B25P-25 NEG-7: duplicate subpart IDs rejected in T-junction', () => {
++  const b = { id: 'same', center: [0, 0, 0], halfExtents: [0.1, 0.1, 0.1] };
++  assert.throws(() => computeLocalLockZones([b, b]), /DUPLICATE_SUBPART_ID/);
++});
++test('B25P-25 NEG-8: corner-only graze creates zero lock zones', () => {
++  const zones = computeLocalLockZones([
++    { id: 'a', center: [0, 0.1, 0], halfExtents: [0.1, 0.1, 0.1] },
++    { id: 'b', center: [0.2, 0.1, 0.2], halfExtents: [0.1, 0.1, 0.1] },
++  ]);
++  assert.equal(zones[0].lockZones.length, 0);
++});
++
++// =========================================================================
++// B25P-26 (P1, VW-393/430/431/434): A+B Joint + A-B-A Ablation (6 pos + 8 neg)
++// =========================================================================
++test('B25P-26 POS-1: 3 sibling seeds yield 3 distinct vertex & aCol SHAs', () => {
++  const base = [0.64, 0.42, 0.32];
++  const vShas = [], cShas = [];
++  for (const cid of ['b0', 'b1', 'b2']) {
++    const v = computeStableSubpartVariation({ sourceId: 'wall_ab', childId: cid, role: 'tile', depthM: 0.12 });
++    const c = applySubpartColorVariation(base, v);
++    const res = buildBeveledSubpartGeometry({
++      widthM: 0.24, height: 0.06, depthM: 0.12,
++      bevelM: v.geometryJitter.bevelM,
++      exposedFaceOffsetM: v.geometryJitter.exposedFaceOffsetM,
++      colorRgb: c.variedRgb,
++      semVec: [1, v.seed, 0, 129],
++    });
++    vShas.push(sha32(res.geometry.getAttribute('position').array));
++    cShas.push(sha32(res.geometry.getAttribute('aCol').array));
++  }
++  assert.equal(new Set(vShas).size, 3);
++  assert.equal(new Set(cShas).size, 3);
++});
++test('B25P-26 POS-2: same-seed repeatability matches exact position & aCol SHAs', () => {
++  const make = () => {
++    const v = computeStableSubpartVariation({ sourceId: 'w', childId: 'c1', role: 'wood', depthM: 0.1 });
++    const c = applySubpartColorVariation([0.6, 0.45, 0.3], v);
++    return buildBeveledSubpartGeometry({
++      widthM: 0.3, height: 0.08, depthM: 0.1,
++      bevelM: v.geometryJitter.bevelM,
++      exposedFaceOffsetM: v.geometryJitter.exposedFaceOffsetM,
++      colorRgb: c.variedRgb,
++    });
++  };
++  const a = make(), b = make();
++  assert.equal(sha32(a.geometry.getAttribute('position').array), sha32(b.geometry.getAttribute('position').array));
++  assert.equal(sha32(a.geometry.getAttribute('aCol').array), sha32(b.geometry.getAttribute('aCol').array));
++});
++test('B25P-26 POS-3: A-B-A variation off/on/off restores base 12-tri geometry and color', () => {
++  const base = [0.55, 0.55, 0.55];
++  const a1 = buildBeveledSubpartGeometry({ widthM: 0.24, height: 0.06, depthM: 0.12, colorRgb: base });
++  const v = computeStableSubpartVariation({ sourceId: 'w', childId: 'k', role: 'tile', depthM: 0.12 });
++  const b = buildBeveledSubpartGeometry({
++    widthM: 0.24, height: 0.06, depthM: 0.12,
++    bevelM: v.geometryJitter.bevelM,
++    exposedFaceOffsetM: v.geometryJitter.exposedFaceOffsetM,
++    colorRgb: applySubpartColorVariation(base, v).variedRgb,
++  });
++  const a2 = buildBeveledSubpartGeometry({ widthM: 0.24, height: 0.06, depthM: 0.12, colorRgb: base });
++  assert.notEqual(sha32(a1.geometry.getAttribute('aCol').array), sha32(b.geometry.getAttribute('aCol').array));
++  assert.equal(sha32(a1.geometry.getAttribute('aCol').array), sha32(a2.geometry.getAttribute('aCol').array));
++  assert.equal(sha32(a1.geometry.getAttribute('position').array), sha32(a2.geometry.getAttribute('position').array));
++});
++test('B25P-26 POS-4: roughness contract aligns with face metadata across wood/concrete/metal/glass', () => {
++  const roles = ['glass', 'metal', 'wood', 'concrete'];
++  const roughs = roles.map((role) => {
++    const v = computeStableSubpartVariation({ sourceId: 'w', childId: 'r0', role, depthM: 0.1 });
++    return buildRoughnessAdapterContract(v).effectiveRoughness;
++  });
++  assert.ok(roughs[0] < roughs[1] && roughs[1] < roughs[2] && roughs[2] < roughs[3]);
++});
++test('B25P-26 POS-5: cloneVariationWithNewParent produces fresh distinct geometry & color', () => {
++  const orig = computeStableSubpartVariation({ sourceId: 'orig', childId: '0', role: 'tile', depthM: 0.12 });
++  const [dup] = cloneVariationWithNewParent('copy', [{ sourceId: 'orig', childId: '0', role: 'tile', depthM: 0.12 }]);
++  assert.notEqual(orig.seed, dup.seed);
++  const g1 = buildBeveledSubpartGeometry({ widthM: 0.24, height: 0.06, depthM: 0.12, colorRgb: applySubpartColorVariation([0.6, 0.4, 0.3], orig).variedRgb });
++  const g2 = buildBeveledSubpartGeometry({ widthM: 0.24, height: 0.06, depthM: 0.12, colorRgb: applySubpartColorVariation([0.6, 0.4, 0.3], dup).variedRgb });
++  assert.notEqual(sha32(g1.geometry.getAttribute('aCol').array), sha32(g2.geometry.getAttribute('aCol').array));
++});
++test('B25P-26 POS-6: opening-protected brick emits 12-tri geometry with zero jitter and valid metadata', () => {
++  const guard = checkOpeningAndThinPlateProtection({ sourceId: 'w', childId: 'o', role: 'tile', depthM: 0.12, hasOpeningBoundary: true });
++  assert.equal(guard.jitterEnabled, false);
++  const res = buildBeveledSubpartGeometry({ widthM: 0.24, height: 0.06, depthM: 0.12, bevelM: guard.bevelM });
++  assert.equal(res.triangles, 12);
++  assert.equal(inspectBevelFaceMetadata(res).attributes.length, 6);
++});
++
++test('B25P-26 NEG-1: invalid baseRgb rejects INVALID_BASE_RGB', () => {
++  const v = computeStableSubpartVariation({ sourceId: 'w', childId: '0', role: 'tile', depthM: 0.1 });
++  assert.throws(() => applySubpartColorVariation([1.5, 0, 0], v), /INVALID_BASE_RGB/);
++});
++test('B25P-26 NEG-2: invalid role in roughness contract rejects', () => {
++  assert.throws(() => buildRoughnessAdapterContract({ role: 'sand', colorVariation: { roughnessDelta: 0 } }), /UNSUPPORTED_ROLE/);
++});
++test('B25P-26 NEG-3: empty newSourceId in clone rejects', () => {
++  assert.throws(() => cloneVariationWithNewParent('', [{ childId: '0', role: 'wood', depthM: 0.1 }]), /INVALID_NEW_SOURCE_ID/);
++});
++test('B25P-26 NEG-4: missing aSem flagged in metadata inspector', () => {
++  const res = buildBeveledSubpartGeometry({ widthM: 0.2, height: 0.2, depthM: 0.2 });
++  res.geometry.deleteAttribute('aSem');
++  assert.throws(() => inspectBevelFaceMetadata(res), /MISSING_ATTR:aSem/);
++});
++test('B25P-26 NEG-5: negative bevelM rejected', () => {
++  assert.throws(() => buildBeveledSubpartGeometry({ widthM: 0.2, height: 0.2, depthM: 0.2, bevelM: -0.01 }), /INVALID_BEVEL_M/);
++});
++test('B25P-26 NEG-6: zero depthM in variation guard rejected', () => {
++  assert.throws(() => checkOpeningAndThinPlateProtection({ sourceId: 'w', childId: '0', role: 'tile', depthM: 0 }), /INVALID_DEPTH_M/);
++});
++test('B25P-26 NEG-7: NaN roughnessDelta rejected', () => {
++  assert.throws(() => buildRoughnessAdapterContract({ role: 'metal', colorVariation: { roughnessDelta: NaN } }), /NON_FINITE_ROUGHNESS_DELTA/);
++});
++test('B25P-26 NEG-8: glass jitter remains disabled even when thick', () => {
++  const guard = checkOpeningAndThinPlateProtection({ sourceId: 'w', childId: 'g', role: 'glass', depthM: 0.5, widthM: 0.5 });
++  assert.equal(guard.jitterEnabled, false);
++  assert.equal(guard.bevelM, 0);
++});
++
++// =========================================================================
++// B25P-27 (P1, VW-175/176/181/613/637/638): C+D Joint (6 pos + 8 neg)
++// =========================================================================
++const L_PTS = [[0, 0], [1, 0], [1, 1]];
++const SQ_PTS = [[0, 0], [2, 0], [2, 2], [0, 2]];
++
++test('B25P-27 POS-1: L-corner solid contract + identity stability + arc-length UV all pass', () => {
++  const joins = buildWallCornerJoins(L_PTS, { depthM: 0.2, height: 1, joinType: 'bevel', sourceIds: ['w1', 'w2'] });
++  assert.equal(auditCornerJoinSolidContract(joins).allValid, true);
++  assert.equal(verifyArcLengthPhaseContinuity(L_PTS, { depthM: 0.2, height: 1, joinType: 'bevel' }).continuous, true);
++  assert.equal(verifyCornerIdentityStability(L_PTS, { depthM: 0.2, height: 1, joinType: 'bevel', sourceIds: ['w1', 'w2'] }).length, 1);
++});
++test('B25P-27 POS-2: closed square loop generates 4 valid non-self-intersecting joins', () => {
++  const joins = buildWallCornerJoins(SQ_PTS, { depthM: 0.2, height: 1.5, closed: true, sourceIds: ['s0', 's1', 's2', 's3'] });
++  const audit = auditCornerJoinSolidContract(joins);
++  assert.equal(audit.joinCount, 4);
++  assert.equal(audit.allValid, true);
++});
++test('B25P-27 POS-3: acute angle corner miter limit remains valid solid polygon', () => {
++  const acute = [[0, 0], [2, 0], [0.2, 0.7]];
++  const audit = auditCornerJoinSolidContract(buildWallCornerJoins(acute, { depthM: 0.2, height: 1, joinType: 'miter' }));
++  assert.equal(audit.allValid, true);
++});
++test('B25P-27 POS-4: material boundary check preserves colors across wood/concrete corner', () => {
++  const b = checkMaterialBoundaryInterface(
++    { role: 'wood', colorRgb: [0.6, 0.44, 0.28], depthM: 0.2, height: 1 },
++    { role: 'concrete', colorRgb: [0.55, 0.56, 0.58], depthM: 0.2, height: 1 },
++  );
++  assert.equal(b.phaseContinuous, false);
++  assert.deepEqual(b.preservedColorA, [0.6, 0.44, 0.28]);
++});
++test('B25P-27 POS-5: contact lock zones & corner join coexist on 2-segment L-wall bricks', () => {
++  const zones = computeLocalLockZones([
++    { id: 'segA', center: [0.5, 0.5, 0], halfExtents: [0.5, 0.5, 0.1] },
++    { id: 'segB', center: [1.0, 0.5, 0.6], halfExtents: [0.1, 0.5, 0.5] },
++  ]);
++  assert.equal(zones[0].lockZones.length, 1);
++  assert.equal(auditCornerJoinSolidContract(buildWallCornerJoins(L_PTS, { depthM: 0.2, height: 1 })).allValid, true);
++});
++test('B25P-27 POS-6: opening cutout clearance leaves corner join unaffected', () => {
++  const door = { xMin: 0.2, xMax: 0.8, zMin: -0.1, zMax: 0.1 };
++  assert.equal(isPointInsideOpening([0.5, 0], door), true);
++  assert.equal(isPointInsideOpening([1.0, 0], door), false);
++  assert.equal(auditCornerJoinSolidContract(buildWallCornerJoins(L_PTS, { depthM: 0.2, height: 1 })).allValid, true);
++});
++
++test('B25P-27 NEG-1: backtrack polyline fails cleanly (zero write)', () => {
++  assert.throws(() => buildWallCornerJoins([[0, 0], [2, 0], [1, 0]], { depthM: 0.2, height: 1 }));
++});
++test('B25P-27 NEG-2: self-intersecting bowtie corner polygon flagged invalid', () => {
++  const a = auditCornerJoinSolidContract({ joins: [{ key: 'bow', polygonXZ: [[0, 0], [1, 1], [1, 0], [0, 1]] }] });
++  assert.equal(a.allValid, false);
++});
++test('B25P-27 NEG-3: transparent vs opaque boundary breaks phase continuity', () => {
++  const b = checkMaterialBoundaryInterface({ role: 'glass' }, { role: 'tile' });
++  assert.equal(b.transparentInterface, true);
++  assert.equal(b.phaseContinuous, false);
++});
++test('B25P-27 NEG-4: zero wall depthM rejected in arc-length UV check', () => {
++  assert.throws(() => verifyArcLengthPhaseContinuity(L_PTS, { depthM: 0, height: 1 }));
++});
++test('B25P-27 NEG-5: null joinResult rejected in solid contract audit', () => {
++  assert.throws(() => auditCornerJoinSolidContract(null), /INVALID_JOIN_RESULT/);
++});
++test('B25P-27 NEG-6: unknown material role rejected in boundary interface', () => {
++  assert.throws(() => checkMaterialBoundaryInterface({ role: 'plasma' }, { role: 'wood' }), /UNKNOWN_MATERIAL_ROLE/);
++});
++test('B25P-27 NEG-7: NaN coordinates rejected in corner identity stability', () => {
++  assert.throws(() => verifyCornerIdentityStability([[0, 0], [NaN, 0], [1, 1]], { depthM: 0.2, height: 1 }));
++});
++test('B25P-27 NEG-8: tilted contact pair suppresses lock & reports WAIT', () => {
++  const r = evaluateTiltedOrElevationContact(
++    { id: 'a', center: [0, 0.5, 0], halfExtents: [0.5, 0.5, 0.1], tiltRad: 0.25 },
++    { id: 'b', center: [1, 0.5, 0], halfExtents: [0.1, 0.5, 0.5] },
++  );
++  assert.equal(r.status, 'WAIT_ARBITRARY_3D_CONTACT');
++  assert.equal(r.jitterDisabled, true);
++});
+-- 
+2.39.5
+

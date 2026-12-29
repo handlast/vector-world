@@ -1,0 +1,506 @@
+From ccee1b7d4e5724d80c71cfc6f0f1b3f0016bd54f Mon Sep 17 00:00:00 2001
+From: Vector World Bot <bot@vector-world.local>
+Date: Tue, 29 Dec 2026 16:39:40 +0000
+Subject: [PATCH 2/5] B25P-06/07/08/09 (P1,
+ VW-187/393/430/431/434/621/637/671): color variation, roughness contract,
+ clone IDs & thin-plate guard (80 tests)
+
+---
+ .../b25p_group_b_variation_p1.test.mjs        | 376 ++++++++++++++++++
+ .../subpart_stable_variation.mjs              | 100 +++++
+ 2 files changed, 476 insertions(+)
+ create mode 100644 tools/creative_corner/b25p_group_b_variation_p1.test.mjs
+
+diff --git a/tools/creative_corner/b25p_group_b_variation_p1.test.mjs b/tools/creative_corner/b25p_group_b_variation_p1.test.mjs
+new file mode 100644
+index 0000000..a022fdf
+--- /dev/null
++++ b/tools/creative_corner/b25p_group_b_variation_p1.test.mjs
+@@ -0,0 +1,376 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import crypto from 'node:crypto';
++import {
++  computeStableSubpartVariation,
++  applySubpartColorVariation,
++  buildRoughnessAdapterContract,
++  cloneVariationWithNewParent,
++  checkOpeningAndThinPlateProtection,
++} from './subpart_stable_variation.mjs';
++import { buildBeveledSubpartGeometry } from './subpart_bevel_geom.mjs';
++
++// Group B P1: B25P-06 (8+12), B25P-07 (8+12), B25P-08 (8+12), B25P-09 (8+12) = 80 tests
++
++function sha32(arr) {
++  return crypto.createHash('sha256').update(Buffer.from(arr.buffer, arr.byteOffset, arr.byteLength)).digest('hex');
++}
++
++// =========================================================================
++// B25P-06 (P1, VW-187/393/430): Actual color variation consumption (8+12)
++// =========================================================================
++test('B25P-06 POS-1: 3 sibling bricks produce 3 distinct variedRgb values and 3 distinct aCol SHAs', () => {
++  const base = [0.6, 0.58, 0.55];
++  const shas = ['c0', 'c1', 'c2'].map((cid) => {
++    const v = computeStableSubpartVariation({ sourceId: 'wall_1', childId: cid, role: 'tile', depthM: 0.12 });
++    const c = applySubpartColorVariation(base, v);
++    const g = buildBeveledSubpartGeometry({ widthM: 0.24, height: 0.06, depthM: 0.12, colorRgb: c.variedRgb });
++    return sha32(g.geometry.getAttribute('aCol').array);
++  });
++  assert.equal(new Set(shas).size, 3);
++});
++test('B25P-06 POS-2: baseRgb input array is never mutated', () => {
++  const base = [0.5, 0.5, 0.5];
++  const v = computeStableSubpartVariation({ sourceId: 'w', childId: 'c1', role: 'wood', depthM: 0.1 });
++  const c = applySubpartColorVariation(base, v);
++  assert.deepEqual(base, [0.5, 0.5, 0.5]);
++  assert.deepEqual(c.baseRgb, [0.5, 0.5, 0.5]);
++});
++test('B25P-06 POS-3: identical gray base yields distinct colors for wood/tile/concrete', () => {
++  const gray = [0.5, 0.5, 0.5];
++  const cols = ['wood', 'tile', 'concrete'].map((role) => {
++    const v = computeStableSubpartVariation({ sourceId: 'same', childId: 'c0', role, depthM: 0.12 });
++    return applySubpartColorVariation(gray, v).variedRgb.join(',');
++  });
++  assert.equal(new Set(cols).size, 3);
++});
++test('B25P-06 POS-4: color delta stays low intensity (within profile bounds)', () => {
++  const v = computeStableSubpartVariation({ sourceId: 'w', childId: 'c9', role: 'concrete', depthM: 0.2 });
++  const c = applySubpartColorVariation([0.6, 0.6, 0.6], v);
++  for (const d of c.deltaRgb) assert.ok(Math.abs(d) <= 0.1);
++});
++test('B25P-06 POS-5: pure black [0,0,0] clamps cleanly into [0,1]', () => {
++  const v = computeStableSubpartVariation({ sourceId: 'w', childId: 'c0', role: 'tile', depthM: 0.1 });
++  const c = applySubpartColorVariation([0, 0, 0], v);
++  for (const x of c.variedRgb) assert.ok(x >= 0 && x <= 1);
++});
++test('B25P-06 POS-6: pure white [1,1,1] clamps cleanly into [0,1]', () => {
++  const v = computeStableSubpartVariation({ sourceId: 'w', childId: 'c0', role: 'tile', depthM: 0.1 });
++  const c = applySubpartColorVariation([1, 1, 1], v);
++  for (const x of c.variedRgb) assert.ok(x >= 0 && x <= 1);
++});
++test('B25P-06 POS-7: glass color variation is minimal (<=0.02)', () => {
++  const v = computeStableSubpartVariation({ sourceId: 'w', childId: 'g0', role: 'glass', depthM: 0.02 });
++  const c = applySubpartColorVariation([0.8, 0.85, 0.9], v);
++  for (const d of c.deltaRgb) assert.ok(Math.abs(d) <= 0.02);
++});
++test('B25P-06 POS-8: deterministic repeatability across repeated calls', () => {
++  const v = computeStableSubpartVariation({ sourceId: 'w', childId: 'c1', role: 'metal', depthM: 0.08 });
++  const a = applySubpartColorVariation([0.7, 0.72, 0.75], v);
++  const b = applySubpartColorVariation([0.7, 0.72, 0.75], v);
++  assert.deepEqual(a, b);
++});
++
++test('B25P-06 NEG-1: null baseRgb rejects INVALID_BASE_RGB', () => {
++  const v = computeStableSubpartVariation({ sourceId: 'w', childId: 'c1', role: 'wood', depthM: 0.1 });
++  assert.throws(() => applySubpartColorVariation(null, v), /INVALID_BASE_RGB/);
++});
++test('B25P-06 NEG-2: baseRgb length 2 rejects INVALID_BASE_RGB', () => {
++  const v = computeStableSubpartVariation({ sourceId: 'w', childId: 'c1', role: 'wood', depthM: 0.1 });
++  assert.throws(() => applySubpartColorVariation([0.5, 0.5], v), /INVALID_BASE_RGB/);
++});
++test('B25P-06 NEG-3: baseRgb length 4 rejects INVALID_BASE_RGB', () => {
++  const v = computeStableSubpartVariation({ sourceId: 'w', childId: 'c1', role: 'wood', depthM: 0.1 });
++  assert.throws(() => applySubpartColorVariation([0.5, 0.5, 0.5, 1], v), /INVALID_BASE_RGB/);
++});
++test('B25P-06 NEG-4: baseRgb > 1 rejects INVALID_BASE_RGB', () => {
++  const v = computeStableSubpartVariation({ sourceId: 'w', childId: 'c1', role: 'wood', depthM: 0.1 });
++  assert.throws(() => applySubpartColorVariation([1.2, 0.5, 0.5], v), /INVALID_BASE_RGB/);
++});
++test('B25P-06 NEG-5: baseRgb < 0 rejects INVALID_BASE_RGB', () => {
++  const v = computeStableSubpartVariation({ sourceId: 'w', childId: 'c1', role: 'wood', depthM: 0.1 });
++  assert.throws(() => applySubpartColorVariation([-0.1, 0.5, 0.5], v), /INVALID_BASE_RGB/);
++});
++test('B25P-06 NEG-6: NaN baseRgb rejects INVALID_BASE_RGB', () => {
++  const v = computeStableSubpartVariation({ sourceId: 'w', childId: 'c1', role: 'wood', depthM: 0.1 });
++  assert.throws(() => applySubpartColorVariation([NaN, 0.5, 0.5], v), /INVALID_BASE_RGB/);
++});
++test('B25P-06 NEG-7: string baseRgb element rejects INVALID_BASE_RGB', () => {
++  const v = computeStableSubpartVariation({ sourceId: 'w', childId: 'c1', role: 'wood', depthM: 0.1 });
++  assert.throws(() => applySubpartColorVariation(['0.5', 0.5, 0.5], v), /INVALID_BASE_RGB/);
++});
++test('B25P-06 NEG-8: null variation rejects INVALID_VARIATION', () => {
++  assert.throws(() => applySubpartColorVariation([0.5, 0.5, 0.5], null), /INVALID_VARIATION/);
++});
++test('B25P-06 NEG-9: empty variation object rejects INVALID_VARIATION', () => {
++  assert.throws(() => applySubpartColorVariation([0.5, 0.5, 0.5], {}), /INVALID_VARIATION/);
++});
++test('B25P-06 NEG-10: NaN lumaDelta rejects NON_FINITE_COLOR_DELTA', () => {
++  assert.throws(() => applySubpartColorVariation([0.5, 0.5, 0.5], { colorVariation: { lumaDelta: NaN, warmthDelta: 0 } }), /NON_FINITE_COLOR_DELTA/);
++});
++test('B25P-06 NEG-11: Infinity warmthDelta rejects NON_FINITE_COLOR_DELTA', () => {
++  assert.throws(() => applySubpartColorVariation([0.5, 0.5, 0.5], { colorVariation: { lumaDelta: 0, warmthDelta: Infinity } }), /NON_FINITE_COLOR_DELTA/);
++});
++test('B25P-06 NEG-12: undefined warmthDelta rejects NON_FINITE_COLOR_DELTA', () => {
++  assert.throws(() => applySubpartColorVariation([0.5, 0.5, 0.5], { colorVariation: { lumaDelta: 0.01 } }), /NON_FINITE_COLOR_DELTA/);
++});
++
++// =========================================================================
++// B25P-07 (P1, VW-431/434): Roughness adapter contract (8 pos + 12 neg)
++// =========================================================================
++test('B25P-07 POS-1: wood baseRoughness=0.72 and honest WAIT status', () => {
++  const v = computeStableSubpartVariation({ sourceId: 'w', childId: 'c1', role: 'wood', depthM: 0.1 });
++  const r = buildRoughnessAdapterContract(v);
++  assert.equal(r.baseRoughness, 0.72);
++  assert.equal(r.consumerStatus, 'ADAPTER_CONTRACT_WAIT_FORMAL_SHADER');
++});
++test('B25P-07 POS-2: tile baseRoughness=0.80', () => {
++  const r = buildRoughnessAdapterContract(computeStableSubpartVariation({ sourceId: 'w', childId: 'c1', role: 'tile', depthM: 0.1 }));
++  assert.equal(r.baseRoughness, 0.80);
++});
++test('B25P-07 POS-3: concrete baseRoughness=0.88', () => {
++  const r = buildRoughnessAdapterContract(computeStableSubpartVariation({ sourceId: 'w', childId: 'c1', role: 'concrete', depthM: 0.2 }));
++  assert.equal(r.baseRoughness, 0.88);
++});
++test('B25P-07 POS-4: metal baseRoughness=0.34', () => {
++  const r = buildRoughnessAdapterContract(computeStableSubpartVariation({ sourceId: 'w', childId: 'c1', role: 'metal', depthM: 0.08 }));
++  assert.equal(r.baseRoughness, 0.34);
++});
++test('B25P-07 POS-5: glass baseRoughness=0.08 (glossy smooth)', () => {
++  const r = buildRoughnessAdapterContract(computeStableSubpartVariation({ sourceId: 'w', childId: 'c1', role: 'glass', depthM: 0.02 }));
++  assert.equal(r.baseRoughness, 0.08);
++});
++test('B25P-07 POS-6: ordering glass < metal < wood < tile < concrete', () => {
++  const roles = ['glass', 'metal', 'wood', 'tile', 'concrete'];
++  const vals = roles.map((role) => buildRoughnessAdapterContract(computeStableSubpartVariation({ sourceId: 'w', childId: 'c0', role, depthM: 0.1 })).effectiveRoughness);
++  for (let i = 0; i < vals.length - 1; i++) assert.ok(vals[i] < vals[i + 1]);
++});
++test('B25P-07 POS-7: different seeds yield distinct effectiveRoughness', () => {
++  const a = buildRoughnessAdapterContract(computeStableSubpartVariation({ sourceId: 'w', childId: 'a', role: 'tile', depthM: 0.1 }));
++  const b = buildRoughnessAdapterContract(computeStableSubpartVariation({ sourceId: 'w', childId: 'b', role: 'tile', depthM: 0.1 }));
++  assert.notEqual(a.effectiveRoughness, b.effectiveRoughness);
++});
++test('B25P-07 POS-8: extreme roughnessDelta clamps cleanly into [0, 1]', () => {
++  const r1 = buildRoughnessAdapterContract({ role: 'concrete', seed: 1, colorVariation: { roughnessDelta: 0.9 } });
++  const r2 = buildRoughnessAdapterContract({ role: 'glass', seed: 1, colorVariation: { roughnessDelta: -0.9 } });
++  assert.equal(r1.effectiveRoughness, 1);
++  assert.equal(r2.effectiveRoughness, 0);
++});
++
++test('B25P-07 NEG-1: null variation rejects INVALID_VARIATION', () => {
++  assert.throws(() => buildRoughnessAdapterContract(null), /INVALID_VARIATION/);
++});
++test('B25P-07 NEG-2: missing role rejects INVALID_VARIATION', () => {
++  assert.throws(() => buildRoughnessAdapterContract({ colorVariation: { roughnessDelta: 0 } }), /INVALID_VARIATION/);
++});
++test('B25P-07 NEG-3: unknown role rejects UNSUPPORTED_ROLE', () => {
++  assert.throws(() => buildRoughnessAdapterContract({ role: 'rubber', colorVariation: { roughnessDelta: 0 } }), /UNSUPPORTED_ROLE/);
++});
++test('B25P-07 NEG-4: missing roughnessDelta rejects NON_FINITE_ROUGHNESS_DELTA', () => {
++  assert.throws(() => buildRoughnessAdapterContract({ role: 'wood', colorVariation: {} }), /NON_FINITE_ROUGHNESS_DELTA/);
++});
++test('B25P-07 NEG-5: NaN roughnessDelta rejects NON_FINITE_ROUGHNESS_DELTA', () => {
++  assert.throws(() => buildRoughnessAdapterContract({ role: 'wood', colorVariation: { roughnessDelta: NaN } }), /NON_FINITE_ROUGHNESS_DELTA/);
++});
++test('B25P-07 NEG-6: Infinity roughnessDelta rejects NON_FINITE_ROUGHNESS_DELTA', () => {
++  assert.throws(() => buildRoughnessAdapterContract({ role: 'wood', colorVariation: { roughnessDelta: Infinity } }), /NON_FINITE_ROUGHNESS_DELTA/);
++});
++test('B25P-07 NEG-7: string roughnessDelta rejects NON_FINITE_ROUGHNESS_DELTA', () => {
++  assert.throws(() => buildRoughnessAdapterContract({ role: 'wood', colorVariation: { roughnessDelta: '0.02' } }), /NON_FINITE_ROUGHNESS_DELTA/);
++});
++test('B25P-07 NEG-8: empty role string rejects UNSUPPORTED_ROLE', () => {
++  assert.throws(() => buildRoughnessAdapterContract({ role: '', colorVariation: { roughnessDelta: 0 } }), /UNSUPPORTED_ROLE/);
++});
++test('B25P-07 NEG-9: numeric role rejects INVALID_VARIATION', () => {
++  assert.throws(() => buildRoughnessAdapterContract({ role: 123, colorVariation: { roughnessDelta: 0 } }), /INVALID_VARIATION/);
++});
++test('B25P-07 NEG-10: primitive variation rejects INVALID_VARIATION', () => {
++  assert.throws(() => buildRoughnessAdapterContract('wood'), /INVALID_VARIATION/);
++});
++test('B25P-07 NEG-11: undefined variation rejects INVALID_VARIATION', () => {
++  assert.throws(() => buildRoughnessAdapterContract(undefined), /INVALID_VARIATION/);
++});
++test('B25P-07 NEG-12: prototype key role rejected UNSUPPORTED_ROLE', () => {
++  assert.throws(() => buildRoughnessAdapterContract({ role: 'toString', colorVariation: { roughnessDelta: 0 } }), /UNSUPPORTED_ROLE/);
++});
++
++// =========================================================================
++// B25P-08 (P1, VW-393/430/637): Stable ID across move/copy/sibling edit (8+12)
++// =========================================================================
++test('B25P-08 POS-1: moving/rotating (same sourceId/childId) preserves exact seed', () => {
++  const a = computeStableSubpartVariation({ sourceId: 'wall_a', childId: 'b0', role: 'tile', depthM: 0.12 });
++  const b = computeStableSubpartVariation({ sourceId: 'wall_a', childId: 'b0', role: 'tile', depthM: 0.12 });
++  assert.equal(a.seed, b.seed);
++  assert.deepEqual(a.colorVariation, b.colorVariation);
++});
++test('B25P-08 POS-2: copy with new parent ID yields distinct seeds from original', () => {
++  const children = [
++    { sourceId: 'wall_orig', childId: 'c0', role: 'tile', depthM: 0.12 },
++    { sourceId: 'wall_orig', childId: 'c1', role: 'tile', depthM: 0.12 },
++  ];
++  const orig = children.map((c) => computeStableSubpartVariation(c));
++  const copy = cloneVariationWithNewParent('wall_copy', children);
++  assert.notEqual(orig[0].seed, copy[0].seed);
++  assert.notEqual(orig[1].seed, copy[1].seed);
++});
++test('B25P-08 POS-3: cloning does not mutate original child spec objects', () => {
++  const children = [{ sourceId: 'orig', childId: 'c0', role: 'wood', depthM: 0.1 }];
++  cloneVariationWithNewParent('dup', children);
++  assert.equal(children[0].sourceId, 'orig');
++});
++test('B25P-08 POS-4: adding/removing sibling c2 preserves c0 and c1 seeds exactly', () => {
++  const base2 = ['c0', 'c1'].map((id) => computeStableSubpartVariation({ sourceId: 'w', childId: id, role: 'tile', depthM: 0.12 }).seed);
++  const with3 = ['c0', 'c1', 'c2'].map((id) => computeStableSubpartVariation({ sourceId: 'w', childId: id, role: 'tile', depthM: 0.12 }).seed);
++  assert.equal(base2[0], with3[0]);
++  assert.equal(base2[1], with3[1]);
++});
++test('B25P-08 POS-5: deterministic copy reproduces identical seeds when re-cloned with same newSourceId', () => {
++  const ch = [{ sourceId: 'a', childId: 'c0', role: 'concrete', depthM: 0.2 }];
++  assert.equal(cloneVariationWithNewParent('b', ch)[0].seed, cloneVariationWithNewParent('b', ch)[0].seed);
++});
++test('B25P-08 POS-6: save/reload roundtrip (JSON serialize args) preserves seed', () => {
++  const raw = JSON.parse(JSON.stringify({ sourceId: 'w7', childId: 'brick_42', role: 'tile', depthM: 0.12 }));
++  const a = computeStableSubpartVariation({ sourceId: 'w7', childId: 'brick_42', role: 'tile', depthM: 0.12 });
++  const b = computeStableSubpartVariation(raw);
++  assert.equal(a.seed, b.seed);
++});
++test('B25P-08 POS-7: mixed-role clone preserves each child role profile', () => {
++  const ch = [
++    { sourceId: 'a', childId: '0', role: 'wood', depthM: 0.1 },
++    { sourceId: 'a', childId: '1', role: 'glass', depthM: 0.02 },
++  ];
++  const res = cloneVariationWithNewParent('b', ch);
++  assert.equal(res[0].role, 'wood');
++  assert.equal(res[1].role, 'glass');
++  assert.equal(res[1].geometryJitter.enabled, false);
++});
++test('B25P-08 POS-8: clone preserves contactFaces lock constraints', () => {
++  const ch = [{ sourceId: 'a', childId: '0', role: 'tile', depthM: 0.12, contactFaces: ['+x', '-z'] }];
++  const res = cloneVariationWithNewParent('b', ch);
++  assert.equal(res[0].geometryJitter.exposedFaceOffsetM['+x'], 0);
++  assert.equal(res[0].geometryJitter.exposedFaceOffsetM['-z'], 0);
++});
++
++test('B25P-08 NEG-1: empty newSourceId rejects INVALID_NEW_SOURCE_ID', () => {
++  assert.throws(() => cloneVariationWithNewParent('', [{ childId: '0', role: 'wood', depthM: 0.1 }]), /INVALID_NEW_SOURCE_ID/);
++});
++test('B25P-08 NEG-2: whitespace newSourceId rejects INVALID_NEW_SOURCE_ID', () => {
++  assert.throws(() => cloneVariationWithNewParent('   ', [{ childId: '0', role: 'wood', depthM: 0.1 }]), /INVALID_NEW_SOURCE_ID/);
++});
++test('B25P-08 NEG-3: null newSourceId rejects INVALID_NEW_SOURCE_ID', () => {
++  assert.throws(() => cloneVariationWithNewParent(null, [{ childId: '0', role: 'wood', depthM: 0.1 }]), /INVALID_NEW_SOURCE_ID/);
++});
++test('B25P-08 NEG-4: empty children array rejects CHILDREN_ARRAY_REQUIRED', () => {
++  assert.throws(() => cloneVariationWithNewParent('new', []), /CHILDREN_ARRAY_REQUIRED/);
++});
++test('B25P-08 NEG-5: non-array children rejects CHILDREN_ARRAY_REQUIRED', () => {
++  assert.throws(() => cloneVariationWithNewParent('new', {}), /CHILDREN_ARRAY_REQUIRED/);
++});
++test('B25P-08 NEG-6: null child item rejects INVALID_CHILD_SPEC', () => {
++  assert.throws(() => cloneVariationWithNewParent('new', [null]), /INVALID_CHILD_SPEC/);
++});
++test('B25P-08 NEG-7: empty sourceId in compute rejects INVALID_SOURCE_ID', () => {
++  assert.throws(() => computeStableSubpartVariation({ sourceId: '', childId: '0', role: 'wood', depthM: 0.1 }), /INVALID_SOURCE_ID/);
++});
++test('B25P-08 NEG-8: empty childId in compute rejects INVALID_CHILD_ID', () => {
++  assert.throws(() => computeStableSubpartVariation({ sourceId: 'w', childId: '', role: 'wood', depthM: 0.1 }), /INVALID_CHILD_ID/);
++});
++test('B25P-08 NEG-9: unsupported role rejects UNSUPPORTED_ROLE', () => {
++  assert.throws(() => cloneVariationWithNewParent('new', [{ childId: '0', role: 'plaster_fake', depthM: 0.1 }]), /UNSUPPORTED_ROLE/);
++});
++test('B25P-08 NEG-10: zero depthM rejects INVALID_DEPTH_M', () => {
++  assert.throws(() => cloneVariationWithNewParent('new', [{ childId: '0', role: 'wood', depthM: 0 }]), /INVALID_DEPTH_M/);
++});
++test('B25P-08 NEG-11: negative widthM rejects INVALID_WIDTH_M', () => {
++  assert.throws(() => cloneVariationWithNewParent('new', [{ childId: '0', role: 'wood', depthM: 0.1, widthM: -1 }]), /INVALID_WIDTH_M/);
++});
++test('B25P-08 NEG-12: invalid contactFace rejects UNKNOWN_FACE', () => {
++  assert.throws(() => cloneVariationWithNewParent('new', [{ childId: '0', role: 'wood', depthM: 0.1, contactFaces: ['side'] }]), /UNKNOWN_FACE/);
++});
++
++// =========================================================================
++// B25P-09 (P1, VW-621/671): Opening / thin glass / thin plate guard (8+12)
++// =========================================================================
++test('B25P-09 POS-1: opening boundary disables jitter completely with exact reason', () => {
++  const r = checkOpeningAndThinPlateProtection({ sourceId: 'w', childId: 'o1', role: 'tile', depthM: 0.2, hasOpeningBoundary: true });
++  assert.equal(r.jitterEnabled, false);
++  assert.equal(r.disabledReason, 'opening_boundary');
++  assert.equal(r.allZeroOffset, true);
++  assert.equal(r.protectedSafe, true);
++});
++test('B25P-09 POS-2: glass always disables jitter regardless of thickness', () => {
++  const r = checkOpeningAndThinPlateProtection({ sourceId: 'w', childId: 'g1', role: 'glass', depthM: 0.5, widthM: 1.0 });
++  assert.equal(r.jitterEnabled, false);
++  assert.equal(r.disabledReason, 'role_disallows_jitter');
++  assert.equal(r.bevelM, 0);
++});
++test('B25P-09 POS-3: thin wood plate below 0.025m disables jitter', () => {
++  const r = checkOpeningAndThinPlateProtection({ sourceId: 'w', childId: 'p1', role: 'wood', depthM: 0.015, widthM: 0.2 });
++  assert.equal(r.jitterEnabled, false);
++  assert.equal(r.disabledReason, 'below_min_thickness');
++});
++test('B25P-09 POS-4: thin concrete slab below 0.03m disables jitter', () => {
++  const r = checkOpeningAndThinPlateProtection({ sourceId: 'w', childId: 'p2', role: 'concrete', depthM: 0.02, widthM: 0.3 });
++  assert.equal(r.jitterEnabled, false);
++  assert.equal(r.disabledReason, 'below_min_thickness');
++});
++test('B25P-09 POS-5: thin tile below 0.02m disables jitter', () => {
++  const r = checkOpeningAndThinPlateProtection({ sourceId: 'w', childId: 'p3', role: 'tile', depthM: 0.01, widthM: 0.2 });
++  assert.equal(r.jitterEnabled, false);
++  assert.equal(r.disabledReason, 'below_min_thickness');
++});
++test('B25P-09 POS-6: thick solid brick away from opening enables bounded jitter', () => {
++  const r = checkOpeningAndThinPlateProtection({ sourceId: 'w', childId: 'b1', role: 'tile', depthM: 0.12, widthM: 0.24 });
++  assert.equal(r.jitterEnabled, true);
++  assert.equal(r.disabledReason, null);
++  assert.ok(r.bevelM > 0);
++});
++test('B25P-09 POS-7: opening + glass prioritizes opening_boundary cleanly with 0 jitter', () => {
++  const r = checkOpeningAndThinPlateProtection({ sourceId: 'w', childId: 'og', role: 'glass', depthM: 0.02, hasOpeningBoundary: true });
++  assert.equal(r.disabledReason, 'opening_boundary');
++  assert.equal(r.allZeroOffset, true);
++});
++test('B25P-09 POS-8: metal at exact min thickness 0.02m enables micro jitter safely', () => {
++  const r = checkOpeningAndThinPlateProtection({ sourceId: 'w', childId: 'm1', role: 'metal', depthM: 0.02, widthM: 0.1 });
++  assert.equal(r.jitterEnabled, true);
++  assert.ok(r.bevelM <= 0.002);
++});
++
++test('B25P-09 NEG-1: null spec rejects INVALID_SPEC', () => {
++  assert.throws(() => checkOpeningAndThinPlateProtection(null), /INVALID_SPEC/);
++});
++test('B25P-09 NEG-2: primitive spec rejects INVALID_SPEC', () => {
++  assert.throws(() => checkOpeningAndThinPlateProtection(42), /INVALID_SPEC/);
++});
++test('B25P-09 NEG-3: missing sourceId rejects INVALID_SOURCE_ID', () => {
++  assert.throws(() => checkOpeningAndThinPlateProtection({ childId: 'c', role: 'tile', depthM: 0.1 }), /INVALID_SOURCE_ID/);
++});
++test('B25P-09 NEG-4: missing childId rejects INVALID_CHILD_ID', () => {
++  assert.throws(() => checkOpeningAndThinPlateProtection({ sourceId: 'w', role: 'tile', depthM: 0.1 }), /INVALID_CHILD_ID/);
++});
++test('B25P-09 NEG-5: empty role rejects INVALID_ROLE', () => {
++  assert.throws(() => checkOpeningAndThinPlateProtection({ sourceId: 'w', childId: 'c', role: '', depthM: 0.1 }), /INVALID_ROLE/);
++});
++test('B25P-09 NEG-6: unknown role rejects UNSUPPORTED_ROLE', () => {
++  assert.throws(() => checkOpeningAndThinPlateProtection({ sourceId: 'w', childId: 'c', role: 'fabric', depthM: 0.1 }), /UNSUPPORTED_ROLE/);
++});
++test('B25P-09 NEG-7: negative depthM rejects INVALID_DEPTH_M', () => {
++  assert.throws(() => checkOpeningAndThinPlateProtection({ sourceId: 'w', childId: 'c', role: 'tile', depthM: -0.05 }), /INVALID_DEPTH_M/);
++});
++test('B25P-09 NEG-8: NaN depthM rejects INVALID_DEPTH_M', () => {
++  assert.throws(() => checkOpeningAndThinPlateProtection({ sourceId: 'w', childId: 'c', role: 'tile', depthM: NaN }), /INVALID_DEPTH_M/);
++});
++test('B25P-09 NEG-9: depthM > 20 rejects INVALID_DEPTH_M', () => {
++  assert.throws(() => checkOpeningAndThinPlateProtection({ sourceId: 'w', childId: 'c', role: 'tile', depthM: 25 }), /INVALID_DEPTH_M/);
++});
++test('B25P-09 NEG-10: non-array contactFaces rejects INVALID_CONTACT_FACES', () => {
++  assert.throws(() => checkOpeningAndThinPlateProtection({ sourceId: 'w', childId: 'c', role: 'tile', depthM: 0.1, contactFaces: '+x' }), /INVALID_CONTACT_FACES/);
++});
++test('B25P-09 NEG-11: unknown contactFace rejects UNKNOWN_FACE', () => {
++  assert.throws(() => checkOpeningAndThinPlateProtection({ sourceId: 'w', childId: 'c', role: 'tile', depthM: 0.1, contactFaces: ['bottom'] }), /UNKNOWN_FACE/);
++});
++test('B25P-09 NEG-12: thin metal plate widthM=0.005 disables jitter', () => {
++  const r = checkOpeningAndThinPlateProtection({ sourceId: 'w', childId: 'm_thin', role: 'metal', depthM: 0.1, widthM: 0.005 });
++  assert.equal(r.jitterEnabled, false);
++  assert.equal(r.disabledReason, 'below_min_thickness');
++});
+diff --git a/tools/creative_corner/subpart_stable_variation.mjs b/tools/creative_corner/subpart_stable_variation.mjs
+index 6f9ecd0..c795686 100644
+--- a/tools/creative_corner/subpart_stable_variation.mjs
++++ b/tools/creative_corner/subpart_stable_variation.mjs
+@@ -132,3 +132,103 @@ export function computeStableSubpartVariation({
+     },
+   };
+ }
++
++const ROLE_BASE_ROUGHNESS = Object.freeze({
++  wood: 0.72,
++  tile: 0.80,
++  concrete: 0.88,
++  metal: 0.34,
++  glass: 0.08,
++});
++
++function clamp01(v) {
++  return v < 0 ? 0 : v > 1 ? 1 : v;
++}
++
++/**
++ * B25P-06 (P1, VW-187/393/430): Apply deterministic low-intensity colorVariation
++ * to a player base RGB tuple [r, g, b] in [0, 1] without mutating baseRgb.
++ */
++export function applySubpartColorVariation(baseRgb, variation) {
++  if (!Array.isArray(baseRgb) || baseRgb.length !== 3 || !baseRgb.every((v) => typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 1)) {
++    throw Error('INVALID_BASE_RGB');
++  }
++  if (!variation || typeof variation !== 'object' || !variation.colorVariation) {
++    throw Error('INVALID_VARIATION');
++  }
++  const { lumaDelta, warmthDelta } = variation.colorVariation;
++  if (!Number.isFinite(lumaDelta) || !Number.isFinite(warmthDelta)) {
++    throw Error('NON_FINITE_COLOR_DELTA');
++  }
++  const r = clamp01(baseRgb[0] + lumaDelta + warmthDelta * 0.6);
++  const g = clamp01(baseRgb[1] + lumaDelta + warmthDelta * 0.15);
++  const b = clamp01(baseRgb[2] + lumaDelta - warmthDelta * 0.6);
++  return {
++    baseRgb: [baseRgb[0], baseRgb[1], baseRgb[2]],
++    variedRgb: [r, g, b],
++    deltaRgb: [r - baseRgb[0], g - baseRgb[1], b - baseRgb[2]],
++  };
++}
++
++/**
++ * B25P-07 (P1, VW-431/434): Honest roughness/gloss adapter contract reusing canonical
++ * role profiles. Does NOT invent shader uniforms or claim live formal shader binding.
++ */
++export function buildRoughnessAdapterContract(variation) {
++  if (!variation || typeof variation !== 'object' || typeof variation.role !== 'string') {
++    throw Error('INVALID_VARIATION');
++  }
++  if (!Object.hasOwn(ROLE_BASE_ROUGHNESS, variation.role)) {
++    throw Error(`UNSUPPORTED_ROLE:${variation.role}`);
++  }
++  const rDelta = variation.colorVariation?.roughnessDelta;
++  if (typeof rDelta !== 'number' || !Number.isFinite(rDelta)) {
++    throw Error('NON_FINITE_ROUGHNESS_DELTA');
++  }
++  const baseRoughness = ROLE_BASE_ROUGHNESS[variation.role];
++  const effectiveRoughness = clamp01(baseRoughness + rDelta);
++  return {
++    role: variation.role,
++    seed: variation.seed,
++    baseRoughness,
++    roughnessDelta: rDelta,
++    effectiveRoughness,
++    consumerStatus: 'ADAPTER_CONTRACT_WAIT_FORMAL_SHADER',
++  };
++}
++
++/**
++ * B25P-08 (P1, VW-393/430/637): Re-derive variations under a new parent sourceId
++ * (for copy/duplicate operations) while keeping original source variations untouched.
++ */
++export function cloneVariationWithNewParent(newSourceId, children) {
++  if (typeof newSourceId !== 'string' || !newSourceId.trim()) throw Error('INVALID_NEW_SOURCE_ID');
++  if (!Array.isArray(children) || children.length === 0) throw Error('CHILDREN_ARRAY_REQUIRED');
++  return children.map((child) => {
++    if (!child || typeof child !== 'object') throw Error('INVALID_CHILD_SPEC');
++    return computeStableSubpartVariation({
++      ...child,
++      sourceId: newSourceId,
++    });
++  });
++}
++
++/**
++ * B25P-09 (P1, VW-621/671): Explicit opening/thin-glass/thin-plate deformation guard.
++ * Confirms zero geometry jitter whenever a subpart touches an opening, is glass,
++ * or is thinner than the role's minimum jitter thickness.
++ */
++export function checkOpeningAndThinPlateProtection(spec) {
++  if (!spec || typeof spec !== 'object') throw Error('INVALID_SPEC');
++  const v = computeStableSubpartVariation(spec);
++  const allZeroOffset = Object.values(v.geometryJitter.exposedFaceOffsetM).every((x) => x === 0);
++  const protectedSafe = v.geometryJitter.enabled || (allZeroOffset && v.geometryJitter.bevelM === 0);
++  return {
++    role: v.role,
++    jitterEnabled: v.geometryJitter.enabled,
++    disabledReason: v.geometryJitter.disabledReason,
++    bevelM: v.geometryJitter.bevelM,
++    allZeroOffset,
++    protectedSafe,
++  };
++}
+-- 
+2.39.5
+

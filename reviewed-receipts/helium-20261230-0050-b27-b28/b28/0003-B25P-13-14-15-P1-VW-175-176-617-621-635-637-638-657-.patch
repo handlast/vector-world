@@ -1,0 +1,516 @@
+From 3cc4b1c336395335c5251cc1b3a95d6133c7f117 Mon Sep 17 00:00:00 2001
+From: Vector World Bot <bot@vector-world.local>
+Date: Tue, 29 Dec 2026 16:40:24 +0000
+Subject: [PATCH 3/5] B25P-13/14/15 (P1,
+ VW-175/176/617/621/635/637/638/657/658): partial T-lock zones, tilt guard &
+ opening adjacency (60 tests)
+
+---
+ .../b25p_group_c_contact_p1.test.mjs          | 353 ++++++++++++++++++
+ .../subpart_contact_integrity.mjs             | 133 +++++++
+ 2 files changed, 486 insertions(+)
+ create mode 100644 tools/creative_corner/b25p_group_c_contact_p1.test.mjs
+
+diff --git a/tools/creative_corner/b25p_group_c_contact_p1.test.mjs b/tools/creative_corner/b25p_group_c_contact_p1.test.mjs
+new file mode 100644
+index 0000000..07001a3
+--- /dev/null
++++ b/tools/creative_corner/b25p_group_c_contact_p1.test.mjs
+@@ -0,0 +1,353 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import {
++  computeLocalLockZones,
++  evaluateTiltedOrElevationContact,
++  isPointInsideOpening,
++  classifyOpeningAdjacentLocks,
++} from './subpart_contact_integrity.mjs';
++
++// Group C P1: B25P-13 (8+12), B25P-14 (8+12), B25P-15 (8+12) = 60 tests
++
++// =========================================================================
++// B25P-13 (P1, VW-175/176/637): T-junction & partial lock zones (8+12)
++// =========================================================================
++test('B25P-13 POS-1: T-junction reports partial lock on long bar and full lock on stem end', () => {
++  const res = computeLocalLockZones([
++    { id: 'bar', center: [0, 0.1, 0], halfExtents: [0.5, 0.1, 0.1], yawRad: 0 },
++    { id: 'stem', center: [0, 0.1, 0.3], halfExtents: [0.1, 0.1, 0.2], yawRad: 0 },
++  ]);
++  assert.equal(res[0].hasPartialLock, true);
++  assert.ok(Math.abs(res[0].lockZones[0].coverageRatio - 0.2) < 1e-6);
++  assert.equal(res[1].hasPartialLock, false);
++  assert.ok(Math.abs(res[1].lockZones[0].coverageRatio - 1.0) < 1e-6);
++});
++test('B25P-13 POS-2: eccentric shifted half-overlap reports coverageRatio=0.5', () => {
++  const res = computeLocalLockZones([
++    { id: 'a', center: [0, 0.1, 0], halfExtents: [0.2, 0.1, 0.1], yawRad: 0 },
++    { id: 'b', center: [0.2, 0.1, 0.2], halfExtents: [0.2, 0.1, 0.1], yawRad: 0 },
++  ]);
++  assert.equal(res[0].hasPartialLock, true);
++  assert.ok(Math.abs(res[0].lockZones[0].coverageRatio - 0.5) < 1e-6);
++});
++test('B25P-13 POS-3: orthogonal T-junction detects partial lock with yaw=PI/2', () => {
++  const res = computeLocalLockZones([
++    { id: 'wall', center: [0, 0.1, 0], halfExtents: [0.6, 0.1, 0.1], yawRad: 0 },
++    { id: 'spur', center: [0.1, 0.1, 0.25], halfExtents: [0.15, 0.1, 0.1], yawRad: Math.PI / 2 },
++  ]);
++  assert.equal(res[0].lockZones.length, 1);
++  assert.equal(res[0].hasPartialLock, true);
++  assert.equal(res[0].lockZones[0].neighborFace, '+x');
++});
++test('B25P-13 POS-4: identical face-to-face bricks report full lock (coverageRatio=1)', () => {
++  const res = computeLocalLockZones([
++    { id: 'a', center: [0, 0.03, 0], halfExtents: [0.12, 0.03, 0.06], yawRad: 0 },
++    { id: 'b', center: [0.24, 0.03, 0], halfExtents: [0.12, 0.03, 0.06], yawRad: 0 },
++  ]);
++  assert.equal(res[0].hasPartialLock, false);
++  assert.equal(res[0].lockZones[0].partialLock, false);
++});
++test('B25P-13 POS-5: stacked blocks with smaller top block mark bottom +y as partial', () => {
++  const res = computeLocalLockZones([
++    { id: 'base', center: [0, 0.1, 0], halfExtents: [0.4, 0.1, 0.4], yawRad: 0 },
++    { id: 'top', center: [0, 0.3, 0], halfExtents: [0.2, 0.1, 0.2], yawRad: 0 },
++  ]);
++  assert.equal(res[0].lockZones[0].face, '+y');
++  assert.ok(Math.abs(res[0].lockZones[0].coverageRatio - 0.25) < 1e-6);
++});
++test('B25P-13 POS-6: separated blocks return empty lockZones and hasPartialLock=false', () => {
++  const res = computeLocalLockZones([
++    { id: 'a', center: [0, 0, 0], halfExtents: [0.1, 0.1, 0.1], yawRad: 0 },
++    { id: 'b', center: [1, 0, 0], halfExtents: [0.1, 0.1, 0.1], yawRad: 0 },
++  ]);
++  assert.equal(res[0].lockZones.length, 0);
++  assert.equal(res[0].hasPartialLock, false);
++});
++test('B25P-13 POS-7: yaw=PI flipped block reports exact full lock', () => {
++  const res = computeLocalLockZones([
++    { id: 'a', center: [0, 0.03, 0], halfExtents: [0.12, 0.03, 0.06], yawRad: 0 },
++    { id: 'b', center: [0.24, 0.03, 0], halfExtents: [0.12, 0.03, 0.06], yawRad: Math.PI },
++  ]);
++  assert.equal(res[0].lockZones.length, 1);
++  assert.ok(Math.abs(res[0].lockZones[0].coverageRatio - 1) < 1e-6);
++});
++test('B25P-13 POS-8: exposedFaces exclude mated faces while keeping unmated edges free', () => {
++  const res = computeLocalLockZones([
++    { id: 'bar', center: [0, 0.1, 0], halfExtents: [0.5, 0.1, 0.1], yawRad: 0 },
++    { id: 'stem', center: [0, 0.1, 0.3], halfExtents: [0.1, 0.1, 0.2], yawRad: 0 },
++  ]);
++  assert.ok(!res[0].exposedFaces.includes('+z'));
++  assert.ok(res[0].exposedFaces.includes('-z'));
++});
++
++test('B25P-13 NEG-1: empty items array rejects ITEMS_ARRAY_REQUIRED', () => {
++  assert.throws(() => computeLocalLockZones([]), /ITEMS_ARRAY_REQUIRED/);
++});
++test('B25P-13 NEG-2: null items rejects ITEMS_ARRAY_REQUIRED', () => {
++  assert.throws(() => computeLocalLockZones(null), /ITEMS_ARRAY_REQUIRED/);
++});
++test('B25P-13 NEG-3: duplicate id rejects DUPLICATE_SUBPART_ID', () => {
++  const b = { id: 'dup', center: [0, 0, 0], halfExtents: [0.1, 0.1, 0.1] };
++  assert.throws(() => computeLocalLockZones([b, b]), /DUPLICATE_SUBPART_ID/);
++});
++test('B25P-13 NEG-4: negative toleranceM rejects INVALID_TOLERANCE_M', () => {
++  assert.throws(() => computeLocalLockZones([{ id: 'a', center: [0, 0, 0], halfExtents: [0.1, 0.1, 0.1] }], { toleranceM: -0.01 }), /INVALID_TOLERANCE_M/);
++});
++test('B25P-13 NEG-5: excessive toleranceM > 0.05 rejects INVALID_TOLERANCE_M', () => {
++  assert.throws(() => computeLocalLockZones([{ id: 'a', center: [0, 0, 0], halfExtents: [0.1, 0.1, 0.1] }], { toleranceM: 0.1 }), /INVALID_TOLERANCE_M/);
++});
++test('B25P-13 NEG-6: excessive angleTolRad > 0.05 rejects INVALID_ANGLE_TOL_RAD', () => {
++  assert.throws(() => computeLocalLockZones([{ id: 'a', center: [0, 0, 0], halfExtents: [0.1, 0.1, 0.1] }], { angleTolRad: 0.2 }), /INVALID_ANGLE_TOL_RAD/);
++});
++test('B25P-13 NEG-7: zero halfExtent rejects INVALID_OBB_HALF_EXTENTS', () => {
++  assert.throws(() => computeLocalLockZones([{ id: 'a', center: [0, 0, 0], halfExtents: [0, 0.1, 0.1] }]), /INVALID_OBB_HALF_EXTENTS/);
++});
++test('B25P-13 NEG-8: NaN center rejects INVALID_OBB_CENTER', () => {
++  assert.throws(() => computeLocalLockZones([{ id: 'a', center: [NaN, 0, 0], halfExtents: [0.1, 0.1, 0.1] }]), /INVALID_OBB_CENTER/);
++});
++test('B25P-13 NEG-9: empty id rejects INVALID_BOX_ID', () => {
++  assert.throws(() => computeLocalLockZones([{ id: '', center: [0, 0, 0], halfExtents: [0.1, 0.1, 0.1] }]), /INVALID_BOX_ID/);
++});
++test('B25P-13 NEG-10: NaN yawRad rejects INVALID_OBB_YAW', () => {
++  assert.throws(() => computeLocalLockZones([{ id: 'a', center: [0, 0, 0], halfExtents: [0.1, 0.1, 0.1], yawRad: NaN }]), /INVALID_OBB_YAW/);
++});
++test('B25P-13 NEG-11: intentional 5mm gap with toleranceM=0.001 produces zero lockZones', () => {
++  const res = computeLocalLockZones([
++    { id: 'a', center: [0, 0.03, 0], halfExtents: [0.12, 0.03, 0.06], yawRad: 0 },
++    { id: 'b', center: [0.245, 0.03, 0], halfExtents: [0.12, 0.03, 0.06], yawRad: 0 },
++  ], { toleranceM: 0.001 });
++  assert.equal(res[0].lockZones.length, 0);
++});
++test('B25P-13 NEG-12: corner-only touching edge has zero contact lockZones', () => {
++  const res = computeLocalLockZones([
++    { id: 'a', center: [0, 0.1, 0], halfExtents: [0.1, 0.1, 0.1], yawRad: 0 },
++    { id: 'b', center: [0.2, 0.1, 0.2], halfExtents: [0.1, 0.1, 0.1], yawRad: 0 },
++  ]);
++  assert.equal(res[0].lockZones.length, 0);
++});
++
++// =========================================================================
++// B25P-14 (P1, VW-635/638): Tilted / elevation guard (8+12)
++// =========================================================================
++test('B25P-14 POS-1: coplanar zero-tilt touching bricks report COPLANAR_CONTACT', () => {
++  const r = evaluateTiltedOrElevationContact(
++    { id: 'a', center: [0, 0.1, 0], halfExtents: [0.1, 0.1, 0.1], yawRad: 0 },
++    { id: 'b', center: [0.2, 0.1, 0], halfExtents: [0.1, 0.1, 0.1], yawRad: 0 },
++  );
++  assert.equal(r.supported, true);
++  assert.equal(r.status, 'COPLANAR_CONTACT');
++  assert.equal(r.jitterDisabled, false);
++  assert.equal(r.contacts.length, 1);
++});
++test('B25P-14 POS-2: stacked vertical blocks report COPLANAR_CONTACT on +y', () => {
++  const r = evaluateTiltedOrElevationContact(
++    { id: 'bot', center: [0, 0.1, 0], halfExtents: [0.1, 0.1, 0.1], yawRad: 0 },
++    { id: 'top', center: [0, 0.3, 0], halfExtents: [0.1, 0.1, 0.1], yawRad: 0 },
++  );
++  assert.equal(r.status, 'COPLANAR_CONTACT');
++  assert.equal(r.contacts[0].face, '+y');
++});
++test('B25P-14 POS-3: elevation-separated stories report ELEVATION_SEPARATED', () => {
++  const r = evaluateTiltedOrElevationContact(
++    { id: 'f1', center: [0, 0.1, 0], halfExtents: [0.1, 0.1, 0.1] },
++    { id: 'f2', center: [0, 3.0, 0], halfExtents: [0.1, 0.1, 0.1] },
++  );
++  assert.equal(r.supported, true);
++  assert.equal(r.status, 'ELEVATION_SEPARATED');
++  assert.equal(r.contacts.length, 0);
++});
++test('B25P-14 POS-4: non-zero tiltRad on itemA returns honest WAIT_ARBITRARY_3D_CONTACT', () => {
++  const r = evaluateTiltedOrElevationContact(
++    { id: 'a', center: [0, 0.1, 0], halfExtents: [0.1, 0.1, 0.1], tiltRad: 0.2 },
++    { id: 'b', center: [0.2, 0.1, 0], halfExtents: [0.1, 0.1, 0.1], tiltRad: 0 },
++  );
++  assert.equal(r.supported, false);
++  assert.equal(r.status, 'WAIT_ARBITRARY_3D_CONTACT');
++  assert.equal(r.jitterDisabled, true);
++});
++test('B25P-14 POS-5: non-zero tiltRad on itemB returns WAIT_ARBITRARY_3D_CONTACT', () => {
++  const r = evaluateTiltedOrElevationContact(
++    { id: 'a', center: [0, 0.1, 0], halfExtents: [0.1, 0.1, 0.1] },
++    { id: 'b', center: [0.2, 0.1, 0], halfExtents: [0.1, 0.1, 0.1], tiltRad: -0.15 },
++  );
++  assert.equal(r.supported, false);
++  assert.equal(r.jitterDisabled, true);
++});
++test('B25P-14 POS-6: separated zero-tilt blocks return NO_CONTACT', () => {
++  const r = evaluateTiltedOrElevationContact(
++    { id: 'a', center: [0, 0.1, 0], halfExtents: [0.1, 0.1, 0.1] },
++    { id: 'b', center: [1.0, 0.1, 0], halfExtents: [0.1, 0.1, 0.1] },
++  );
++  assert.equal(r.status, 'NO_CONTACT');
++  assert.equal(r.contacts.length, 0);
++});
++test('B25P-14 POS-7: zero-tilt orthogonal yaw PI/2 contact succeeds', () => {
++  const r = evaluateTiltedOrElevationContact(
++    { id: 'a', center: [0, 0.03, 0], halfExtents: [0.12, 0.03, 0.06], yawRad: 0 },
++    { id: 'b', center: [0.18, 0.03, 0], halfExtents: [0.12, 0.03, 0.06], yawRad: Math.PI / 2 },
++  );
++  assert.equal(r.status, 'COPLANAR_CONTACT');
++});
++test('B25P-14 POS-8: tiny epsilon tiltRad <= 1e-6 treated as coplanar', () => {
++  const r = evaluateTiltedOrElevationContact(
++    { id: 'a', center: [0, 0.1, 0], halfExtents: [0.1, 0.1, 0.1], tiltRad: 1e-8 },
++    { id: 'b', center: [0.2, 0.1, 0], halfExtents: [0.1, 0.1, 0.1], tiltRad: 0 },
++  );
++  assert.equal(r.supported, true);
++  assert.equal(r.status, 'COPLANAR_CONTACT');
++});
++
++test('B25P-14 NEG-1: null itemA rejects INVALID_OBB_ITEM', () => {
++  assert.throws(() => evaluateTiltedOrElevationContact(null, { id: 'b', center: [0, 0, 0], halfExtents: [0.1, 0.1, 0.1] }), /INVALID_OBB_ITEM/);
++});
++test('B25P-14 NEG-2: null itemB rejects INVALID_OBB_ITEM', () => {
++  assert.throws(() => evaluateTiltedOrElevationContact({ id: 'a', center: [0, 0, 0], halfExtents: [0.1, 0.1, 0.1] }, null), /INVALID_OBB_ITEM/);
++});
++test('B25P-14 NEG-3: duplicate ids reject DUPLICATE_SUBPART_ID', () => {
++  const b = { id: 'same', center: [0, 0, 0], halfExtents: [0.1, 0.1, 0.1] };
++  assert.throws(() => evaluateTiltedOrElevationContact(b, b), /DUPLICATE_SUBPART_ID/);
++});
++test('B25P-14 NEG-4: NaN tiltRad on itemA rejects INVALID_TILT_RAD', () => {
++  assert.throws(() => evaluateTiltedOrElevationContact(
++    { id: 'a', center: [0, 0, 0], halfExtents: [0.1, 0.1, 0.1], tiltRad: NaN },
++    { id: 'b', center: [0.2, 0, 0], halfExtents: [0.1, 0.1, 0.1] },
++  ), /INVALID_TILT_RAD/);
++});
++test('B25P-14 NEG-5: Infinity tiltRad on itemB rejects INVALID_TILT_RAD', () => {
++  assert.throws(() => evaluateTiltedOrElevationContact(
++    { id: 'a', center: [0, 0, 0], halfExtents: [0.1, 0.1, 0.1] },
++    { id: 'b', center: [0.2, 0, 0], halfExtents: [0.1, 0.1, 0.1], tiltRad: Infinity },
++  ), /INVALID_TILT_RAD/);
++});
++test('B25P-14 NEG-6: string tiltRad rejects INVALID_TILT_RAD', () => {
++  assert.throws(() => evaluateTiltedOrElevationContact(
++    { id: 'a', center: [0, 0, 0], halfExtents: [0.1, 0.1, 0.1], tiltRad: '0.1' },
++    { id: 'b', center: [0.2, 0, 0], halfExtents: [0.1, 0.1, 0.1] },
++  ), /INVALID_TILT_RAD/);
++});
++test('B25P-14 NEG-7: missing halfExtents rejects INVALID_OBB_HALF_EXTENTS', () => {
++  assert.throws(() => evaluateTiltedOrElevationContact(
++    { id: 'a', center: [0, 0, 0] },
++    { id: 'b', center: [0.2, 0, 0], halfExtents: [0.1, 0.1, 0.1] },
++  ), /INVALID_OBB_HALF_EXTENTS/);
++});
++test('B25P-14 NEG-8: negative halfExtents rejects INVALID_OBB_HALF_EXTENTS', () => {
++  assert.throws(() => evaluateTiltedOrElevationContact(
++    { id: 'a', center: [0, 0, 0], halfExtents: [-0.1, 0.1, 0.1] },
++    { id: 'b', center: [0.2, 0, 0], halfExtents: [0.1, 0.1, 0.1] },
++  ), /INVALID_OBB_HALF_EXTENTS/);
++});
++test('B25P-14 NEG-9: bad toleranceM > 0.05 rejects INVALID_TOLERANCE_M', () => {
++  assert.throws(() => evaluateTiltedOrElevationContact(
++    { id: 'a', center: [0, 0, 0], halfExtents: [0.1, 0.1, 0.1] },
++    { id: 'b', center: [0.2, 0, 0], halfExtents: [0.1, 0.1, 0.1] },
++    { toleranceM: 1 },
++  ), /INVALID_TOLERANCE_M/);
++});
++test('B25P-14 NEG-10: bad angleTolRad > 0.05 rejects INVALID_ANGLE_TOL_RAD', () => {
++  assert.throws(() => evaluateTiltedOrElevationContact(
++    { id: 'a', center: [0, 0, 0], halfExtents: [0.1, 0.1, 0.1] },
++    { id: 'b', center: [0.2, 0, 0], halfExtents: [0.1, 0.1, 0.1] },
++    { angleTolRad: 0.5 },
++  ), /INVALID_ANGLE_TOL_RAD/);
++});
++test('B25P-14 NEG-11: invalid center length 2 rejects INVALID_OBB_CENTER', () => {
++  assert.throws(() => evaluateTiltedOrElevationContact(
++    { id: 'a', center: [0, 0], halfExtents: [0.1, 0.1, 0.1] },
++    { id: 'b', center: [0.2, 0, 0], halfExtents: [0.1, 0.1, 0.1] },
++  ), /INVALID_OBB_CENTER/);
++});
++test('B25P-14 NEG-12: tilted pair returns zero contacts (never fabricates lock)', () => {
++  const r = evaluateTiltedOrElevationContact(
++    { id: 'a', center: [0, 0.1, 0], halfExtents: [0.1, 0.1, 0.1], tiltRad: 0.5 },
++    { id: 'b', center: [0.2, 0.1, 0], halfExtents: [0.1, 0.1, 0.1], tiltRad: 0.5 },
++  );
++  assert.equal(r.contacts.length, 0);
++});
++
++// =========================================================================
++// B25P-15 (P1, VW-617/657/658/621): Opening fragment adjacency (8+12)
++// =========================================================================
++const DOOR = { xMin: -0.5, xMax: 0.5, zMin: -0.1, zMax: 0.1 };
++const FRAGS = [
++  { id: 'left_jamb', center: [-1.0, 1, 0], halfExtents: [0.5, 1, 0.1], yawRad: 0 },
++  { id: 'right_jamb', center: [1.0, 1, 0], halfExtents: [0.5, 1, 0.1], yawRad: 0 },
++  { id: 'outer_left', center: [-2.0, 1, 0], halfExtents: [0.5, 1, 0.1], yawRad: 0 },
++];
++test('B25P-15 POS-1: left jamb locks +x facing door opening', () => {
++  const res = classifyOpeningAdjacentLocks(FRAGS, DOOR);
++  assert.ok(res[0].openingFaces.includes('+x'));
++  assert.ok(res[0].protectedFaces.includes('+x'));
++});
++test('B25P-15 POS-2: right jamb locks -x facing door opening', () => {
++  const res = classifyOpeningAdjacentLocks(FRAGS, DOOR);
++  assert.ok(res[1].openingFaces.includes('-x'));
++});
++test('B25P-15 POS-3: outer_left has NO openingFaces and keeps -x free', () => {
++  const res = classifyOpeningAdjacentLocks(FRAGS, DOOR);
++  assert.equal(res[2].openingFaces.length, 0);
++  assert.ok(res[2].freeExposedFaces.includes('-x'));
++});
++test('B25P-15 POS-4: contact between outer_left and left_jamb is still protected', () => {
++  const res = classifyOpeningAdjacentLocks(FRAGS, DOOR);
++  assert.ok(res[0].matingFaces.includes('-x'));
++  assert.ok(res[0].protectedFaces.includes('-x'));
++});
++test('B25P-15 POS-5: center of door opening is strictly inside opening', () => {
++  assert.equal(isPointInsideOpening([0, 0], DOOR), true);
++});
++test('B25P-15 POS-6: point inside left jamb is strictly outside door opening', () => {
++  assert.equal(isPointInsideOpening([-1.0, 0], DOOR), false);
++});
++test('B25P-15 POS-7: front/back jambs lock +z/-z opening boundaries cleanly', () => {
++  const r = classifyOpeningAdjacentLocks([
++    { id: 'front', center: [0, 1, -0.2], halfExtents: [0.4, 1, 0.1], yawRad: 0 },
++    { id: 'back', center: [0, 1, 0.2], halfExtents: [0.4, 1, 0.1], yawRad: 0 },
++  ], DOOR);
++  assert.ok(r[0].openingFaces.includes('+z'));
++  assert.ok(r[1].openingFaces.includes('-z'));
++});
++test('B25P-15 POS-8: non-opening exterior faces stay in freeExposedFaces', () => {
++  const res = classifyOpeningAdjacentLocks(FRAGS, DOOR);
++  assert.ok(res[0].freeExposedFaces.includes('+z'));
++  assert.ok(res[0].freeExposedFaces.includes('-z'));
++});
++
++test('B25P-15 NEG-1: null openingRectXZ rejects INVALID_OPENING_RECT', () => {
++  assert.throws(() => classifyOpeningAdjacentLocks(FRAGS, null), /INVALID_OPENING_RECT/);
++});
++test('B25P-15 NEG-2: inverted xMin>=xMax rejects INVALID_OPENING_RECT', () => {
++  assert.throws(() => classifyOpeningAdjacentLocks(FRAGS, { xMin: 1, xMax: 0, zMin: -1, zMax: 1 }), /INVALID_OPENING_RECT/);
++});
++test('B25P-15 NEG-3: inverted zMin>=zMax rejects INVALID_OPENING_RECT', () => {
++  assert.throws(() => classifyOpeningAdjacentLocks(FRAGS, { xMin: -1, xMax: 1, zMin: 1, zMax: -1 }), /INVALID_OPENING_RECT/);
++});
++test('B25P-15 NEG-4: NaN in openingRectXZ rejects INVALID_OPENING_RECT', () => {
++  assert.throws(() => classifyOpeningAdjacentLocks(FRAGS, { xMin: NaN, xMax: 1, zMin: -1, zMax: 1 }), /INVALID_OPENING_RECT/);
++});
++test('B25P-15 NEG-5: empty fragments rejects ITEMS_ARRAY_REQUIRED', () => {
++  assert.throws(() => classifyOpeningAdjacentLocks([], DOOR), /ITEMS_ARRAY_REQUIRED/);
++});
++test('B25P-15 NEG-6: isPointInsideOpening rejects null point', () => {
++  assert.throws(() => isPointInsideOpening(null, DOOR), /INVALID_POINT_XZ/);
++});
++test('B25P-15 NEG-7: isPointInsideOpening rejects 3D point length 3', () => {
++  assert.throws(() => isPointInsideOpening([0, 0, 0], DOOR), /INVALID_POINT_XZ/);
++});
++test('B25P-15 NEG-8: isPointInsideOpening rejects NaN coordinate', () => {
++  assert.throws(() => isPointInsideOpening([NaN, 0], DOOR), /INVALID_POINT_XZ/);
++});
++test('B25P-15 NEG-9: isPointInsideOpening rejects null rect', () => {
++  assert.throws(() => isPointInsideOpening([0, 0], null), /INVALID_OPENING_RECT/);
++});
++test('B25P-15 NEG-10: isPointInsideOpening returns false on exact boundary', () => {
++  assert.equal(isPointInsideOpening([-0.5, 0], DOOR), false);
++});
++test('B25P-15 NEG-11: fragment far from opening has zero openingFaces', () => {
++  const r = classifyOpeningAdjacentLocks([{ id: 'far', center: [10, 1, 10], halfExtents: [0.5, 1, 0.1] }], DOOR);
++  assert.equal(r[0].openingFaces.length, 0);
++});
++test('B25P-15 NEG-12: fragment aligned on X but outside Z span has zero openingFaces', () => {
++  const r = classifyOpeningAdjacentLocks([{ id: 'missZ', center: [-1.0, 1, 2.0], halfExtents: [0.5, 1, 0.1] }], DOOR);
++  assert.equal(r[0].openingFaces.length, 0);
++});
+diff --git a/tools/creative_corner/subpart_contact_integrity.mjs b/tools/creative_corner/subpart_contact_integrity.mjs
+index de16af0..35e23a7 100644
+--- a/tools/creative_corner/subpart_contact_integrity.mjs
++++ b/tools/creative_corner/subpart_contact_integrity.mjs
+@@ -228,3 +228,136 @@ export function classifyOrientedSubpartContacts(items, options = {}) {
+     };
+   });
+ }
++
++function faceAreaFromHalfExtents(halfExtents, face) {
++  const [hx, hy, hz] = halfExtents;
++  if (face === '+x' || face === '-x') return 4 * hy * hz;
++  if (face === '+y' || face === '-y') return 4 * hx * hz;
++  return 4 * hx * hy;
++}
++
++/**
++ * B25P-13 (P1, VW-175/176/637): Partial lock-zone report for T-junctions and unequal/eccentric
++ * overlaps. Reports overlapArea / faceArea per contact face so consumers know which faces are
++ * only partially mated vs fully sealed, without hard-cropping the entire face.
++ */
++export function computeLocalLockZones(items, options = {}) {
++  const classified = classifyOrientedSubpartContacts(items, options);
++  const byId = new Map(items.map((it) => [it.id, it]));
++  return classified.map((entry) => {
++    const item = byId.get(entry.id);
++    const lockZones = entry.contactPairs.map((cp) => {
++      const faceArea = faceAreaFromHalfExtents(item.halfExtents, cp.face);
++      const coverageRatio = faceArea > 0 ? Math.min(1, cp.overlapArea / faceArea) : 0;
++      return {
++        face: cp.face,
++        neighborId: cp.neighborId,
++        neighborFace: cp.neighborFace,
++        overlapArea: cp.overlapArea,
++        faceArea,
++        coverageRatio,
++        partialLock: coverageRatio < 0.999,
++      };
++    });
++    return {
++      id: entry.id,
++      matingFaces: entry.matingFaces,
++      exposedFaces: entry.exposedFaces,
++      lockZones,
++      hasPartialLock: lockZones.some((z) => z.partialLock),
++    };
++  });
++}
++
++/**
++ * B25P-14 (P1, VW-635/638): Honest tilt/elevation contact guard.
++ * Provable coplanar yaw-only pairs delegate to classifyOrientedSubpartContacts.
++ * Non-zero tiltRad returns status='WAIT_ARBITRARY_3D_CONTACT' with jitterDisabled=true.
++ */
++export function evaluateTiltedOrElevationContact(itemA, itemB, options = {}) {
++  validateOrientedBox(itemA, 0);
++  validateOrientedBox(itemB, 1);
++  if (itemA.id === itemB.id) throw Error(`DUPLICATE_SUBPART_ID:${itemA.id}`);
++  const tiltA = itemA.tiltRad ?? 0;
++  const tiltB = itemB.tiltRad ?? 0;
++  if (!Number.isFinite(tiltA)) throw Error(`INVALID_TILT_RAD:${itemA.id}`);
++  if (!Number.isFinite(tiltB)) throw Error(`INVALID_TILT_RAD:${itemB.id}`);
++
++  if (Math.abs(tiltA) > 1e-6 || Math.abs(tiltB) > 1e-6) {
++    return {
++      supported: false,
++      status: 'WAIT_ARBITRARY_3D_CONTACT',
++      jitterDisabled: true,
++      contacts: [],
++    };
++  }
++  const dy = Math.abs(itemA.center[1] - itemB.center[1]);
++  const maxStackY = itemA.halfExtents[1] + itemB.halfExtents[1] + (options.toleranceM ?? EPS_DEFAULT);
++  if (dy > maxStackY) {
++    return {
++      supported: true,
++      status: 'ELEVATION_SEPARATED',
++      jitterDisabled: false,
++      contacts: [],
++    };
++  }
++  const res = classifyOrientedSubpartContacts([itemA, itemB], options);
++  return {
++    supported: true,
++    status: res[0].contactPairs.length > 0 ? 'COPLANAR_CONTACT' : 'NO_CONTACT',
++    jitterDisabled: false,
++    contacts: res[0].contactPairs,
++  };
++}
++
++/**
++ * B25P-15 (P1, VW-617/657/658/621): Opening-fragment adjacency protection.
++ * Locks faces mating with neighboring fragments AND faces bordering an opening cutout
++ * [xMin, xMax, zMin, zMax], leaving non-opening exterior faces free for micro-variation.
++ */
++export function isPointInsideOpening(ptXZ, openingRectXZ) {
++  if (!Array.isArray(ptXZ) || ptXZ.length !== 2 || !ptXZ.every(Number.isFinite)) {
++    throw Error('INVALID_POINT_XZ');
++  }
++  if (!openingRectXZ || typeof openingRectXZ !== 'object') throw Error('INVALID_OPENING_RECT');
++  const { xMin, xMax, zMin, zMax } = openingRectXZ;
++  if (![xMin, xMax, zMin, zMax].every(Number.isFinite) || xMax <= xMin || zMax <= zMin) {
++    throw Error('INVALID_OPENING_RECT');
++  }
++  return ptXZ[0] > xMin && ptXZ[0] < xMax && ptXZ[1] > zMin && ptXZ[1] < zMax;
++}
++
++export function classifyOpeningAdjacentLocks(fragments, openingRectXZ, options = {}) {
++  const { xMin, xMax, zMin, zMax } = openingRectXZ || {};
++  if (!openingRectXZ || typeof openingRectXZ !== 'object' || ![xMin, xMax, zMin, zMax].every(Number.isFinite) || xMax <= xMin || zMax <= zMin) {
++    throw Error('INVALID_OPENING_RECT');
++  }
++  const tol = options.toleranceM ?? EPS_DEFAULT;
++  const contacts = classifyOrientedSubpartContacts(fragments, options);
++  const byId = new Map(fragments.map((f) => [f.id, f]));
++
++  return contacts.map((entry) => {
++    const item = byId.get(entry.id);
++    const [cx, , cz] = item.center;
++    const [hx, , hz] = item.halfExtents;
++    const openingFaces = new Set();
++
++    const zOverlap = (cz + hz) > zMin + tol && (cz - hz) < zMax - tol;
++    const xOverlap = (cx + hx) > xMin + tol && (cx - hx) < xMax - tol;
++    if (zOverlap && Math.abs((cx + hx) - xMin) <= tol) openingFaces.add('+x');
++    if (zOverlap && Math.abs((cx - hx) - xMax) <= tol) openingFaces.add('-x');
++    if (xOverlap && Math.abs((cz + hz) - zMin) <= tol) openingFaces.add('+z');
++    if (xOverlap && Math.abs((cz - hz) - zMax) <= tol) openingFaces.add('-z');
++
++    const protectedFaces = new Set([...entry.matingFaces, ...openingFaces]);
++    const freeExposedFaces = entry.exposedFaces.filter((f) => !openingFaces.has(f));
++
++    return {
++      id: entry.id,
++      matingFaces: entry.matingFaces,
++      openingFaces: Array.from(openingFaces),
++      protectedFaces: Array.from(protectedFaces),
++      freeExposedFaces,
++    };
++  });
++}
+-- 
+2.39.5
+
