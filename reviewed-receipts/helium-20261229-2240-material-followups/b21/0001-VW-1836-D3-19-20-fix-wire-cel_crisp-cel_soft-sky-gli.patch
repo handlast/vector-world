@@ -1,0 +1,176 @@
+From 03335eb555d22441b2125e5beffbd9b1547b8df4 Mon Sep 17 00:00:00 2001
+From: Helium Agent <helium@local>
+Date: Tue, 29 Dec 2026 11:36:46 +0000
+Subject: [PATCH 1/4] VW-1836 D3(19:20 fix): wire cel_crisp/cel_soft sky glint
+ onto real manual glass panes
+
+---
+ .../glass_handpainted_response.test.mjs       | 126 ++++++++++++++++++
+ web/tw-buildings/city/shaders.mjs             |  16 +++
+ 2 files changed, 142 insertions(+)
+ create mode 100644 tools/creative_corner/glass_handpainted_response.test.mjs
+
+diff --git a/tools/creative_corner/glass_handpainted_response.test.mjs b/tools/creative_corner/glass_handpainted_response.test.mjs
+new file mode 100644
+index 0000000..9e8f57f
+--- /dev/null
++++ b/tools/creative_corner/glass_handpainted_response.test.mjs
+@@ -0,0 +1,126 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import * as T from 'three';
++import { CREATIVE_GLASS_FS } from '../../web/tw-buildings/city/shaders.mjs';
++import { syncGlassPaneGroup } from './glass_sort.mjs';
++import { bakeCreativeParts } from './creative_material_consumer.mjs';
++import { buildManualPartFromSpec } from '../../research/vw_636/manualPartTransaction.mjs';
++
++const glassMain = CREATIVE_GLASS_FS.match(/void main\(\)\{[\s\S]*?\n\}/)?.[0] ?? '';
++
++// --- Positive tests (8+) ---
++test('POS-1: CREATIVE_GLASS_FS reads uFc.w for realistic vs cel_soft vs cel_crisp', () => {
++  assert.match(glassMain, /float celAmt=uFc\.w>\.5\?\(uFc\.w>1\.5\?1\.:\.52\):0\.;/);
++});
++
++test('POS-2: real manual glass applies broad view-dependent sky glint band in cel modes', () => {
++  assert.match(glassMain, /float band=R\.y\+\.19\*R\.x\+\.04\*R\.z;/);
++  assert.match(glassMain, /float celGlint=smoothstep\(\.02,\.075,band\)\*\(1\.-smoothstep\(\.15,\.25,band\)\)\*uAblate\.w;/);
++});
++
++test('POS-3: cel glint respects uAblate.w soft-spec ablation toggle', () => {
++  assert.match(glassMain, /\*uAblate\.w;/);
++});
++
++test('POS-4: glass cel response stays active in day, dusk, and full night (uNight=1)', () => {
++  assert.match(glassMain, /vec3 glintTint=mix\(dayWash,nightWash,uNight\);/);
++  assert.match(glassMain, /vec3 nightWash=vec3\(\.048,\.072,\.118\);/);
++  assert.match(glassMain, /vec3 celTint=mix\(vec3\(1\.03,1\.01,\.96\),vec3\(\.92,\.97,1\.08\),uNight\);/);
++});
++
++test('POS-5: glass preserves grazing-angle Fresnel rim response in cel modes', () => {
++  assert.match(glassMain, /vec3 edgeRim=.*smoothstep\(\.35,\.85,1\.-ndv\);/);
++});
++
++test('POS-6: glass alpha remains bounded transparent (0.16..0.90) with cel glint', () => {
++  assert.match(glassMain, /alpha=clamp\(alpha\+celGlint\*celAmt\*\.08,\.16,\.90\);/);
++});
++
++test('POS-7: 1 shared glass ShaderMaterial still serves multiple real non-intersecting panes', () => {
++  const p1 = buildManualPartFromSpec({ id: 'corner/gp1', origin: [-0.8, 0], baseY: 0.18, widthM: 0.8, height: 1.4, depthM: 0.04, role: 'glass', color: 0x7ca2bd });
++  const p2 = buildManualPartFromSpec({ id: 'corner/gp2', origin: [0.8, 0], baseY: 0.18, widthM: 0.8, height: 1.4, depthM: 0.04, role: 'glass', color: 0x7ca2bd });
++  const baked = bakeCreativeParts([p1, p2]);
++  const group = new T.Group();
++  const mat = new T.ShaderMaterial({ vertexShader: '', fragmentShader: CREATIVE_GLASS_FS, transparent: true, depthWrite: false });
++  try {
++    const stats = syncGlassPaneGroup(group, baked, mat);
++    assert.equal(stats.paneCount, 2);
++    assert.equal(group.children.length, 2);
++    assert.equal(group.children[0].material, mat);
++    assert.equal(group.children[1].material, mat);
++  } finally {
++    syncGlassPaneGroup(group, null, mat);
++    baked.geometry.dispose();
++    mat.dispose();
++  }
++});
++
++test('POS-8: realistic mode (uFc.w=0) skips cel branch completely (celAmt == 0)', () => {
++  assert.match(glassMain, /if\(celAmt>0\.\)\{/);
++});
++
++// --- Negative tests (12+) ---
++test('NEG-1: glass shader never forces opaque alpha = 1.0', () => {
++  assert.equal(glassMain.includes(',1.);'), false);
++});
++
++test('NEG-2: glass shader never uses screen-locked gl_FragCoord', () => {
++  assert.equal(glassMain.includes('gl_FragCoord'), false);
++});
++
++test('NEG-3: glass shader never flickers with uTime', () => {
++  assert.equal(glassMain.includes('uTime'), false);
++});
++
++test('NEG-4: cel branch does not hardcode an opaque blue RGB replacement', () => {
++  assert.equal(glassMain.includes('col=vec3('), false);
++});
++
++test('NEG-5: nightWash does not multiply by zero at uNight=1.0', () => {
++  assert.equal(glassMain.includes('*(1.-uNight)'), false);
++});
++
++test('NEG-6: glass glint cannot be disabled by missing celAmt differentiation between soft and crisp', () => {
++  assert.equal(glassMain.includes('uFc.w>1.5?1.:.52'), true);
++});
++
++test('NEG-7: glass shader never overwrites player tint color vC', () => {
++  assert.equal(glassMain.includes('vC='), false);
++});
++
++test('NEG-8: glass shader preserves Schlick Fresnel f0 base calculation', () => {
++  assert.match(glassMain, /float f0=fi==1\?\.068:\(fi==2\?\.042:\.048\);/);
++  assert.match(glassMain, /float fres=f0\+\(1\.-f0\)\*pow\(1\.-ndv,5\.\);/);
++});
++
++test('NEG-9: glass cel glint band stays finite and non-negative', () => {
++  assert.match(glassMain, /smoothstep\(\.02,\.075,band\)\*\(1\.-smoothstep\(\.15,\.25,band\)\)/);
++});
++
++test('NEG-10: glass pane group disposes cleanly on null sync', () => {
++  const group = new T.Group();
++  const mat = new T.ShaderMaterial({ vertexShader: '', fragmentShader: CREATIVE_GLASS_FS, transparent: true, depthWrite: false });
++  const stats = syncGlassPaneGroup(group, null, mat);
++  assert.equal(stats.paneCount, 0);
++  mat.dispose();
++});
++
++test('NEG-11: glass preserves non-intersecting status when panes are separated', () => {
++  const p1 = buildManualPartFromSpec({ id: 'corner/ga', origin: [0, -1], baseY: 0.18, widthM: 1, height: 1, depthM: 0.04, role: 'glass', color: 0x7ca2bd });
++  const p2 = buildManualPartFromSpec({ id: 'corner/gb', origin: [0, 1], baseY: 0.18, widthM: 1, height: 1, depthM: 0.04, role: 'glass', color: 0x7ca2bd });
++  const baked = bakeCreativeParts([p1, p2]);
++  const group = new T.Group();
++  const mat = new T.ShaderMaterial({ vertexShader: '', fragmentShader: CREATIVE_GLASS_FS, transparent: true, depthWrite: false });
++  try {
++    const stats = syncGlassPaneGroup(group, baked, mat);
++    assert.equal(stats.intersections.supported, true);
++  } finally {
++    syncGlassPaneGroup(group, null, mat);
++    baked.geometry.dispose();
++    mat.dispose();
++  }
++});
++
++test('NEG-12: glass shader preserves finishCol tonemapping output stage', () => {
++  assert.match(glassMain, /gl_FragColor=vec4\(finishCol\(col,wp\),alpha\);/);
++});
+diff --git a/web/tw-buildings/city/shaders.mjs b/web/tw-buildings/city/shaders.mjs
+index 56e6ea7..df707f1 100644
+--- a/web/tw-buildings/city/shaders.mjs
++++ b/web/tw-buildings/city/shaders.mjs
+@@ -756,8 +756,24 @@ void main(){
+  vec3 hemi=mix(uGndCol,uSkyCol,N.y*.5+.5)*uAmbI;
+  vec3 body=tint*(hemi*.55+uSunCol*ndl*.28*uFa.w);
+  vec3 refl=envR*1.15+uSunCol*sunGlint;
++ float celAmt=uFc.w>.5?(uFc.w>1.5?1.:.52):0.;
+  float alpha=clamp(baseAlpha+fres*.56+min(sunGlint*.25,.22),.16,.88);
+  vec3 col=mix(body,refl,clamp(fres*1.35+.24,0.,1.));
++ if(celAmt>0.){
++  // D3 (18:40/19:20 fix): bring hand-painted cel warmth & broad view-dependent sky glint
++  // directly onto real manual transparent glass panes (day, dusk, and night).
++  float band=R.y+.19*R.x+.04*R.z;
++  float celGlint=smoothstep(.02,.075,band)*(1.-smoothstep(.15,.25,band))*uAblate.w;
++  vec3 dayWash=vec3(.075,.125,.145);
++  vec3 nightWash=vec3(.048,.072,.118);
++  vec3 glintTint=mix(dayWash,nightWash,uNight);
++  vec3 edgeRim=mix(vec3(.03,.045,.055),vec3(.025,.038,.065),uNight)*smoothstep(.35,.85,1.-ndv);
++  col+=glintTint*celGlint*celAmt*1.25+edgeRim*celAmt;
++  // Subtle crisp reflection band tint so cel_soft vs cel_crisp vs realistic differ across all 3 time presets
++  vec3 celTint=mix(vec3(1.03,1.01,.96),vec3(.92,.97,1.08),uNight);
++  col*=mix(vec3(1.),celTint,celAmt*.45);
++  alpha=clamp(alpha+celGlint*celAmt*.08,.16,.90);
++ }
+  gl_FragColor=vec4(finishCol(col,wp),alpha);
+ }
+ `;
+-- 
+2.39.5
+

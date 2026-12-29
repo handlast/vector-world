@@ -1,0 +1,181 @@
+From 4a2c757f185fa08a8d7666b2adf09fde8966fd25 Mon Sep 17 00:00:00 2001
+From: Helium <helium@local>
+Date: Tue, 29 Dec 2026 12:25:51 +0000
+Subject: [PATCH 3/4] VW-1836 R3(D3): wire cel_crisp/cel_soft sky glint and
+ tone onto real transparent CREATIVE_GLASS_FS
+
+---
+ .../r3_transparent_glass_cel.test.mjs         | 138 ++++++++++++++++++
+ web/tw-buildings/city/shaders.mjs             |  11 ++
+ 2 files changed, 149 insertions(+)
+ create mode 100644 tools/creative_corner/r3_transparent_glass_cel.test.mjs
+
+diff --git a/tools/creative_corner/r3_transparent_glass_cel.test.mjs b/tools/creative_corner/r3_transparent_glass_cel.test.mjs
+new file mode 100644
+index 0000000..7e00e47
+--- /dev/null
++++ b/tools/creative_corner/r3_transparent_glass_cel.test.mjs
+@@ -0,0 +1,138 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import { CREATIVE_GLASS_VS, CREATIVE_GLASS_FS } from '../../web/tw-buildings/city/shaders.mjs';
++import { bakeCreativeParts } from './creative_material_consumer.mjs';
++import { buildManualPartFromSpec } from '../../research/vw_636/manualPartTransaction.mjs';
++
++const glassMain = CREATIVE_GLASS_FS.match(/void main\(\)\{[\s\S]*?\n\}/)?.[0] ?? '';
++
++// Pure JS mirror of the R3/D3 cel tint & glint formula for independent math verification
++function evalGlassCelDelta({ uFcW, uNight, R, col, alpha }) {
++  if (uFcW <= 0.5) return { col, alpha, deltaCol: 0, deltaAlpha: 0 };
++  const celStrength = uFcW > 1.5 ? 1.0 : 0.55;
++  const celNightGain = 0.42 + (1.0 - 0.42) * (1.0 - uNight);
++  const band = R[1] + 0.19 * R[0] + 0.04 * R[2];
++  const s1 = Math.max(0, Math.min(1, (band - 0.035) / (0.066 - 0.035)));
++  const ss1 = s1 * s1 * (3 - 2 * s1);
++  const s2 = Math.max(0, Math.min(1, (band - 0.14) / (0.23 - 0.14)));
++  const ss2 = s2 * s2 * (3 - 2 * s2);
++  const celShine = ss1 * (1 - ss2);
++  const glint = [0.09 + 0.04 * (1 - uNight), 0.13 + 0.03 * (1 - uNight), 0.19 - 0.01 * (1 - uNight)];
++  const wash = [0.94 + 0.12 * (1 - uNight), 0.98 + 0.04 * (1 - uNight), 1.06 - 0.11 * (1 - uNight)];
++  const outCol = col.map((c, i) => (c * (1 - 0.32 * celStrength) + c * wash[i] * 0.32 * celStrength) + glint[i] * celShine * celStrength * celNightGain);
++  const outAlpha = Math.max(0.16, Math.min(0.88, alpha + celShine * 0.08 * celStrength * celNightGain));
++  const deltaCol = Math.hypot(...outCol.map((v, i) => v - col[i]));
++  return { col: outCol, alpha: outAlpha, deltaCol, deltaAlpha: outAlpha - alpha };
++}
++
++// --- Positive tests (8) ---
++test('R3 POS-1: CREATIVE_GLASS_FS gates cel glint & wash directly on uFc.w>.5', () => {
++  assert.match(glassMain, /if\(uFc\.w>\.5\)\{/);
++  assert.match(glassMain, /float celStrength=uFc\.w>1\.5\?1\.:.55;/);
++});
++
++test('R3 POS-2: celNightGain keeps non-zero glint at full night (0.42 floor)', () => {
++  assert.match(glassMain, /float celNightGain=mix\(\.42,1\.,1\.-uNight\);/);
++  const night = evalGlassCelDelta({ uFcW: 2, uNight: 1, R: [0, 0.1, 1], col: [0.2, 0.25, 0.3], alpha: 0.35 });
++  assert.ok(night.deltaCol > 0.05, `expected visible night cel delta, got ${night.deltaCol}`);
++});
++
++test('R3 POS-3: day, dusk, and night all produce measurable non-zero realistic -> cel_crisp delta', () => {
++  for (const uNight of [0.0, 0.5, 1.0]) {
++    const r = evalGlassCelDelta({ uFcW: 2, uNight, R: [0.1, 0.09, 0.99], col: [0.3, 0.35, 0.4], alpha: 0.32 });
++    assert.ok(r.deltaCol > 0.04, `uNight=${uNight} deltaCol=${r.deltaCol}`);
++    assert.ok(r.deltaAlpha > 0.01, `uNight=${uNight} deltaAlpha=${r.deltaAlpha}`);
++  }
++});
++
++test('R3 POS-4: cel_soft (uFc.w=1) is strictly gentler than cel_crisp (uFc.w=2)', () => {
++  const soft = evalGlassCelDelta({ uFcW: 1, uNight: 0, R: [0, 0.1, 1], col: [0.3, 0.35, 0.4], alpha: 0.32 });
++  const crisp = evalGlassCelDelta({ uFcW: 2, uNight: 0, R: [0, 0.1, 1], col: [0.3, 0.35, 0.4], alpha: 0.32 });
++  assert.ok(soft.deltaCol > 0 && soft.deltaCol < crisp.deltaCol);
++});
++
++test('R3 POS-5: preserves exact Schlick Fresnel and finishCol(col,wp) transparent output contract', () => {
++  assert.match(glassMain, /float fres=f0\+\(1\.-f0\)\*pow\(1\.-ndv,5\.\);/);
++  assert.match(glassMain, /gl_FragColor=vec4\(finishCol\(col,wp\),alpha\);/);
++});
++
++test('R3 POS-6: alpha remains strictly bounded in [0.16, 0.88] even at peak cel glint', () => {
++  const peak = evalGlassCelDelta({ uFcW: 2, uNight: 0, R: [0, 0.1, 1], col: [0.9, 0.9, 0.9], alpha: 0.88 });
++  assert.equal(peak.alpha, 0.88);
++  assert.ok(peak.alpha < 1.0);
++});
++
++test('R3 POS-7: glass pane vertex & sem buffers unchanged by shader cel wiring', () => {
++  const p = buildManualPartFromSpec({
++    id: 'r3/pane', origin: [0, 0], baseY: 0.18, widthM: 1.6, height: 1.2, depthM: 0.08,
++    role: 'glass', color: 0xaad4e6, yawRad: 0,
++  });
++  const b = bakeCreativeParts([p]);
++  try {
++    assert.equal(b.geometry.attributes.position.count, 24);
++    assert.equal(b.geometry.attributes.aSem.array[0], 3);
++  } finally { b.geometry.dispose(); }
++});
++
++test('R3 POS-8: vertex shader CREATIVE_GLASS_VS stays lightweight with vW/vN/vC/vUV/vSem', () => {
++  assert.match(CREATIVE_GLASS_VS, /varying vec3 vW;varying vec3 vN;varying vec3 vC;varying vec2 vUV;flat varying vec4 vSem;/);
++});
++
++// --- Negative tests (12) ---
++test('R3 NEG-1: realistic mode (uFc.w=0) introduces zero cel delta', () => {
++  const off = evalGlassCelDelta({ uFcW: 0, uNight: 0, R: [0, 0.1, 1], col: [0.3, 0.35, 0.4], alpha: 0.32 });
++  assert.equal(off.deltaCol, 0);
++  assert.equal(off.deltaAlpha, 0);
++});
++
++test('R3 NEG-2: never outputs opaque alpha = 1.0 inside CREATIVE_GLASS_FS', () => {
++  assert.doesNotMatch(CREATIVE_GLASS_FS, /gl_FragColor\s*=\s*vec4\s*\([^;]*,\s*1(?:\.0*)?\s*\)/);
++});
++
++test('R3 NEG-3: does NOT multiply night glint by bare (1.-uNight) zeroing night style', () => {
++  assert.equal(glassMain.includes('*shine*(1.-uNight)'), false);
++  assert.equal(glassMain.includes('*celShine*celStrength*(1.-uNight)'), false);
++});
++
++test('R3 NEG-4: never turns glass opaque at night or low grazing angles', () => {
++  const low = evalGlassCelDelta({ uFcW: 2, uNight: 1, R: [0, 0.1, 1], col: [0.1, 0.1, 0.12], alpha: 0.16 });
++  assert.ok(low.alpha <= 0.88 && low.alpha >= 0.16);
++});
++
++test('R3 NEG-5: outside glint band, cel glint contribution is strictly 0', () => {
++  assert.match(glassMain, /float celShine=smoothstep\(\.035,\.066,band\)\*\(1\.-smoothstep\(\.14,\.23,band\)\);/);
++  const out = evalGlassCelDelta({ uFcW: 2, uNight: 0, R: [0, -0.5, 0.86], col: [0.2, 0.2, 0.2], alpha: 0.30 });
++  assert.equal(out.deltaAlpha, 0);
++});
++
++test('R3 NEG-6: zero Math.random or uTime flicker inside transparent glass shader', () => {
++  assert.equal(glassMain.includes('uTime'), false);
++  assert.equal(glassMain.includes('gl_FragCoord'), false);
++});
++
++test('R3 NEG-7: does NOT duplicate sky/exposure logic outside finishCol()', () => {
++  assert.equal((glassMain.match(/finishCol\(/g) ?? []).length, 1);
++});
++
++test('R3 NEG-8: does NOT introduce new render targets or GPU picking passes', () => {
++  assert.equal(glassMain.includes('WebGLRenderTarget'), false);
++  assert.equal(glassMain.includes('sampler2D'), false);
++});
++
++test('R3 NEG-9: preserves 3 glass tint profiles (clear_arch / tinted_solar / low_iron)', () => {
++  assert.match(glassMain, /float baseAlpha=fi==1\?\.38:\(fi==2\?\.18:\.24\);/);
++  assert.match(glassMain, /float f0=fi==1\?\.068:\(fi==2\?\.042:\.048\);/);
++});
++
++test('R3 NEG-10: does NOT clamp alpha below 0.16 floor', () => {
++  const r = evalGlassCelDelta({ uFcW: 2, uNight: 0, R: [0, -0.5, 1], col: [0.1, 0.1, 0.1], alpha: 0.10 });
++  assert.equal(r.alpha, 0.16);
++});
++
++test('R3 NEG-11: warm day wash stays subtle (0.32 max mix) without turning glass brown/opaque', () => {
++  assert.match(glassMain, /col=mix\(col,col\*celWash,\.32\*celStrength\)/);
++});
++
++test('R3 NEG-12: bump micro-wave stays gated by detail uniform uFa.y', () => {
++  assert.match(glassMain, /if\(uFa\.y>\.5\)\{\s*float wave=/);
++});
+diff --git a/web/tw-buildings/city/shaders.mjs b/web/tw-buildings/city/shaders.mjs
+index daef02b..b4772fd 100644
+--- a/web/tw-buildings/city/shaders.mjs
++++ b/web/tw-buildings/city/shaders.mjs
+@@ -758,6 +758,17 @@ void main(){
+  vec3 refl=envR*1.15+uSunCol*sunGlint;
+  float alpha=clamp(baseAlpha+fres*.56+min(sunGlint*.25,.22),.16,.88);
+  vec3 col=mix(body,refl,clamp(fres*1.35+.24,0.,1.));
++ if(uFc.w>.5){
++  // R3/D3: Wire cel_crisp/cel_soft stylized sky glint & warm/cool tone onto real transparent panes
++  float celStrength=uFc.w>1.5?1.:.55;
++  float celNightGain=mix(.42,1.,1.-uNight);
++  float band=R.y+.19*R.x+.04*R.z;
++  float celShine=smoothstep(.035,.066,band)*(1.-smoothstep(.14,.23,band));
++  vec3 celGlint=mix(vec3(.09,.13,.19),vec3(.13,.16,.18),1.-uNight);
++  vec3 celWash=mix(vec3(.94,.98,1.06),vec3(1.06,1.02,.95),1.-uNight);
++  col=mix(col,col*celWash,.32*celStrength)+celGlint*celShine*celStrength*celNightGain;
++  alpha=clamp(alpha+celShine*.08*celStrength*celNightGain,.16,.88);
++ }
+  gl_FragColor=vec4(finishCol(col,wp),alpha);
+ }
+ `;
+-- 
+2.39.5
+

@@ -1,0 +1,91 @@
+ℹ tests 366
+ℹ suites 0
+ℹ pass 362
+ℹ fail 4
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 13512.451745
+    expected: 2,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at tools/creative_corner/material_realism.test.mjs:111:1
+✖ POS-2: lossless encodeSurfaceMode / decodeSurfaceMode roundtrip across role x finish x subpart/solid x local/world (22.117293ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  + actual - expected
+  
+    {
+      active: true,
+      finishIdx: 0,
+  +   isEndGrain: false,
+      isSubpart: false,
+      solidPattern: true,
+      worldAnchor: false
+    }
+  
+      at TestContext.<anonymous> (file:///workspace/scratch/47c84ac6d5b2/vw-he-20261229-2240/b22/lane/tools/creative_corner/material_realism.test.mjs:131:20)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:358:3) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: { active: true, finishIdx: 0, worldAnchor: false, isEndGrain: false, isSubpart: false, solidPattern: true },
+    expected: { active: true, finishIdx: 0, worldAnchor: false, isSubpart: false, solidPattern: true },
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }
+
+test at tools/creative_corner/material_realism.test.mjs:184:1
+✖ POS-4: solid panels (tile/solid, wood/solid, concrete/solid) encode isSubpart=false and solidPattern=true (24.876223ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  
+  2 !== 1
+  
+      at TestContext.<anonymous> (file:///workspace/scratch/47c84ac6d5b2/vw-he-20261229-2240/b22/lane/tools/creative_corner/material_realism.test.mjs:201:14)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 2,
+    expected: 1,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at tools/creative_corner/material_realism.test.mjs:717:1
+✖ NEG-12: auditMaterialSubpartContract rejects invalid input (null, non-array) AND decodeSurfaceMode(0/NaN) returns active=false (30.024811ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  + actual - expected
+  
+    {
+      active: false,
+      finishIdx: 0,
+  +   isEndGrain: false,
+      isSubpart: false,
+      solidPattern: false,
+      worldAnchor: false
+    }
+  
+      at TestContext.<anonymous> (file:///workspace/scratch/47c84ac6d5b2/vw-he-20261229-2240/b22/lane/tools/creative_corner/material_realism.test.mjs:723:12)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: { active: false, finishIdx: 0, worldAnchor: false, isEndGrain: false, isSubpart: false, solidPattern: false },
+    expected: { active: false, finishIdx: 0, worldAnchor: false, isSubpart: false, solidPattern: false },
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }

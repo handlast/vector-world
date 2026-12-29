@@ -1,0 +1,367 @@
+From 2f8870264e50b96fe4c04b1c7d27257a2bcde512 Mon Sep 17 00:00:00 2001
+From: Helium <helium@local>
+Date: Tue, 29 Dec 2026 12:22:57 +0000
+Subject: [PATCH 1/4] VW-1836 R1(B1-B2): encode local grainAxis end-grain in
+ aSem.w bit 6 (remove world abs(Ng.y))
+
+---
+ .../r1_local_end_grain.test.mjs               | 195 ++++++++++++++++++
+ .../creative_corner/wood_naturalism.test.mjs  |  12 +-
+ web/tw-buildings/city/bake.mjs                |  13 +-
+ web/tw-buildings/city/material_local.mjs      |  14 +-
+ web/tw-buildings/city/shaders.mjs             |   8 +-
+ 5 files changed, 229 insertions(+), 13 deletions(-)
+ create mode 100644 tools/creative_corner/r1_local_end_grain.test.mjs
+
+diff --git a/tools/creative_corner/r1_local_end_grain.test.mjs b/tools/creative_corner/r1_local_end_grain.test.mjs
+new file mode 100644
+index 0000000..cf10266
+--- /dev/null
++++ b/tools/creative_corner/r1_local_end_grain.test.mjs
+@@ -0,0 +1,195 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import { CITY_FS } from '../../web/tw-buildings/city/shaders.mjs';
++import { decodeSurfaceMode, encodeSurfaceMode, isEndGrainFace } from '../../web/tw-buildings/city/material_local.mjs';
++import { bakeCreativeParts } from './creative_material_consumer.mjs';
++import { buildManualPartFromSpec } from '../../research/vw_636/manualPartTransaction.mjs';
++
++const woodFn = CITY_FS.match(/void creativeWoodMat\([\s\S]*?\n\}/)?.[0] ?? '';
++
++function woodPart(id, opts = {}) {
++  const { w = 1.6, h = 0.24, d = 0.24, yawRad = 0, tiltRad = 0, grainAxis = 'x', origin = [0, 0], baseY = 0.5, construction = 'solid', surfaceFinish } = opts;
++  return buildManualPartFromSpec({
++    id, origin, baseY, widthM: w, height: h, depthM: d,
++    role: 'wood', color: 0x808080, yawRad, tiltRad, construction, grainAxis,
++    ...(surfaceFinish ? { surfaceFinish } : {}),
++  });
++}
++
++// Group baked quads (6 faces of a box: 24 vertices / 4 verts per face)
++function summarizeEndGrainFaces(part) {
++  const b = bakeCreativeParts([part]);
++  try {
++    const nor = b.geometry.attributes.normal.array;
++    const sem = b.geometry.attributes.aSem.array;
++    const faceCount = b.geometry.attributes.position.count / 4;
++    const faces = [];
++    for (let f = 0; f < faceCount; f++) {
++      const i = f * 4;
++      const d = decodeSurfaceMode(sem[i * 4 + 3]);
++      faces.push({
++        idx: f,
++        nx: nor[i * 3], ny: nor[i * 3 + 1], nz: nor[i * 3 + 2],
++        isEndGrain: d.isEndGrain,
++        rawCode: sem[i * 4 + 3],
++      });
++    }
++    return faces;
++  } finally { b.geometry.dispose(); }
++}
++
++// --- Positive tests (8) ---
++test('R1 POS-1: horizontal x-axis beam at yaw=0 marks exactly the 2 left/right cut ends as end-grain', () => {
++  const faces = summarizeEndGrainFaces(woodPart('r1/beam_x0', { w: 2.0, h: 0.24, d: 0.24, yawRad: 0, grainAxis: 'x' }));
++  assert.equal(faces.length, 6);
++  const eg = faces.filter(f => f.isEndGrain);
++  const sg = faces.filter(f => !f.isEndGrain);
++  assert.equal(eg.length, 2);
++  assert.equal(sg.length, 4);
++  for (const f of eg) assert.ok(Math.abs(f.nx) > 0.99 && Math.abs(f.ny) < 0.01);
++});
++
++test('R1 POS-2: horizontal x-axis beam at yaw=0.47 marks exact local X ends (world normal rotated), NOT top/bottom', () => {
++  const yaw = 0.47;
++  const faces = summarizeEndGrainFaces(woodPart('r1/beam_x47', { w: 2.0, h: 0.24, d: 0.24, yawRad: yaw, grainAxis: 'x' }));
++  const eg = faces.filter(f => f.isEndGrain);
++  assert.equal(eg.length, 2);
++  for (const f of eg) {
++    assert.ok(Math.abs(f.ny) < 1e-5, 'horizontal beam end-grain must stay on vertical cut ends');
++    assert.ok(Math.abs(Math.abs(f.nx) - Math.cos(yaw)) < 1e-5);
++  }
++});
++
++test('R1 POS-3: y-axis column tilted 60 deg still marks its 2 local-Y cut ends as end-grain', () => {
++  const faces = summarizeEndGrainFaces(woodPart('r1/col_tilt60', { w: 0.24, h: 2.0, d: 0.24, tiltRad: Math.PI / 3, grainAxis: 'y' }));
++  assert.equal(faces.length, 6);
++  const eg = faces.filter(f => f.isEndGrain);
++  assert.equal(eg.length, 2);
++  for (const f of eg) {
++    // At 60 deg tilt, local Y has |ny| = cos(60°) = 0.5, NOT > 0.72!
++    assert.ok(Math.abs(Math.abs(f.ny) - 0.5) < 1e-4, `expected |ny|~0.5, got ${f.ny}`);
++  }
++});
++
++test('R1 POS-4: vertical y-axis column positive control marks top/bottom faces as end-grain', () => {
++  const faces = summarizeEndGrainFaces(woodPart('r1/col_vert', { w: 0.24, h: 2.0, d: 0.24, yawRad: 0, grainAxis: 'y' }));
++  const eg = faces.filter(f => f.isEndGrain);
++  assert.equal(eg.length, 2);
++  for (const f of eg) assert.ok(Math.abs(f.ny) > 0.99);
++});
++
++test('R1 POS-5: moving or yaw-rotating a wood part preserves identical aSem bit 6 end-grain codes', () => {
++  const a = summarizeEndGrainFaces(woodPart('r1/move', { origin: [0, 0], yawRad: 0, grainAxis: 'x' }));
++  const b = summarizeEndGrainFaces(woodPart('r1/move', { origin: [12.5, -8.3], yawRad: 1.23, grainAxis: 'x' }));
++  assert.deepEqual(a.map(f => f.rawCode), b.map(f => f.rawCode));
++});
++
++test('R1 POS-6: switching grainAxis x <-> y cleanly swaps end-grain faces from vert to horiz', () => {
++  const fx = summarizeEndGrainFaces(woodPart('r1/swap', { grainAxis: 'x' }));
++  const fy = summarizeEndGrainFaces(woodPart('r1/swap', { grainAxis: 'y' }));
++  const egX = fx.filter(f => f.isEndGrain).map(f => f.idx);
++  const egY = fy.filter(f => f.isEndGrain).map(f => f.idx);
++  assert.equal(egX.length, 2);
++  assert.equal(egY.length, 2);
++  assert.equal(egX.filter(i => egY.includes(i)).length, 0);
++});
++
++test('R1 POS-7: encodeSurfaceMode/decodeSurfaceMode round-trips bit 6 independently of other bits', () => {
++  for (const isSubpart of [false, true]) {
++    for (const worldAnchor of [false, true]) {
++      for (const isEndGrain of [false, true]) {
++        const code = encodeSurfaceMode({ role: 'wood', finish: 'natural_grain', isSubpart, worldAnchor, isEndGrain });
++        const d = decodeSurfaceMode(code);
++        assert.equal(d.active, true);
++        assert.equal(d.isSubpart, isSubpart);
++        assert.equal(d.worldAnchor, worldAnchor);
++        assert.equal(d.isEndGrain, isEndGrain);
++      }
++    }
++  }
++});
++
++test('R1 POS-8: GLSL decodes bit 6 (64) identically to JS decodeSurfaceMode', () => {
++  assert.match(CITY_FS, /bool cEndGrain=mod\(floor\(cCode\/64\.\),2\.\)>\.5;/);
++  assert.match(CITY_FS, /creativeWoodMat\(s,uv,fp,seed,cFinish,cSubpart,cSolidPat,cEndGrain\)/);
++});
++
++// --- Negative tests (12) ---
++test('R1 NEG-1: shader completely removes world-Y abs(Ng.y)>.72 heuristic', () => {
++  assert.equal(woodFn.includes('abs(Ng.y)'), false);
++  assert.equal(woodFn.includes('Ng'), false);
++});
++
++test('R1 NEG-2: cap faces (front/back along extrusion Lz) are never marked end-grain', () => {
++  for (const grainAxis of ['x', 'y']) {
++    assert.equal(isEndGrainFace('cap', grainAxis), false);
++  }
++});
++
++test('R1 NEG-3: top/bottom faces of horizontal x-axis beam are NOT end-grain', () => {
++  const faces = summarizeEndGrainFaces(woodPart('r1/neg_beam_top', { w: 2.0, h: 0.24, d: 0.24, grainAxis: 'x' }));
++  for (const f of faces.filter(x => Math.abs(x.ny) > 0.99)) {
++    assert.equal(f.isEndGrain, false);
++  }
++});
++
++test('R1 NEG-4: side faces of tilted 60 deg y-axis column are NOT end-grain', () => {
++  const faces = summarizeEndGrainFaces(woodPart('r1/neg_col_side', { w: 0.24, h: 2.0, d: 0.24, tiltRad: Math.PI / 3, grainAxis: 'y' }));
++  assert.equal(faces.filter(f => !f.isEndGrain).length, 4);
++});
++
++test('R1 NEG-5: resizing a horizontal beam length does not flip end-grain face assignment', () => {
++  const shortB = summarizeEndGrainFaces(woodPart('r1/len', { w: 0.3, h: 0.24, d: 0.24, grainAxis: 'x' }));
++  const longB = summarizeEndGrainFaces(woodPart('r1/len', { w: 3.0, h: 0.24, d: 0.24, grainAxis: 'x' }));
++  assert.deepEqual(shortB.map(f => f.isEndGrain), longB.map(f => f.isEndGrain));
++});
++
++test('R1 NEG-6: non-wood roles (concrete/tile/metal/glass) never set end-grain bit', () => {
++  for (const role of ['concrete', 'tile', 'metal', 'glass']) {
++    const p = buildManualPartFromSpec({
++      id: `r1/nonwood_${role}`, origin: [0, 0], baseY: 0.5, widthM: 1, height: 0.5, depthM: 0.2,
++      role, color: 0x888888, yawRad: 0,
++    });
++    const b = bakeCreativeParts([p]);
++    try {
++      const sem = b.geometry.attributes.aSem.array;
++      for (let i = 0; i < b.geometry.attributes.position.count; i++) {
++        assert.equal(decodeSurfaceMode(sem[i * 4 + 3]).isEndGrain, false);
++      }
++    } finally { b.geometry.dispose(); }
++  }
++});
++
++test('R1 NEG-7: legacy city part code 0 decodes isEndGrain=false', () => {
++  assert.equal(decodeSurfaceMode(0).isEndGrain, false);
++  assert.equal(decodeSurfaceMode(undefined).isEndGrain, false);
++  assert.equal(decodeSurfaceMode(NaN).isEndGrain, false);
++});
++
++test('R1 NEG-8: creativeWoodMat never uses world position wp', () => {
++  assert.equal(/\bwp\b/.test(woodFn), false);
++});
++
++test('R1 NEG-9: wood end-grain still attenuates heavy side knots', () => {
++  assert.match(woodFn, /\(isEndGrain\?\.25:1\.\)/);
++});
++
++test('R1 NEG-10: bit 6 does not collide with finishIdx (bits 1..4) or worldAnchor (bit 5)', () => {
++  const c0 = encodeSurfaceMode({ role: 'wood', finish: 'natural_grain', isEndGrain: false });
++  const c1 = encodeSurfaceMode({ role: 'wood', finish: 'natural_grain', isEndGrain: true });
++  assert.equal(c1 - c0, 64);
++  assert.equal(decodeSurfaceMode(c1).finishIdx, 0);
++  assert.equal(decodeSurfaceMode(c1).worldAnchor, false);
++});
++
++test('R1 NEG-11: bit 6 does not collide with isSubpart (bit 7) or solidPattern (bit 8)', () => {
++  const c = encodeSurfaceMode({ role: 'wood', finish: 'planed_varnish', isSubpart: true, isEndGrain: true });
++  const d = decodeSurfaceMode(c);
++  assert.equal(d.isSubpart, true);
++  assert.equal(d.isEndGrain, true);
++  assert.equal(d.solidPattern, false);
++});
++
++test('R1 NEG-12: invalid grainAxis still throws explicitly without silent fallback', () => {
++  assert.throws(() => woodPart('r1/bad_axis', { grainAxis: 'z' }), /INVALID_GRAIN_AXIS/);
++});
+diff --git a/tools/creative_corner/wood_naturalism.test.mjs b/tools/creative_corner/wood_naturalism.test.mjs
+index 8092128..8057d9b 100644
+--- a/tools/creative_corner/wood_naturalism.test.mjs
++++ b/tools/creative_corner/wood_naturalism.test.mjs
+@@ -16,9 +16,10 @@ function woodPart(id, { w = 0.24, h = 2.4, d = 0.24, yawRad = 0, construction =
+ }
+ 
+ // --- Positive tests (8+) ---
+-test('POS-1: creativeWoodMat receives real face normal Ng', () => {
+-  assert.match(woodFn, /void creativeWoodMat\(inout S s,vec2 uv,float fp,float seed,float finishIdx,bool isSubpart,bool solidPattern,vec3 Ng\)/);
+-  assert.match(CITY_FS, /creativeWoodMat\(s,uv,fp,seed,cFinish,cSubpart,cSolidPat,Ng\)/);
++test('POS-1: creativeWoodMat receives local encoded cEndGrain bit (no world Ng.y)', () => {
++  assert.match(woodFn, /void creativeWoodMat\(inout S s,vec2 uv,float fp,float seed,float finishIdx,bool isSubpart,bool solidPattern,bool isEndGrain\)/);
++  assert.match(CITY_FS, /bool cEndGrain=mod\(floor\(cCode\/64\.\),2\.\)>\.5;/);
++  assert.match(CITY_FS, /creativeWoodMat\(s,uv,fp,seed,cFinish,cSubpart,cSolidPat,cEndGrain\)/);
+ });
+ 
+ test('POS-2: two-scale curved & forked grain replaces single warp stripe', () => {
+@@ -27,8 +28,9 @@ test('POS-2: two-scale curved & forked grain replaces single warp stripe', () =>
+   assert.match(woodFn, /ringPhase=\(v\*19\.\+bend\*3\.1\+fork\*1\.15/);
+ });
+ 
+-test('POS-3: end-grain eccentric growth rings gated by face normal', () => {
+-  assert.match(woodFn, /bool isEndGrain=abs\(Ng\.y\)>\.72;/);
++test('POS-3: end-grain eccentric growth rings gated by local grainAxis bit (never abs(Ng.y))', () => {
++  assert.equal(woodFn.includes('abs(Ng.y)'), false);
++  assert.match(woodFn, /if\(isEndGrain\)\{/);
+   assert.match(woodFn, /vec2 pith=/);
+   assert.match(woodFn, /float eRing=/);
+ });
+diff --git a/web/tw-buildings/city/bake.mjs b/web/tw-buildings/city/bake.mjs
+index a9de58e..2ad7d68 100644
+--- a/web/tw-buildings/city/bake.mjs
++++ b/web/tw-buildings/city/bake.mjs
+@@ -14,6 +14,7 @@ import {
+   stableSubpartSeed,
+   surfaceFinishOf,
+   encodeSurfaceMode,
++  isEndGrainFace,
+ } from './material_local.mjs';
+ 
+ const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+@@ -106,7 +107,17 @@ export function bakeSector(parts, { keyColors = null, owner = 'sector', legacyMa
+         } else {
+           uv.push(dot(pt, U), dot(pt, V));
+         }
+-        sem.push(s, seed01, emis, room);
++        const faceRoom = (localFrame && (p.room === undefined || p.room === 0))
++          ? encodeSurfaceMode({
++              role: p.role,
++              finish: surfaceFinishOf(p),
++              isSubpart,
++              worldAnchor: false,
++              isEndGrain: p.role === 'wood' && isEndGrainFace(faceKind, grainAxis),
++              construction: p.meta?.construction ?? 'solid',
++            })
++          : room;
++        sem.push(s, seed01, emis, faceRoom);
+         for (let i = 0; i < 3; i++) {
+           if (pt[i] < aabb.lo[i]) aabb.lo[i] = pt[i];
+           if (pt[i] > aabb.hi[i]) aabb.hi[i] = pt[i];
+diff --git a/web/tw-buildings/city/material_local.mjs b/web/tw-buildings/city/material_local.mjs
+index ee051e9..89ebaae 100644
+--- a/web/tw-buildings/city/material_local.mjs
++++ b/web/tw-buildings/city/material_local.mjs
+@@ -92,9 +92,15 @@ export function stableSubpartSeed(sourceId, childId, role = '') {
+ //   bit 0:     1 (creative local-anchored material active)
+ //   bits 1..4: finishIdx (0..15)
+ //   bit 5:     worldAnchor (1 when explicit uvAnchorMode === 'world')
++//   bit 6:     isEndGrain (1 when local face normal is parallel to grainAxis)
+ //   bit 7:     isSubpart (1 = true independent sub-part; FORBIDS solid-panel fake seams)
+ //   bit 8:     solidPattern (1 = legal panel-level texture on solid panel)
+-export function encodeSurfaceMode({ role, finish = null, isSubpart = false, worldAnchor = false, construction = 'solid' }) {
++export function isEndGrainFace(faceKind, grainAxis = 'x') {
++  if (grainAxis === 'y') return faceKind === 'horiz';
++  return faceKind === 'vert';
++}
++
++export function encodeSurfaceMode({ role, finish = null, isSubpart = false, worldAnchor = false, isEndGrain = false, construction = 'solid' }) {
+   const table = SURFACE_FINISH_CATALOG[role];
+   if (!table) return 0;
+   const fName = finish ?? defaultSurfaceFinish(role, construction);
+@@ -102,21 +108,23 @@ export function encodeSurfaceMode({ role, finish = null, isSubpart = false, worl
+     throw new Error(`UNKNOWN_SURFACE_FINISH:${role}:${String(fName)}`);
+   }
+   const finishIdx = table[fName].idx;
++  const endGrainBit = isEndGrain ? 64 : 0;
+   const subBit = isSubpart ? 128 : 0;
+   const worldBit = worldAnchor ? 32 : 0;
+   const solidPatternBit = !isSubpart && construction === 'solid' ? 256 : 0;
+-  return 1 + (finishIdx << 1) + worldBit + subBit + solidPatternBit;
++  return 1 + (finishIdx << 1) + worldBit + endGrainBit + subBit + solidPatternBit;
+ }
+ 
+ export function decodeSurfaceMode(code) {
+   if (typeof code !== 'number' || !Number.isFinite(code) || code < 0.5) {
+-    return { active: false, finishIdx: 0, worldAnchor: false, isSubpart: false, solidPattern: false };
++    return { active: false, finishIdx: 0, worldAnchor: false, isEndGrain: false, isSubpart: false, solidPattern: false };
+   }
+   const c = Math.round(code);
+   return {
+     active: (c & 1) === 1,
+     finishIdx: (c >> 1) & 15,
+     worldAnchor: ((c >> 5) & 1) === 1,
++    isEndGrain: ((c >> 6) & 1) === 1,
+     isSubpart: ((c >> 7) & 1) === 1,
+     solidPattern: ((c >> 8) & 1) === 1,
+   };
+diff --git a/web/tw-buildings/city/shaders.mjs b/web/tw-buildings/city/shaders.mjs
+index 56e6ea7..a174e9d 100644
+--- a/web/tw-buildings/city/shaders.mjs
++++ b/web/tw-buildings/city/shaders.mjs
+@@ -384,7 +384,7 @@ void vehicleBodyMat(inout S s,vec3 wp,vec2 uv,float fp){
+ // Purely driven by local metric uv, deterministic per-child seed, and packed surfaceMode.
+ // Never reads world wp for intrinsic pattern; never draws panel-level fake seams on real sub-parts.
+ 
+-void creativeWoodMat(inout S s,vec2 uv,float fp,float seed,float finishIdx,bool isSubpart,bool solidPattern,vec3 Ng){
++void creativeWoodMat(inout S s,vec2 uv,float fp,float seed,float finishIdx,bool isSubpart,bool solidPattern,bool isEndGrain){
+  float h1=h11(seed*53.1+1.7),h2=h11(seed*91.7+3.1),h3=h11(seed*137.3+7.9);
+  float pSeed=seed;
+  float boardSeam=1.;
+@@ -412,8 +412,7 @@ void creativeWoodMat(inout S s,vec2 uv,float fp,float seed,float finishIdx,bool
+  float fork=fbmL(vec2(u*1.7+bend*1.2+pSeed*19.,v*4.2+pSeed*9.),1.,fp,3);
+  float ringPhase=(v*19.+bend*3.1+fork*1.15+pSeed*6.283)*6.2832;
+  float ring=pow(.5+.5*sin(ringPhase),1.75);
+- // B2: End-grain detection via face normal alignment (eccentric growth rings on cut ends only)
+- bool isEndGrain=abs(Ng.y)>.72;
++ // R1/B2: End-grain strictly from local grainAxis face bit (aSem.w bit 6), never world Y
+  if(isEndGrain){
+   vec2 ec=vec2(fract(u*.65+pSeed*3.1)-.5,fract(v*.65+pSeed*5.7)-.5)*2.0;
+   vec2 pith=vec2((h1-.5)*.45,(h2-.5)*.45);
+@@ -660,6 +659,7 @@ void main(){
+  bool isCreative=room>=.5&&sem!=3.&&sem!=15.;
+  float cCode=floor(room+.5);
+  float cFinish=floor(mod(floor(cCode/2.),16.));
++ bool cEndGrain=mod(floor(cCode/64.),2.)>.5;
+  bool cSubpart=mod(floor(cCode/128.),2.)>.5;
+  bool cSolidPat=mod(floor(cCode/256.),2.)>.5;
+  if(uFa.x>.5&&uProcTex>.5){
+@@ -678,7 +678,7 @@ void main(){
+   }else if(sem<10.5)signEmisMat(s,wp,uv,fp,seed,emis);
+   else if(sem<11.5)lampEmisMat(s,wp,seed,emis);
+   else if(sem<12.5)roofMembraneMat(s,wp,uv,fp);
+-  else if(sem<13.5){if(isCreative)creativeWoodMat(s,uv,fp,seed,cFinish,cSubpart,cSolidPat,Ng);else woodAccentMat(s,wp,uv,fp,seed);}
++  else if(sem<13.5){if(isCreative)creativeWoodMat(s,uv,fp,seed,cFinish,cSubpart,cSolidPat,cEndGrain);else woodAccentMat(s,wp,uv,fp,seed);}
+   else if(sem<14.5){ s.rough=.92;s.spec=.02; } // bark
+   else vehicleBodyMat(s,wp,uv,fp);
+  }else{
+-- 
+2.39.5
+

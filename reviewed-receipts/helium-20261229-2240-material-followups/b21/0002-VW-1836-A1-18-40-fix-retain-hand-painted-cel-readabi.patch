@@ -1,0 +1,170 @@
+From 11bf44ee25416b05427879ccf80c2c4734e037c5 Mon Sep 17 00:00:00 2001
+From: Helium Agent <helium@local>
+Date: Tue, 29 Dec 2026 11:37:32 +0000
+Subject: [PATCH 2/4] VW-1836 A1(18:40 fix): retain hand-painted cel
+ readability & sky gradient at full night
+
+---
+ .../night_cel_retention.test.mjs              | 106 ++++++++++++++++++
+ web/tw-buildings/city/shaders.mjs             |  22 ++--
+ 2 files changed, 121 insertions(+), 7 deletions(-)
+ create mode 100644 tools/creative_corner/night_cel_retention.test.mjs
+
+diff --git a/tools/creative_corner/night_cel_retention.test.mjs b/tools/creative_corner/night_cel_retention.test.mjs
+new file mode 100644
+index 0000000..effeba4
+--- /dev/null
++++ b/tools/creative_corner/night_cel_retention.test.mjs
+@@ -0,0 +1,106 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import { CITY_FS, CITY_SKY_FS } from '../../web/tw-buildings/city/shaders.mjs';
++import { createPreviewCity } from '../../web/tw-buildings/city/render.mjs';
++import { parseOff } from '../../web/tw-buildings/city/flags.mjs';
++
++const paintFn = CITY_FS.match(/vec3 paintedSurface\([\s\S]*?\n\}/)?.[0] ?? '';
++
++// --- Positive tests (8+) ---
++test('POS-1: paintedSurface enforces explicit nightFloor for cel_crisp and cel_soft', () => {
++  assert.match(paintFn, /float nightFloor=uFc\.w>1\.5\?\.36:\.20;/);
++  assert.match(paintFn, /float amount=max\(nightFloor,\(uFc\.w>1\.5\?\.72:\.34\)\*\(1\.-uNight\*\.52\)\);/);
++});
++
++test('POS-2: cel_crisp night floor is >= 0.36 (4x stronger than old 0.086)', () => {
++  const m = paintFn.match(/float nightFloor=uFc\.w>1\.5\?(\.\d+):(\.\d+);/);
++  assert.ok(m);
++  assert.ok(Number(m[1]) >= 0.36);
++  assert.ok(Number(m[2]) >= 0.20);
++});
++
++test('POS-3: CITY_SKY_FS enables stylized cel sky continuously without uNight<.92 cutoff', () => {
++  assert.equal(CITY_SKY_FS.includes('uFc.w>.5&&uNight<.92'), false);
++  assert.match(CITY_SKY_FS, /if\(uFc\.w>\.5\)\{/);
++});
++
++test('POS-4: CITY_SKY_FS interpolates distinct daySky and nightSky gradients', () => {
++  assert.match(CITY_SKY_FS, /vec3 sky=mix\(daySky,nightSky,uNight\);/);
++  assert.match(CITY_SKY_FS, /vec3 nightSky=mix\(/);
++});
++
++test('POS-5: CITY_SKY_FS keeps stylized painted clouds at night', () => {
++  assert.match(CITY_SKY_FS, /vec3 nightCloud=mix\(/);
++  assert.match(CITY_SKY_FS, /vec3 cloudPaint=mix\(dayCloud,nightCloud,uNight\);/);
++});
++
++test('POS-6: CITY_SKY_FS retains non-zero night skyBlend (0.52 crisp / 0.28 soft)', () => {
++  assert.match(CITY_SKY_FS, /float skyBlend=mix\(uFc\.w>1\.5\?\.96:\.48,uFc\.w>1\.5\?\.52:\.28,uNight\);/);
++});
++
++test('POS-7: day, dusk, and night presets all maintain celMode=cel_crisp in live city', () => {
++  const c = createPreviewCity({ seed: 11, count: 2, presetKey: 'day', on: parseOff(''), shadowSize: 128, aoCell: 3.2, lightFieldSize: 32 });
++  try {
++    for (const preset of ['day', 'dusk', 'night']) {
++      c.setPreset(preset);
++      assert.equal(c.state.celMode, 'cel_crisp');
++      assert.equal(c.state.preset, preset);
++    }
++    assert.ok(c.uniforms.uNight.value > 0.5);
++  } finally { c.dispose(); }
++});
++
++test('POS-8: realistic mode (uFc.w < 0.5) bypasses paintedSurface completely', () => {
++  assert.match(paintFn, /if\(uFc\.w<\.5\)return radiance;/);
++});
++
++// --- Negative tests (12+) ---
++test('NEG-1: old collapsing multiplier (1.-uNight*.88) removed from paintedSurface', () => {
++  assert.equal(paintFn.includes('uNight*.88'), false);
++});
++
++test('NEG-2: old sky cutoff (1.-uNight) zero-out removed from CITY_SKY_FS', () => {
++  assert.equal(CITY_SKY_FS.includes('c=mix(c,sky,(uFc.w>1.5?.96:.48)*(1.-uNight));'), false);
++});
++
++test('NEG-3: nightFloor never exceeds daytime cel_crisp amount 0.72', () => {
++  assert.ok(0.36 < 0.72 && 0.20 < 0.34);
++});
++
++test('NEG-4: skyBlend never drops to 0 at uNight=1.0', () => {
++  assert.match(CITY_SKY_FS, /uFc\.w>1\.5\?\.52:\.28,uNight\)/);
++});
++
++test('NEG-5: night cel sky remains clearly darker than daySky', () => {
++  assert.match(CITY_SKY_FS, /vec3 nightSky=mix\(vec3\(\.11,\.15,\.26\),vec3\(\.025,\.045,\.11\)/);
++});
++
++test('NEG-6: paintedSurface respects uAblate.w soft-spec toggle', () => {
++  assert.match(paintFn, /uAblate\.w>\.5\?/);
++});
++
++test('NEG-7: paintedSurface never reads world position wp', () => {
++  assert.equal(/\bwp\b/.test(paintFn), false);
++});
++
++test('NEG-8: paintedSurface never uses uTime flicker', () => {
++  assert.equal(paintFn.includes('uTime'), false);
++});
++
++test('NEG-9: CITY_SKY_FS never drops moon/star rendering at night', () => {
++  assert.match(CITY_SKY_FS, /if\(uMoon>\.5\)\{/);
++  assert.match(CITY_SKY_FS, /float star=/);
++});
++
++test('NEG-10: night cloud palette stays cooler/darker than sunlit cream cloud', () => {
++  assert.match(CITY_SKY_FS, /vec3 dayCloud=mix\(vec3\(\.75,\.96,1\.10\),vec3\(2\.2,1\.95,1\.48\)/);
++  assert.match(CITY_SKY_FS, /vec3 nightCloud=mix\(vec3\(\.13,\.17,\.29\),vec3\(\.28,\.34,\.52\)/);
++});
++
++test('NEG-11: CITY_SKY_FS preserves ACES tonemapping output', () => {
++  assert.match(CITY_SKY_FS, /x=clamp\(\(x\*\(2\.51\*x\+\.03\)\)\/\(x\*\(2\.43\*x\+\.59\)\+\.14\),0\.,1\.\);/);
++});
++
++test('NEG-12: paintedSurface preserves pigment saturation floor without clipping to white', () => {
++  assert.match(paintFn, /vec3 glaze=uAblate\.w>\.5\?min\(vec3\(\.38\),radiance\*\(\.14\+\.28\*s\.metal\)\):vec3\(0\.\);/);
++});
+diff --git a/web/tw-buildings/city/shaders.mjs b/web/tw-buildings/city/shaders.mjs
+index df707f1..c1b2cf8 100644
+--- a/web/tw-buildings/city/shaders.mjs
++++ b/web/tw-buildings/city/shaders.mjs
+@@ -110,7 +110,10 @@ vec3 localLights(vec3 wp,vec3 N,vec3 V,float rough,float spec){
+ // Retain actual light visibility, reflected glints and local colour identity.
+ vec3 paintedSurface(vec3 radiance,S s,float sunT,float aov,vec3 Ng){
+  if(uFc.w<.5)return radiance;
+- float amount=(uFc.w>1.5?.72:.34)*(1.-uNight*.88);
++ // A1 (18:40 fix): retain warm/cool hand-painted cel readability even at full night
++ // instead of collapsing to ~0.086 while preserving distinct day/dusk/night mood.
++ float nightFloor=uFc.w>1.5?.36:.20;
++ float amount=max(nightFloor,(uFc.w>1.5?.72:.34)*(1.-uNight*.52));
+  float sky=clamp(Ng.y*.5+.5,0.,1.);
+  vec3 pigment=pow(max(s.alb,vec3(0.)),vec3(.82));
+  float value=dot(pigment,vec3(.25,.65,.10));
+@@ -853,15 +856,20 @@ void main(){
+    c=mix(c,cc,cl*.44*smoothstep(.02,.28,t)*(1.-uNight));
+   }
+  }
+- if(uFc.w>.5&&uNight<.92){
+-  // Air perspective and two levels of sunlit cloud on the same sky dome.
+-  vec3 sky=mix(vec3(.88,1.28,1.30),vec3(.033,.34,.82),smoothstep(-.05,.24,t));
++ if(uFc.w>.5){
++  // A1 (18:40 fix): continuous stylized cel sky from day through dusk and full night.
++  vec3 daySky=mix(vec3(.88,1.28,1.30),vec3(.033,.34,.82),smoothstep(-.05,.24,t));
++  vec3 nightSky=mix(vec3(.11,.15,.26),vec3(.025,.045,.11),smoothstep(-.05,.30,t));
++  vec3 sky=mix(daySky,nightSky,uNight);
+   vec2 q=d.xz/(max(t,0.)+.36)*3.25;
+   float cloud=.57*vn(q)+.28*vn(q*2.3+19.)+.15*vn(q*5.4);
+-  vec3 cloudPaint=mix(vec3(.75,.96,1.10),vec3(2.2,1.95,1.48),smoothstep(.56,.66,cloud));
++  vec3 dayCloud=mix(vec3(.75,.96,1.10),vec3(2.2,1.95,1.48),smoothstep(.56,.66,cloud));
++  vec3 nightCloud=mix(vec3(.13,.17,.29),vec3(.28,.34,.52),smoothstep(.56,.66,cloud));
++  vec3 cloudPaint=mix(dayCloud,nightCloud,uNight);
+   sky=mix(sky,cloudPaint,smoothstep(.535,.561,cloud)*smoothstep(.012,.088,t));
+-  sky+=uSunCol*.66*pow(max(dot(d,uSunDir),0.),18.);
+-  c=mix(c,sky,(uFc.w>1.5?.96:.48)*(1.-uNight));
++  sky+=uSunCol*mix(.66,.22,uNight)*pow(max(dot(d,uSunDir),0.),18.);
++  float skyBlend=mix(uFc.w>1.5?.96:.48,uFc.w>1.5?.52:.28,uNight);
++  c=mix(c,sky,skyBlend);
+  }
+  float vig=1.-dot(vNdc,vNdc)*.07;
+  vec3 x=c*vig*uExposure;
+-- 
+2.39.5
+

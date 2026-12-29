@@ -1,0 +1,58 @@
+Vector World - Batch 22 Verification Report (VW-1836 R1-R4: 20:12 Independent Review Follow-ups)
+Generated: 2026-12-29T04:27:06-08:00
+Delivery Mode: 4 standalone .patch files + 1 plain-text verification report (no .zip, no merged .patch, no .mjs)
+Recipient: xingceshenglun@dotmail.com
+
+1. REPOSITORY REFS (READ-ONLY SCAN)
+- handlast/agent-briefs main: 36c1792ec8cf9d4426226c4de3ab2cfea5ab946f (new commit since 6c7d76b)
+- handlast/vector-world archive/verified-tools: 4a4539bc80fbcc84c548f0f455465535a72e9204 (20:02 independent review receipt)
+- handlast/vector-world main: c24d267347167d932f0bc8b84139ff7ddfd53852 (untouched; zero git push)
+
+2. BASELINE & REPLAY VERIFICATION
+- Base tree (Batch 20 candidate da34bdeb): da34bdeb4d674ec84f37944408cbb4d72bb2c499 (reconstructed cleanly from c24d267 + cmr1 + astra1824 + b20 0001..0007)
+- Source HEAD (Batch 22): cf23178bdbde8fd5265f97431b40d268b00eff33
+- Source tree (Batch 22): 4f046e4794b0dd7f221540d762755c18a3113574
+- Clean detached replay HEAD (git am): 341d6e4d34cfd145688a9217a2e0ea05211f792f
+- Clean detached replay tree (git am): 4f046e4794b0dd7f221540d762755c18a3113574
+- TREE_MATCH=OK
+- ROUNDTRIP_INDEX_MATCH=OK (reverse-applied back to da34bdeb4d674ec84f37944408cbb4d72bb2c499)
+
+3. STANDALONE PATCH INDEX (4 PATCHES, 44453 bytes total)
+1) 0001-VW-1836-R1-B1-B2-encode-local-grainAxis-end-grain-in.patch
+   Size: 17994 bytes
+   SHA256: 50f6b6653d9b78d783dcd77cb3db69a47f855658c2891513fb2156b1214dd41b
+   Scope: R1 / B1-B2 - encode local grainAxis end-grain in aSem.w bit 6 (64); remove world abs(Ng.y)>.72 heuristic. All 4 transforms (x/yaw 0, x/yaw 0.47, y/tilt 60 deg, y/vertical) mark exactly 2/6 end-grain & 4/6 side-grain faces. Preserves legacy room=0.
+
+2) 0002-VW-1836-R2-B3-preserve-legacy-planed_varnish-idx-1-a.patch
+   Size: 10381 bytes
+   SHA256: 5bc2dfe56956edc612c86b283a11024cf393bd5b8d2aaf129f6e6bb95ea47b09
+   Scope: R2 / B3 - keep legacy idx=1 planed_varnish glossy (.16-.38, spec .082) for backward save compatibility; add reachable idx=2 planed satin (.42-.70, spec .050) to single SURFACE_FINISH_CATALOG.wood (UI, aSem, validation, preview, undo).
+
+3) 0003-VW-1836-R3-D3-wire-cel_crisp-cel_soft-sky-glint-and-.patch
+   Size: 9013 bytes
+   SHA256: 29fa01aeb9928c392207588e32f6516342e86a9d1d572d805fe96034988e7dea
+   Scope: R3 / D3 - wire uFc.w cel_crisp/cel_soft sky glint & warm/cool tone onto real transparent CREATIVE_GLASS_FS across day/dusk/night (celNightGain mix(.42,1.,1.-uNight)), keeping single shared material, Schlick Fresnel, alpha in [0.16, 0.88], and finishCol output.
+
+4) 0004-VW-1836-R4-F1-F2-joint-2x2-ablation-and-R1-R3-counte.patch
+   Size: 7065 bytes
+   SHA256: ddf2e96613b19ec12804003fd7e34ff1fe2c6d10ac74ca60eb94444b98e3ab9b
+   Scope: R4 / F1-F2 - joint 2x2 ablation (uFa.x / uAblate.xy / uFc.w) & R1-R3 counterexample verification suite (6 pos / 8 neg).
+
+4. FULL REGRESSION SUITE (CLEAN REPLAY WORKTREE)
+- Runtime: Node v18.20.4 (--experimental-loader ./tools/vw138_three_loader.mjs)
+- Note: glass_sort.test.mjs requires Node 22+ registerHooks; excluded on Node v18.20.4 (11 compatible suites ran).
+- Suites: r1_local_end_grain, r2_wood_finish_catalog, r3_transparent_glass_cel, r4_joint_ablation_2012, default_style_ablation_joint, wood_naturalism, brick_concrete_paint, metal_glass_naturalism, direct_move_handles, remove_empty_board, gesture
+- Result: 211/211 PASS (0 fail, 0 cancelled, 0 skipped)
+- Duration: 4410.239124 ms
+
+5. HONEST WAIT_INPUT BOUNDARIES
+- Real WebGL2 GPU shader compilation & pixel mask recapture (day/dusk/night transparent glass 6003px mask diff + 5-material neutral grey close/mid/far screenshots).
+- Real 2x2 on-screen visual ablation captures (A/B/A).
+- Native mobile touch verification (360x740 / 430x900) and real-hardware move-preview frame timing (ms).
+- Complex intersecting glass OIT & live save/load storage round-trip in browser.
+
+6. REFERENCE SOURCES
+- 20:02 independent receipt: https://github.com/handlast/vector-world/blob/4a4539bc80fbcc84c548f0f455465535a72e9204/reviewed-receipts/helium-20261229-2002-default-material-edit/INDEPENDENT.md
+- Godot spatial shader 4.4: https://docs.godotengine.org/en/4.4/tutorials/shaders/shader_reference/spatial_shader.html
+- Blender 4.3 Wave Texture: https://docs.blender.org/manual/en/4.3/render/shader_nodes/textures/wave.html
+- Three ShaderMaterial: https://threejs.org/docs/pages/ShaderMaterial

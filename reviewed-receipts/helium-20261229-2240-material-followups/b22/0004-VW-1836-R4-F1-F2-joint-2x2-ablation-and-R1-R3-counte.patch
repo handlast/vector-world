@@ -1,0 +1,149 @@
+From cf23178bdbde8fd5265f97431b40d268b00eff33 Mon Sep 17 00:00:00 2001
+From: Helium <helium@local>
+Date: Tue, 29 Dec 2026 12:26:14 +0000
+Subject: [PATCH 4/4] VW-1836 R4(F1-F2): joint 2x2 ablation and R1-R3
+ counterexample verification suite
+
+---
+ .../r4_joint_ablation_2012.test.mjs           | 129 ++++++++++++++++++
+ 1 file changed, 129 insertions(+)
+ create mode 100644 tools/creative_corner/r4_joint_ablation_2012.test.mjs
+
+diff --git a/tools/creative_corner/r4_joint_ablation_2012.test.mjs b/tools/creative_corner/r4_joint_ablation_2012.test.mjs
+new file mode 100644
+index 0000000..29d8ce5
+--- /dev/null
++++ b/tools/creative_corner/r4_joint_ablation_2012.test.mjs
+@@ -0,0 +1,129 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import { CITY_FS, CREATIVE_GLASS_FS } from '../../web/tw-buildings/city/shaders.mjs';
++import { SURFACE_FINISH_CATALOG, decodeSurfaceMode } from '../../web/tw-buildings/city/material_local.mjs';
++import { bakeCreativeParts } from './creative_material_consumer.mjs';
++import { buildManualPartFromSpec } from '../../research/vw_636/manualPartTransaction.mjs';
++
++const woodFn = CITY_FS.match(/void creativeWoodMat\([\s\S]*?\n\}/)?.[0] ?? '';
++const glassMain = CREATIVE_GLASS_FS.match(/void main\(\)\{[\s\S]*?\n\}/)?.[0] ?? '';
++
++function bakeSummary(spec) {
++  const part = buildManualPartFromSpec(spec);
++  const b = bakeCreativeParts([part]);
++  try {
++    const sem = Array.from(b.geometry.attributes.aSem.array);
++    const pos = Array.from(b.geometry.attributes.position.array);
++    const uv = Array.from(b.geometry.attributes.aUv.array);
++    const col = Array.from(b.geometry.attributes.aCol.array);
++    const faceCodes = [];
++    for (let i = 0; i < pos.length / 12; i++) faceCodes.push(sem[i * 16 + 3]);
++    return { pos, uv, col, sem, faceCodes };
++  } finally { b.geometry.dispose(); }
++}
++
++// --- Positive tests (6) ---
++test('R4 JOINT POS-1: all 4 wood orientations encode exactly 2/6 end-grain & 4/6 side-grain via local grainAxis', () => {
++  const cases = [
++    { id: 'r4/x0', widthM: 1.8, height: 0.24, depthM: 0.24, yawRad: 0, tiltRad: 0, grainAxis: 'x' },
++    { id: 'r4/x47', widthM: 1.8, height: 0.24, depthM: 0.24, yawRad: 0.47, tiltRad: 0, grainAxis: 'x' },
++    { id: 'r4/ytilt', widthM: 0.24, height: 1.8, depthM: 0.24, yawRad: 0, tiltRad: Math.PI / 3, grainAxis: 'y' },
++    { id: 'r4/yvert', widthM: 0.24, height: 1.8, depthM: 0.24, yawRad: 0, tiltRad: 0, grainAxis: 'y' },
++  ];
++  for (const c of cases) {
++    const s = bakeSummary({ ...c, origin: [0, 0], baseY: 0.4, role: 'wood', color: 0x808080 });
++    const egCount = s.faceCodes.filter(code => decodeSurfaceMode(code).isEndGrain).length;
++    assert.equal(egCount, 2, `${c.id} expected 2 end-grain faces, got ${egCount}`);
++  }
++});
++
++test('R4 JOINT POS-2: all 3 wood finishes (0 raw, 1 legacy glossy, 2 reachable satin) co-exist with local end-grain bit', () => {
++  for (const [finish, idx] of [['natural_grain', 0], ['planed_varnish', 1], ['planed', 2]]) {
++    const s = bakeSummary({
++      id: `r4/fin_${finish}`, origin: [0, 0], baseY: 0.4, widthM: 1.2, height: 0.24, depthM: 0.24,
++      yawRad: 0.47, role: 'wood', color: 0x808080, grainAxis: 'x', surfaceFinish: finish,
++    });
++    const decoded = s.faceCodes.map(decodeSurfaceMode);
++    assert.ok(decoded.every(d => d.finishIdx === idx));
++    assert.equal(decoded.filter(d => d.isEndGrain).length, 2);
++  }
++});
++
++test('R4 JOINT POS-3: real transparent glass & opaque city shaders share uFc.w cel control gate', () => {
++  assert.match(CITY_FS, /if\(uFc\.w>\.5\)\{/);
++  assert.match(glassMain, /if\(uFc\.w>\.5\)\{/);
++  assert.match(glassMain, /float celNightGain=mix\(\.42,1\.,1\.-uNight\);/);
++});
++
++test('R4 JOINT POS-4: 2x2 ablation matrix controls procedural texture (uFa.x) and cel suppression (uAblate.xy) independently', () => {
++  assert.match(CITY_FS, /if\(uFa\.x>\.5&&uProcTex>\.5\)\{/);
++  assert.match(CITY_FS, /float hSup=clamp\(amount\*uAblate\.x,0\.,0\.95\);/);
++  assert.match(CITY_FS, /float aFlat=clamp\(amount\*uAblate\.y,0\.,0\.95\);/);
++  assert.match(CITY_FS, /s\.h\*=1\.-hSup;/);
++  assert.match(CITY_FS, /s\.alb=mix\(s\.alb,vC,aFlat\);/);
++});
++
++test('R4 JOINT POS-5: all 5 creative roles bake cleanly with neutral grey 0x808080 base color', () => {
++  for (const role of ['wood', 'tile', 'concrete', 'metal', 'glass']) {
++    const s = bakeSummary({
++      id: `r4/grey_${role}`, origin: [0, 0], baseY: 0.18, widthM: 1.0, height: 0.8, depthM: 0.2,
++      yawRad: 0, role, color: 0x808080,
++    });
++    assert.equal(s.pos.length, 24 * 3);
++    assert.ok(s.faceCodes.every(c => decodeSurfaceMode(c).active));
++  }
++});
++
++test('R4 JOINT POS-6: single source of truth SURFACE_FINISH_CATALOG drives all 5 creative roles', () => {
++  for (const role of ['wood', 'tile', 'concrete', 'metal', 'glass']) {
++    assert.ok(Object.keys(SURFACE_FINISH_CATALOG[role]).length >= 2);
++    assert.equal(Object.isFrozen(SURFACE_FINISH_CATALOG[role]), true);
++  }
++});
++
++// --- Negative tests (8) ---
++test('R4 JOINT NEG-1: wood end-grain never falls back to world-space abs(Ng.y)', () => {
++  assert.equal(woodFn.includes('abs(Ng.y)'), false);
++});
++
++test('R4 JOINT NEG-2: legacy wood finish idx=1 never regresses to matte/satin roughness', () => {
++  const m = woodFn.match(/else if\(fi==1\)\{[^}]+\}/)?.[0] ?? '';
++  assert.ok(m.includes('.16,.38') && m.includes('.082'));
++});
++
++test('R4 JOINT NEG-3: transparent glass never forces opaque alpha=1.0', () => {
++  assert.doesNotMatch(CREATIVE_GLASS_FS, /gl_FragColor\s*=\s*vec4\s*\([^;]*,\s*1(?:\.0*)?\s*\)/);
++});
++
++test('R4 JOINT NEG-4: transparent glass night cel glint never collapses to zero at uNight=1', () => {
++  assert.match(glassMain, /mix\(\.42,1\.,1\.-uNight\)/);
++  assert.equal(glassMain.includes('*celShine*celStrength*(1.-uNight)'), false);
++});
++
++test('R4 JOINT NEG-5: ablation clamps hSup and aFlat below 1.0 to avoid silent divide-by-zero or NaN', () => {
++  assert.match(CITY_FS, /clamp\(amount\*uAblate\.x,0\.,0\.95\)/);
++  assert.match(CITY_FS, /clamp\(amount\*uAblate\.y,0\.,0\.95\)/);
++});
++
++test('R4 JOINT NEG-6: legacy city code 0 stays inactive with isEndGrain=false', () => {
++  const d = decodeSurfaceMode(0);
++  assert.equal(d.active, false);
++  assert.equal(d.isEndGrain, false);
++  assert.equal(d.finishIdx, 0);
++});
++
++test('R4 JOINT NEG-7: non-wood roles never accidentally receive bit 6 end-grain flag', () => {
++  for (const role of ['tile', 'concrete', 'metal', 'glass']) {
++    const s = bakeSummary({
++      id: `r4/no_eg_${role}`, origin: [0, 0], baseY: 0.18, widthM: 1.0, height: 0.8, depthM: 0.2,
++      yawRad: 0.47, role, color: 0x808080,
++    });
++    assert.ok(s.faceCodes.every(c => decodeSurfaceMode(c).isEndGrain === false));
++  }
++});
++
++test('R4 JOINT NEG-8: creative shaders remain free of uTime flicker and gl_FragCoord screen lock', () => {
++  assert.equal(woodFn.includes('uTime'), false);
++  assert.equal(glassMain.includes('uTime'), false);
++  assert.equal(glassMain.includes('gl_FragCoord'), false);
++});
+-- 
+2.39.5
+

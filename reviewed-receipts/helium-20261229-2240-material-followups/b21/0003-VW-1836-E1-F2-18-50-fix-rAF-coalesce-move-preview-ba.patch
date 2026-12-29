@@ -1,0 +1,299 @@
+From 712d6cc8437da62ba981e415a8c267fb5851cf07 Mon Sep 17 00:00:00 2001
+From: Helium Agent <helium@local>
+Date: Tue, 29 Dec 2026 11:38:25 +0000
+Subject: [PATCH 3/4] VW-1836 E1/F2(18:50 fix): rAF coalesce move preview bakes
+ with synchronous final flush
+
+---
+ .../move_preview_coalesce.test.mjs            | 188 ++++++++++++++++++
+ tools/creative_corner/selected_move.mjs       |  67 ++++++-
+ 2 files changed, 252 insertions(+), 3 deletions(-)
+ create mode 100644 tools/creative_corner/move_preview_coalesce.test.mjs
+
+diff --git a/tools/creative_corner/move_preview_coalesce.test.mjs b/tools/creative_corner/move_preview_coalesce.test.mjs
+new file mode 100644
+index 0000000..c3d6fd1
+--- /dev/null
++++ b/tools/creative_corner/move_preview_coalesce.test.mjs
+@@ -0,0 +1,188 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import fs from 'node:fs';
++import path from 'node:path';
++import { fileURLToPath } from 'node:url';
++import { createMovePreviewCoalescer } from './selected_move.mjs';
++
++const __dirname = path.dirname(fileURLToPath(import.meta.url));
++const moveSrc = fs.readFileSync(path.join(__dirname, 'selected_move.mjs'), 'utf8');
++
++function makeHarness() {
++  const callbacks = new Map();
++  let nextId = 1;
++  let cancelled = 0;
++  const calls = [];
++  const coalescer = createMovePreviewCoalescer({
++    onPreview: (x, y) => calls.push([x, y]),
++    schedule: cb => { const id = nextId++; callbacks.set(id, cb); return id; },
++    cancelSchedule: id => { if (callbacks.delete(id)) cancelled++; },
++  });
++  const tick = () => {
++    const batch = [...callbacks.entries()];
++    callbacks.clear();
++    for (const [, cb] of batch) cb();
++  };
++  return { coalescer, calls, tick, pendingFrames: () => callbacks.size, cancelled: () => cancelled };
++}
++
++// --- Positive tests (8+) ---
++test('POS-1: 8 rapid pointermove events inside one frame trigger exactly 1 preview bake', () => {
++  const h = makeHarness();
++  for (let i = 1; i <= 8; i++) h.coalescer.enqueue(i * 10, i * 5);
++  assert.equal(h.calls.length, 0);
++  assert.equal(h.pendingFrames(), 1);
++  h.tick();
++  assert.deepEqual(h.calls, [[80, 40]]);
++  assert.equal(h.coalescer.stats().scheduledCount, 1);
++  assert.equal(h.coalescer.stats().flushedCount, 1);
++});
++
++test('POS-2: latest coordinate wins within coalesced frame', () => {
++  const h = makeHarness();
++  h.coalescer.enqueue(10, 20);
++  h.coalescer.enqueue(30, 40);
++  h.coalescer.enqueue(99, 77);
++  h.tick();
++  assert.deepEqual(h.calls, [[99, 77]]);
++});
++
++test('POS-3: sequential frames each invoke one preview bake', () => {
++  const h = makeHarness();
++  h.coalescer.enqueue(1, 2);
++  h.tick();
++  h.coalescer.enqueue(3, 4);
++  h.tick();
++  assert.deepEqual(h.calls, [[1, 2], [3, 4]]);
++});
++
++test('POS-4: synchronous flush on pointerup delivers final sample without waiting for rAF', () => {
++  const h = makeHarness();
++  h.coalescer.enqueue(10, 10);
++  h.coalescer.enqueue(50, 60);
++  const ok = h.coalescer.flush();
++  assert.equal(ok, true);
++  assert.deepEqual(h.calls, [[50, 60]]);
++  assert.equal(h.pendingFrames(), 0);
++  assert.equal(h.cancelled(), 1);
++});
++
++test('POS-5: flush with explicit final coordinates overrides queued older sample', () => {
++  const h = makeHarness();
++  h.coalescer.enqueue(10, 10);
++  h.coalescer.flush(123, 456);
++  assert.deepEqual(h.calls, [[123, 456]]);
++});
++
++test('POS-6: cancel discards pending sample and cancels scheduled frame', () => {
++  const h = makeHarness();
++  h.coalescer.enqueue(42, 42);
++  h.coalescer.cancel();
++  assert.equal(h.pendingFrames(), 0);
++  assert.equal(h.cancelled(), 1);
++  h.tick();
++  assert.equal(h.calls.length, 0);
++});
++
++test('POS-7: selected_move.mjs wires coalescer into pointer transaction callbacks', () => {
++  assert.match(moveSrc, /onCancel:\(\)=>\{coalescer\.cancel\(\);finish\(false,reason\);\}/);
++  assert.match(moveSrc, /onPreview:\(\{x,y\}\)=>coalescer\.enqueue\(x,y\)/);
++  assert.match(moveSrc, /onCommit:\(\)=>\{coalescer\.flush\(\);finish\(true\);\}/);
++});
++
++test('POS-8: dispose prevents any further enqueue or flush', () => {
++  const h = makeHarness();
++  h.coalescer.enqueue(5, 5);
++  h.coalescer.dispose();
++  assert.equal(h.coalescer.enqueue(6, 6), false);
++  assert.equal(h.coalescer.flush(7, 7), false);
++  assert.equal(h.calls.length, 0);
++  assert.equal(h.coalescer.stats().disposed, true);
++});
++
++// --- Negative tests (12+) ---
++test('NEG-1: enqueue rejects NaN coordinates', () => {
++  const h = makeHarness();
++  assert.equal(h.coalescer.enqueue(Number.NaN, 10), false);
++  assert.equal(h.pendingFrames(), 0);
++});
++
++test('NEG-2: enqueue rejects Infinity coordinates', () => {
++  const h = makeHarness();
++  assert.equal(h.coalescer.enqueue(10, Infinity), false);
++  assert.equal(h.pendingFrames(), 0);
++});
++
++test('NEG-3: flush with nothing pending returns false and calls nothing', () => {
++  const h = makeHarness();
++  assert.equal(h.coalescer.flush(), false);
++  assert.equal(h.calls.length, 0);
++});
++
++test('NEG-4: double flush does not emit duplicate preview bake', () => {
++  const h = makeHarness();
++  h.coalescer.enqueue(12, 34);
++  assert.equal(h.coalescer.flush(), true);
++  assert.equal(h.coalescer.flush(), false);
++  assert.deepEqual(h.calls, [[12, 34]]);
++});
++
++test('NEG-5: tick after flush is a no-op', () => {
++  const h = makeHarness();
++  h.coalescer.enqueue(20, 30);
++  h.coalescer.flush();
++  h.tick();
++  assert.equal(h.calls.length, 1);
++});
++
++test('NEG-6: cancel followed by tick never invokes onPreview', () => {
++  const h = makeHarness();
++  h.coalescer.enqueue(7, 8);
++  h.coalescer.enqueue(9, 10);
++  h.coalescer.cancel();
++  h.tick();
++  assert.equal(h.calls.length, 0);
++});
++
++test('NEG-7: multiple cancels are idempotent', () => {
++  const h = makeHarness();
++  h.coalescer.enqueue(1, 1);
++  h.coalescer.cancel();
++  h.coalescer.cancel();
++  assert.equal(h.cancelled(), 1);
++});
++
++test('NEG-8: non-number coordinates rejected', () => {
++  const h = makeHarness();
++  assert.equal(h.coalescer.enqueue('10', 20), false);
++  assert.equal(h.coalescer.enqueue(10, null), false);
++});
++
++test('NEG-9: flush with NaN leaves prior valid pending sample intact', () => {
++  const h = makeHarness();
++  h.coalescer.enqueue(55, 66);
++  h.coalescer.flush(Number.NaN, 1);
++  assert.deepEqual(h.calls, [[55, 66]]);
++});
++
++test('NEG-10: enqueue after cancel schedules a clean new frame', () => {
++  const h = makeHarness();
++  h.coalescer.enqueue(1, 1);
++  h.coalescer.cancel();
++  h.coalescer.enqueue(2, 3);
++  h.tick();
++  assert.deepEqual(h.calls, [[2, 3]]);
++});
++
++test('NEG-11: selected_move cancel() explicitly calls coalescer.cancel()', () => {
++  assert.match(moveSrc, /function cancel\(message='已取消移动'\)\{\s*\n\s*coalescer\.cancel\(\);/);
++});
++
++test('NEG-12: stats reflects hasPending accurately before and after tick', () => {
++  const h = makeHarness();
++  assert.equal(h.coalescer.stats().hasPending, false);
++  h.coalescer.enqueue(1, 2);
++  assert.equal(h.coalescer.stats().hasPending, true);
++  h.tick();
++  assert.equal(h.coalescer.stats().hasPending, false);
++});
+diff --git a/tools/creative_corner/selected_move.mjs b/tools/creative_corner/selected_move.mjs
+index 73a708d..f4f82c1 100644
+--- a/tools/creative_corner/selected_move.mjs
++++ b/tools/creative_corner/selected_move.mjs
+@@ -20,6 +20,65 @@ function horizontalDraft(board,record,rev,dxM,dzM){
+     transform:()=>({...moved,meta:{...part.meta,origin:moved.origin}})});
+ }
+ 
++
++// E1/F2 (18:50 fix): Frame-aligned preview coalescing for direct horizontal move.
++// Multiple pointermove samples inside one frame trigger at most 1 full-board preview bake
++// using the latest coordinates; pointerup flushes synchronously so the final sample is never lost.
++export function createMovePreviewCoalescer({ onPreview, schedule = cb => requestAnimationFrame(cb), cancelSchedule = id => cancelAnimationFrame(id) } = {}) {
++  let pending = null;
++  let frameId = null;
++  let disposed = false;
++  let scheduledCount = 0;
++  let flushedCount = 0;
++  function run() {
++    frameId = null;
++    if (disposed || !pending) return;
++    const sample = pending;
++    pending = null;
++    flushedCount++;
++    onPreview?.(sample.x, sample.y);
++  }
++  return {
++    enqueue(x, y) {
++      if (disposed || !Number.isFinite(x) || !Number.isFinite(y)) return false;
++      pending = { x, y };
++      if (frameId === null) {
++        scheduledCount++;
++        frameId = schedule(run);
++      }
++      return true;
++    },
++    flush(x, y) {
++      if (disposed) return false;
++      if (Number.isFinite(x) && Number.isFinite(y)) pending = { x, y };
++      if (frameId !== null) {
++        cancelSchedule(frameId);
++        frameId = null;
++      }
++      if (!pending) return false;
++      const sample = pending;
++      pending = null;
++      flushedCount++;
++      onPreview?.(sample.x, sample.y);
++      return true;
++    },
++    cancel() {
++      if (frameId !== null) {
++        cancelSchedule(frameId);
++        frameId = null;
++      }
++      pending = null;
++    },
++    dispose() {
++      this.cancel();
++      disposed = true;
++    },
++    stats() {
++      return { hasPending: pending !== null, scheduledCount, flushedCount, disposed };
++    },
++  };
++}
++
+ export function bindSelectedMove({on,canvas,camera,controls,board,manual,platform,selectButton,button,
+   read,draw,tell,outline,drawEdges,clearEdges,commitChecked,refresh,onPreviewDisplay}){
+   let enabled=false,drag=null;
+@@ -70,14 +129,16 @@ export function bindSelectedMove({on,canvas,camera,controls,board,manual,platfor
+     }
+   }
+   let reason='';
++  const coalescer=createMovePreviewCoalescer({onPreview:(x,y)=>preview(x,y)});
+   const tx=createPointerTransactionController({
+     onCapture:id=>canvas.setPointerCapture(id),
+     onRelease:id=>{if(canvas.hasPointerCapture(id))canvas.releasePointerCapture(id);},
+-    onCancel:()=>finish(false,reason),
+-    onPreview:({x,y})=>preview(x,y),
+-    onCommit:()=>finish(true)
++    onCancel:()=>{coalescer.cancel();finish(false,reason);},
++    onPreview:({x,y})=>coalescer.enqueue(x,y),
++    onCommit:()=>{coalescer.flush();finish(true);}
+   });
+   function cancel(message='已取消移动'){
++    coalescer.cancel();
+     if(!enabled)return;
+     if(drag){
+       reason=message;
+-- 
+2.39.5
+

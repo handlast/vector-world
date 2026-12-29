@@ -1,0 +1,58 @@
+Vector World - Batch 21 Verification Report (VW-1836-FOLLOWUP: 18:40 / 18:50 / 19:20 Counterexample Fixes)
+Generated: 2026-12-29T03:39:17-08:00
+Delivery Mode: 4 standalone .patch files + 1 plain-text verification report (no .zip, no merged .patch, no .mjs)
+Recipient: xingceshenglun@dotmail.com
+
+1. REPOSITORY REFS (READ-ONLY SCAN)
+- handlast/agent-briefs main: 6c7d76b1f4b09869b08c7066e3deb9518a00cd98 (new commits since 237147b: 512e509, 3e88da1, 6c7d76b)
+- handlast/vector-world main: c24d267347167d932f0bc8b84139ff7ddfd53852 (untouched; zero git push)
+- handlast/vector-world archive/verified-tools: a10a487a5dfed7beab3cf8ce35cfd4fe6544f83c
+
+2. BASELINE & REPLAY VERIFICATION
+- Base commit (Batch 20 joint HEAD): d3128205e8d6681746575f6279327c6657edfaac
+- Base tree (Batch 20 joint tree): da34bdeb4d674ec84f37944408cbb4d72bb2c499
+- Source HEAD (Batch 21): 128d02d475d83e4cadfd753ca8310bfe99befcb7
+- Source tree (Batch 21): ae2a776cbf093640872eb69b75b2ece7942e7ed8
+- Clean detached replay HEAD (git am): 01fd5bb26c15f2b8b5b9d228b7e866818ef57772
+- Clean detached replay tree (git am): ae2a776cbf093640872eb69b75b2ece7942e7ed8
+- TREE_MATCH=OK
+- ROUNDTRIP_INDEX_MATCH=OK (reverse-applied back to da34bdeb4d674ec84f37944408cbb4d72bb2c499)
+
+3. STANDALONE PATCH INDEX (4 PATCHES, 33419 bytes total)
+1) 0001-VW-1836-D3-19-20-fix-wire-cel_crisp-cel_soft-sky-gli.patch
+   Size: 8109 bytes
+   SHA256: 79da2bb4b86afb3e9a26cefa68dddab483729e9f2e946f4de93c601000df8ef1
+   Scope: VW-1836 D3 (19:20 fix) - wire cel_crisp/cel_soft sky glint onto real manual glass panes (20/20 PASS, 41.884 ms)
+
+2) 0002-VW-1836-A1-18-40-fix-retain-hand-painted-cel-readabi.patch
+   Size: 7715 bytes
+   SHA256: 32cb679940ffe0a2577629123071bf0740d592cada29e8e8baee0cdd2ac9b795
+   Scope: VW-1836 A1 (18:40 fix) - retain hand-painted cel readability & sky gradient at full night (20/20 PASS, 182.900 ms)
+
+3) 0003-VW-1836-E1-F2-18-50-fix-rAF-coalesce-move-preview-ba.patch
+   Size: 10289 bytes
+   SHA256: 3245c2de66eb49603c1058285bd0b0970f190b933b19fdd36832cccb962526cf
+   Scope: VW-1836 E1/F2 (18:50 fix) - rAF coalesce move preview bakes with synchronous final flush (20/20 PASS, 24.193 ms)
+
+4) 0004-VW-1836-F2-18-40-18-50-19-20-joint-counterexample-ve.patch
+   Size: 7306 bytes
+   SHA256: 517f003b27d4e1316ff0c3f1e9d4ad9abedddb371da48c27a0a7d5e4322f10fc
+   Scope: VW-1836 F2 (18:40/18:50/19:20) - joint counterexample verification suite (14/14 PASS, 34.451 ms)
+
+4. FULL REGRESSION SUITE (CLEAN REPLAY WORKTREE)
+- Runtime: Node v18.20.4 (--experimental-loader ./tools/vw138_three_loader.mjs)
+- Suite: 4 new Batch 21 test suites + 7 Batch 20 test suites + gesture.test.mjs
+- Result: 233/233 PASS (0 fail, 0 cancelled, 0 skipped)
+- Duration: 6424.340545 ms
+
+5. HONEST WAIT_INPUT BOUNDARIES
+- Real WebGL2 GPU shader compilation & pixel mask recapture (0/6003 glass diff across day/dusk/night and 2x2 ablation).
+- Native mobile touch verification on 360x740 / 430x900 devices.
+- Dense ~1024-child move-preview CPU frame timing (ms) on real hardware GPU.
+- Complex intersecting glass OIT & live placement audio playback.
+
+6. REFERENCE SOURCES
+- 18:50 move cost audit: https://github.com/handlast/vector-world/blob/31bcbc291b19bf35f63c848301c3b1696f57ee4c/reviewed-receipts/CREATIVE-REAL-CONSUMER-2-20261229-1824-astra/independent/move-event-cost-1850/INDEPENDENT.md
+- 19:20 glass mask 0/6003 audit: https://github.com/handlast/vector-world/blob/4950788521506e502a539214ab82706edceb59c4/reviewed-receipts/CREATIVE-REAL-CONSUMER-2-20261229-1824-astra/independent/glass-style-pick-1920/INDEPENDENT.md
+- Chrome Aligned input events: https://developer.chrome.com/blog/aligning-input-events/
+- Build with Chrome: https://web.dev/case-studies/buildwithchrome

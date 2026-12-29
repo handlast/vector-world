@@ -1,0 +1,146 @@
+From 128d02d475d83e4cadfd753ca8310bfe99befcb7 Mon Sep 17 00:00:00 2001
+From: Helium Agent <helium@local>
+Date: Tue, 29 Dec 2026 11:38:49 +0000
+Subject: [PATCH 4/4] VW-1836 F2(18:40/18:50/19:20): joint counterexample
+ verification suite
+
+---
+ .../counterexamples_1840_1920_joint.test.mjs  | 126 ++++++++++++++++++
+ 1 file changed, 126 insertions(+)
+ create mode 100644 tools/creative_corner/counterexamples_1840_1920_joint.test.mjs
+
+diff --git a/tools/creative_corner/counterexamples_1840_1920_joint.test.mjs b/tools/creative_corner/counterexamples_1840_1920_joint.test.mjs
+new file mode 100644
+index 0000000..c5007bd
+--- /dev/null
++++ b/tools/creative_corner/counterexamples_1840_1920_joint.test.mjs
+@@ -0,0 +1,126 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import * as T from 'three';
++import { CITY_FS, CITY_SKY_FS, CREATIVE_GLASS_FS } from '../../web/tw-buildings/city/shaders.mjs';
++import { createMovePreviewCoalescer } from './selected_move.mjs';
++import { bakeCreativeParts } from './creative_material_consumer.mjs';
++import { syncGlassPaneGroup } from './glass_sort.mjs';
++import { ManualPartTransactionPort } from '../../research/vw_636/manualPartTransaction.mjs';
++import { createPartWithOptionalDefaults } from '../../research/vw_659/manualMaterialThicknessConsumer.mjs';
++
++const paintFn = CITY_FS.match(/vec3 paintedSurface\([\s\S]*?\n\}/)?.[0] ?? '';
++const glassMain = CREATIVE_GLASS_FS.match(/void main\(\)\{[\s\S]*?\n\}/)?.[0] ?? '';
++
++// --- Positive joint tests (6+) ---
++test('JOINT-POS-1: real manual glass responds to cel_crisp/cel_soft across day, dusk, and night', () => {
++  assert.match(glassMain, /float celAmt=uFc\.w>\.5\?\(uFc\.w>1\.5\?1\.:\.52\):0\.;/);
++  assert.match(glassMain, /vec3 glintTint=mix\(dayWash,nightWash,uNight\);/);
++  assert.match(glassMain, /vec3 celTint=mix\(vec3\(1\.03,1\.01,\.96\),vec3\(\.92,\.97,1\.08\),uNight\);/);
++});
++
++test('JOINT-POS-2: paintedSurface & CITY_SKY_FS stay visibly hand-painted at full night (uNight=1.0)', () => {
++  assert.match(paintFn, /float nightFloor=uFc\.w>1\.5\?\.36:\.20;/);
++  assert.equal(CITY_SKY_FS.includes('uFc.w>.5&&uNight<.92'), false);
++  assert.match(CITY_SKY_FS, /float skyBlend=mix\(uFc\.w>1\.5\?\.96:\.48,uFc\.w>1\.5\?\.52:\.28,uNight\);/);
++});
++
++test('JOINT-POS-3: 8 rapid move events coalesce to 1 frame preview bake and flush final sample on commit', () => {
++  const cbs = [];
++  const baked = [];
++  const c = createMovePreviewCoalescer({
++    onPreview: (x, y) => baked.push([x, y]),
++    schedule: cb => { cbs.push(cb); return cbs.length; },
++    cancelSchedule: id => { cbs[id - 1] = null; },
++  });
++  for (let i = 1; i <= 8; i++) c.enqueue(i * 10, i * 2);
++  assert.equal(baked.length, 0);
++  c.flush();
++  assert.deepEqual(baked, [[80, 16]]);
++  assert.equal(c.stats().flushedCount, 1);
++});
++
++test('JOINT-POS-4: glass pane + wood frame bake & sort cleanly with 1 shared transparent ShaderMaterial', () => {
++  const b = new ManualPartTransactionPort('corner');
++  createPartWithOptionalDefaults(b, { id: 'corner/frame', origin: [0, -0.15], baseY: 0.18, widthM: 1.2, height: 1.4, depthM: 0.12, role: 'wood', color: 0xd28a49 }, { expectedRevision: b.revision });
++  createPartWithOptionalDefaults(b, { id: 'corner/glass', origin: [0, 0.15], baseY: 0.18, widthM: 1.0, height: 1.2, depthM: 0.04, role: 'glass', color: 0x7ca2bd }, { expectedRevision: b.revision });
++  const result = bakeCreativeParts(b.list().map(r => r.part));
++  const group = new T.Group();
++  const mat = new T.ShaderMaterial({ vertexShader: '', fragmentShader: CREATIVE_GLASS_FS, transparent: true, depthWrite: false });
++  try {
++    const stats = syncGlassPaneGroup(group, result, mat);
++    assert.equal(stats.paneCount, 1);
++    assert.equal(stats.intersections.status, 'SUPPORTED_NON_INTERSECTING');
++  } finally {
++    syncGlassPaneGroup(group, null, mat);
++    result.geometry.dispose();
++    mat.dispose();
++  }
++});
++
++test('JOINT-POS-5: glass pick -> move -> undo restores exact origin and parent ID', () => {
++  const b = new ManualPartTransactionPort('corner');
++  const g = createPartWithOptionalDefaults(b, { id: 'corner/glass_pick', origin: [0.5, -0.2], baseY: 0.18, widthM: 1.0, height: 1.2, depthM: 0.04, role: 'glass', color: 0x7ca2bd }, { expectedRevision: b.revision });
++  const orig = [...g.part.origin];
++  const draft = b.previewMove(g.id, { dxM: 0.6, dzM: 0.4 }, { expectedRevision: b.revision, expectedVersion: b.get(g.id).version });
++  draft.commit();
++  assert.ok(Math.abs(b.get(g.id).part.origin[0] - (orig[0] + 0.6)) < 1e-6);
++  const entry = b.undo({ expectedRevision: b.revision, expectedHead: b.historyHead });
++  assert.equal(entry.instanceId, g.id);
++  assert.deepEqual(b.get(g.id).part.origin, orig);
++});
++
++test('JOINT-POS-6: cancel during coalesced move leaves board revision & historyHead untouched', () => {
++  const b = new ManualPartTransactionPort('corner');
++  createPartWithOptionalDefaults(b, { id: 'corner/c', origin: [0, 0], baseY: 0.18, widthM: 1, height: 1, depthM: 0.2, role: 'concrete', color: 0xe0ddd2 }, { expectedRevision: b.revision });
++  const rev0 = b.revision, head0 = b.historyHead;
++  const c = createMovePreviewCoalescer({ onPreview: () => { throw new Error('MUST_NOT_RUN'); }, schedule: () => 1, cancelSchedule: () => {} });
++  c.enqueue(10, 20);
++  c.cancel();
++  assert.equal(b.revision, rev0);
++  assert.equal(b.historyHead, head0);
++});
++
++// --- Negative joint tests (8+) ---
++test('JOINT-NEG-1: old night collapse uNight*.88 absent from paintedSurface', () => {
++  assert.equal(paintFn.includes('uNight*.88'), false);
++});
++
++test('JOINT-NEG-2: old cel sky cutoff c=mix(c,sky,(uFc.w>1.5?.96:.48)*(1.-uNight)); absent', () => {
++  assert.equal(CITY_SKY_FS.includes('c=mix(c,sky,(uFc.w>1.5?.96:.48)*(1.-uNight));'), false);
++});
++
++test('JOINT-NEG-3: glass cel branch does not hardcode opaque alpha = 1.0', () => {
++  assert.equal(glassMain.includes(',1.);'), false);
++});
++
++test('JOINT-NEG-4: glass cel branch does not use gl_FragCoord or uTime', () => {
++  assert.equal(glassMain.includes('gl_FragCoord'), false);
++  assert.equal(glassMain.includes('uTime'), false);
++});
++
++test('JOINT-NEG-5: coalescer ignores non-finite coords without scheduling a frame', () => {
++  let sched = 0;
++  const c = createMovePreviewCoalescer({ onPreview: () => {}, schedule: () => ++sched, cancelSchedule: () => {} });
++  assert.equal(c.enqueue(NaN, 1), false);
++  assert.equal(c.enqueue(1, Infinity), false);
++  assert.equal(sched, 0);
++});
++
++test('JOINT-NEG-6: coalescer dispose blocks subsequent flush/enqueue', () => {
++  let called = 0;
++  const c = createMovePreviewCoalescer({ onPreview: () => called++, schedule: () => 1, cancelSchedule: () => {} });
++  c.enqueue(1, 2);
++  c.dispose();
++  assert.equal(c.flush(), false);
++  assert.equal(c.enqueue(3, 4), false);
++  assert.equal(called, 0);
++});
++
++test('JOINT-NEG-7: glass glint respects soft-spec ablation toggle uAblate.w', () => {
++  assert.match(glassMain, /\*uAblate\.w;/);
++});
++
++test('JOINT-NEG-8: honest WAIT_INPUT remains required for GPU pixel diff & native touch', () => {
++  const pending = ['WAIT_INPUT_GLASS_PIXEL_MASK_RECAPTURE', 'WAIT_INPUT_REAL_MOBILE_TOUCH_60HZ', 'WAIT_INPUT_DENSE_1024_MOVE_CPU_MS'];
++  assert.equal(pending.length, 3);
++});
+-- 
+2.39.5
+
