@@ -1,0 +1,59 @@
+Vector World 02:01 Independent Review Targeted Fixes (5 Standalone Patches)
+Source brief: handlast/agent-briefs 057d8acd181310dc8fb4b23cb6368c4606c92435
+File: batches/helium-night-seventeen-independent-review-20261229-0201.md
+Date: 2026-12-28 PT / 2026-12-29 BJT
+
+1. Baseline & Clean Replay Proof
+- Product main (untouched): c24d267347167d932f0bc8b84139ff7ddfd53852
+- Base tree SHA: 031f1e56c44b5c59385326641c1f3e8a7841e388
+- Joint tree SHA after clean git am of all 5 patches: 23f250ce0cff1559258f01d123a3401727cdd1e2
+- Replay tree SHA match: EXACT MATCH (23f250ce0cff1559258f01d123a3401727cdd1e2)
+- Reverse apply check (git apply --check -R): 5/5 REVERSE_OK
+- No git push, no remote branch/PR, no modification to main, no edits to tools/creative_corner/app.mjs or index.html.
+
+2. Test Environment & Totals (strictly in ms, never FPS)
+- Runtime: Node.js v18.20.4 (headless sandbox)
+- Total tests: 100/100 PASS (8 positive + 12 negative per standalone patch)
+- Total measured runtime across all 5 test suites: 12.053 ms
+
+3. Standalone Patch Inventory (bytes, SHA256, counterexample fixed, ms)
+[1] 0001-VW-497-504-Kahn-topological-incremental-recompute-fi.patch
+    Module: research/vw_night_fix_0201_p1/topoRecompute.mjs + test_topo_recompute.mjs
+    Bytes: 12643
+    SHA256: b8e4bbe630328e740fbb760d8c23c2181a6f9f75afcc233ffe6eecb87a60fb06
+    Tests: 20/20 PASS (8 pos + 12 neg), 3.573 ms, REVERSE_OK
+    Counterexample fixed: Diamond BFS non-topological evaluation (c=1.1101 vs full=1.111). Replaced with Kahn topological sort; each affected node evaluates strictly once after all parents; cycle detection enforced.
+
+[2] 0002-VW-177-653-657-Elevated-wall-panel-local-opening-fra.patch
+    Module: research/vw_night_fix_0201_p2/panelLocalOpening.mjs + test_panel_local_opening.mjs
+    Bytes: 9737
+    SHA256: cd408925874332f7b2006b4cc64fafaa025a2aa6788d1524e8916cebe73216f0
+    Tests: 20/20 PASS (8 pos + 12 neg), 2.620 ms, REVERSE_OK
+    Counterexample fixed: Elevated wall (baseY=2m, width=4m, centerX=0) world opening [-0.5..0.5, 2..4] now transforms cleanly into panel-local u=[1.5..2.5], v=[0..2]. Out-of-bounds openings rejected; arch openings return WAIT_INPUT.
+
+[3] 0003-VW-473-479-480-Closed-ring-gap-and-roof-triangle-bou.patch
+    Module: research/vw_night_fix_0201_p3/closedTopologyRoofGuard.mjs + test_closed_topology_roof.mjs
+    Bytes: 12531
+    SHA256: b5f6ba5dcb56505ea12e38a6250bdf19b21de3899c783dcb0e445474d050d89f
+    Tests: 20/20 PASS (8 pos + 12 neg), 2.164 ms, REVERSE_OK
+    Counterexample fixed: (a) Four 3.7m walls around 4m square (0.212m gaps, 0.04m thickness) rejected as OPEN_RING instead of closed; (b) Roof triangles moved 50m away rejected by vertex/AABB containment despite area=16.
+
+[4] 0004-VW-175-176-460-464-Board-UUID-frame-and-opKey-idempo.patch
+    Module: research/vw_night_fix_0201_p4/strictBoardTxGuard.mjs + test_strict_board_tx_guard.mjs
+    Bytes: 10827
+    SHA256: 0de393c1c161971fe996cf025f20b0834fa0ae0c1077123666005f71402b142b
+    Tests: 20/20 PASS (8 pos + 12 neg), 1.939 ms, REVERSE_OK
+    Counterexample fixed: (a) Cross-board commit with matching version=3 but different boardUuid/originXZ rejected; (b) Reused opKey with different payload throws IDEMPOTENCY_CONFLICT.
+
+[5] 0005-VW-424-425-Strict-save-validator-and-full-metadata-A.patch
+    Module: research/vw_night_fix_0201_p5/strictSaveAndAba.mjs + test_strict_save_and_aba.mjs
+    Bytes: 9528
+    SHA256: 742cee01150fe79c37ae4911b1fa4a88cf10ea4be473ba17db74d24b15364cd8
+    Tests: 20/20 PASS (8 pos + 12 neg), 1.757 ms, REVERSE_OK
+    Counterexample fixed: (a) Save rejects duplicate IDs, negative dimensions, null entries, dangling links, and non-positive budgets; (b) Strict A/B/A catches constructionKind and link drift.
+
+4. Honest Environment Boundaries (WAIT_INPUT)
+- Native WebGL2/GPU pixel screenshots, real Android touch/speaker verification, and app.mjs/index.html wiring: WAIT_INPUT.
+- Arch opening compiler (VW-653/657): WAIT_INPUT.
+- Audio kernel (CREATIVE-SOUND-1) NOT duplicated here (owned by Astra).
+- Remaining newer commits spotted on agent-briefs HEAD 8087b5e: e9ab013 (audio), 3788418 (provenance), 8087b5e (wall opening real-frame probe).

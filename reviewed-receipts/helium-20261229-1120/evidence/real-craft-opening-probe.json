@@ -1,0 +1,242 @@
+{
+  "layers": [
+    {
+      "role": "wood",
+      "actualSourceHex": "#aaa999",
+      "expectedBaseHex": "#aaa999",
+      "outputBaseHex": "#9a6b42",
+      "outputOffHex": "#9a6b42",
+      "outputOnHex": "#9a6b42",
+      "vertices": 24
+    },
+    {
+      "role": "tile",
+      "actualSourceHex": "#aaa999",
+      "expectedBaseHex": "#aaa999",
+      "outputBaseHex": "#a3523c",
+      "outputOffHex": "#a3523c",
+      "outputOnHex": "#a3523c",
+      "vertices": 24
+    },
+    {
+      "role": "concrete",
+      "actualSourceHex": "#aaa999",
+      "expectedBaseHex": "#aaa999",
+      "outputBaseHex": "#8d9092",
+      "outputOffHex": "#8d9092",
+      "outputOnHex": "#8d9092",
+      "vertices": 24
+    },
+    {
+      "role": "metal",
+      "actualSourceHex": "#aaa999",
+      "expectedBaseHex": "#aaa999",
+      "outputBaseHex": "#6c7a86",
+      "outputOffHex": "#6c7a86",
+      "outputOnHex": "#6c7a86",
+      "vertices": 24
+    },
+    {
+      "role": "glass",
+      "actualSourceHex": "#aaa999",
+      "expectedBaseHex": "#aaa999",
+      "outputBaseHex": "#cfe6f2",
+      "outputOffHex": "#cfe6f2",
+      "vertices": 24
+    }
+  ],
+  "contactLockedVariants": [
+    {
+      "seed": 1,
+      "templateId": "brick_full_b",
+      "authoritativeWidth": 0.44999999999999996,
+      "visualWidth": 0.45,
+      "authoritativeHeight": 0.22,
+      "visualHeight": 0.21824,
+      "offset": 0,
+      "yaw": 0
+    },
+    {
+      "seed": 2,
+      "templateId": "brick_header_c",
+      "authoritativeWidth": 0.44999999999999996,
+      "visualWidth": 0.44325,
+      "authoritativeHeight": 0.22,
+      "visualHeight": 0.22,
+      "offset": 0,
+      "yaw": 0
+    },
+    {
+      "seed": 3,
+      "templateId": "brick_hand_d",
+      "authoritativeWidth": 0.44999999999999996,
+      "visualWidth": 0.44775,
+      "authoritativeHeight": 0.22,
+      "visualHeight": 0.21736,
+      "offset": 0,
+      "yaw": 0
+    },
+    {
+      "seed": 4,
+      "templateId": "brick_full_a",
+      "authoritativeWidth": 0.44999999999999996,
+      "visualWidth": 0.45,
+      "authoritativeHeight": 0.22,
+      "visualHeight": 0.22,
+      "offset": 0,
+      "yaw": 0
+    },
+    {
+      "seed": 5,
+      "templateId": "brick_full_b",
+      "authoritativeWidth": 0.44999999999999996,
+      "visualWidth": 0.45,
+      "authoritativeHeight": 0.22,
+      "visualHeight": 0.21824,
+      "offset": 0,
+      "yaw": 0
+    },
+    {
+      "seed": 6,
+      "templateId": "brick_header_c",
+      "authoritativeWidth": 0.44999999999999996,
+      "visualWidth": 0.44325,
+      "authoritativeHeight": 0.22,
+      "visualHeight": 0.22,
+      "offset": 0,
+      "yaw": 0
+    },
+    {
+      "seed": 7,
+      "templateId": "brick_hand_d",
+      "authoritativeWidth": 0.44999999999999996,
+      "visualWidth": 0.44775,
+      "authoritativeHeight": 0.22,
+      "visualHeight": 0.21736,
+      "offset": 0,
+      "yaw": 0
+    },
+    {
+      "seed": 8,
+      "templateId": "brick_full_a",
+      "authoritativeWidth": 0.44999999999999996,
+      "visualWidth": 0.45,
+      "authoritativeHeight": 0.22,
+      "visualHeight": 0.22,
+      "offset": 0,
+      "yaw": 0
+    }
+  ],
+  "invalidVariant": {
+    "accepted": true,
+    "result": {
+      "unitId": "brick/one/derived/panel/r0c0/whole",
+      "sourceWallId": "brick/one",
+      "family": "brick",
+      "course": 0,
+      "col": 0,
+      "templateId": "bad",
+      "templateIndex": 0,
+      "authoritativeWidthM": 0.44999999999999996,
+      "authoritativeHeightM": 0.22,
+      "authoritativeDepthM": 0.12,
+      "visualWidthM": null,
+      "visualHeightM": 0.22,
+      "depthOffsetM": 0,
+      "cornerInsetM": null,
+      "yawRad": 0,
+      "seedUsed": 1,
+      "displayOnly": true,
+      "mutatesPhysics": false
+    }
+  },
+  "staleActual": {
+    "actualRevision": 1,
+    "candidateRevision": 2,
+    "actualWidth": 2,
+    "candidateScale": [
+      2,
+      1,
+      1
+    ]
+  },
+  "reusedRevisionAfterUndo": {
+    "beforeUndo": 2,
+    "afterUndo": 1,
+    "afterDifferentEdit": 2
+  },
+  "fabricatedGate": {
+    "accepted": true,
+    "result": {
+      "cameraId": "x",
+      "familyTierCount": 10,
+      "pairingsCount": 3,
+      "aToA2ExactRestore": true,
+      "ghostMatchesCommit": true,
+      "gpuPixelStatus": "PIXELS_PRESENT",
+      "aestheticClaimAllowed": true,
+      "sourceMetadataVerified": true
+    }
+  },
+  "wallCases": [
+    {
+      "yaw": 0,
+      "actualLocalWidth": 1,
+      "worldProjectedWidth": 1,
+      "out": {
+        "accepted": true,
+        "result": {
+          "status": "OK",
+          "wallId": "wall/a",
+          "frame": "PANEL_LOCAL_METERS",
+          "uMin": 1.5,
+          "uMax": 2.5,
+          "vMin": 0.3,
+          "vMax": 1.5,
+          "widthM": 1,
+          "heightM": 1.2,
+          "rayProbeTargetLocal": [
+            2,
+            0.9,
+            0.06
+          ],
+          "rayClearsSolid": true
+        }
+      }
+    },
+    {
+      "yaw": 0.37,
+      "actualLocalWidth": 1,
+      "worldProjectedWidth": 0.9323273456060344,
+      "out": {
+        "accepted": true,
+        "result": {
+          "status": "OK",
+          "wallId": "wall/a",
+          "frame": "PANEL_LOCAL_METERS",
+          "uMin": 1.533836,
+          "uMax": 2.466164,
+          "vMin": 0.3,
+          "vMax": 1.5,
+          "widthM": 0.932328,
+          "heightM": 1.2,
+          "rayProbeTargetLocal": [
+            2,
+            0.9,
+            0.06
+          ],
+          "rayClearsSolid": true
+        }
+      }
+    },
+    {
+      "yaw": 1.5707963267948966,
+      "actualLocalWidth": 1,
+      "worldProjectedWidth": 0,
+      "out": {
+        "accepted": false,
+        "error": "DEGENERATE_OPENING"
+      }
+    }
+  ]
+}

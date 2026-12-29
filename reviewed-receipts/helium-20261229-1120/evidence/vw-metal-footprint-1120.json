@@ -1,0 +1,89 @@
+{
+  "rows": [
+    {
+      "spanM": 2.5,
+      "actualUVmeterPerPixel": 0.006510416666666667,
+      "originalNoiseFp": 0.006510416666666667,
+      "scaledStreakFp138": 0.8984375,
+      "scaledMicroFp220": 1.4322916666666667,
+      "lighting": {
+        "n": 116427,
+        "meanAbsDelta": 7.750298470286102,
+        "changedChannelsGt2": 66476,
+        "adjacentHorizOriginal": 0.5340685579805372,
+        "adjacentHorizFiltered": 0.0007214821304336623,
+        "adjacentVertOriginal": 5.864773634981576,
+        "adjacentVertFiltered": 0.2893143343038986
+      },
+      "albedo": {
+        "n": 116427,
+        "meanAbsDelta": 0.5415066951823889,
+        "changedChannelsGt2": 12,
+        "adjacentHorizOriginal": 0.026411399417660852,
+        "adjacentHorizFiltered": 0,
+        "adjacentVertOriginal": 0.6019222345332268,
+        "adjacentVertFiltered": 0
+      },
+      "A2Exact": true,
+      "gl": 0
+    },
+    {
+      "spanM": 5,
+      "actualUVmeterPerPixel": 0.013020833333333334,
+      "originalNoiseFp": 0.013020833333333334,
+      "scaledStreakFp138": 1.796875,
+      "scaledMicroFp220": 2.8645833333333335,
+      "lighting": {
+        "n": 28227,
+        "meanAbsDelta": 4.265632196124278,
+        "changedChannelsGt2": 13222,
+        "adjacentHorizOriginal": 0.5632550395011868,
+        "adjacentHorizFiltered": 0.0009211039076061926,
+        "adjacentVertOriginal": 3.332695646012683,
+        "adjacentVertFiltered": 0.5840153044956956
+      },
+      "albedo": {
+        "n": 28227,
+        "meanAbsDelta": 0.5427073369468948,
+        "changedChannelsGt2": 0,
+        "adjacentHorizOriginal": 0.05250292273355298,
+        "adjacentHorizFiltered": 0,
+        "adjacentVertOriginal": 0.6875686399546533,
+        "adjacentVertFiltered": 0
+      },
+      "A2Exact": true,
+      "gl": 0
+    },
+    {
+      "spanM": 10,
+      "actualUVmeterPerPixel": 0.026041666666666668,
+      "originalNoiseFp": 0.026041666666666668,
+      "scaledStreakFp138": 3.59375,
+      "scaledMicroFp220": 5.729166666666667,
+      "lighting": {
+        "n": 6627,
+        "meanAbsDelta": 1.578542326844726,
+        "changedChannelsGt2": 1277,
+        "adjacentHorizOriginal": 0.3322770484382073,
+        "adjacentHorizFiltered": 0.0018107741059302852,
+        "adjacentVertOriginal": 2.025501735325185,
+        "adjacentVertFiltered": 1.1744379055379508
+      },
+      "albedo": {
+        "n": 6627,
+        "meanAbsDelta": 0.5743171872642221,
+        "changedChannelsGt2": 0,
+        "adjacentHorizOriginal": 0.10472310245963483,
+        "adjacentHorizFiltered": 0,
+        "adjacentVertOriginal": 0.7246114380564358,
+        "adjacentVertFiltered": 0
+      },
+      "A2Exact": true,
+      "gl": 0
+    }
+  ],
+  "boardUnchanged": true,
+  "renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+  "errors": [],
+  "network": []
+}

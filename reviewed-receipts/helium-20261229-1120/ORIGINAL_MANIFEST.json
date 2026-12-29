@@ -1,0 +1,92 @@
+[
+  {
+    "batch": 1,
+    "path": "VW-671_621_431_434_430_187_393_425_504_424_report.txt",
+    "bytes": 6184,
+    "sha256": "e6b9c6ec3ae33b7ebfafeb369aa30eee8b2fc0a2d18b1aa0d7d9752b3ba190c3"
+  },
+  {
+    "batch": 1,
+    "path": "0001-VW-671-621-Bounded-deterministic-brick-stone-multi-s.patch",
+    "bytes": 13721,
+    "sha256": "ab3ecc4d8c0f7003ff452bf816eeb04a2ab3bcb7c47cd221deae77033c559e5a"
+  },
+  {
+    "batch": 1,
+    "path": "0002-VW-671-621-Course-gap-end-remainder-and-coping-cap-s.patch",
+    "bytes": 15149,
+    "sha256": "89f68a5d4cf6994c8b2963308b763d06ca5be732fef36cd54cf346da5e53d864"
+  },
+  {
+    "batch": 1,
+    "path": "0003-VW-671-621-431-Convex-micro-bevel-budget-and-contact.patch",
+    "bytes": 13415,
+    "sha256": "f19242cc887f33d56228d1cd34fb6baba574b528cc620575b9c36488f6bbd0c4"
+  },
+  {
+    "batch": 1,
+    "path": "0004-VW-431-434-Exposed-edge-wear-weight-classifier-zero-.patch",
+    "bytes": 12982,
+    "sha256": "6a1c9baa57d07caf38552253ff1c915ea98e3d43dbb37dcfbe08c73934e07bf0"
+  },
+  {
+    "batch": 1,
+    "path": "0005-VW-430-431-434-Layered-base-and-patina-finish-parame.patch",
+    "bytes": 12114,
+    "sha256": "b2418f300096c343e1b469c7cd6f38381a0d4a7599cdeb9150b1bab848caf75c"
+  },
+  {
+    "batch": 1,
+    "path": "0006-VW-187-393-430-Transaction-bound-craft-coordinate-st.patch",
+    "bytes": 13222,
+    "sha256": "95880ecf0a51b9aa203a029a696a74a4c4bc79c25fbc01f93495bcec681f471f"
+  },
+  {
+    "batch": 1,
+    "path": "0007-VW-425-504-Budget-LOD-separation-and-p50-p95-ms-benc.patch",
+    "bytes": 11177,
+    "sha256": "d3a921af5f4ee79b77b4db1f639c233e099a28b596b2e21ec0a01ba4b411f31a"
+  },
+  {
+    "batch": 1,
+    "path": "0008-VW-424-425-Fixed-camera-A-B-A2-material-craft-joint-.patch",
+    "bytes": 12849,
+    "sha256": "847f8a8636c4283186fb53830176e4600ec6b716eb06726e5c980ba957be9243"
+  },
+  {
+    "batch": 2,
+    "path": "VW-497_504_177_653_473_480_175_176_460_464_424_425_report.txt",
+    "bytes": 4171,
+    "sha256": "f74c656b406f5e21f42a3ed82417bdb61c8af6638316afaee3b425d800af5290"
+  },
+  {
+    "batch": 2,
+    "path": "0001-VW-497-504-Kahn-topological-incremental-recompute-fi.patch",
+    "bytes": 12643,
+    "sha256": "b8e4bbe630328e740fbb760d8c23c2181a6f9f75afcc233ffe6eecb87a60fb06"
+  },
+  {
+    "batch": 2,
+    "path": "0002-VW-177-653-657-Elevated-wall-panel-local-opening-fra.patch",
+    "bytes": 9737,
+    "sha256": "cd408925874332f7b2006b4cc64fafaa025a2aa6788d1524e8916cebe73216f0"
+  },
+  {
+    "batch": 2,
+    "path": "0003-VW-473-479-480-Closed-ring-gap-and-roof-triangle-bou.patch",
+    "bytes": 12531,
+    "sha256": "b5f6ba5dcb56505ea12e38a6250bdf19b21de3899c783dcb0e445474d050d89f"
+  },
+  {
+    "batch": 2,
+    "path": "0004-VW-175-176-460-464-Board-UUID-frame-and-opKey-idempo.patch",
+    "bytes": 10827,
+    "sha256": "0de393c1c161971fe996cf025f20b0834fa0ae0c1077123666005f71402b142b"
+  },
+  {
+    "batch": 2,
+    "path": "0005-VW-424-425-Strict-save-validator-and-full-metadata-A.patch",
+    "bytes": 9528,
+    "sha256": "742cee01150fe79c37ae4911b1fa4a88cf10ea4be473ba17db74d24b15364cd8"
+  }
+]

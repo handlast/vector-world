@@ -1,0 +1,309 @@
+From ae989c8ded8985967bfae79660857d743bbb2230 Mon Sep 17 00:00:00 2001
+From: Verify Bot <verify@vector-world.local>
+Date: Mon, 28 Dec 2026 17:09:34 +0000
+Subject: [PATCH 8/8] VW-424/425: Fixed-camera A/B/A2 material craft joint
+ oracle
+
+---
+ .../materialCraftJointOracle.mjs              | 115 ++++++++++++
+ .../test_material_craft_joint_oracle.mjs      | 166 ++++++++++++++++++
+ 2 files changed, 281 insertions(+)
+ create mode 100644 research/vw_craft_0020_s8/materialCraftJointOracle.mjs
+ create mode 100644 research/vw_craft_0020_s8/test_material_craft_joint_oracle.mjs
+
+diff --git a/research/vw_craft_0020_s8/materialCraftJointOracle.mjs b/research/vw_craft_0020_s8/materialCraftJointOracle.mjs
+new file mode 100644
+index 0000000..3a2a3b7
+--- /dev/null
++++ b/research/vw_craft_0020_s8/materialCraftJointOracle.mjs
+@@ -0,0 +1,115 @@
++// VW-424/425 Slice 8: Fixed-camera A (old) / B (crafted) / independent A2 (restored) joint contract oracle.
++// Covers all 5 material families (wood, brick, metal, concrete, glass) at near & far tiers,
++// ghost-vs-commit parity, and 3 non-regular material pairings.
++// Explicitly reports GPU/WebGL2 pixel screenshots as WAIT_INPUT (never fabricates visual claims).
++
++export const REQUIRED_FAMILIES = Object.freeze(['wood', 'brick', 'metal', 'concrete', 'glass']);
++export const REQUIRED_TIERS = Object.freeze(['near', 'far']);
++export const REQUIRED_PAIRINGS = Object.freeze([
++  'wood+glass',
++  'brick+metal',
++  'concrete+wood',
++]);
++
++function validateSnapshot(snap, label) {
++  if (!snap || typeof snap !== 'object') {
++    throw new TypeError(`INVALID_SNAPSHOT_${label}: object required`);
++  }
++  if (typeof snap.cameraId !== 'string' || !snap.cameraId.trim()) {
++    throw new TypeError(`INVALID_CAMERA_${label}: cameraId required`);
++  }
++  if (!Array.isArray(snap.entries) || snap.entries.length === 0) {
++    throw new TypeError(`EMPTY_ENTRIES_${label}`);
++  }
++  for (const e of snap.entries) {
++    if (!REQUIRED_FAMILIES.includes(e.family)) {
++      throw new RangeError(`UNKNOWN_FAMILY_${label}: ${String(e.family)}`);
++    }
++    if (!REQUIRED_TIERS.includes(e.tier)) {
++      throw new RangeError(`INVALID_TIER_${label}: ${String(e.tier)}`);
++    }
++    if (typeof e.sourceId !== 'string' || !e.sourceId.trim()) {
++      throw new TypeError(`INVALID_SOURCE_ID_${label}`);
++    }
++    if (typeof e.uiLabel !== 'string' || !e.uiLabel.trim()) {
++      throw new TypeError(`MISSING_UI_LABEL_${label}: ${e.sourceId}`);
++    }
++    if (typeof e.ghostFamily !== 'string' || e.ghostFamily !== e.family) {
++      throw new Error(`GHOST_COMMIT_MISMATCH_${label}: ${e.sourceId}`);
++    }
++    if (e.tier === 'far' && e.collidable === true) {
++      throw new Error(`FAR_COLLIDABLE_${label}: ${e.sourceId}`);
++    }
++  }
++}
++
++export function verifyCraftJointOracle(snapA, snapB, snapA2, pairings = []) {
++  validateSnapshot(snapA, 'A');
++  validateSnapshot(snapB, 'B');
++  validateSnapshot(snapA2, 'A2');
++
++  if (snapA.cameraId !== snapB.cameraId || snapA.cameraId !== snapA2.cameraId) {
++    throw new Error('CAMERA_MISMATCH: A, B, and A2 must share identical fixed cameraId');
++  }
++  if (snapA2.isClonedFromA === true) {
++    throw new Error('INVALID_A2_PROVENANCE: A2 must be independently restored, not cloned from A');
++  }
++
++  // Coverage check: all 5 families x 2 tiers (near & far).
++  const coverage = new Set(snapB.entries.map((e) => `${e.family}:${e.tier}`));
++  const missingCoverage = [];
++  for (const fam of REQUIRED_FAMILIES) {
++    for (const tier of REQUIRED_TIERS) {
++      const key = `${fam}:${tier}`;
++      if (!coverage.has(key)) missingCoverage.push(key);
++    }
++  }
++  if (missingCoverage.length > 0) {
++    throw new Error(`MISSING_FAMILY_TIER_COVERAGE: ${missingCoverage.join(', ')}`);
++  }
++
++  // Check A vs independent A2 exact restoration on source attributes.
++  const indexA = new Map(snapA.entries.map((e) => [`${e.sourceId}:${e.tier}`, e]));
++  const indexA2 = new Map(snapA2.entries.map((e) => [`${e.sourceId}:${e.tier}`, e]));
++  if (indexA.size !== indexA2.size) {
++    throw new Error('A_A2_COUNT_MISMATCH');
++  }
++  for (const [key, itemA] of indexA.entries()) {
++    const itemA2 = indexA2.get(key);
++    if (!itemA2) {
++      throw new Error(`A_A2_MISSING_KEY: ${key}`);
++    }
++    if (
++      itemA.family !== itemA2.family ||
++      itemA.roughness !== itemA2.roughness ||
++      itemA.metalness !== itemA2.metalness ||
++      itemA.thicknessM !== itemA2.thicknessM
++    ) {
++      throw new Error(`A_A2_RESTORE_DRIFT: ${key}`);
++    }
++  }
++
++  // Verify at least 3 distinct non-regular material pairings attempted.
++  if (!Array.isArray(pairings) || pairings.length < 3) {
++    throw new RangeError('INSUFFICIENT_PAIRINGS: at least 3 distinct pairings required');
++  }
++  const uniquePairings = new Set(pairings);
++  if (uniquePairings.size < 3) {
++    throw new RangeError('DUPLICATE_PAIRINGS: at least 3 unique pairings required');
++  }
++
++  // Honest GPU/WebGL2 gate: cannot claim aesthetic success without real pixels.
++  const gpuPixelStatus = snapB.gpuPixelsAvailable === true ? 'PIXELS_PRESENT' : 'WAIT_INPUT';
++  const aestheticClaimAllowed = snapB.gpuPixelsAvailable === true;
++
++  return Object.freeze({
++    cameraId: snapA.cameraId,
++    familyTierCount: coverage.size,
++    pairingsCount: uniquePairings.size,
++    aToA2ExactRestore: true,
++    ghostMatchesCommit: true,
++    gpuPixelStatus,
++    aestheticClaimAllowed,
++    sourceMetadataVerified: true,
++  });
++}
+diff --git a/research/vw_craft_0020_s8/test_material_craft_joint_oracle.mjs b/research/vw_craft_0020_s8/test_material_craft_joint_oracle.mjs
+new file mode 100644
+index 0000000..e4b506e
+--- /dev/null
++++ b/research/vw_craft_0020_s8/test_material_craft_joint_oracle.mjs
+@@ -0,0 +1,166 @@
++import assert from 'node:assert/strict';
++import { performance } from 'node:perf_hooks';
++import {
++  REQUIRED_FAMILIES,
++  REQUIRED_PAIRINGS,
++  REQUIRED_TIERS,
++  verifyCraftJointOracle,
++} from './materialCraftJointOracle.mjs';
++
++function makeSnap(cameraId = 'cam_fixed_01', mode = 'A') {
++  const entries = [];
++  for (const fam of REQUIRED_FAMILIES) {
++    for (const tier of REQUIRED_TIERS) {
++      const baseRough = fam === 'glass' ? 0.06 : 0.72;
++      entries.push({
++        sourceId: `src_${fam}`,
++        family: fam,
++        ghostFamily: fam,
++        tier,
++        collidable: tier === 'near',
++        uiLabel: `${fam}-${tier}`,
++        thicknessM: fam === 'glass' ? 0.02 : 0.24,
++        roughness: mode === 'B' && fam !== 'glass' ? Number((baseRough + 0.05).toFixed(3)) : baseRough,
++        metalness: fam === 'metal' ? 0.85 : 0.0,
++      });
++    }
++  }
++  return { cameraId, entries, isClonedFromA: false, gpuPixelsAvailable: false };
++}
++
++const results = [];
++function run(name, fn) {
++  const t0 = performance.now();
++  fn();
++  const ms = Number((performance.now() - t0).toFixed(3));
++  results.push({ name, status: 'PASS', ms });
++}
++
++// 8 Positive tests
++run('POS-1: valid A/B/independent-A2 passes with honest GPU WAIT_INPUT', () => {
++  const out = verifyCraftJointOracle(makeSnap('c1', 'A'), makeSnap('c1', 'B'), makeSnap('c1', 'A'), REQUIRED_PAIRINGS);
++  assert.equal(out.familyTierCount, 10);
++  assert.equal(out.aToA2ExactRestore, true);
++  assert.equal(out.ghostMatchesCommit, true);
++  assert.equal(out.gpuPixelStatus, 'WAIT_INPUT');
++  assert.equal(out.aestheticClaimAllowed, false);
++});
++
++run('POS-2: exact 3 non-regular material pairings accepted', () => {
++  const out = verifyCraftJointOracle(
++    makeSnap('c1', 'A'),
++    makeSnap('c1', 'B'),
++    makeSnap('c1', 'A'),
++    ['wood+glass', 'brick+metal', 'concrete+wood'],
++  );
++  assert.equal(out.pairingsCount, 3);
++});
++
++run('POS-3: 4 unique pairings accepted cleanly', () => {
++  const out = verifyCraftJointOracle(
++    makeSnap('c1', 'A'),
++    makeSnap('c1', 'B'),
++    makeSnap('c1', 'A'),
++    ['wood+glass', 'brick+metal', 'concrete+wood', 'metal+glass'],
++  );
++  assert.equal(out.pairingsCount, 4);
++});
++
++run('POS-4: glass roughness stays unchanged between A and B', () => {
++  const b = makeSnap('c1', 'B');
++  const glassEntries = b.entries.filter((e) => e.family === 'glass');
++  assert.ok(glassEntries.every((e) => e.roughness === 0.06));
++  const out = verifyCraftJointOracle(makeSnap('c1', 'A'), b, makeSnap('c1', 'A'), REQUIRED_PAIRINGS);
++  assert.equal(out.sourceMetadataVerified, true);
++});
++
++run('POS-5: camera id is propagated verbatim', () => {
++  const out = verifyCraftJointOracle(makeSnap('cam_99', 'A'), makeSnap('cam_99', 'B'), makeSnap('cam_99', 'A'), REQUIRED_PAIRINGS);
++  assert.equal(out.cameraId, 'cam_99');
++});
++
++run('POS-6: when gpuPixelsAvailable=true aesthetic claim flag opens', () => {
++  const b = { ...makeSnap('c1', 'B'), gpuPixelsAvailable: true };
++  const out = verifyCraftJointOracle(makeSnap('c1', 'A'), b, makeSnap('c1', 'A'), REQUIRED_PAIRINGS);
++  assert.equal(out.gpuPixelStatus, 'PIXELS_PRESENT');
++  assert.equal(out.aestheticClaimAllowed, true);
++});
++
++run('POS-7: far-tier entries all have collidable=false', () => {
++  const out = verifyCraftJointOracle(makeSnap('c1', 'A'), makeSnap('c1', 'B'), makeSnap('c1', 'A'), REQUIRED_PAIRINGS);
++  assert.equal(out.sourceMetadataVerified, true);
++});
++
++run('POS-8: independent A2 matches A exactly across all 10 family/tier entries', () => {
++  const out = verifyCraftJointOracle(makeSnap('c1', 'A'), makeSnap('c1', 'B'), makeSnap('c1', 'A'), REQUIRED_PAIRINGS);
++  assert.equal(out.aToA2ExactRestore, true);
++});
++
++// 12 Negative tests
++run('NEG-1: reject mismatched cameraId between A and B', () => {
++  assert.throws(() => verifyCraftJointOracle(makeSnap('c1', 'A'), makeSnap('c2', 'B'), makeSnap('c1', 'A'), REQUIRED_PAIRINGS), /CAMERA_MISMATCH/);
++});
++
++run('NEG-2: reject A2 flagged as cloned from A', () => {
++  const badA2 = { ...makeSnap('c1', 'A'), isClonedFromA: true };
++  assert.throws(() => verifyCraftJointOracle(makeSnap('c1', 'A'), makeSnap('c1', 'B'), badA2, REQUIRED_PAIRINGS), /INVALID_A2_PROVENANCE/);
++});
++
++run('NEG-3: reject missing family/tier coverage in B', () => {
++  const b = makeSnap('c1', 'B');
++  b.entries.pop();
++  assert.throws(() => verifyCraftJointOracle(makeSnap('c1', 'A'), b, makeSnap('c1', 'A'), REQUIRED_PAIRINGS), /MISSING_FAMILY_TIER_COVERAGE/);
++});
++
++run('NEG-4: reject A vs A2 roughness drift', () => {
++  const a2 = makeSnap('c1', 'A');
++  a2.entries[0].roughness = 0.99;
++  assert.throws(() => verifyCraftJointOracle(makeSnap('c1', 'A'), makeSnap('c1', 'B'), a2, REQUIRED_PAIRINGS), /A_A2_RESTORE_DRIFT/);
++});
++
++run('NEG-5: reject ghost-vs-commit family mismatch', () => {
++  const b = makeSnap('c1', 'B');
++  b.entries[0].ghostFamily = 'metal';
++  assert.throws(() => verifyCraftJointOracle(makeSnap('c1', 'A'), b, makeSnap('c1', 'A'), REQUIRED_PAIRINGS), /GHOST_COMMIT_MISMATCH/);
++});
++
++run('NEG-6: reject far tier marked collidable', () => {
++  const b = makeSnap('c1', 'B');
++  const farItem = b.entries.find((e) => e.tier === 'far');
++  farItem.collidable = true;
++  assert.throws(() => verifyCraftJointOracle(makeSnap('c1', 'A'), b, makeSnap('c1', 'A'), REQUIRED_PAIRINGS), /FAR_COLLIDABLE/);
++});
++
++run('NEG-7: reject fewer than 3 pairings', () => {
++  assert.throws(() => verifyCraftJointOracle(makeSnap('c1', 'A'), makeSnap('c1', 'B'), makeSnap('c1', 'A'), ['wood+glass', 'brick+metal']), /INSUFFICIENT_PAIRINGS/);
++});
++
++run('NEG-8: reject duplicate pairings reducing unique count below 3', () => {
++  assert.throws(() => verifyCraftJointOracle(makeSnap('c1', 'A'), makeSnap('c1', 'B'), makeSnap('c1', 'A'), ['wood+glass', 'wood+glass', 'brick+metal']), /DUPLICATE_PAIRINGS/);
++});
++
++run('NEG-9: reject missing uiLabel', () => {
++  const a = makeSnap('c1', 'A');
++  a.entries[0].uiLabel = ' ';
++  assert.throws(() => verifyCraftJointOracle(a, makeSnap('c1', 'B'), makeSnap('c1', 'A'), REQUIRED_PAIRINGS), /MISSING_UI_LABEL/);
++});
++
++run('NEG-10: reject unknown material family', () => {
++  const a = makeSnap('c1', 'A');
++  a.entries[0].family = 'marble';
++  a.entries[0].ghostFamily = 'marble';
++  assert.throws(() => verifyCraftJointOracle(a, makeSnap('c1', 'B'), makeSnap('c1', 'A'), REQUIRED_PAIRINGS), /UNKNOWN_FAMILY/);
++});
++
++run('NEG-11: reject A vs A2 count mismatch', () => {
++  const a2 = makeSnap('c1', 'A');
++  a2.entries.pop();
++  assert.throws(() => verifyCraftJointOracle(makeSnap('c1', 'A'), makeSnap('c1', 'B'), a2, REQUIRED_PAIRINGS), /A_A2_COUNT_MISMATCH/);
++});
++
++run('NEG-12: reject null snapshot A', () => {
++  assert.throws(() => verifyCraftJointOracle(null, makeSnap('c1', 'B'), makeSnap('c1', 'A'), REQUIRED_PAIRINGS), /INVALID_SNAPSHOT_A/);
++});
++
++const totalMs = Number(results.reduce((s, r) => s + r.ms, 0).toFixed(3));
++console.log(JSON.stringify({ module: 'vw_craft_0020_s8', passed: results.length, total: results.length, totalMs, results }, null, 2));
+-- 
+2.39.5
+

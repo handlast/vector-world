@@ -1,0 +1,335 @@
+From 539ff04a70d2c81e5a82d1c08b795e503812b0b1 Mon Sep 17 00:00:00 2001
+From: Verify Bot <verify@vector-world.local>
+Date: Mon, 28 Dec 2026 17:09:34 +0000
+Subject: [PATCH 3/8] VW-671/621/431: Convex micro-bevel budget and
+ contact-edge lock guard
+
+---
+ .../vw_craft_0020_s3/convexBevelBudget.mjs    | 146 ++++++++++++++++
+ .../test_convex_bevel_budget.mjs              | 161 ++++++++++++++++++
+ 2 files changed, 307 insertions(+)
+ create mode 100644 research/vw_craft_0020_s3/convexBevelBudget.mjs
+ create mode 100644 research/vw_craft_0020_s3/test_convex_bevel_budget.mjs
+
+diff --git a/research/vw_craft_0020_s3/convexBevelBudget.mjs b/research/vw_craft_0020_s3/convexBevelBudget.mjs
+new file mode 100644
+index 0000000..d2de0d1
+--- /dev/null
++++ b/research/vw_craft_0020_s3/convexBevelBudget.mjs
+@@ -0,0 +1,146 @@
++// VW-671/621 & P2 VW-431 Slice 3: Local convex micro-bevel planner with budget & contact-edge guard.
++// Only emits real convex bevel geometry when expressible and within triangle budget;
++// adjacent contact edges explicitly marked non-chamferable are refused or downgraded to display detail.
++
++export const MIN_BEVEL_RATIO_LIMIT = 0.25;
++export const MIN_THICKNESS_FOR_GEOM_BEVEL_M = 0.025;
++export const EXTRA_TRIANGLES_PER_BEVELED_EDGE = 2;
++export const BASE_BOX_TRIANGLES = 12;
++
++export const ALL_EDGE_IDS = Object.freeze([
++  'px_py', 'px_ny', 'px_pz', 'px_nz',
++  'nx_py', 'nx_ny', 'nx_pz', 'nx_nz',
++  'py_pz', 'py_nz', 'ny_pz', 'ny_nz',
++]);
++
++export function planConvexBevel(unit, budget = {}) {
++  if (!unit || typeof unit !== 'object') {
++    throw new TypeError('INVALID_UNIT: unit object required');
++  }
++  if (typeof unit.unitId !== 'string' || !unit.unitId.trim()) {
++    throw new TypeError('INVALID_UNIT_ID: unitId required');
++  }
++  for (const field of ['widthM', 'heightM', 'depthM']) {
++    const v = unit[field];
++    if (typeof v !== 'number' || !Number.isFinite(v) || v <= 0) {
++      throw new RangeError(`INVALID_DIMENSION: ${field} must be positive finite`);
++    }
++  }
++  if (unit.isConvex === false) {
++    throw new RangeError('NON_CONVEX_UNSUPPORTED: bevel requires convex prism unit');
++  }
++  const bevelM = unit.requestedBevelM === undefined ? 0.004 : unit.requestedBevelM;
++  if (typeof bevelM !== 'number' || !Number.isFinite(bevelM) || bevelM < 0) {
++    throw new RangeError('INVALID_BEVEL: requestedBevelM must be finite >= 0');
++  }
++  const remainingTris = budget.remainingTriangles === undefined ? 1024 : budget.remainingTriangles;
++  if (!Number.isInteger(remainingTris) || remainingTris < 0) {
++    throw new RangeError('INVALID_BUDGET: remainingTriangles must be non-negative integer');
++  }
++
++  const lockedEdges = new Set(Array.isArray(unit.contactLockedEdges) ? unit.contactLockedEdges : []);
++  for (const edge of lockedEdges) {
++    if (!ALL_EDGE_IDS.includes(edge)) {
++      throw new RangeError(`UNKNOWN_EDGE_ID: ${String(edge)}`);
++    }
++  }
++
++  const candidateEdges = Array.isArray(unit.requestedEdges) ? unit.requestedEdges : ALL_EDGE_IDS;
++  if (!Array.isArray(candidateEdges)) {
++    throw new TypeError('INVALID_REQUESTED_EDGES: must be array');
++  }
++  for (const edge of candidateEdges) {
++    if (!ALL_EDGE_IDS.includes(edge)) {
++      throw new RangeError(`UNKNOWN_EDGE_ID: ${String(edge)}`);
++    }
++  }
++
++  const minDim = Math.min(unit.widthM, unit.heightM, unit.depthM);
++  if (bevelM === 0) {
++    return Object.freeze({
++      unitId: unit.unitId,
++      mode: 'NONE',
++      reason: 'ZERO_BEVEL_REQUESTED',
++      geometryBevelEdges: Object.freeze([]),
++      displayOnlyEdges: Object.freeze([]),
++      refusedEdges: Object.freeze([]),
++      effectiveBevelM: 0,
++      estimatedTriangles: BASE_BOX_TRIANGLES,
++      exceedsBudget: false,
++      mutatesContact: false,
++    });
++  }
++
++  const effectiveBevelM = Math.min(bevelM, minDim * MIN_BEVEL_RATIO_LIMIT);
++  const clampedByDim = effectiveBevelM < bevelM - 1e-9;
++
++  const refusedEdges = [];
++  const eligibleEdges = [];
++  for (const edge of candidateEdges) {
++    if (lockedEdges.has(edge)) {
++      refusedEdges.push(edge);
++    } else {
++      eligibleEdges.push(edge);
++    }
++  }
++
++  if (eligibleEdges.length === 0) {
++    return Object.freeze({
++      unitId: unit.unitId,
++      mode: 'REFUSED_CONTACT_LOCKED',
++      reason: 'ALL_REQUESTED_EDGES_CONTACT_LOCKED',
++      geometryBevelEdges: Object.freeze([]),
++      displayOnlyEdges: Object.freeze([]),
++      refusedEdges: Object.freeze(refusedEdges),
++      effectiveBevelM: 0,
++      estimatedTriangles: BASE_BOX_TRIANGLES,
++      exceedsBudget: false,
++      mutatesContact: false,
++    });
++  }
++
++  // Ultra-thin units cannot express clean convex geometric bevel -> honest downgrade to display normal detail.
++  if (minDim < MIN_THICKNESS_FOR_GEOM_BEVEL_M) {
++    return Object.freeze({
++      unitId: unit.unitId,
++      mode: 'DISPLAY_DETAIL_DOWNGRADE',
++      reason: 'ULTRA_THIN_UNIT',
++      geometryBevelEdges: Object.freeze([]),
++      displayOnlyEdges: Object.freeze(eligibleEdges),
++      refusedEdges: Object.freeze(refusedEdges),
++      effectiveBevelM: Number(effectiveBevelM.toFixed(6)),
++      estimatedTriangles: BASE_BOX_TRIANGLES,
++      exceedsBudget: false,
++      mutatesContact: false,
++    });
++  }
++
++  const neededTris = BASE_BOX_TRIANGLES + eligibleEdges.length * EXTRA_TRIANGLES_PER_BEVELED_EDGE;
++  if (neededTris > remainingTris) {
++    return Object.freeze({
++      unitId: unit.unitId,
++      mode: 'DISPLAY_DETAIL_DOWNGRADE',
++      reason: 'TRIANGLE_BUDGET_EXCEEDED',
++      geometryBevelEdges: Object.freeze([]),
++      displayOnlyEdges: Object.freeze(eligibleEdges),
++      refusedEdges: Object.freeze(refusedEdges),
++      effectiveBevelM: Number(effectiveBevelM.toFixed(6)),
++      estimatedTriangles: BASE_BOX_TRIANGLES,
++      exceedsBudget: true,
++      mutatesContact: false,
++    });
++  }
++
++  return Object.freeze({
++    unitId: unit.unitId,
++    mode: clampedByDim ? 'GEOMETRY_BEVEL_CLAMPED' : 'GEOMETRY_BEVEL',
++    reason: clampedByDim ? 'CLAMPED_TO_25_PCT_MIN_DIM' : 'OK',
++    geometryBevelEdges: Object.freeze(eligibleEdges),
++    displayOnlyEdges: Object.freeze([]),
++    refusedEdges: Object.freeze(refusedEdges),
++    effectiveBevelM: Number(effectiveBevelM.toFixed(6)),
++    estimatedTriangles: neededTris,
++    exceedsBudget: false,
++    mutatesContact: false,
++  });
++}
+diff --git a/research/vw_craft_0020_s3/test_convex_bevel_budget.mjs b/research/vw_craft_0020_s3/test_convex_bevel_budget.mjs
+new file mode 100644
+index 0000000..babf7f0
+--- /dev/null
++++ b/research/vw_craft_0020_s3/test_convex_bevel_budget.mjs
+@@ -0,0 +1,161 @@
++import assert from 'node:assert/strict';
++import { performance } from 'node:perf_hooks';
++import {
++  ALL_EDGE_IDS,
++  BASE_BOX_TRIANGLES,
++  EXTRA_TRIANGLES_PER_BEVELED_EDGE,
++  planConvexBevel,
++} from './convexBevelBudget.mjs';
++
++const results = [];
++function run(name, fn) {
++  const t0 = performance.now();
++  fn();
++  const ms = Number((performance.now() - t0).toFixed(3));
++  results.push({ name, status: 'PASS', ms });
++}
++
++// 8 Positive tests
++run('POS-1: standard brick gets full GEOMETRY_BEVEL within budget', () => {
++  const out = planConvexBevel({ unitId: 'b1', widthM: 0.24, heightM: 0.065, depthM: 0.115, requestedBevelM: 0.004 }, { remainingTriangles: 256 });
++  assert.equal(out.mode, 'GEOMETRY_BEVEL');
++  assert.equal(out.geometryBevelEdges.length, 12);
++  assert.equal(out.estimatedTriangles, BASE_BOX_TRIANGLES + 12 * EXTRA_TRIANGLES_PER_BEVELED_EDGE);
++  assert.equal(out.mutatesContact, false);
++});
++
++run('POS-2: long bar bevels cleanly without exceeding budget', () => {
++  const out = planConvexBevel({ unitId: 'bar_1', widthM: 2.4, heightM: 0.09, depthM: 0.09, requestedBevelM: 0.005 }, { remainingTriangles: 100 });
++  assert.equal(out.mode, 'GEOMETRY_BEVEL');
++  assert.equal(out.exceedsBudget, false);
++});
++
++run('POS-3: ultra-thin panel downgrades honestly to DISPLAY_DETAIL_DOWNGRADE', () => {
++  const out = planConvexBevel({ unitId: 'thin_1', widthM: 0.6, heightM: 0.6, depthM: 0.012, requestedBevelM: 0.003 }, { remainingTriangles: 256 });
++  assert.equal(out.mode, 'DISPLAY_DETAIL_DOWNGRADE');
++  assert.equal(out.reason, 'ULTRA_THIN_UNIT');
++  assert.equal(out.geometryBevelEdges.length, 0);
++  assert.equal(out.displayOnlyEdges.length, 12);
++  assert.equal(out.estimatedTriangles, BASE_BOX_TRIANGLES);
++});
++
++run('POS-4: corner/contact-locked edges are refused while exposed edges bevel', () => {
++  const out = planConvexBevel({
++    unitId: 'corner_1',
++    widthM: 0.24,
++    heightM: 0.065,
++    depthM: 0.115,
++    contactLockedEdges: ['nx_py', 'nx_ny', 'nx_pz', 'nx_nz'],
++  }, { remainingTriangles: 256 });
++  assert.equal(out.mode, 'GEOMETRY_BEVEL');
++  assert.equal(out.refusedEdges.length, 4);
++  assert.equal(out.geometryBevelEdges.length, 8);
++});
++
++run('POS-5: near-opening end block keeps opening contact edge locked', () => {
++  const out = planConvexBevel({
++    unitId: 'jamb_1',
++    widthM: 0.12,
++    heightM: 0.065,
++    depthM: 0.115,
++    requestedEdges: ['px_pz', 'px_nz', 'nx_pz'],
++    contactLockedEdges: ['nx_pz'],
++  }, { remainingTriangles: 128 });
++  assert.deepEqual(out.geometryBevelEdges, ['px_pz', 'px_nz']);
++  assert.deepEqual(out.refusedEdges, ['nx_pz']);
++});
++
++run('POS-6: over-budget request downgrades cleanly instead of overflowing', () => {
++  const out = planConvexBevel({ unitId: 'b_over', widthM: 0.24, heightM: 0.065, depthM: 0.115 }, { remainingTriangles: 20 });
++  assert.equal(out.mode, 'DISPLAY_DETAIL_DOWNGRADE');
++  assert.equal(out.reason, 'TRIANGLE_BUDGET_EXCEEDED');
++  assert.equal(out.exceedsBudget, true);
++  assert.equal(out.estimatedTriangles, BASE_BOX_TRIANGLES);
++});
++
++run('POS-7: oversized bevel clamped to 25% of min dimension', () => {
++  const out = planConvexBevel({ unitId: 'b_clamp', widthM: 0.24, heightM: 0.04, depthM: 0.12, requestedBevelM: 0.03 }, { remainingTriangles: 256 });
++  assert.equal(out.mode, 'GEOMETRY_BEVEL_CLAMPED');
++  assert.equal(out.effectiveBevelM, 0.01);
++});
++
++run('POS-8: zero bevel returns NONE with base box triangle count', () => {
++  const out = planConvexBevel({ unitId: 'b_zero', widthM: 0.24, heightM: 0.065, depthM: 0.115, requestedBevelM: 0 }, { remainingTriangles: 256 });
++  assert.equal(out.mode, 'NONE');
++  assert.equal(out.estimatedTriangles, BASE_BOX_TRIANGLES);
++});
++
++// 12 Negative tests
++run('NEG-1: reject non-convex unit', () => {
++  assert.throws(() => planConvexBevel({ unitId: 'nc', widthM: 0.2, heightM: 0.2, depthM: 0.2, isConvex: false }), /NON_CONVEX_UNSUPPORTED/);
++});
++
++run('NEG-2: all requested edges locked returns REFUSED_CONTACT_LOCKED', () => {
++  const out = planConvexBevel({
++    unitId: 'all_lock',
++    widthM: 0.24,
++    heightM: 0.065,
++    depthM: 0.115,
++    requestedEdges: ['px_py', 'px_ny'],
++    contactLockedEdges: ['px_py', 'px_ny'],
++  });
++  assert.equal(out.mode, 'REFUSED_CONTACT_LOCKED');
++  assert.equal(out.geometryBevelEdges.length, 0);
++});
++
++run('NEG-3: reject unknown edge id in contactLockedEdges', () => {
++  assert.throws(() => planConvexBevel({
++    unitId: 'bad_lock',
++    widthM: 0.2,
++    heightM: 0.2,
++    depthM: 0.2,
++    contactLockedEdges: ['diag_fake'],
++  }), /UNKNOWN_EDGE_ID/);
++});
++
++run('NEG-4: reject unknown edge id in requestedEdges', () => {
++  assert.throws(() => planConvexBevel({
++    unitId: 'bad_req',
++    widthM: 0.2,
++    heightM: 0.2,
++    depthM: 0.2,
++    requestedEdges: ['not_an_edge'],
++  }), /UNKNOWN_EDGE_ID/);
++});
++
++run('NEG-5: reject negative requestedBevelM', () => {
++  assert.throws(() => planConvexBevel({ unitId: 'neg_b', widthM: 0.2, heightM: 0.2, depthM: 0.2, requestedBevelM: -0.002 }), /INVALID_BEVEL/);
++});
++
++run('NEG-6: reject NaN requestedBevelM', () => {
++  assert.throws(() => planConvexBevel({ unitId: 'nan_b', widthM: 0.2, heightM: 0.2, depthM: 0.2, requestedBevelM: Number.NaN }), /INVALID_BEVEL/);
++});
++
++run('NEG-7: reject zero widthM', () => {
++  assert.throws(() => planConvexBevel({ unitId: 'z_w', widthM: 0, heightM: 0.2, depthM: 0.2 }), /INVALID_DIMENSION/);
++});
++
++run('NEG-8: reject negative depthM', () => {
++  assert.throws(() => planConvexBevel({ unitId: 'n_d', widthM: 0.2, heightM: 0.2, depthM: -0.1 }), /INVALID_DIMENSION/);
++});
++
++run('NEG-9: reject negative remainingTriangles budget', () => {
++  assert.throws(() => planConvexBevel({ unitId: 'b_neg', widthM: 0.2, heightM: 0.2, depthM: 0.2 }, { remainingTriangles: -1 }), /INVALID_BUDGET/);
++});
++
++run('NEG-10: reject non-integer remainingTriangles budget', () => {
++  assert.throws(() => planConvexBevel({ unitId: 'b_flt', widthM: 0.2, heightM: 0.2, depthM: 0.2 }, { remainingTriangles: 12.5 }), /INVALID_BUDGET/);
++});
++
++run('NEG-11: reject empty unitId', () => {
++  assert.throws(() => planConvexBevel({ unitId: '', widthM: 0.2, heightM: 0.2, depthM: 0.2 }), /INVALID_UNIT_ID/);
++});
++
++run('NEG-12: rotated unit keeps invariant edge count and valid plan', () => {
++  const out = planConvexBevel({ unitId: 'rot_1', widthM: 0.24, heightM: 0.065, depthM: 0.115, yawRad: Math.PI / 4 }, { remainingTriangles: 256 });
++  assert.equal(out.geometryBevelEdges.length, ALL_EDGE_IDS.length);
++  assert.equal(out.mode, 'GEOMETRY_BEVEL');
++});
++
++const totalMs = Number(results.reduce((s, r) => s + r.ms, 0).toFixed(3));
++console.log(JSON.stringify({ module: 'vw_craft_0020_s3', passed: results.length, total: results.length, totalMs, results }, null, 2));
+-- 
+2.39.5
+

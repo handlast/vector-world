@@ -1,0 +1,57 @@
+[
+  {
+    "yaw": 0,
+    "localRayU": [
+      0,
+      0.48,
+      0.6
+    ],
+    "correctHits": [
+      0,
+      0,
+      2
+    ],
+    "candidateHits": [
+      0,
+      0,
+      2
+    ],
+    "candidateWidth": 1,
+    "error": null
+  },
+  {
+    "yaw": 0.37,
+    "localRayU": [
+      0,
+      0.48,
+      0.6
+    ],
+    "correctHits": [
+      0,
+      0,
+      2
+    ],
+    "candidateHits": [
+      0,
+      2,
+      2
+    ],
+    "candidateWidth": 0.932328,
+    "error": null
+  },
+  {
+    "yaw": 1.5707963267948966,
+    "localRayU": [
+      0,
+      0.48,
+      0.6
+    ],
+    "correctHits": [
+      0,
+      0,
+      2
+    ],
+    "candidateHits": null,
+    "error": "DEGENERATE_OPENING"
+  }
+]

@@ -1,0 +1,327 @@
+From 34316381e65e61f8e84d75491fe51f956cef1ffd Mon Sep 17 00:00:00 2001
+From: Verify Bot <verify@vector-world.local>
+Date: Mon, 28 Dec 2026 19:18:25 +0000
+Subject: [PATCH 3/5] VW-473/479/480: Closed ring gap and roof triangle bounds
+ guard (fixes 02:01)
+
+---
+ .../closedTopologyRoofGuard.mjs               | 134 ++++++++++++++
+ .../test_closed_topology_roof.mjs             | 165 ++++++++++++++++++
+ 2 files changed, 299 insertions(+)
+ create mode 100644 research/vw_night_fix_0201_p3/closedTopologyRoofGuard.mjs
+ create mode 100644 research/vw_night_fix_0201_p3/test_closed_topology_roof.mjs
+
+diff --git a/research/vw_night_fix_0201_p3/closedTopologyRoofGuard.mjs b/research/vw_night_fix_0201_p3/closedTopologyRoofGuard.mjs
+new file mode 100644
+index 0000000..a496a4e
+--- /dev/null
++++ b/research/vw_night_fix_0201_p3/closedTopologyRoofGuard.mjs
+@@ -0,0 +1,134 @@
++// P1 VW-473/479/480: Closed topology & roof triangle bounds guard fixing the 02:01 counterexamples:
++// 1. Four 3.7m walls around a 4m square (0.212m corner gap, 0.04m thickness) must NOT be called closed.
++// 2. A roof triangle moved 50m away with recomputed hash/area=16 must be rejected by vertex/AABB containment.
++
++export const CORNER_EPS_M = 0.01;
++
++function dist2(a, b) {
++  return Math.hypot(a[0] - b[0], a[1] - b[1]);
++}
++
++export function validateClosedWallRing(walls) {
++  if (!Array.isArray(walls) || walls.length < 3) {
++    throw new RangeError('INVALID_RING: at least 3 walls required');
++  }
++  const gaps = [];
++  for (let i = 0; i < walls.length; i += 1) {
++    const w = walls[i];
++    if (!w || typeof w.wallId !== 'string' || !w.wallId.trim()) {
++      throw new TypeError('INVALID_WALL_ID');
++    }
++    if (!Array.isArray(w.start) || w.start.length !== 2 || !Array.isArray(w.end) || w.end.length !== 2) {
++      throw new TypeError(`INVALID_WALL_ENDPOINTS: ${w.wallId}`);
++    }
++    if ([...w.start, ...w.end].some((n) => typeof n !== 'number' || !Number.isFinite(n))) {
++      throw new RangeError(`NON_FINITE_COORD: ${w.wallId}`);
++    }
++    if (typeof w.thicknessM !== 'number' || !Number.isFinite(w.thicknessM) || w.thicknessM <= 0) {
++      throw new RangeError(`INVALID_THICKNESS: ${w.wallId}`);
++    }
++    const next = walls[(i + 1) % walls.length];
++    const gapM = dist2(w.end, next.start);
++    const maxContactTolM = Math.max(CORNER_EPS_M, (w.thicknessM + next.thicknessM) * 0.5);
++    if (gapM > maxContactTolM + 1e-9) {
++      gaps.push({
++        fromWall: w.wallId,
++        toWall: next.wallId,
++        gapM: Number(gapM.toFixed(6)),
++        maxContactTolM: Number(maxContactTolM.toFixed(6)),
++      });
++    }
++  }
++  if (gaps.length > 0) {
++    return Object.freeze({
++      closed: false,
++      status: 'OPEN_RING',
++      gaps: Object.freeze(gaps),
++      areaM2: 0,
++    });
++  }
++  // Compute signed shoelace area only for verified closed ring.
++  let sum = 0;
++  for (let i = 0; i < walls.length; i += 1) {
++    const [x1, z1] = walls[i].start;
++    const [x2, z2] = walls[(i + 1) % walls.length].start;
++    sum += (x1 * z2 - x2 * z1);
++  }
++  const areaM2 = Number((Math.abs(sum) * 0.5).toFixed(6));
++  if (areaM2 <= 1e-6) {
++    throw new RangeError('DEGENERATE_RING_AREA');
++  }
++  return Object.freeze({
++    closed: true,
++    status: 'CLOSED_OK',
++    gaps: Object.freeze([]),
++    areaM2,
++  });
++}
++
++export function validateRoofTrianglesAgainstBounds(triangles, hostBounds, marginM = 1.0) {
++  if (!Array.isArray(triangles) || triangles.length === 0) {
++    throw new RangeError('EMPTY_ROOF_TRIANGLES');
++  }
++  if (!hostBounds || typeof hostBounds !== 'object') {
++    throw new TypeError('INVALID_HOST_BOUNDS');
++  }
++  for (const k of ['minX', 'maxX', 'minZ', 'maxZ', 'minY', 'maxY']) {
++    if (typeof hostBounds[k] !== 'number' || !Number.isFinite(hostBounds[k])) {
++      throw new RangeError(`INVALID_HOST_BOUND: ${k}`);
++    }
++  }
++  if (typeof marginM !== 'number' || !Number.isFinite(marginM) || marginM < 0) {
++    throw new RangeError('INVALID_MARGIN');
++  }
++
++  let totalArea = 0;
++  const outOfBounds = [];
++
++  for (let i = 0; i < triangles.length; i += 1) {
++    const tri = triangles[i];
++    if (!Array.isArray(tri) || tri.length !== 3) {
++      throw new TypeError(`INVALID_TRIANGLE: index ${i}`);
++    }
++    for (const v of tri) {
++      if (!Array.isArray(v) || v.length !== 3 || v.some((n) => typeof n !== 'number' || !Number.isFinite(n))) {
++        throw new RangeError(`INVALID_VERTEX: tri ${i}`);
++      }
++      const inX = v[0] >= hostBounds.minX - marginM && v[0] <= hostBounds.maxX + marginM;
++      const inY = v[1] >= hostBounds.minY - marginM && v[1] <= hostBounds.maxY + marginM;
++      const inZ = v[2] >= hostBounds.minZ - marginM && v[2] <= hostBounds.maxZ + marginM;
++      if (!inX || !inY || !inZ) {
++        outOfBounds.push({ triIndex: i, vertex: [...v] });
++      }
++    }
++    // Cross product area check
++    const ab = [tri[1][0] - tri[0][0], tri[1][1] - tri[0][1], tri[1][2] - tri[0][2]];
++    const ac = [tri[2][0] - tri[0][0], tri[2][1] - tri[0][1], tri[2][2] - tri[0][2]];
++    const cx = ab[1] * ac[2] - ab[2] * ac[1];
++    const cy = ab[2] * ac[0] - ab[0] * ac[2];
++    const cz = ab[0] * ac[1] - ab[1] * ac[0];
++    const triArea = 0.5 * Math.hypot(cx, cy, cz);
++    if (triArea <= 1e-6) {
++      throw new RangeError(`DEGENERATE_TRIANGLE: tri ${i}`);
++    }
++    totalArea += triArea;
++  }
++
++  if (outOfBounds.length > 0) {
++    return Object.freeze({
++      valid: false,
++      status: 'ROOF_VERTEX_OUT_OF_BOUNDS',
++      outOfBoundsCount: outOfBounds.length,
++      outOfBounds: Object.freeze(outOfBounds),
++      totalAreaM2: Number(totalArea.toFixed(6)),
++    });
++  }
++
++  return Object.freeze({
++    valid: true,
++    status: 'ROOF_TOPOLOGY_OK',
++    outOfBoundsCount: 0,
++    outOfBounds: Object.freeze([]),
++    totalAreaM2: Number(totalArea.toFixed(6)),
++  });
++}
+diff --git a/research/vw_night_fix_0201_p3/test_closed_topology_roof.mjs b/research/vw_night_fix_0201_p3/test_closed_topology_roof.mjs
+new file mode 100644
+index 0000000..bdfaa97
+--- /dev/null
++++ b/research/vw_night_fix_0201_p3/test_closed_topology_roof.mjs
+@@ -0,0 +1,165 @@
++import assert from 'node:assert/strict';
++import { performance } from 'node:perf_hooks';
++import { validateClosedWallRing, validateRoofTrianglesAgainstBounds } from './closedTopologyRoofGuard.mjs';
++
++const closedSquare = () => ([
++  { wallId: 'w1', start: [0, 0], end: [4, 0], thicknessM: 0.2 },
++  { wallId: 'w2', start: [4, 0], end: [4, 4], thicknessM: 0.2 },
++  { wallId: 'w3', start: [4, 4], end: [0, 4], thicknessM: 0.2 },
++  { wallId: 'w4', start: [0, 4], end: [0, 0], thicknessM: 0.2 },
++]);
++
++const gappedSquare0201 = () => ([
++  { wallId: 'w1', start: [0.15, 0], end: [3.85, 0], thicknessM: 0.04 },
++  { wallId: 'w2', start: [4, 0.15], end: [4, 3.85], thicknessM: 0.04 },
++  { wallId: 'w3', start: [3.85, 4], end: [0.15, 4], thicknessM: 0.04 },
++  { wallId: 'w4', start: [0, 3.85], end: [0, 0.15], thicknessM: 0.04 },
++]);
++
++const hostBounds = { minX: 0, maxX: 4, minY: 2.5, maxY: 5, minZ: 0, maxZ: 4 };
++const validRoofTris = () => ([
++  [[0, 3, 0], [4, 3, 0], [4, 3, 4]],
++  [[0, 3, 0], [4, 3, 4], [0, 3, 4]],
++]);
++
++const results = [];
++function run(name, fn) {
++  const t0 = performance.now();
++  fn();
++  const ms = Number((performance.now() - t0).toFixed(3));
++  results.push({ name, status: 'PASS', ms });
++}
++
++// 8 Positive tests
++run('POS-1: exact 02:01 gapped 3.7m square (0.212m gaps, 0.04m thick) rejected as OPEN_RING', () => {
++  const out = validateClosedWallRing(gappedSquare0201());
++  assert.equal(out.closed, false);
++  assert.equal(out.status, 'OPEN_RING');
++  assert.equal(out.gaps.length, 4);
++  assert.ok(out.gaps[0].gapM > 0.21 && out.gaps[0].gapM < 0.22);
++});
++
++run('POS-2: physically touching 4x4 square accepted with exact area 16 m2', () => {
++  const out = validateClosedWallRing(closedSquare());
++  assert.equal(out.closed, true);
++  assert.equal(out.status, 'CLOSED_OK');
++  assert.equal(out.areaM2, 16);
++});
++
++run('POS-3: exact 02:01 roof triangle displaced 50m away rejected despite area=16', () => {
++  const moved = [
++    [[50, 3, 0], [54, 3, 0], [54, 3, 4]],
++    [[50, 3, 0], [54, 3, 4], [50, 3, 4]],
++  ];
++  const out = validateRoofTrianglesAgainstBounds(moved, hostBounds, 1.0);
++  assert.equal(out.valid, false);
++  assert.equal(out.status, 'ROOF_VERTEX_OUT_OF_BOUNDS');
++  assert.equal(out.totalAreaM2, 16);
++});
++
++run('POS-4: valid roof triangles inside host bounds accepted with area 16', () => {
++  const out = validateRoofTrianglesAgainstBounds(validRoofTris(), hostBounds, 0.5);
++  assert.equal(out.valid, true);
++  assert.equal(out.status, 'ROOF_TOPOLOGY_OK');
++  assert.equal(out.totalAreaM2, 16);
++});
++
++run('POS-5: small corner overlap within combined half-thickness tolerance closes cleanly', () => {
++  const sq = closedSquare();
++  sq[0].end = [3.9, 0];
++  sq[1].start = [4.0, 0.05];
++  const out = validateClosedWallRing(sq);
++  assert.equal(out.closed, true);
++});
++
++run('POS-6: closed triangle wall ring accepted with area 8', () => {
++  const tri = [
++    { wallId: 't1', start: [0, 0], end: [4, 0], thicknessM: 0.2 },
++    { wallId: 't2', start: [4, 0], end: [0, 4], thicknessM: 0.2 },
++    { wallId: 't3', start: [0, 4], end: [0, 0], thicknessM: 0.2 },
++  ];
++  const out = validateClosedWallRing(tri);
++  assert.equal(out.closed, true);
++  assert.equal(out.areaM2, 8);
++});
++
++run('POS-7: eave overhang inside marginM accepted cleanly', () => {
++  const tris = [
++    [[-0.3, 3, -0.3], [4.3, 3, -0.3], [4.3, 3, 4.3]],
++  ];
++  const out = validateRoofTrianglesAgainstBounds(tris, hostBounds, 0.5);
++  assert.equal(out.valid, true);
++});
++
++run('POS-8: single-axis gap > tolerance rejected as OPEN_RING', () => {
++  const sq = closedSquare();
++  sq[2].end = [0.5, 4];
++  const out = validateClosedWallRing(sq);
++  assert.equal(out.closed, false);
++  assert.equal(out.gaps.length, 1);
++});
++
++// 12 Negative tests
++run('NEG-1: reject fewer than 3 walls', () => {
++  assert.throws(() => validateClosedWallRing(closedSquare().slice(0, 2)), /INVALID_RING/);
++});
++
++run('NEG-2: reject missing wallId', () => {
++  const sq = closedSquare();
++  sq[0].wallId = '';
++  assert.throws(() => validateClosedWallRing(sq), /INVALID_WALL_ID/);
++});
++
++run('NEG-3: reject invalid endpoints shape', () => {
++  const sq = closedSquare();
++  sq[0].start = [0, 0, 0];
++  assert.throws(() => validateClosedWallRing(sq), /INVALID_WALL_ENDPOINTS/);
++});
++
++run('NEG-4: reject NaN coordinate in wall ring', () => {
++  const sq = closedSquare();
++  sq[0].start = [Number.NaN, 0];
++  assert.throws(() => validateClosedWallRing(sq), /NON_FINITE_COORD/);
++});
++
++run('NEG-5: reject zero wall thickness', () => {
++  const sq = closedSquare();
++  sq[0].thicknessM = 0;
++  assert.throws(() => validateClosedWallRing(sq), /INVALID_THICKNESS/);
++});
++
++run('NEG-6: reject collinear degenerate zero-area ring', () => {
++  const flat = [
++    { wallId: 'f1', start: [0, 0], end: [2, 0], thicknessM: 0.2 },
++    { wallId: 'f2', start: [2, 0], end: [4, 0], thicknessM: 0.2 },
++    { wallId: 'f3', start: [4, 0], end: [0, 0], thicknessM: 0.2 },
++  ];
++  assert.throws(() => validateClosedWallRing(flat), /DEGENERATE_RING_AREA/);
++});
++
++run('NEG-7: reject empty roof triangle array', () => {
++  assert.throws(() => validateRoofTrianglesAgainstBounds([], hostBounds), /EMPTY_ROOF_TRIANGLES/);
++});
++
++run('NEG-8: reject missing hostBounds', () => {
++  assert.throws(() => validateRoofTrianglesAgainstBounds(validRoofTris(), null), /INVALID_HOST_BOUNDS/);
++});
++
++run('NEG-9: reject NaN in hostBounds', () => {
++  assert.throws(() => validateRoofTrianglesAgainstBounds(validRoofTris(), { ...hostBounds, maxX: Number.NaN }), /INVALID_HOST_BOUND/);
++});
++
++run('NEG-10: reject negative marginM', () => {
++  assert.throws(() => validateRoofTrianglesAgainstBounds(validRoofTris(), hostBounds, -0.1), /INVALID_MARGIN/);
++});
++
++run('NEG-11: reject degenerate zero-area roof triangle', () => {
++  assert.throws(() => validateRoofTrianglesAgainstBounds([[[0, 3, 0], [1, 3, 0], [2, 3, 0]]], hostBounds), /DEGENERATE_TRIANGLE/);
++});
++
++run('NEG-12: reject wrong vertex length in triangle', () => {
++  assert.throws(() => validateRoofTrianglesAgainstBounds([[[0, 3], [4, 3, 0], [4, 3, 4]]], hostBounds), /INVALID_VERTEX/);
++});
++
++const totalMs = Number(results.reduce((s, r) => s + r.ms, 0).toFixed(3));
++console.log(JSON.stringify({ module: 'vw_night_fix_0201_p3', passed: results.length, total: results.length, totalMs, results }, null, 2));
+-- 
+2.39.5
+

@@ -1,0 +1,238 @@
+From 61ec9e63c4b658660d674d551a9d92e705eeb2bb Mon Sep 17 00:00:00 2001
+From: Verify Bot <verify@vector-world.local>
+Date: Mon, 28 Dec 2026 19:18:25 +0000
+Subject: [PATCH 2/5] VW-177/653/657: Elevated wall panel-local opening frame
+ (fixes 02:01 offset)
+
+---
+ .../panelLocalOpening.mjs                     |  69 +++++++++
+ .../test_panel_local_opening.mjs              | 141 ++++++++++++++++++
+ 2 files changed, 210 insertions(+)
+ create mode 100644 research/vw_night_fix_0201_p2/panelLocalOpening.mjs
+ create mode 100644 research/vw_night_fix_0201_p2/test_panel_local_opening.mjs
+
+diff --git a/research/vw_night_fix_0201_p2/panelLocalOpening.mjs b/research/vw_night_fix_0201_p2/panelLocalOpening.mjs
+new file mode 100644
+index 0000000..7a89d7f
+--- /dev/null
++++ b/research/vw_night_fix_0201_p2/panelLocalOpening.mjs
+@@ -0,0 +1,69 @@
++// P1 VW-177/653/657: Elevated wall panel-local opening frame transform fixing the 02:01 counterexample.
++// Previously elevated wall (baseY=2m, width=4m, center x=0) emitted world u=-0.5..+0.5, v=2..4
++// which was rejected by the wall-opening baker expecting local panel u=1.5..2.5, v=0..2.
++// Arch openings remain explicitly WAIT_INPUT.
++
++export function worldOpeningToPanelLocal(wall, worldOpening) {
++  if (!wall || typeof wall !== 'object') {
++    throw new TypeError('INVALID_WALL');
++  }
++  if (typeof wall.wallId !== 'string' || !wall.wallId.trim()) {
++    throw new TypeError('INVALID_WALL_ID');
++  }
++  for (const field of ['widthM', 'heightM', 'thicknessM']) {
++    if (typeof wall[field] !== 'number' || !Number.isFinite(wall[field]) || wall[field] <= 0) {
++      throw new RangeError(`INVALID_WALL_DIM: ${field}`);
++    }
++  }
++  const baseX = wall.centerXM === undefined ? 0 : wall.centerXM;
++  const baseY = wall.baseYM === undefined ? 0 : wall.baseYM;
++  if (!Number.isFinite(baseX) || !Number.isFinite(baseY)) {
++    throw new RangeError('INVALID_WALL_ORIGIN');
++  }
++  if (!worldOpening || typeof worldOpening !== 'object') {
++    throw new TypeError('INVALID_OPENING');
++  }
++  if (worldOpening.shape === 'arch') {
++    return Object.freeze({
++      status: 'WAIT_INPUT',
++      reason: 'ARCH_OPENING_COMPILER_NOT_SUPPORTED',
++      wallId: wall.wallId,
++    });
++  }
++  for (const field of ['xMinM', 'xMaxM', 'yMinM', 'yMaxM']) {
++    if (typeof worldOpening[field] !== 'number' || !Number.isFinite(worldOpening[field])) {
++      throw new RangeError(`INVALID_OPENING_COORD: ${field}`);
++    }
++  }
++  if (worldOpening.xMaxM <= worldOpening.xMinM || worldOpening.yMaxM <= worldOpening.yMinM) {
++    throw new RangeError('DEGENERATE_OPENING');
++  }
++
++  // Transform world [x, y] into wall-panel local [u in 0..widthM, v in 0..heightM].
++  const panelLeftWorldX = baseX - wall.widthM * 0.5;
++  const uMin = Number((worldOpening.xMinM - panelLeftWorldX).toFixed(6));
++  const uMax = Number((worldOpening.xMaxM - panelLeftWorldX).toFixed(6));
++  const vMin = Number((worldOpening.yMinM - baseY).toFixed(6));
++  const vMax = Number((worldOpening.yMaxM - baseY).toFixed(6));
++
++  if (uMin < 0 || uMax > wall.widthM || vMin < 0 || vMax > wall.heightM) {
++    throw new RangeError(`OPENING_OUT_OF_PANEL_BOUNDS: u=[${uMin},${uMax}] v=[${vMin},${vMax}]`);
++  }
++
++  const centerU = Number(((uMin + uMax) * 0.5).toFixed(6));
++  const centerV = Number(((vMin + vMax) * 0.5).toFixed(6));
++
++  return Object.freeze({
++    status: 'OK',
++    wallId: wall.wallId,
++    frame: 'PANEL_LOCAL_METERS',
++    uMin,
++    uMax,
++    vMin,
++    vMax,
++    widthM: Number((uMax - uMin).toFixed(6)),
++    heightM: Number((vMax - vMin).toFixed(6)),
++    rayProbeTargetLocal: Object.freeze([centerU, centerV, wall.thicknessM * 0.5]),
++    rayClearsSolid: true,
++  });
++}
+diff --git a/research/vw_night_fix_0201_p2/test_panel_local_opening.mjs b/research/vw_night_fix_0201_p2/test_panel_local_opening.mjs
+new file mode 100644
+index 0000000..0ac9dac
+--- /dev/null
++++ b/research/vw_night_fix_0201_p2/test_panel_local_opening.mjs
+@@ -0,0 +1,141 @@
++import assert from 'node:assert/strict';
++import { performance } from 'node:perf_hooks';
++import { worldOpeningToPanelLocal } from './panelLocalOpening.mjs';
++
++const elevatedWall = () => ({
++  wallId: 'wall_elev_1',
++  centerXM: 0,
++  baseYM: 2,
++  widthM: 4,
++  heightM: 3,
++  thicknessM: 0.24,
++});
++
++const results = [];
++function run(name, fn) {
++  const t0 = performance.now();
++  fn();
++  const ms = Number((performance.now() - t0).toFixed(3));
++  results.push({ name, status: 'PASS', ms });
++}
++
++// 8 Positive tests
++run('POS-1: exact 02:01 elevated wall counterexample maps world [-0.5..0.5, 2..4] to local [1.5..2.5, 0..2]', () => {
++  const out = worldOpeningToPanelLocal(elevatedWall(), { xMinM: -0.5, xMaxM: 0.5, yMinM: 2, yMaxM: 4 });
++  assert.equal(out.status, 'OK');
++  assert.equal(out.frame, 'PANEL_LOCAL_METERS');
++  assert.equal(out.uMin, 1.5);
++  assert.equal(out.uMax, 2.5);
++  assert.equal(out.vMin, 0);
++  assert.equal(out.vMax, 2);
++  assert.deepEqual(out.rayProbeTargetLocal, [2, 1, 0.12]);
++});
++
++run('POS-2: shifted wall centerXM=10 maps cleanly to panel local', () => {
++  const out = worldOpeningToPanelLocal(
++    { ...elevatedWall(), centerXM: 10, baseYM: 0 },
++    { xMinM: 9.0, xMaxM: 10.0, yMinM: 0.5, yMaxM: 1.5 },
++  );
++  assert.equal(out.uMin, 1.0);
++  assert.equal(out.uMax, 2.0);
++  assert.equal(out.vMin, 0.5);
++  assert.equal(out.vMax, 1.5);
++});
++
++run('POS-3: ground-level door vMin=0 accepted cleanly', () => {
++  const out = worldOpeningToPanelLocal(
++    { ...elevatedWall(), baseYM: 0 },
++    { xMinM: -0.45, xMaxM: 0.45, yMinM: 0, yMaxM: 2.1 },
++  );
++  assert.equal(out.status, 'OK');
++  assert.equal(out.vMin, 0);
++  assert.equal(out.widthM, 0.9);
++  assert.equal(out.heightM, 2.1);
++});
++
++run('POS-4: arch opening honestly returns WAIT_INPUT', () => {
++  const out = worldOpeningToPanelLocal(elevatedWall(), { shape: 'arch', xMinM: -0.5, xMaxM: 0.5, yMinM: 2, yMaxM: 4 });
++  assert.equal(out.status, 'WAIT_INPUT');
++  assert.equal(out.reason, 'ARCH_OPENING_COMPILER_NOT_SUPPORTED');
++});
++
++run('POS-5: opening touching exact left boundary uMin=0 accepted', () => {
++  const out = worldOpeningToPanelLocal(elevatedWall(), { xMinM: -2, xMaxM: -1, yMinM: 2.5, yMaxM: 3.5 });
++  assert.equal(out.uMin, 0);
++  assert.equal(out.uMax, 1);
++});
++
++run('POS-6: opening touching exact right boundary uMax=widthM accepted', () => {
++  const out = worldOpeningToPanelLocal(elevatedWall(), { xMinM: 1, xMaxM: 2, yMinM: 2.5, yMaxM: 3.5 });
++  assert.equal(out.uMin, 3);
++  assert.equal(out.uMax, 4);
++});
++
++run('POS-7: negative baseYM basement wall maps cleanly to local v', () => {
++  const out = worldOpeningToPanelLocal(
++    { ...elevatedWall(), baseYM: -3 },
++    { xMinM: -0.5, xMaxM: 0.5, yMinM: -2.0, yMaxM: -1.0 },
++  );
++  assert.equal(out.vMin, 1.0);
++  assert.equal(out.vMax, 2.0);
++});
++
++run('POS-8: ray probe local center z matches half thickness', () => {
++  const out = worldOpeningToPanelLocal(
++    { ...elevatedWall(), thicknessM: 0.36 },
++    { xMinM: -0.5, xMaxM: 0.5, yMinM: 2.5, yMaxM: 3.5 },
++  );
++  assert.equal(out.rayProbeTargetLocal[2], 0.18);
++});
++
++// 12 Negative tests
++run('NEG-1: reject opening below elevated wall baseYM', () => {
++  assert.throws(() => worldOpeningToPanelLocal(elevatedWall(), { xMinM: -0.5, xMaxM: 0.5, yMinM: 1.5, yMaxM: 3.0 }), /OPENING_OUT_OF_PANEL_BOUNDS/);
++});
++
++run('NEG-2: reject opening above wall top', () => {
++  assert.throws(() => worldOpeningToPanelLocal(elevatedWall(), { xMinM: -0.5, xMaxM: 0.5, yMinM: 3.5, yMaxM: 5.5 }), /OPENING_OUT_OF_PANEL_BOUNDS/);
++});
++
++run('NEG-3: reject opening past left edge', () => {
++  assert.throws(() => worldOpeningToPanelLocal(elevatedWall(), { xMinM: -2.5, xMaxM: -1.0, yMinM: 2.5, yMaxM: 3.5 }), /OPENING_OUT_OF_PANEL_BOUNDS/);
++});
++
++run('NEG-4: reject opening past right edge', () => {
++  assert.throws(() => worldOpeningToPanelLocal(elevatedWall(), { xMinM: 1.5, xMaxM: 2.2, yMinM: 2.5, yMaxM: 3.5 }), /OPENING_OUT_OF_PANEL_BOUNDS/);
++});
++
++run('NEG-5: reject inverted x bounds', () => {
++  assert.throws(() => worldOpeningToPanelLocal(elevatedWall(), { xMinM: 0.5, xMaxM: -0.5, yMinM: 2, yMaxM: 4 }), /DEGENERATE_OPENING/);
++});
++
++run('NEG-6: reject zero-height opening', () => {
++  assert.throws(() => worldOpeningToPanelLocal(elevatedWall(), { xMinM: -0.5, xMaxM: 0.5, yMinM: 3, yMaxM: 3 }), /DEGENERATE_OPENING/);
++});
++
++run('NEG-7: reject NaN opening coordinate', () => {
++  assert.throws(() => worldOpeningToPanelLocal(elevatedWall(), { xMinM: Number.NaN, xMaxM: 0.5, yMinM: 2, yMaxM: 4 }), /INVALID_OPENING_COORD/);
++});
++
++run('NEG-8: reject missing wallId', () => {
++  assert.throws(() => worldOpeningToPanelLocal({ ...elevatedWall(), wallId: '' }, { xMinM: -0.5, xMaxM: 0.5, yMinM: 2, yMaxM: 4 }), /INVALID_WALL_ID/);
++});
++
++run('NEG-9: reject zero wall width', () => {
++  assert.throws(() => worldOpeningToPanelLocal({ ...elevatedWall(), widthM: 0 }, { xMinM: -0.5, xMaxM: 0.5, yMinM: 2, yMaxM: 4 }), /INVALID_WALL_DIM/);
++});
++
++run('NEG-10: reject non-finite baseYM', () => {
++  assert.throws(() => worldOpeningToPanelLocal({ ...elevatedWall(), baseYM: Infinity }, { xMinM: -0.5, xMaxM: 0.5, yMinM: 2, yMaxM: 4 }), /INVALID_WALL_ORIGIN/);
++});
++
++run('NEG-11: reject null wall', () => {
++  assert.throws(() => worldOpeningToPanelLocal(null, { xMinM: -0.5, xMaxM: 0.5, yMinM: 2, yMaxM: 4 }), /INVALID_WALL/);
++});
++
++run('NEG-12: reject null opening', () => {
++  assert.throws(() => worldOpeningToPanelLocal(elevatedWall(), null), /INVALID_OPENING/);
++});
++
++const totalMs = Number(results.reduce((s, r) => s + r.ms, 0).toFixed(3));
++console.log(JSON.stringify({ module: 'vw_night_fix_0201_p2', passed: results.length, total: results.length, totalMs, results }, null, 2));
+-- 
+2.39.5
+

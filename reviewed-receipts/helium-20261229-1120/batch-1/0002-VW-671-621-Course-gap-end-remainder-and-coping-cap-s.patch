@@ -1,0 +1,403 @@
+From 79df7fa7b3d30d4ca9a7ebea394c6121cb92e7e9 Mon Sep 17 00:00:00 2001
+From: Verify Bot <verify@vector-world.local>
+Date: Mon, 28 Dec 2026 17:09:34 +0000
+Subject: [PATCH 2/8] VW-671/621: Course gap, end remainder, and coping cap
+ solver
+
+---
+ .../courseRemainderSolver.mjs                 | 225 ++++++++++++++++++
+ .../test_course_remainder.mjs                 | 150 ++++++++++++
+ 2 files changed, 375 insertions(+)
+ create mode 100644 research/vw_craft_0020_s2/courseRemainderSolver.mjs
+ create mode 100644 research/vw_craft_0020_s2/test_course_remainder.mjs
+
+diff --git a/research/vw_craft_0020_s2/courseRemainderSolver.mjs b/research/vw_craft_0020_s2/courseRemainderSolver.mjs
+new file mode 100644
+index 0000000..a01b4e2
+--- /dev/null
++++ b/research/vw_craft_0020_s2/courseRemainderSolver.mjs
+@@ -0,0 +1,225 @@
++// VW-671/621 Slice 2: Course gap, end remainder, and coping cap solver using real input dimensions.
++// Prevents micro-slivers and host overhang while preserving real window openings and contact faces.
++
++export const MIN_SLIVER_WIDTH_M = 0.04;
++export const DEFAULT_MORTAR_GAP_M = 0.01;
++export const DEFAULT_CAP_HEIGHT_M = 0.05;
++
++function assertPositive(value, label) {
++  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) {
++    throw new RangeError(`INVALID_DIMENSION: ${label} must be a positive finite number`);
++  }
++}
++
++export function validateWallSpec(spec) {
++  if (!spec || typeof spec !== 'object') {
++    throw new TypeError('INVALID_SPEC: spec must be an object');
++  }
++  assertPositive(spec.wallLengthM, 'wallLengthM');
++  assertPositive(spec.wallHeightM, 'wallHeightM');
++  assertPositive(spec.wallThicknessM, 'wallThicknessM');
++  assertPositive(spec.unitWidthM, 'unitWidthM');
++  assertPositive(spec.unitHeightM, 'unitHeightM');
++
++  const mortarGapM = spec.mortarGapM === undefined ? DEFAULT_MORTAR_GAP_M : spec.mortarGapM;
++  if (typeof mortarGapM !== 'number' || !Number.isFinite(mortarGapM) || mortarGapM < 0 || mortarGapM >= spec.unitHeightM) {
++    throw new RangeError('INVALID_MORTAR_GAP: mortarGapM must be in [0, unitHeightM)');
++  }
++  const minSliverWidthM = spec.minSliverWidthM === undefined ? MIN_SLIVER_WIDTH_M : spec.minSliverWidthM;
++  if (typeof minSliverWidthM !== 'number' || !Number.isFinite(minSliverWidthM) || minSliverWidthM <= 0 || minSliverWidthM >= spec.unitWidthM) {
++    throw new RangeError('INVALID_MIN_SLIVER: minSliverWidthM must be in (0, unitWidthM)');
++  }
++
++  const capHeightM = spec.capHeightM === undefined ? DEFAULT_CAP_HEIGHT_M : spec.capHeightM;
++  if (typeof capHeightM !== 'number' || !Number.isFinite(capHeightM) || capHeightM < 0 || capHeightM >= spec.wallHeightM) {
++    throw new RangeError('INVALID_CAP_HEIGHT: capHeightM must be in [0, wallHeightM)');
++  }
++
++  const openings = spec.openings === undefined ? [] : spec.openings;
++  if (!Array.isArray(openings)) {
++    throw new TypeError('INVALID_OPENINGS: openings must be an array');
++  }
++  for (const op of openings) {
++    if (!op || typeof op.id !== 'string' || !op.id.trim()) {
++      throw new TypeError('INVALID_OPENING_ID: opening id required');
++    }
++    if (
++      typeof op.xStartM !== 'number' || typeof op.xEndM !== 'number' ||
++      typeof op.yStartM !== 'number' || typeof op.yEndM !== 'number' ||
++      !Number.isFinite(op.xStartM) || !Number.isFinite(op.xEndM) ||
++      !Number.isFinite(op.yStartM) || !Number.isFinite(op.yEndM)
++    ) {
++      throw new RangeError(`INVALID_OPENING_BOUNDS: ${op.id}`);
++    }
++    if (op.xStartM < 0 || op.xEndM > spec.wallLengthM || op.xEndM <= op.xStartM) {
++      throw new RangeError(`OPENING_X_OUT_OF_HOST: ${op.id}`);
++    }
++    if (op.yStartM < 0 || op.yEndM > spec.wallHeightM - capHeightM || op.yEndM <= op.yStartM) {
++      throw new RangeError(`OPENING_Y_OUT_OF_HOST: ${op.id}`);
++    }
++  }
++
++  return { ...spec, mortarGapM, minSliverWidthM, capHeightM, openings };
++}
++
++function subtractOpeningsFromSpan(spanStart, spanEnd, yBottom, yTop, openings) {
++  let segments = [[spanStart, spanEnd]];
++  for (const op of openings) {
++    if (op.yEndM <= yBottom || op.yStartM >= yTop) continue;
++    const next = [];
++    for (const [s, e] of segments) {
++      if (op.xEndM <= s || op.xStartM >= e) {
++        next.push([s, e]);
++      } else {
++        if (op.xStartM > s) next.push([s, op.xStartM]);
++        if (op.xEndM < e) next.push([op.xEndM, e]);
++      }
++    }
++    segments = next;
++  }
++  return segments;
++}
++
++function packSegmentUnits(segStart, segEnd, courseIdx, stagger, cfg) {
++  const segLen = segEnd - segStart;
++  if (segLen <= 1e-9) return [];
++
++  const gap = cfg.mortarGapM;
++  const full = cfg.unitWidthM;
++  const minSliver = cfg.minSliverWidthM;
++
++  // If shorter than minimum sliver threshold, absorb into adjacent mortar/end margin instead of emitting micro-sliver.
++  if (segLen < minSliver) {
++    return [];
++  }
++  if (segLen <= full) {
++    return [{
++      course: courseIdx,
++      xStartM: Number(segStart.toFixed(6)),
++      xEndM: Number(segEnd.toFixed(6)),
++      widthM: Number(segLen.toFixed(6)),
++      isCutEnd: segLen < full - 1e-6,
++    }];
++  }
++
++  const pieces = [];
++  let cursor = segStart;
++  const firstTarget = stagger ? Math.max(minSliver, full * 0.5) : full;
++  let stepWidth = firstTarget;
++
++  while (cursor < segEnd - 1e-9) {
++    const remaining = segEnd - cursor;
++    if (remaining <= full + 1e-9) {
++      pieces.push({
++        course: courseIdx,
++        xStartM: Number(cursor.toFixed(6)),
++        xEndM: Number(segEnd.toFixed(6)),
++        widthM: Number(remaining.toFixed(6)),
++        isCutEnd: remaining < full - 1e-6,
++      });
++      break;
++    }
++
++    const afterThis = remaining - stepWidth - gap;
++    if (afterThis > 0 && afterThis < minSliver) {
++      // Split evenly into two valid cut units so neither is a micro-sliver.
++      const half = (remaining - gap) * 0.5;
++      if (half < minSliver) {
++        pieces.push({
++          course: courseIdx,
++          xStartM: Number(cursor.toFixed(6)),
++          xEndM: Number(segEnd.toFixed(6)),
++          widthM: Number(remaining.toFixed(6)),
++          isCutEnd: true,
++        });
++        break;
++      }
++      pieces.push({
++        course: courseIdx,
++        xStartM: Number(cursor.toFixed(6)),
++        xEndM: Number((cursor + half).toFixed(6)),
++        widthM: Number(half.toFixed(6)),
++        isCutEnd: true,
++      });
++      const secondStart = cursor + half + gap;
++      pieces.push({
++        course: courseIdx,
++        xStartM: Number(secondStart.toFixed(6)),
++        xEndM: Number(segEnd.toFixed(6)),
++        widthM: Number((segEnd - secondStart).toFixed(6)),
++        isCutEnd: true,
++      });
++      break;
++    }
++
++    pieces.push({
++      course: courseIdx,
++      xStartM: Number(cursor.toFixed(6)),
++      xEndM: Number((cursor + stepWidth).toFixed(6)),
++      widthM: Number(stepWidth.toFixed(6)),
++      isCutEnd: stepWidth < full - 1e-6,
++    });
++    cursor += stepWidth + gap;
++    stepWidth = full;
++  }
++  return pieces;
++}
++
++export function solveCourseLayout(rawSpec) {
++  const cfg = validateWallSpec(rawSpec);
++  const bodyHeightM = Number((cfg.wallHeightM - cfg.capHeightM).toFixed(6));
++  const pitchY = cfg.unitHeightM + cfg.mortarGapM;
++  const courseCount = Math.floor((bodyHeightM + cfg.mortarGapM) / pitchY);
++  if (courseCount < 1) {
++    throw new RangeError('WALL_TOO_SHORT_FOR_SINGLE_COURSE');
++  }
++
++  const units = [];
++  let minWidthSeen = Infinity;
++  let maxEndSeen = 0;
++
++  for (let c = 0; c < courseCount; c += 1) {
++    const yBottom = Number((c * pitchY).toFixed(6));
++    const yTop = Number((yBottom + cfg.unitHeightM).toFixed(6));
++    const solidSpans = subtractOpeningsFromSpan(0, cfg.wallLengthM, yBottom, yTop, cfg.openings);
++    const stagger = c % 2 === 1;
++    for (const [s, e] of solidSpans) {
++      const packed = packSegmentUnits(s, e, c, stagger, cfg);
++      for (const p of packed) {
++        if (p.widthM < minWidthSeen) minWidthSeen = p.widthM;
++        if (p.xEndM > maxEndSeen) maxEndSeen = p.xEndM;
++        units.push({
++          ...p,
++          yBottomM: yBottom,
++          yTopM: yTop,
++          thicknessM: cfg.wallThicknessM,
++        });
++      }
++    }
++  }
++
++  const cap = cfg.capHeightM > 0 ? Object.freeze({
++    xStartM: 0,
++    xEndM: cfg.wallLengthM,
++    yBottomM: bodyHeightM,
++    yTopM: cfg.wallHeightM,
++    heightM: cfg.capHeightM,
++    thicknessM: cfg.wallThicknessM,
++    overhangM: 0,
++  }) : null;
++
++  return Object.freeze({
++    wallLengthM: cfg.wallLengthM,
++    wallHeightM: cfg.wallHeightM,
++    wallThicknessM: cfg.wallThicknessM,
++    courseCount,
++    bodyHeightM,
++    unitCount: units.length,
++    minUnitWidthM: units.length > 0 ? Number(minWidthSeen.toFixed(6)) : 0,
++    maxXEndM: Number(maxEndSeen.toFixed(6)),
++    hasMicroSliver: units.some((u) => u.widthM < cfg.minSliverWidthM - 1e-6),
++    exceedsHost: maxEndSeen > cfg.wallLengthM + 1e-6,
++    cap,
++    units: Object.freeze(units),
++  });
++}
+diff --git a/research/vw_craft_0020_s2/test_course_remainder.mjs b/research/vw_craft_0020_s2/test_course_remainder.mjs
+new file mode 100644
+index 0000000..25ee657
+--- /dev/null
++++ b/research/vw_craft_0020_s2/test_course_remainder.mjs
+@@ -0,0 +1,150 @@
++import assert from 'node:assert/strict';
++import { performance } from 'node:perf_hooks';
++import { solveCourseLayout } from './courseRemainderSolver.mjs';
++
++const baseWall = () => ({
++  wallLengthM: 2.0,
++  wallHeightM: 1.0,
++  wallThicknessM: 0.24,
++  unitWidthM: 0.24,
++  unitHeightM: 0.065,
++  mortarGapM: 0.01,
++  capHeightM: 0.05,
++  minSliverWidthM: 0.04,
++  openings: [{ id: 'win_1', xStartM: 0.7, xEndM: 1.3, yStartM: 0.2, yEndM: 0.75 }],
++});
++
++const results = [];
++function run(name, fn) {
++  const t0 = performance.now();
++  fn();
++  const ms = Number((performance.now() - t0).toFixed(3));
++  results.push({ name, status: 'PASS', ms });
++}
++
++// 8 Positive tests
++run('POS-1: baseline wall with window has zero micro-slivers and zero overhang', () => {
++  const out = solveCourseLayout(baseWall());
++  assert.equal(out.hasMicroSliver, false);
++  assert.equal(out.exceedsHost, false);
++  assert.ok(out.unitCount > 0);
++  assert.equal(out.cap.overhangM, 0);
++});
++
++run('POS-2: no unit intrudes into real window opening area', () => {
++  const spec = baseWall();
++  const op = spec.openings[0];
++  const out = solveCourseLayout(spec);
++  for (const u of out.units) {
++    const overlapY = u.yTopM > op.yStartM + 1e-6 && u.yBottomM < op.yEndM - 1e-6;
++    const overlapX = u.xEndM > op.xStartM + 1e-6 && u.xStartM < op.xEndM - 1e-6;
++    assert.equal(overlapX && overlapY, false, `unit intruded into opening: ${JSON.stringify(u)}`);
++  }
++});
++
++run('POS-3: same window opening with thin wall (0.12m) preserves thickness', () => {
++  const out = solveCourseLayout({ ...baseWall(), wallThicknessM: 0.12 });
++  assert.equal(out.hasMicroSliver, false);
++  assert.equal(out.cap.thicknessM, 0.12);
++  assert.ok(out.units.every((u) => u.thicknessM === 0.12));
++});
++
++run('POS-4: same window opening with thick wall (0.36m) preserves thickness', () => {
++  const out = solveCourseLayout({ ...baseWall(), wallThicknessM: 0.36 });
++  assert.equal(out.hasMicroSliver, false);
++  assert.equal(out.cap.thicknessM, 0.36);
++});
++
++run('POS-5: remainder triggering split avoids micro-sliver (<0.04m)', () => {
++  // 0.24 + 0.01 + 0.02 = 0.27m leaves 0.02m sliver if naive; solver splits evenly.
++  const out = solveCourseLayout({ ...baseWall(), wallLengthM: 0.27, openings: [] });
++  assert.equal(out.hasMicroSliver, false);
++  assert.equal(out.exceedsHost, false);
++  assert.ok(out.minUnitWidthM >= 0.04);
++});
++
++run('POS-6: three size tiers (small/medium/large) all stay within host bounds', () => {
++  for (const len of [1.5, 2.5, 4.0]) {
++    const out = solveCourseLayout({ ...baseWall(), wallLengthM: len });
++    assert.equal(out.exceedsHost, false);
++    assert.equal(out.hasMicroSliver, false);
++    assert.ok(out.maxXEndM <= len + 1e-6);
++  }
++});
++
++run('POS-7: capHeightM=0 yields null cap and uses full wall height', () => {
++  const out = solveCourseLayout({ ...baseWall(), capHeightM: 0, openings: [] });
++  assert.equal(out.cap, null);
++  assert.equal(out.bodyHeightM, 1.0);
++});
++
++run('POS-8: odd/even courses alternate stagger starting width', () => {
++  const out = solveCourseLayout({ ...baseWall(), openings: [] });
++  const c0First = out.units.find((u) => u.course === 0);
++  const c1First = out.units.find((u) => u.course === 1);
++  assert.notEqual(c0First.widthM, c1First.widthM);
++});
++
++// 12 Negative tests
++run('NEG-1: reject zero wallLengthM', () => {
++  assert.throws(() => solveCourseLayout({ ...baseWall(), wallLengthM: 0 }), /INVALID_DIMENSION/);
++});
++
++run('NEG-2: reject negative wallHeightM', () => {
++  assert.throws(() => solveCourseLayout({ ...baseWall(), wallHeightM: -1 }), /INVALID_DIMENSION/);
++});
++
++run('NEG-3: reject NaN wallThicknessM', () => {
++  assert.throws(() => solveCourseLayout({ ...baseWall(), wallThicknessM: Number.NaN }), /INVALID_DIMENSION/);
++});
++
++run('NEG-4: reject mortarGapM >= unitHeightM', () => {
++  assert.throws(() => solveCourseLayout({ ...baseWall(), mortarGapM: 0.065 }), /INVALID_MORTAR_GAP/);
++});
++
++run('NEG-5: reject negative mortarGapM', () => {
++  assert.throws(() => solveCourseLayout({ ...baseWall(), mortarGapM: -0.001 }), /INVALID_MORTAR_GAP/);
++});
++
++run('NEG-6: reject minSliverWidthM >= unitWidthM', () => {
++  assert.throws(() => solveCourseLayout({ ...baseWall(), minSliverWidthM: 0.24 }), /INVALID_MIN_SLIVER/);
++});
++
++run('NEG-7: reject capHeightM >= wallHeightM', () => {
++  assert.throws(() => solveCourseLayout({ ...baseWall(), capHeightM: 1.0 }), /INVALID_CAP_HEIGHT/);
++});
++
++run('NEG-8: reject opening extending past wallLengthM', () => {
++  assert.throws(() => solveCourseLayout({
++    ...baseWall(),
++    openings: [{ id: 'bad_x', xStartM: 1.8, xEndM: 2.2, yStartM: 0.1, yEndM: 0.5 }],
++  }), /OPENING_X_OUT_OF_HOST/);
++});
++
++run('NEG-9: reject opening extending into coping cap', () => {
++  assert.throws(() => solveCourseLayout({
++    ...baseWall(),
++    openings: [{ id: 'bad_y', xStartM: 0.4, xEndM: 0.8, yStartM: 0.2, yEndM: 0.98 }],
++  }), /OPENING_Y_OUT_OF_HOST/);
++});
++
++run('NEG-10: reject inverted opening x bounds', () => {
++  assert.throws(() => solveCourseLayout({
++    ...baseWall(),
++    openings: [{ id: 'inv_x', xStartM: 1.2, xEndM: 0.8, yStartM: 0.2, yEndM: 0.5 }],
++  }), /OPENING_X_OUT_OF_HOST/);
++});
++
++run('NEG-11: reject opening missing id', () => {
++  assert.throws(() => solveCourseLayout({
++    ...baseWall(),
++    openings: [{ id: '', xStartM: 0.4, xEndM: 0.8, yStartM: 0.2, yEndM: 0.5 }],
++  }), /INVALID_OPENING_ID/);
++});
++
++run('NEG-12: reject wall too short for single course', () => {
++  assert.throws(() => solveCourseLayout({ ...baseWall(), wallHeightM: 0.08, capHeightM: 0.05, openings: [] }), /WALL_TOO_SHORT_FOR_SINGLE_COURSE/);
++});
++
++const totalMs = Number(results.reduce((s, r) => s + r.ms, 0).toFixed(3));
++console.log(JSON.stringify({ module: 'vw_craft_0020_s2', passed: results.length, total: results.length, totalMs, results }, null, 2));
+-- 
+2.39.5
+

@@ -1,0 +1,355 @@
+From ddb2f4dbbfdaf6aa48257a28aa7a266827af8ecc Mon Sep 17 00:00:00 2001
+From: Verify Bot <verify@vector-world.local>
+Date: Mon, 28 Dec 2026 17:09:34 +0000
+Subject: [PATCH 6/8] VW-187/393/430: Transaction-bound craft coordinate store
+
+---
+ .../test_tx_bound_craft_coords.mjs            | 167 ++++++++++++++++++
+ .../vw_craft_0020_s6/txBoundCraftCoords.mjs   | 161 +++++++++++++++++
+ 2 files changed, 328 insertions(+)
+ create mode 100644 research/vw_craft_0020_s6/test_tx_bound_craft_coords.mjs
+ create mode 100644 research/vw_craft_0020_s6/txBoundCraftCoords.mjs
+
+diff --git a/research/vw_craft_0020_s6/test_tx_bound_craft_coords.mjs b/research/vw_craft_0020_s6/test_tx_bound_craft_coords.mjs
+new file mode 100644
+index 0000000..0797813
+--- /dev/null
++++ b/research/vw_craft_0020_s6/test_tx_bound_craft_coords.mjs
+@@ -0,0 +1,167 @@
++import assert from 'node:assert/strict';
++import { performance } from 'node:perf_hooks';
++import { CraftCoordTxStore } from './txBoundCraftCoords.mjs';
++
++const makeBinding = (sourceId = 'wall_a') => ({
++  sourceId,
++  revision: 1,
++  family: 'brick',
++  localOriginM: [0, 0, 0],
++  localScale: [2, 1, 0.24],
++  uvScalePerMeter: 1.0,
++  edgeWearSeed: 707,
++  colorSeed: 909,
++});
++
++const results = [];
++function run(name, fn) {
++  const t0 = performance.now();
++  fn();
++  const ms = Number((performance.now() - t0).toFixed(3));
++  results.push({ name, status: 'PASS', ms });
++}
++
++// 8 Positive tests
++run('POS-1: create stores immutable binding anchored to sourceId', () => {
++  const s = new CraftCoordTxStore();
++  const rec = s.create(makeBinding());
++  assert.equal(rec.sourceId, 'wall_a');
++  assert.equal(rec.colorSeed, 909);
++  assert.equal(rec.edgeWearSeed, 707);
++});
++
++run('POS-2: scale bumps revision without re-rolling seeds or uvScalePerMeter', () => {
++  const s = new CraftCoordTxStore();
++  s.create(makeBinding());
++  const scaled = s.scale('wall_a', 1, [4, 1, 0.24]);
++  assert.equal(scaled.revision, 2);
++  assert.deepEqual(scaled.localScale, [4, 1, 0.24]);
++  assert.equal(scaled.colorSeed, 909);
++  assert.equal(scaled.edgeWearSeed, 707);
++  assert.equal(scaled.uvScalePerMeter, 1.0);
++});
++
++run('POS-3: duplicate copies seeds verbatim to new sourceId with offset origin', () => {
++  const s = new CraftCoordTxStore();
++  s.create(makeBinding());
++  const dup = s.duplicate('wall_a', 'wall_b', [3, 0, 0]);
++  assert.equal(dup.sourceId, 'wall_b');
++  assert.equal(dup.revision, 1);
++  assert.deepEqual(dup.localOriginM, [3, 0, 0]);
++  assert.equal(dup.colorSeed, 909);
++  assert.equal(dup.edgeWearSeed, 707);
++});
++
++run('POS-4: undo/redo restores exact A/B/A state with zero drift', () => {
++  const s = new CraftCoordTxStore();
++  const a1 = s.create(makeBinding());
++  const b = s.scale('wall_a', 1, [3.74985, 1, 0.397312]);
++  assert.equal(s.undo(), true);
++  const a2 = s.get('wall_a');
++  assert.deepEqual(a2, a1);
++  assert.equal(s.redo(), true);
++  assert.deepEqual(s.get('wall_a'), b);
++});
++
++run('POS-5: serialize & restore preserves exact coordinates and seeds', () => {
++  const s = new CraftCoordTxStore();
++  s.create(makeBinding('w1'));
++  s.scale('w1', 1, [2.5, 1.2, 0.24]);
++  s.duplicate('w1', 'w2', [0, 0, 2]);
++  const restored = CraftCoordTxStore.restore(s.serialize());
++  assert.deepEqual(restored.get('w1'), s.get('w1'));
++  assert.deepEqual(restored.get('w2'), s.get('w2'));
++});
++
++run('POS-6: independent scale of w1 does not affect duplicated w2', () => {
++  const s = new CraftCoordTxStore();
++  s.create(makeBinding('w1'));
++  const w2Before = s.duplicate('w1', 'w2', [1, 0, 0]);
++  s.scale('w1', 1, [5, 1, 0.24]);
++  assert.deepEqual(s.get('w2'), w2Before);
++});
++
++run('POS-7: undo on empty stack returns false cleanly', () => {
++  const s = new CraftCoordTxStore();
++  assert.equal(s.undo(), false);
++  assert.equal(s.redo(), false);
++});
++
++run('POS-8: new write clears stale redo branch', () => {
++  const s = new CraftCoordTxStore();
++  s.create(makeBinding('w1'));
++  s.scale('w1', 1, [3, 1, 0.24]);
++  s.undo();
++  s.scale('w1', 1, [4, 1, 0.24]);
++  assert.equal(s.redo(), false);
++  assert.deepEqual(s.get('w1').localScale, [4, 1, 0.24]);
++});
++
++// 12 Negative tests
++run('NEG-1: reject stale revision write atomically without mutating store', () => {
++  const s = new CraftCoordTxStore();
++  s.create(makeBinding('w1'));
++  s.scale('w1', 1, [3, 1, 0.24]);
++  assert.throws(() => s.scale('w1', 1, [9, 9, 9]), /STALE_REVISION/);
++  assert.deepEqual(s.get('w1').localScale, [3, 1, 0.24]);
++});
++
++run('NEG-2: reject duplicate sourceId on create', () => {
++  const s = new CraftCoordTxStore();
++  s.create(makeBinding('w1'));
++  assert.throws(() => s.create(makeBinding('w1')), /DUPLICATE_SOURCE_ID/);
++});
++
++run('NEG-3: reject duplicate onto existing sourceId', () => {
++  const s = new CraftCoordTxStore();
++  s.create(makeBinding('w1'));
++  s.create(makeBinding('w2'));
++  assert.throws(() => s.duplicate('w1', 'w2'), /DUPLICATE_SOURCE_ID/);
++});
++
++run('NEG-4: reject scale on nonexistent sourceId', () => {
++  const s = new CraftCoordTxStore();
++  assert.throws(() => s.scale('missing', 1, [1, 1, 1]), /SOURCE_NOT_FOUND/);
++});
++
++run('NEG-5: reject zero/negative scale component', () => {
++  const s = new CraftCoordTxStore();
++  s.create(makeBinding('w1'));
++  assert.throws(() => s.scale('w1', 1, [0, 1, 1]), /INVALID_SCALE/);
++});
++
++run('NEG-6: reject NaN in localOriginM', () => {
++  const s = new CraftCoordTxStore();
++  assert.throws(() => s.create({ ...makeBinding(), localOriginM: [Number.NaN, 0, 0] }), /INVALID_ORIGIN/);
++});
++
++run('NEG-7: reject invalid revision 0', () => {
++  const s = new CraftCoordTxStore();
++  assert.throws(() => s.create({ ...makeBinding(), revision: 0 }), /INVALID_REVISION/);
++});
++
++run('NEG-8: reject non-positive uvScalePerMeter', () => {
++  const s = new CraftCoordTxStore();
++  assert.throws(() => s.create({ ...makeBinding(), uvScalePerMeter: 0 }), /INVALID_UV_SCALE/);
++});
++
++run('NEG-9: reject non-integer colorSeed', () => {
++  const s = new CraftCoordTxStore();
++  assert.throws(() => s.create({ ...makeBinding(), colorSeed: 12.34 }), /INVALID_SEED/);
++});
++
++run('NEG-10: reject corrupt JSON archive restore', () => {
++  assert.throws(() => CraftCoordTxStore.restore('{not json'), /CORRUPT_ARCHIVE/);
++});
++
++run('NEG-11: reject wrong archive schema', () => {
++  assert.throws(() => CraftCoordTxStore.restore(JSON.stringify({ schema: 'wrong', items: [] })), /INVALID_ARCHIVE_SCHEMA/);
++});
++
++run('NEG-12: reject duplicate sourceId inside archive payload', () => {
++  const bad = JSON.stringify({ schema: 'vw-craft-coord-v1', items: [makeBinding('dup'), makeBinding('dup')] });
++  assert.throws(() => CraftCoordTxStore.restore(bad), /DUPLICATE_SOURCE_ID/);
++});
++
++const totalMs = Number(results.reduce((s, r) => s + r.ms, 0).toFixed(3));
++console.log(JSON.stringify({ module: 'vw_craft_0020_s6', passed: results.length, total: results.length, totalMs, results }, null, 2));
+diff --git a/research/vw_craft_0020_s6/txBoundCraftCoords.mjs b/research/vw_craft_0020_s6/txBoundCraftCoords.mjs
+new file mode 100644
+index 0000000..d8619c6
+--- /dev/null
++++ b/research/vw_craft_0020_s6/txBoundCraftCoords.mjs
+@@ -0,0 +1,161 @@
++// VW-187/393/430 Slice 6: Transaction-bound surface/edge coordinates anchored to sourceId + revision.
++// Prevents re-rolling colors or coordinate drift across scale, duplicate, undo/redo, save/restore.
++// Explicitly guards against stale-revision writes and A/B/A drift (no separate coordinate engine).
++
++function cloneCoordBinding(b) {
++  return Object.freeze({
++    sourceId: b.sourceId,
++    revision: b.revision,
++    family: b.family,
++    localOriginM: Object.freeze([...b.localOriginM]),
++    localScale: Object.freeze([...b.localScale]),
++    uvScalePerMeter: b.uvScalePerMeter,
++    edgeWearSeed: b.edgeWearSeed,
++    colorSeed: b.colorSeed,
++  });
++}
++
++function validateCoordBinding(b) {
++  if (!b || typeof b !== 'object') {
++    throw new TypeError('INVALID_BINDING: binding object required');
++  }
++  if (typeof b.sourceId !== 'string' || !b.sourceId.trim()) {
++    throw new TypeError('INVALID_SOURCE_ID: sourceId required');
++  }
++  if (!Number.isInteger(b.revision) || b.revision < 1) {
++    throw new RangeError('INVALID_REVISION: revision must be integer >= 1');
++  }
++  if (typeof b.family !== 'string' || !b.family.trim()) {
++    throw new TypeError('INVALID_FAMILY: family required');
++  }
++  if (!Array.isArray(b.localOriginM) || b.localOriginM.length !== 3 || b.localOriginM.some((n) => typeof n !== 'number' || !Number.isFinite(n))) {
++    throw new RangeError('INVALID_ORIGIN: localOriginM must be 3 finite numbers');
++  }
++  if (!Array.isArray(b.localScale) || b.localScale.length !== 3 || b.localScale.some((n) => typeof n !== 'number' || !Number.isFinite(n) || n <= 0)) {
++    throw new RangeError('INVALID_SCALE: localScale must be 3 positive finite numbers');
++  }
++  if (typeof b.uvScalePerMeter !== 'number' || !Number.isFinite(b.uvScalePerMeter) || b.uvScalePerMeter <= 0) {
++    throw new RangeError('INVALID_UV_SCALE: uvScalePerMeter must be positive finite');
++  }
++  if (!Number.isInteger(b.edgeWearSeed) || !Number.isInteger(b.colorSeed)) {
++    throw new RangeError('INVALID_SEED: edgeWearSeed and colorSeed must be integers');
++  }
++}
++
++export class CraftCoordTxStore {
++  constructor() {
++    this._records = new Map();
++    this._undoStack = [];
++    this._redoStack = [];
++  }
++
++  _snapshot() {
++    const snap = new Map();
++    for (const [k, v] of this._records.entries()) {
++      snap.set(k, cloneCoordBinding(v));
++    }
++    return snap;
++  }
++
++  create(binding) {
++    validateCoordBinding(binding);
++    if (this._records.has(binding.sourceId)) {
++      throw new Error(`DUPLICATE_SOURCE_ID: ${binding.sourceId}`);
++    }
++    this._undoStack.push(this._snapshot());
++    this._redoStack = [];
++    this._records.set(binding.sourceId, cloneCoordBinding(binding));
++    return this.get(binding.sourceId);
++  }
++
++  get(sourceId) {
++    const rec = this._records.get(sourceId);
++    return rec ? cloneCoordBinding(rec) : null;
++  }
++
++  scale(sourceId, expectedRevision, nextScale) {
++    const cur = this._records.get(sourceId);
++    if (!cur) throw new Error(`SOURCE_NOT_FOUND: ${sourceId}`);
++    if (expectedRevision !== cur.revision) {
++      throw new Error(`STALE_REVISION: expected ${cur.revision}, got ${expectedRevision}`);
++    }
++    if (!Array.isArray(nextScale) || nextScale.length !== 3 || nextScale.some((n) => typeof n !== 'number' || !Number.isFinite(n) || n <= 0)) {
++      throw new RangeError('INVALID_SCALE: nextScale must be 3 positive finite numbers');
++    }
++    this._undoStack.push(this._snapshot());
++    this._redoStack = [];
++    // Preserves colorSeed, edgeWearSeed, uvScalePerMeter, and localOriginM verbatim.
++    this._records.set(sourceId, cloneCoordBinding({
++      ...cur,
++      revision: cur.revision + 1,
++      localScale: nextScale,
++    }));
++    return this.get(sourceId);
++  }
++
++  duplicate(sourceId, newSourceId, offsetM = [1, 0, 0]) {
++    const cur = this._records.get(sourceId);
++    if (!cur) throw new Error(`SOURCE_NOT_FOUND: ${sourceId}`);
++    if (typeof newSourceId !== 'string' || !newSourceId.trim()) {
++      throw new TypeError('INVALID_SOURCE_ID: newSourceId required');
++    }
++    if (this._records.has(newSourceId)) {
++      throw new Error(`DUPLICATE_SOURCE_ID: ${newSourceId}`);
++    }
++    if (!Array.isArray(offsetM) || offsetM.length !== 3 || offsetM.some((n) => typeof n !== 'number' || !Number.isFinite(n))) {
++      throw new RangeError('INVALID_OFFSET: offsetM must be 3 finite numbers');
++    }
++    this._undoStack.push(this._snapshot());
++    this._redoStack = [];
++    this._records.set(newSourceId, cloneCoordBinding({
++      ...cur,
++      sourceId: newSourceId,
++      revision: 1,
++      localOriginM: [cur.localOriginM[0] + offsetM[0], cur.localOriginM[1] + offsetM[1], cur.localOriginM[2] + offsetM[2]],
++    }));
++    return this.get(newSourceId);
++  }
++
++  undo() {
++    if (this._undoStack.length === 0) return false;
++    this._redoStack.push(this._snapshot());
++    this._records = this._undoStack.pop();
++    return true;
++  }
++
++  redo() {
++    if (this._redoStack.length === 0) return false;
++    this._undoStack.push(this._snapshot());
++    this._records = this._redoStack.pop();
++    return true;
++  }
++
++  serialize() {
++    const items = [];
++    for (const v of this._records.values()) {
++      items.push(cloneCoordBinding(v));
++    }
++    return JSON.stringify({ schema: 'vw-craft-coord-v1', items });
++  }
++
++  static restore(serialized) {
++    let parsed;
++    try {
++      parsed = JSON.parse(serialized);
++    } catch {
++      throw new Error('CORRUPT_ARCHIVE: invalid JSON');
++    }
++    if (!parsed || parsed.schema !== 'vw-craft-coord-v1' || !Array.isArray(parsed.items)) {
++      throw new Error('INVALID_ARCHIVE_SCHEMA');
++    }
++    const store = new CraftCoordTxStore();
++    for (const item of parsed.items) {
++      validateCoordBinding(item);
++      if (store._records.has(item.sourceId)) {
++        throw new Error(`DUPLICATE_SOURCE_ID: ${item.sourceId}`);
++      }
++      store._records.set(item.sourceId, cloneCoordBinding(item));
++    }
++    return store;
++  }
++}
+-- 
+2.39.5
+

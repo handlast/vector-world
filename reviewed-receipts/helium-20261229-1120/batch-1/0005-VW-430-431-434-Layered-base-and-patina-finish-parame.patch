@@ -1,0 +1,244 @@
+From 743901bfa608a0db710c1ba105d8606431734e59 Mon Sep 17 00:00:00 2001
+From: Verify Bot <verify@vector-world.local>
+Date: Mon, 28 Dec 2026 17:09:34 +0000
+Subject: [PATCH 5/8] VW-430/431/434: Layered base and patina finish parameters
+ (glass protected)
+
+---
+ .../vw_craft_0020_s5/layeredSurfacePatina.mjs |  94 ++++++++++++++
+ .../test_layered_surface_patina.mjs           | 122 ++++++++++++++++++
+ 2 files changed, 216 insertions(+)
+ create mode 100644 research/vw_craft_0020_s5/layeredSurfacePatina.mjs
+ create mode 100644 research/vw_craft_0020_s5/test_layered_surface_patina.mjs
+
+diff --git a/research/vw_craft_0020_s5/layeredSurfacePatina.mjs b/research/vw_craft_0020_s5/layeredSurfacePatina.mjs
+new file mode 100644
+index 0000000..5c17f6b
+--- /dev/null
++++ b/research/vw_craft_0020_s5/layeredSurfacePatina.mjs
+@@ -0,0 +1,94 @@
++// VW-430/431/434 Slice 5: Layered base & appearance patina parameters (display-only derivative).
++// Source inspiration: Dorsey & Hanrahan 1996 Metallic Patinas (#394).
++// Separates base material vs. finish layer; bounds blend range; forbids grime on glass;
++// never mutates physics source, thickness, or history. Full-off restores exact base parameters.
++
++export const MATERIAL_BASE_DEFAULTS = Object.freeze({
++  wood: Object.freeze({ albedoHex: '#9a6b42', roughness: 0.72, metalness: 0.0, opacity: 1.0, maxFinishBlend: 0.45 }),
++  brick: Object.freeze({ albedoHex: '#a3523c', roughness: 0.86, metalness: 0.0, opacity: 1.0, maxFinishBlend: 0.5 }),
++  metal: Object.freeze({ albedoHex: '#6c7a86', roughness: 0.34, metalness: 0.85, opacity: 1.0, maxFinishBlend: 0.55 }),
++  concrete: Object.freeze({ albedoHex: '#8d9092', roughness: 0.90, metalness: 0.0, opacity: 1.0, maxFinishBlend: 0.40 }),
++  glass: Object.freeze({ albedoHex: '#cfe6f2', roughness: 0.06, metalness: 0.05, opacity: 0.36, maxFinishBlend: 0.0 }),
++});
++
++export function evaluateLayeredSurface(source, finishLayer = {}) {
++  if (!source || typeof source !== 'object') {
++    throw new TypeError('INVALID_SOURCE: source object required');
++  }
++  if (typeof source.sourceId !== 'string' || !source.sourceId.trim()) {
++    throw new TypeError('INVALID_SOURCE_ID: sourceId required');
++  }
++  const base = MATERIAL_BASE_DEFAULTS[source.family];
++  if (!base) {
++    throw new RangeError(`UNKNOWN_FAMILY: ${String(source.family)}`);
++  }
++  if (typeof source.thicknessM !== 'number' || !Number.isFinite(source.thicknessM) || source.thicknessM <= 0) {
++    throw new RangeError('INVALID_THICKNESS: thicknessM must be positive finite');
++  }
++  if (!finishLayer || typeof finishLayer !== 'object') {
++    throw new TypeError('INVALID_FINISH_LAYER: object required');
++  }
++
++  const enabled = Boolean(finishLayer.enabled);
++  const strength = finishLayer.strength === undefined ? 0 : finishLayer.strength;
++  if (typeof strength !== 'number' || !Number.isFinite(strength) || strength < 0 || strength > 1) {
++    throw new RangeError('INVALID_STRENGTH: strength must be in [0, 1]');
++  }
++  const microScratch = finishLayer.microScratch === undefined ? 0 : finishLayer.microScratch;
++  if (typeof microScratch !== 'number' || !Number.isFinite(microScratch) || microScratch < 0 || microScratch > 1) {
++    throw new RangeError('INVALID_MICRO_SCRATCH: microScratch must be in [0, 1]');
++  }
++
++  // Full-off restores exact base values byte-for-byte / float-for-float.
++  if (!enabled || strength === 0) {
++    return Object.freeze({
++      sourceId: source.sourceId,
++      family: source.family,
++      thicknessM: source.thicknessM,
++      layerActive: false,
++      effectiveBlend: 0,
++      base: Object.freeze({ albedoHex: base.albedoHex, roughness: base.roughness, metalness: base.metalness, opacity: base.opacity }),
++      derived: Object.freeze({
++        albedoHex: base.albedoHex,
++        roughness: base.roughness,
++        metalness: base.metalness,
++        opacity: base.opacity,
++        undercoatReveal: 0,
++        scratchAmount: 0,
++        toneShift: 0,
++      }),
++      displayOnly: true,
++      mutatesPhysics: false,
++    });
++  }
++
++  // Glass strictly forbids grime/patina layer application.
++  if (source.family === 'glass') {
++    throw new RangeError('GLASS_PATINA_FORBIDDEN: arbitrary grime/patina cannot be applied to glass');
++  }
++
++  const effectiveBlend = Number((Math.min(strength, 1) * base.maxFinishBlend).toFixed(6));
++  const clampedScratch = Number(Math.min(microScratch, base.maxFinishBlend).toFixed(6));
++  const roughnessDelta = effectiveBlend * 0.12 + clampedScratch * 0.08;
++  const metalnessDelta = source.family === 'metal' ? -effectiveBlend * 0.18 : 0;
++
++  return Object.freeze({
++    sourceId: source.sourceId,
++    family: source.family,
++    thicknessM: source.thicknessM,
++    layerActive: true,
++    effectiveBlend,
++    base: Object.freeze({ albedoHex: base.albedoHex, roughness: base.roughness, metalness: base.metalness, opacity: base.opacity }),
++    derived: Object.freeze({
++      albedoHex: base.albedoHex,
++      roughness: Number(Math.max(0.05, Math.min(0.98, base.roughness + roughnessDelta)).toFixed(6)),
++      metalness: Number(Math.max(0, Math.min(1, base.metalness + metalnessDelta)).toFixed(6)),
++      opacity: base.opacity,
++      undercoatReveal: source.family === 'metal' ? Number((effectiveBlend * 0.65).toFixed(6)) : 0,
++      scratchAmount: clampedScratch,
++      toneShift: source.family === 'wood' ? Number((effectiveBlend * 0.25).toFixed(6)) : Number((effectiveBlend * 0.15).toFixed(6)),
++    }),
++    displayOnly: true,
++    mutatesPhysics: false,
++  });
++}
+diff --git a/research/vw_craft_0020_s5/test_layered_surface_patina.mjs b/research/vw_craft_0020_s5/test_layered_surface_patina.mjs
+new file mode 100644
+index 0000000..6239e68
+--- /dev/null
++++ b/research/vw_craft_0020_s5/test_layered_surface_patina.mjs
+@@ -0,0 +1,122 @@
++import assert from 'node:assert/strict';
++import { performance } from 'node:perf_hooks';
++import { MATERIAL_BASE_DEFAULTS, evaluateLayeredSurface } from './layeredSurfacePatina.mjs';
++
++const results = [];
++function run(name, fn) {
++  const t0 = performance.now();
++  fn();
++  const ms = Number((performance.now() - t0).toFixed(3));
++  results.push({ name, status: 'PASS', ms });
++}
++
++// 8 Positive tests
++run('POS-1: full-off restores exact base metal parameters', () => {
++  const out = evaluateLayeredSurface({ sourceId: 'm1', family: 'metal', thicknessM: 0.08 }, { enabled: false, strength: 0.9 });
++  assert.equal(out.layerActive, false);
++  assert.equal(out.derived.roughness, MATERIAL_BASE_DEFAULTS.metal.roughness);
++  assert.equal(out.derived.metalness, MATERIAL_BASE_DEFAULTS.metal.metalness);
++  assert.equal(out.derived.undercoatReveal, 0);
++});
++
++run('POS-2: metal low vs high strength produces monotonic bounded finish', () => {
++  const low = evaluateLayeredSurface({ sourceId: 'm2', family: 'metal', thicknessM: 0.08 }, { enabled: true, strength: 0.3, microScratch: 0.1 });
++  const high = evaluateLayeredSurface({ sourceId: 'm2', family: 'metal', thicknessM: 0.08 }, { enabled: true, strength: 0.9, microScratch: 0.4 });
++  assert.ok(high.effectiveBlend > low.effectiveBlend);
++  assert.ok(high.effectiveBlend <= MATERIAL_BASE_DEFAULTS.metal.maxFinishBlend);
++  assert.ok(high.derived.roughness > low.derived.roughness);
++  assert.ok(high.derived.undercoatReveal > low.derived.undercoatReveal);
++});
++
++run('POS-3: wood tone shift active without mutating thicknessM or physics', () => {
++  const src = { sourceId: 'w1', family: 'wood', thicknessM: 0.12 };
++  const out = evaluateLayeredSurface(src, { enabled: true, strength: 0.6 });
++  assert.equal(out.thicknessM, 0.12);
++  assert.equal(out.mutatesPhysics, false);
++  assert.equal(out.displayOnly, true);
++  assert.ok(out.derived.toneShift > 0);
++  assert.equal(out.derived.undercoatReveal, 0);
++});
++
++run('POS-4: brick finish clamps to maxFinishBlend even at strength=1.0', () => {
++  const out = evaluateLayeredSurface({ sourceId: 'b1', family: 'brick', thicknessM: 0.24 }, { enabled: true, strength: 1.0, microScratch: 1.0 });
++  assert.equal(out.effectiveBlend, MATERIAL_BASE_DEFAULTS.brick.maxFinishBlend);
++  assert.equal(out.derived.scratchAmount, MATERIAL_BASE_DEFAULTS.brick.maxFinishBlend);
++});
++
++run('POS-5: concrete keeps metalness=0 and opacity=1.0 under patina', () => {
++  const out = evaluateLayeredSurface({ sourceId: 'c1', family: 'concrete', thicknessM: 0.3 }, { enabled: true, strength: 0.7 });
++  assert.equal(out.derived.metalness, 0);
++  assert.equal(out.derived.opacity, 1.0);
++});
++
++run('POS-6: enabled=true with strength=0 restores exact base values', () => {
++  const out = evaluateLayeredSurface({ sourceId: 'b2', family: 'brick', thicknessM: 0.2 }, { enabled: true, strength: 0 });
++  assert.equal(out.layerActive, false);
++  assert.equal(out.derived.roughness, MATERIAL_BASE_DEFAULTS.brick.roughness);
++});
++
++run('POS-7: glass with finish disabled returns clean unstained base', () => {
++  const out = evaluateLayeredSurface({ sourceId: 'g1', family: 'glass', thicknessM: 0.02 }, { enabled: false, strength: 0 });
++  assert.equal(out.layerActive, false);
++  assert.equal(out.derived.opacity, MATERIAL_BASE_DEFAULTS.glass.opacity);
++});
++
++run('POS-8: source object is never mutated by finish evaluation', () => {
++  const src = { sourceId: 'm_imm', family: 'metal', thicknessM: 0.1 };
++  const snap = JSON.stringify(src);
++  evaluateLayeredSurface(src, { enabled: true, strength: 0.8, microScratch: 0.5 });
++  assert.equal(JSON.stringify(src), snap);
++});
++
++// 12 Negative tests
++run('NEG-1: glass strictly rejects enabled patina/grime', () => {
++  assert.throws(() => evaluateLayeredSurface({ sourceId: 'g_bad', family: 'glass', thicknessM: 0.02 }, { enabled: true, strength: 0.2 }), /GLASS_PATINA_FORBIDDEN/);
++});
++
++run('NEG-2: reject unknown material family', () => {
++  assert.throws(() => evaluateLayeredSurface({ sourceId: 'x1', family: 'marble', thicknessM: 0.1 }, { enabled: false }), /UNKNOWN_FAMILY/);
++});
++
++run('NEG-3: reject missing sourceId', () => {
++  assert.throws(() => evaluateLayeredSurface({ sourceId: '', family: 'wood', thicknessM: 0.1 }), /INVALID_SOURCE_ID/);
++});
++
++run('NEG-4: reject zero thicknessM', () => {
++  assert.throws(() => evaluateLayeredSurface({ sourceId: 'w_z', family: 'wood', thicknessM: 0 }), /INVALID_THICKNESS/);
++});
++
++run('NEG-5: reject negative thicknessM', () => {
++  assert.throws(() => evaluateLayeredSurface({ sourceId: 'w_n', family: 'wood', thicknessM: -0.05 }), /INVALID_THICKNESS/);
++});
++
++run('NEG-6: reject strength > 1', () => {
++  assert.throws(() => evaluateLayeredSurface({ sourceId: 'b_hi', family: 'brick', thicknessM: 0.2 }, { enabled: true, strength: 1.1 }), /INVALID_STRENGTH/);
++});
++
++run('NEG-7: reject negative strength', () => {
++  assert.throws(() => evaluateLayeredSurface({ sourceId: 'b_lo', family: 'brick', thicknessM: 0.2 }, { enabled: true, strength: -0.1 }), /INVALID_STRENGTH/);
++});
++
++run('NEG-8: reject NaN strength', () => {
++  assert.throws(() => evaluateLayeredSurface({ sourceId: 'b_nan', family: 'brick', thicknessM: 0.2 }, { enabled: true, strength: Number.NaN }), /INVALID_STRENGTH/);
++});
++
++run('NEG-9: reject microScratch > 1', () => {
++  assert.throws(() => evaluateLayeredSurface({ sourceId: 'm_hi', family: 'metal', thicknessM: 0.1 }, { enabled: true, strength: 0.5, microScratch: 2 }), /INVALID_MICRO_SCRATCH/);
++});
++
++run('NEG-10: reject negative microScratch', () => {
++  assert.throws(() => evaluateLayeredSurface({ sourceId: 'm_lo', family: 'metal', thicknessM: 0.1 }, { enabled: true, strength: 0.5, microScratch: -0.2 }), /INVALID_MICRO_SCRATCH/);
++});
++
++run('NEG-11: reject null source', () => {
++  assert.throws(() => evaluateLayeredSurface(null), /INVALID_SOURCE/);
++});
++
++run('NEG-12: reject null finishLayer', () => {
++  assert.throws(() => evaluateLayeredSurface({ sourceId: 'w_n2', family: 'wood', thicknessM: 0.1 }, null), /INVALID_FINISH_LAYER/);
++});
++
++const totalMs = Number(results.reduce((s, r) => s + r.ms, 0).toFixed(3));
++console.log(JSON.stringify({ module: 'vw_craft_0020_s5', passed: results.length, total: results.length, totalMs, results }, null, 2));
+-- 
+2.39.5
+

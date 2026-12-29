@@ -1,0 +1,266 @@
+From 766adda77a8c654037d8711cd57d0bca52a91229 Mon Sep 17 00:00:00 2001
+From: Verify Bot <verify@vector-world.local>
+Date: Mon, 28 Dec 2026 19:18:25 +0000
+Subject: [PATCH 5/5] VW-424/425: Strict save validator and full-metadata A/B/A
+ parity oracle
+
+---
+ .../vw_night_fix_0201_p5/strictSaveAndAba.mjs |  93 +++++++++++
+ .../test_strict_save_and_aba.mjs              | 145 ++++++++++++++++++
+ 2 files changed, 238 insertions(+)
+ create mode 100644 research/vw_night_fix_0201_p5/strictSaveAndAba.mjs
+ create mode 100644 research/vw_night_fix_0201_p5/test_strict_save_and_aba.mjs
+
+diff --git a/research/vw_night_fix_0201_p5/strictSaveAndAba.mjs b/research/vw_night_fix_0201_p5/strictSaveAndAba.mjs
+new file mode 100644
+index 0000000..1106854
+--- /dev/null
++++ b/research/vw_night_fix_0201_p5/strictSaveAndAba.mjs
+@@ -0,0 +1,93 @@
++// P0 VW-424/425/464/472/488/504/512: Strict save validator & full-metadata A/B/A oracle.
++// Fixes 02:01 counterexamples:
++// - Save previously accepted duplicate IDs, negative dimensions, null items, dangling links, negative budgets.
++// - A/B/A previously returned true when two independent boards differed in construction metadata.
++
++export function validateSceneSave(payload) {
++  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
++    throw new TypeError('INVALID_SAVE_PAYLOAD');
++  }
++  if (typeof payload.budgetMaxParts !== 'number' || !Number.isInteger(payload.budgetMaxParts) || payload.budgetMaxParts < 1) {
++    throw new RangeError('INVALID_BUDGET: budgetMaxParts must be integer >= 1');
++  }
++  if (!Array.isArray(payload.parts)) {
++    throw new TypeError('INVALID_PARTS_LIST');
++  }
++  if (payload.parts.length > payload.budgetMaxParts) {
++    throw new RangeError(`PARTS_EXCEED_BUDGET: ${payload.parts.length} > ${payload.budgetMaxParts}`);
++  }
++
++  const ids = new Set();
++  for (let i = 0; i < payload.parts.length; i += 1) {
++    const p = payload.parts[i];
++    if (!p || typeof p !== 'object') {
++      throw new TypeError(`NULL_OR_INVALID_PART: index ${i}`);
++    }
++    if (typeof p.id !== 'string' || !p.id.trim()) {
++      throw new TypeError(`INVALID_PART_ID: index ${i}`);
++    }
++    if (ids.has(p.id)) {
++      throw new Error(`DUPLICATE_PART_ID: ${p.id}`);
++    }
++    ids.add(p.id);
++    for (const dim of ['widthM', 'heightM', 'depthM']) {
++      if (typeof p[dim] !== 'number' || !Number.isFinite(p[dim]) || p[dim] <= 0) {
++        throw new RangeError(`INVALID_DIMENSION: ${p.id}.${dim}`);
++      }
++    }
++    if (typeof p.family !== 'string' || !p.family.trim()) {
++      throw new TypeError(`MISSING_FAMILY: ${p.id}`);
++    }
++  }
++
++  const links = payload.links === undefined ? [] : payload.links;
++  if (!Array.isArray(links)) {
++    throw new TypeError('INVALID_LINKS_LIST');
++  }
++  for (let i = 0; i < links.length; i += 1) {
++    const lnk = links[i];
++    if (!lnk || typeof lnk !== 'object') {
++      throw new TypeError(`NULL_OR_INVALID_LINK: index ${i}`);
++    }
++    if (!ids.has(lnk.fromId) || !ids.has(lnk.toId)) {
++      throw new Error(`DANGLING_LINK: ${String(lnk.fromId)} -> ${String(lnk.toId)}`);
++    }
++  }
++
++  return Object.freeze({
++    valid: true,
++    partCount: payload.parts.length,
++    linkCount: links.length,
++    budgetMaxParts: payload.budgetMaxParts,
++  });
++}
++
++export function verifyStrictAbaParity(stateA, stateA2) {
++  validateSceneSave(stateA);
++  validateSceneSave(stateA2);
++  if (stateA.parts.length !== stateA2.parts.length) {
++    return Object.freeze({ equal: false, reason: 'PART_COUNT_MISMATCH' });
++  }
++  const mapA = new Map(stateA.parts.map((p) => [p.id, p]));
++  for (const p2 of stateA2.parts) {
++    const p1 = mapA.get(p2.id);
++    if (!p1) {
++      return Object.freeze({ equal: false, reason: `MISSING_PART_ID:${p2.id}` });
++    }
++    if (
++      p1.family !== p2.family ||
++      p1.widthM !== p2.widthM ||
++      p1.heightM !== p2.heightM ||
++      p1.depthM !== p2.depthM ||
++      p1.constructionKind !== p2.constructionKind
++    ) {
++      return Object.freeze({ equal: false, reason: `METADATA_DRIFT:${p2.id}` });
++    }
++  }
++  const linksA = JSON.stringify(stateA.links || []);
++  const linksA2 = JSON.stringify(stateA2.links || []);
++  if (linksA !== linksA2) {
++    return Object.freeze({ equal: false, reason: 'LINKS_MISMATCH' });
++  }
++  return Object.freeze({ equal: true, reason: 'EXACT_MATCH' });
++}
+diff --git a/research/vw_night_fix_0201_p5/test_strict_save_and_aba.mjs b/research/vw_night_fix_0201_p5/test_strict_save_and_aba.mjs
+new file mode 100644
+index 0000000..dbd8709
+--- /dev/null
++++ b/research/vw_night_fix_0201_p5/test_strict_save_and_aba.mjs
+@@ -0,0 +1,145 @@
++import assert from 'node:assert/strict';
++import { performance } from 'node:perf_hooks';
++import { validateSceneSave, verifyStrictAbaParity } from './strictSaveAndAba.mjs';
++
++const makeSave = () => ({
++  budgetMaxParts: 1024,
++  parts: [
++    { id: 'w1', family: 'brick', constructionKind: 'wall', widthM: 4, heightM: 3, depthM: 0.24 },
++    { id: 'w2', family: 'wood', constructionKind: 'beam', widthM: 4, heightM: 0.2, depthM: 0.2 },
++  ],
++  links: [{ fromId: 'w1', toId: 'w2' }],
++});
++
++const results = [];
++function run(name, fn) {
++  const t0 = performance.now();
++  fn();
++  const ms = Number((performance.now() - t0).toFixed(3));
++  results.push({ name, status: 'PASS', ms });
++}
++
++// 8 Positive tests
++run('POS-1: valid save payload passes with exact counts', () => {
++  const out = validateSceneSave(makeSave());
++  assert.equal(out.valid, true);
++  assert.equal(out.partCount, 2);
++  assert.equal(out.linkCount, 1);
++});
++
++run('POS-2: identical A and independent A2 match exactly', () => {
++  const out = verifyStrictAbaParity(makeSave(), makeSave());
++  assert.equal(out.equal, true);
++  assert.equal(out.reason, 'EXACT_MATCH');
++});
++
++run('POS-3: 02:01 counterexample — constructionKind drift detected cleanly', () => {
++  const a2 = makeSave();
++  a2.parts[0].constructionKind = 'floor';
++  const out = verifyStrictAbaParity(makeSave(), a2);
++  assert.equal(out.equal, false);
++  assert.equal(out.reason, 'METADATA_DRIFT:w1');
++});
++
++run('POS-4: empty valid scene save passes when parts=[] and links=[]', () => {
++  const out = validateSceneSave({ budgetMaxParts: 256, parts: [], links: [] });
++  assert.equal(out.valid, true);
++  assert.equal(out.partCount, 0);
++});
++
++run('POS-5: omitted links defaults cleanly to empty array', () => {
++  const s = makeSave();
++  delete s.links;
++  const out = validateSceneSave(s);
++  assert.equal(out.linkCount, 0);
++});
++
++run('POS-6: exact budget boundary (parts.length === budgetMaxParts) passes', () => {
++  const s = makeSave();
++  s.budgetMaxParts = 2;
++  const out = validateSceneSave(s);
++  assert.equal(out.valid, true);
++});
++
++run('POS-7: link order drift detected in strict A/B/A', () => {
++  const a = makeSave();
++  const a2 = makeSave();
++  a2.links = [];
++  const out = verifyStrictAbaParity(a, a2);
++  assert.equal(out.equal, false);
++  assert.equal(out.reason, 'LINKS_MISMATCH');
++});
++
++run('POS-8: part order invariance preserves match by part id', () => {
++  const a = makeSave();
++  const a2 = makeSave();
++  a2.parts.reverse();
++  const out = verifyStrictAbaParity(a, a2);
++  assert.equal(out.equal, true);
++});
++
++// 12 Negative tests
++run('NEG-1: reject negative budgetMaxParts', () => {
++  assert.throws(() => validateSceneSave({ ...makeSave(), budgetMaxParts: -1 }), /INVALID_BUDGET/);
++});
++
++run('NEG-2: reject zero budgetMaxParts', () => {
++  assert.throws(() => validateSceneSave({ ...makeSave(), budgetMaxParts: 0 }), /INVALID_BUDGET/);
++});
++
++run('NEG-3: reject duplicate part IDs', () => {
++  const s = makeSave();
++  s.parts[1].id = 'w1';
++  assert.throws(() => validateSceneSave(s), /DUPLICATE_PART_ID/);
++});
++
++run('NEG-4: reject negative part dimension', () => {
++  const s = makeSave();
++  s.parts[0].widthM = -4;
++  assert.throws(() => validateSceneSave(s), /INVALID_DIMENSION/);
++});
++
++run('NEG-5: reject null entry in parts list', () => {
++  const s = makeSave();
++  s.parts.push(null);
++  assert.throws(() => validateSceneSave(s), /NULL_OR_INVALID_PART/);
++});
++
++run('NEG-6: reject dangling link target', () => {
++  const s = makeSave();
++  s.links.push({ fromId: 'w1', toId: 'ghost_99' });
++  assert.throws(() => validateSceneSave(s), /DANGLING_LINK/);
++});
++
++run('NEG-7: reject parts exceeding budgetMaxParts', () => {
++  assert.throws(() => validateSceneSave({ ...makeSave(), budgetMaxParts: 1 }), /PARTS_EXCEED_BUDGET/);
++});
++
++run('NEG-8: reject missing family on part', () => {
++  const s = makeSave();
++  s.parts[0].family = ' ';
++  assert.throws(() => validateSceneSave(s), /MISSING_FAMILY/);
++});
++
++run('NEG-9: reject NaN heightM', () => {
++  const s = makeSave();
++  s.parts[0].heightM = Number.NaN;
++  assert.throws(() => validateSceneSave(s), /INVALID_DIMENSION/);
++});
++
++run('NEG-10: reject null link object', () => {
++  const s = makeSave();
++  s.links.push(null);
++  assert.throws(() => validateSceneSave(s), /NULL_OR_INVALID_LINK/);
++});
++
++run('NEG-11: reject null save payload', () => {
++  assert.throws(() => validateSceneSave(null), /INVALID_SAVE_PAYLOAD/);
++});
++
++run('NEG-12: reject non-array parts field', () => {
++  assert.throws(() => validateSceneSave({ budgetMaxParts: 10, parts: 'bad' }), /INVALID_PARTS_LIST/);
++});
++
++const totalMs = Number(results.reduce((s, r) => s + r.ms, 0).toFixed(3));
++console.log(JSON.stringify({ module: 'vw_night_fix_0201_p5', passed: results.length, total: results.length, totalMs, results }, null, 2));
+-- 
+2.39.5
+

@@ -1,0 +1,350 @@
+From dab0f6f3c0c94c37265af76e4ef9972abdfab78a Mon Sep 17 00:00:00 2001
+From: Verify Bot <verify@vector-world.local>
+Date: Mon, 28 Dec 2026 17:09:34 +0000
+Subject: [PATCH 4/8] VW-431/434: Exposed edge-wear weight classifier (zero
+ coplanar diagonal lines)
+
+---
+ .../vw_craft_0020_s4/exposedEdgeWeight.mjs    | 114 ++++++++++
+ .../test_exposed_edge_weight.mjs              | 208 ++++++++++++++++++
+ 2 files changed, 322 insertions(+)
+ create mode 100644 research/vw_craft_0020_s4/exposedEdgeWeight.mjs
+ create mode 100644 research/vw_craft_0020_s4/test_exposed_edge_weight.mjs
+
+diff --git a/research/vw_craft_0020_s4/exposedEdgeWeight.mjs b/research/vw_craft_0020_s4/exposedEdgeWeight.mjs
+new file mode 100644
+index 0000000..9f6ca57
+--- /dev/null
++++ b/research/vw_craft_0020_s4/exposedEdgeWeight.mjs
+@@ -0,0 +1,114 @@
++// VW-431/434 Slice 4: Exposed edge-wear weight classifier distinguishing true exposed ends vs. internal seams.
++// Source inspiration: Procedural Edge Wear Shader (#395) — local-space meter coords, base/edge separation.
++// Coplanar triangle diagonals strictly yield weight 0 (no false black lines). Glass/opening edges protected.
++
++export const COPLANAR_DOT_THRESHOLD = 0.999;
++export const SHARP_ANGLE_MIN_RAD = 0.35;
++export const MAX_EDGE_WEIGHT = 1.0;
++
++function normalizeVec3(v) {
++  const len = Math.hypot(v[0], v[1], v[2]);
++  if (!Number.isFinite(len) || len <= 1e-9) {
++    throw new RangeError('DEGENERATE_NORMAL: zero-length or non-finite normal');
++  }
++  return [v[0] / len, v[1] / len, v[2] / len];
++}
++
++function dot3(a, b) {
++  return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
++}
++
++export function classifyEdgeWeight(edge) {
++  if (!edge || typeof edge !== 'object') {
++    throw new TypeError('INVALID_EDGE: edge object required');
++  }
++  if (typeof edge.edgeId !== 'string' || !edge.edgeId.trim()) {
++    throw new TypeError('INVALID_EDGE_ID: edgeId required');
++  }
++  if (!Array.isArray(edge.normalA) || edge.normalA.length !== 3 || !Array.isArray(edge.normalB) || edge.normalB.length !== 3) {
++    throw new TypeError('INVALID_NORMALS: normalA and normalB must be 3-element arrays');
++  }
++  if (!Array.isArray(edge.localMidpointM) || edge.localMidpointM.length !== 3) {
++    throw new TypeError('INVALID_LOCAL_MIDPOINT: localMidpointM must be a 3-element array in meters');
++  }
++  if (edge.localMidpointM.some((n) => typeof n !== 'number' || !Number.isFinite(n))) {
++    throw new RangeError('INVALID_LOCAL_MIDPOINT: non-finite coordinate');
++  }
++  if (typeof edge.family !== 'string' || !edge.family.trim()) {
++    throw new TypeError('INVALID_FAMILY: family string required');
++  }
++
++  const nA = normalizeVec3(edge.normalA);
++  const nB = normalizeVec3(edge.normalB);
++  const cosAngle = Math.max(-1, Math.min(1, dot3(nA, nB)));
++  const dihedralRad = Math.acos(cosAngle);
++
++  // Coplanar triangle diagonal guard: never emit black wear line.
++  if (cosAngle >= COPLANAR_DOT_THRESHOLD || edge.isCoplanarDiagonal === true) {
++    return Object.freeze({
++      edgeId: edge.edgeId,
++      kind: 'COPLANAR_DIAGONAL',
++      weight: 0,
++      dihedralRad: Number(dihedralRad.toFixed(6)),
++      localMidpointM: Object.freeze([...edge.localMidpointM]),
++      coordSpace: 'LOCAL_METERS',
++      emitsWearLine: false,
++    });
++  }
++
++  // Internal contact seam between adjacent solids is hidden/flush, not exposed wear.
++  if (edge.isInternalSeam === true) {
++    return Object.freeze({
++      edgeId: edge.edgeId,
++      kind: 'INTERNAL_SEAM',
++      weight: 0,
++      dihedralRad: Number(dihedralRad.toFixed(6)),
++      localMidpointM: Object.freeze([...edge.localMidpointM]),
++      coordSpace: 'LOCAL_METERS',
++      emitsWearLine: false,
++    });
++  }
++
++  // Glass panes and protected window-opening frames never receive arbitrary dark wear lines.
++  if (edge.family === 'glass' || edge.isOpeningBorder === true) {
++    return Object.freeze({
++      edgeId: edge.edgeId,
++      kind: edge.family === 'glass' ? 'GLASS_EDGE_PROTECTED' : 'OPENING_BORDER_PROTECTED',
++      weight: 0,
++      dihedralRad: Number(dihedralRad.toFixed(6)),
++      localMidpointM: Object.freeze([...edge.localMidpointM]),
++      coordSpace: 'LOCAL_METERS',
++      emitsWearLine: false,
++    });
++  }
++
++  const intensity = edge.wearIntensity === undefined ? 0.65 : edge.wearIntensity;
++  if (typeof intensity !== 'number' || !Number.isFinite(intensity) || intensity < 0 || intensity > 1) {
++    throw new RangeError('INVALID_INTENSITY: wearIntensity must be in [0, 1]');
++  }
++  if (dihedralRad < SHARP_ANGLE_MIN_RAD || intensity === 0) {
++    return Object.freeze({
++      edgeId: edge.edgeId,
++      kind: 'SOFT_OR_ZERO',
++      weight: 0,
++      dihedralRad: Number(dihedralRad.toFixed(6)),
++      localMidpointM: Object.freeze([...edge.localMidpointM]),
++      coordSpace: 'LOCAL_METERS',
++      emitsWearLine: false,
++    });
++  }
++
++  const angleFactor = Math.min(1, (dihedralRad - SHARP_ANGLE_MIN_RAD) / (Math.PI * 0.5 - SHARP_ANGLE_MIN_RAD));
++  const rawWeight = angleFactor * intensity * (edge.isExposedEnd ? 1.0 : 0.7);
++  const weight = Number(Math.max(0, Math.min(MAX_EDGE_WEIGHT, rawWeight)).toFixed(6));
++
++  return Object.freeze({
++    edgeId: edge.edgeId,
++    kind: edge.isExposedEnd ? 'EXPOSED_END' : 'EXPOSED_CORNER',
++    weight,
++    dihedralRad: Number(dihedralRad.toFixed(6)),
++    localMidpointM: Object.freeze([...edge.localMidpointM]),
++    coordSpace: 'LOCAL_METERS',
++    emitsWearLine: weight > 0.01,
++  });
++}
+diff --git a/research/vw_craft_0020_s4/test_exposed_edge_weight.mjs b/research/vw_craft_0020_s4/test_exposed_edge_weight.mjs
+new file mode 100644
+index 0000000..f485df9
+--- /dev/null
++++ b/research/vw_craft_0020_s4/test_exposed_edge_weight.mjs
+@@ -0,0 +1,208 @@
++import assert from 'node:assert/strict';
++import { performance } from 'node:perf_hooks';
++import { classifyEdgeWeight } from './exposedEdgeWeight.mjs';
++
++const results = [];
++function run(name, fn) {
++  const t0 = performance.now();
++  fn();
++  const ms = Number((performance.now() - t0).toFixed(3));
++  results.push({ name, status: 'PASS', ms });
++}
++
++// 8 Positive tests
++run('POS-1: exposed 90-degree brick end gets strong wear weight', () => {
++  const out = classifyEdgeWeight({
++    edgeId: 'e_end',
++    family: 'brick',
++    normalA: [1, 0, 0],
++    normalB: [0, 1, 0],
++    localMidpointM: [0.12, 0.0325, 0],
++    isExposedEnd: true,
++    wearIntensity: 0.8,
++  });
++  assert.equal(out.kind, 'EXPOSED_END');
++  assert.equal(out.weight, 0.8);
++  assert.equal(out.emitsWearLine, true);
++  assert.equal(out.coordSpace, 'LOCAL_METERS');
++});
++
++run('POS-2: coplanar triangle diagonal yields strict weight 0', () => {
++  const out = classifyEdgeWeight({
++    edgeId: 'e_diag',
++    family: 'concrete',
++    normalA: [0, 1, 0],
++    normalB: [0, 1, 0],
++    localMidpointM: [0.5, 0.2, 0.1],
++  });
++  assert.equal(out.kind, 'COPLANAR_DIAGONAL');
++  assert.equal(out.weight, 0);
++  assert.equal(out.emitsWearLine, false);
++});
++
++run('POS-3: internal seam between bricks yields strict weight 0', () => {
++  const out = classifyEdgeWeight({
++    edgeId: 'e_seam',
++    family: 'brick',
++    normalA: [1, 0, 0],
++    normalB: [0, 0, 1],
++    localMidpointM: [0.24, 0.03, 0.05],
++    isInternalSeam: true,
++  });
++  assert.equal(out.kind, 'INTERNAL_SEAM');
++  assert.equal(out.weight, 0);
++  assert.equal(out.emitsWearLine, false);
++});
++
++run('POS-4: glass edge is protected from arbitrary wear lines', () => {
++  const out = classifyEdgeWeight({
++    edgeId: 'e_glass',
++    family: 'glass',
++    normalA: [1, 0, 0],
++    normalB: [0, 0, 1],
++    localMidpointM: [0.4, 0.6, 0.01],
++    isExposedEnd: true,
++  });
++  assert.equal(out.kind, 'GLASS_EDGE_PROTECTED');
++  assert.equal(out.weight, 0);
++});
++
++run('POS-5: window opening border is protected from misclassified grime', () => {
++  const out = classifyEdgeWeight({
++    edgeId: 'e_win_border',
++    family: 'wood',
++    normalA: [0, 1, 0],
++    normalB: [0, 0, 1],
++    localMidpointM: [0.7, 0.2, 0.12],
++    isOpeningBorder: true,
++  });
++  assert.equal(out.kind, 'OPENING_BORDER_PROTECTED');
++  assert.equal(out.weight, 0);
++});
++
++run('POS-6: translating/rotating object preserves local-space edge weight', () => {
++  const a = classifyEdgeWeight({
++    edgeId: 'e_rot',
++    family: 'metal',
++    normalA: [1, 0, 0],
++    normalB: [0, 1, 0],
++    localMidpointM: [0.5, 0.1, 0.05],
++    isExposedEnd: true,
++    wearIntensity: 0.6,
++    worldOffsetM: [0, 0, 0],
++  });
++  const b = classifyEdgeWeight({
++    edgeId: 'e_rot',
++    family: 'metal',
++    normalA: [0.707107, 0, 0.707107],
++    normalB: [0, 1, 0],
++    localMidpointM: [0.5, 0.1, 0.05],
++    isExposedEnd: true,
++    wearIntensity: 0.6,
++    worldOffsetM: [12.3, 4.5, -9.8],
++  });
++  assert.equal(a.weight, b.weight);
++  assert.deepEqual(a.localMidpointM, b.localMidpointM);
++});
++
++run('POS-7: exposed non-end corner has lower weight than exposed end', () => {
++  const end = classifyEdgeWeight({
++    edgeId: 'e1', family: 'stone', normalA: [1, 0, 0], normalB: [0, 1, 0],
++    localMidpointM: [0, 0, 0], isExposedEnd: true, wearIntensity: 0.8,
++  });
++  const corner = classifyEdgeWeight({
++    edgeId: 'e2', family: 'stone', normalA: [1, 0, 0], normalB: [0, 1, 0],
++    localMidpointM: [0, 0, 0], isExposedEnd: false, wearIntensity: 0.8,
++  });
++  assert.ok(corner.weight < end.weight);
++  assert.ok(corner.weight > 0);
++});
++
++run('POS-8: zero wearIntensity cleanly disables wear line', () => {
++  const out = classifyEdgeWeight({
++    edgeId: 'e_off', family: 'wood', normalA: [1, 0, 0], normalB: [0, 1, 0],
++    localMidpointM: [0, 0, 0], isExposedEnd: true, wearIntensity: 0,
++  });
++  assert.equal(out.weight, 0);
++  assert.equal(out.emitsWearLine, false);
++});
++
++// 12 Negative tests
++run('NEG-1: reject zero-length normalA', () => {
++  assert.throws(() => classifyEdgeWeight({
++    edgeId: 'bad_n', family: 'brick', normalA: [0, 0, 0], normalB: [0, 1, 0], localMidpointM: [0, 0, 0],
++  }), /DEGENERATE_NORMAL/);
++});
++
++run('NEG-2: reject NaN normalB', () => {
++  assert.throws(() => classifyEdgeWeight({
++    edgeId: 'nan_n', family: 'brick', normalA: [1, 0, 0], normalB: [Number.NaN, 1, 0], localMidpointM: [0, 0, 0],
++  }), /DEGENERATE_NORMAL/);
++});
++
++run('NEG-3: reject wearIntensity > 1', () => {
++  assert.throws(() => classifyEdgeWeight({
++    edgeId: 'hi_i', family: 'brick', normalA: [1, 0, 0], normalB: [0, 1, 0], localMidpointM: [0, 0, 0], wearIntensity: 1.5,
++  }), /INVALID_INTENSITY/);
++});
++
++run('NEG-4: reject negative wearIntensity', () => {
++  assert.throws(() => classifyEdgeWeight({
++    edgeId: 'lo_i', family: 'brick', normalA: [1, 0, 0], normalB: [0, 1, 0], localMidpointM: [0, 0, 0], wearIntensity: -0.1,
++  }), /INVALID_INTENSITY/);
++});
++
++run('NEG-5: reject missing edgeId', () => {
++  assert.throws(() => classifyEdgeWeight({
++    edgeId: ' ', family: 'brick', normalA: [1, 0, 0], normalB: [0, 1, 0], localMidpointM: [0, 0, 0],
++  }), /INVALID_EDGE_ID/);
++});
++
++run('NEG-6: reject missing family', () => {
++  assert.throws(() => classifyEdgeWeight({
++    edgeId: 'e1', family: '', normalA: [1, 0, 0], normalB: [0, 1, 0], localMidpointM: [0, 0, 0],
++  }), /INVALID_FAMILY/);
++});
++
++run('NEG-7: reject wrong length normalA', () => {
++  assert.throws(() => classifyEdgeWeight({
++    edgeId: 'e1', family: 'brick', normalA: [1, 0], normalB: [0, 1, 0], localMidpointM: [0, 0, 0],
++  }), /INVALID_NORMALS/);
++});
++
++run('NEG-8: reject non-finite localMidpointM', () => {
++  assert.throws(() => classifyEdgeWeight({
++    edgeId: 'e1', family: 'brick', normalA: [1, 0, 0], normalB: [0, 1, 0], localMidpointM: [0, Infinity, 0],
++  }), /INVALID_LOCAL_MIDPOINT/);
++});
++
++run('NEG-9: explicit isCoplanarDiagonal flag forces weight 0 even on skewed normals', () => {
++  const out = classifyEdgeWeight({
++    edgeId: 'e_force_diag', family: 'brick', normalA: [1, 0, 0], normalB: [0, 1, 0],
++    localMidpointM: [0, 0, 0], isCoplanarDiagonal: true,
++  });
++  assert.equal(out.weight, 0);
++  assert.equal(out.kind, 'COPLANAR_DIAGONAL');
++});
++
++run('NEG-10: gentle curvature below threshold emits no wear line', () => {
++  const out = classifyEdgeWeight({
++    edgeId: 'e_soft', family: 'concrete', normalA: [0, 1, 0], normalB: [0.1, 0.995, 0],
++    localMidpointM: [0, 0, 0], isExposedEnd: true, wearIntensity: 0.9,
++  });
++  assert.equal(out.kind, 'SOFT_OR_ZERO');
++  assert.equal(out.weight, 0);
++});
++
++run('NEG-11: reject null edge input', () => {
++  assert.throws(() => classifyEdgeWeight(null), /INVALID_EDGE/);
++});
++
++run('NEG-12: reject wrong length localMidpointM', () => {
++  assert.throws(() => classifyEdgeWeight({
++    edgeId: 'e1', family: 'brick', normalA: [1, 0, 0], normalB: [0, 1, 0], localMidpointM: [0, 0],
++  }), /INVALID_LOCAL_MIDPOINT/);
++});
++
++const totalMs = Number(results.reduce((s, r) => s + r.ms, 0).toFixed(3));
++console.log(JSON.stringify({ module: 'vw_craft_0020_s4', passed: results.length, total: results.length, totalMs, results }, null, 2));
+-- 
+2.39.5
+

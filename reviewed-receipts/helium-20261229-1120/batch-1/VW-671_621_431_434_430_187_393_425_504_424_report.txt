@@ -1,0 +1,85 @@
+Vector World 00:20 Material Craft Variants Batch (8 Standalone Patches)
+Source brief: handlast/agent-briefs 00fe6ece04f9d2a48c255e71299b7368a6186458
+File: batches/research-20261229-0020-material-craft-variants.md (refs #393 StoneWorks, #394 Metallic Patinas, #395 Procedural Edge Wear Shader)
+Date: 2026-12-28 PT / 2026-12-29 BJT
+
+1. Baseline & Clean Replay Proof
+- Product main (untouched): c24d267347167d932f0bc8b84139ff7ddfd53852
+- Base tree SHA: 031f1e56c44b5c59385326641c1f3e8a7841e388
+- Joint tree SHA after clean git am of all 8 patches: eb3e2bb253ad7d17c0e2cdf5c33537d5d4839306
+- Replay tree SHA match: EXACT MATCH (eb3e2bb253ad7d17c0e2cdf5c33537d5d4839306)
+- Reverse apply check (git apply --check -R): 8/8 REVERSE_OK
+- No git push, no remote branch/PR, no modification to main, no edits to tools/creative_corner/app.mjs or index.html.
+
+2. Test Environment & Totals (strictly in ms, never FPS)
+- Runtime: Node.js v18.20.4 (headless sandbox)
+- Total tests: 160/160 PASS (8 positive + 12 negative per standalone slice)
+- Total measured runtime across all 8 test suites: 38.612 ms
+
+3. Standalone Patch Inventory (bytes, SHA256, test counts, ms)
+[1] 0001-VW-671-621-Bounded-deterministic-brick-stone-multi-s.patch
+    Module: research/vw_craft_0020_s1/brickTemplateSet.mjs + test_brick_templates.mjs
+    Bytes: 13721
+    SHA256: ab3ecc4d8c0f7003ff452bf816eeb04a2ab3bcb7c47cd221deae77033c559e5a
+    Tests: 20/20 PASS (8 pos + 12 neg), 5.326 ms, REVERSE_OK
+    Scope: Bounded 4-template deterministic set preserving unitId/sourceWallId; corner offset halved, contact-locked units zeroed; stone supported alongside brick.
+
+[2] 0002-VW-671-621-Course-gap-end-remainder-and-coping-cap-s.patch
+    Module: research/vw_craft_0020_s2/courseRemainderSolver.mjs + test_course_remainder.mjs
+    Bytes: 15149
+    SHA256: 89f68a5d4cf6994c8b2963308b763d06ca5be732fef36cd54cf346da5e53d864
+    Tests: 20/20 PASS (8 pos + 12 neg), 10.272 ms, REVERSE_OK
+    Scope: Real-input course gap, end remainder, and coping cap solver; eliminates micro-slivers (<0.04m) and host overhang; preserves window opening across thin/thick walls and 3 size tiers.
+
+[3] 0003-VW-671-621-431-Convex-micro-bevel-budget-and-contact.patch
+    Module: research/vw_craft_0020_s3/convexBevelBudget.mjs + test_convex_bevel_budget.mjs
+    Bytes: 13415
+    SHA256: f19242cc887f33d56228d1cd34fb6baba574b528cc620575b9c36488f6bbd0c4
+    Tests: 20/20 PASS (8 pos + 12 neg), 2.452 ms, REVERSE_OK
+    Scope: Local convex micro-bevel planner with triangle budget and contact-edge lock guard; ultra-thin and over-budget units honestly downgrade to display detail; non-convex rejected.
+
+[4] 0004-VW-431-434-Exposed-edge-wear-weight-classifier-zero-.patch
+    Module: research/vw_craft_0020_s4/exposedEdgeWeight.mjs + test_exposed_edge_weight.mjs
+    Bytes: 12982
+    SHA256: 6a1c9baa57d07caf38552253ff1c915ea98e3d43dbb37dcfbe08c73934e07bf0
+    Tests: 20/20 PASS (8 pos + 12 neg), 2.466 ms, REVERSE_OK
+    Scope: Exposed edge-wear weight classifier; coplanar triangle diagonals and internal seams emit strict weight 0; glass and opening borders protected; local-meter coords invariant to translation/rotation.
+
+[5] 0005-VW-430-431-434-Layered-base-and-patina-finish-parame.patch
+    Module: research/vw_craft_0020_s5/layeredSurfacePatina.mjs + test_layered_surface_patina.mjs
+    Bytes: 12114
+    SHA256: b2418f300096c343e1b469c7cd6f38381a0d4a7599cdeb9150b1bab848caf75c
+    Tests: 20/20 PASS (8 pos + 12 neg), 1.614 ms, REVERSE_OK
+    Scope: Display-only base vs finish layer (patina, undercoat reveal, micro-scratch, wood tone shift); glass strictly forbids grime/patina; full-off restores exact base values without mutating physics or thickness.
+
+[6] 0006-VW-187-393-430-Transaction-bound-craft-coordinate-st.patch
+    Module: research/vw_craft_0020_s6/txBoundCraftCoords.mjs + test_tx_bound_craft_coords.mjs
+    Bytes: 13222
+    SHA256: 95880ecf0a51b9aa203a029a696a74a4c4bc79c25fbc01f93495bcec681f471f
+    Tests: 20/20 PASS (8 pos + 12 neg), 3.390 ms, REVERSE_OK
+    Scope: Transaction-bound surface/edge coordinates anchored to sourceId + revision; scale/duplicate/undo/redo/save/restore preserve seeds and uvScalePerMeter; stale revisions rejected atomically.
+
+[7] 0007-VW-425-504-Budget-LOD-separation-and-p50-p95-ms-benc.patch
+    Module: research/vw_craft_0020_s7/craftBudgetMetrics.mjs + test_craft_budget_metrics.mjs
+    Bytes: 11177
+    SHA256: d3a921af5f4ee79b77b4db1f639c233e099a28b596b2e21ec0a01ba4b411f31a
+    Tests: 20/20 PASS (8 pos + 12 neg), 10.457 ms, REVERSE_OK
+    Scope: Default 256/1024 budget check, template reuse counts, strict near-geometry vs far-display-only LOD separation (far collidable rejected), p50/p95 ms benchmark with honest savesTime/shouldWrapCache flag.
+
+[8] 0008-VW-424-425-Fixed-camera-A-B-A2-material-craft-joint-.patch
+    Module: research/vw_craft_0020_s8/materialCraftJointOracle.mjs + test_material_craft_joint_oracle.mjs
+    Bytes: 12849
+    SHA256: 847f8a8636c4283186fb53830176e4600ec6b716eb06726e5c980ba957be9243
+    Tests: 20/20 PASS (8 pos + 12 neg), 2.635 ms, REVERSE_OK
+    Scope: Fixed-camera A/B/independent-A2 oracle across 5 material families x near/far (10 slots), ghost-vs-commit parity, and >=3 distinct pairings; honestly reports gpuPixelStatus=WAIT_INPUT and aestheticClaimAllowed=false when GPU pixels are unavailable.
+
+4. Honest Environment Boundaries (WAIT_INPUT)
+- Native WebGL2/GPU pixel screenshots (A/B/A2 visual aesthetics): WAIT_INPUT
+- Real Android touch/speaker verification & browser mouse interaction: WAIT_INPUT
+- Product editor wiring into tools/creative_corner/app.mjs and index.html: WAIT_INPUT (deliberately untouched per scope rule)
+- Follow-up queue noticed on handlast/agent-briefs 9b15bcd: batches/helium-creative-abc-closure-rework-20261229-0030.md (Neon R2 rework targeting candidate tree f426a5b6, not merged into this main-based batch).
+
+5. Verification Status
+- Code modules & independent unit tests (8 pos + 12 neg each): PASS (160/160)
+- Clean git am replay & reverse check on c24d267: PASS (8/8 REVERSE_OK)
+- Task status promotion: NOT promoted; existing statuses (REVISE / LIMITED_PREP / PREP_REVIEWED) preserved pending independent review.

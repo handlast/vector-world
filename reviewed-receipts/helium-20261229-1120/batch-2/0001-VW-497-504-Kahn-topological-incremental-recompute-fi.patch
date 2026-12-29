@@ -1,0 +1,362 @@
+From 46a6eb969df47a39f4794dc0a01e767e0178e0ed Mon Sep 17 00:00:00 2001
+From: Verify Bot <verify@vector-world.local>
+Date: Mon, 28 Dec 2026 19:18:25 +0000
+Subject: [PATCH 1/5] VW-497/504: Kahn topological incremental recompute (fixes
+ 02:01 diamond BFS)
+
+---
+ .../test_topo_recompute.mjs                   | 166 +++++++++++++++++
+ .../vw_night_fix_0201_p1/topoRecompute.mjs    | 168 ++++++++++++++++++
+ 2 files changed, 334 insertions(+)
+ create mode 100644 research/vw_night_fix_0201_p1/test_topo_recompute.mjs
+ create mode 100644 research/vw_night_fix_0201_p1/topoRecompute.mjs
+
+diff --git a/research/vw_night_fix_0201_p1/test_topo_recompute.mjs b/research/vw_night_fix_0201_p1/test_topo_recompute.mjs
+new file mode 100644
+index 0000000..465fde1
+--- /dev/null
++++ b/research/vw_night_fix_0201_p1/test_topo_recompute.mjs
+@@ -0,0 +1,166 @@
++import assert from 'node:assert/strict';
++import { performance } from 'node:perf_hooks';
++import { TopoRecomputeGraph, runDiamondCounterexample } from './topoRecompute.mjs';
++
++const results = [];
++function run(name, fn) {
++  const t0 = performance.now();
++  fn();
++  const ms = Number((performance.now() - t0).toFixed(3));
++  results.push({ name, status: 'PASS', ms });
++}
++
++// 8 Positive tests
++run('POS-1: 02:01 diamond counterexample matches full recompute exactly (1.011)', () => {
++  const out = runDiamondCounterexample();
++  assert.equal(out.exactMatch, true);
++  assert.equal(out.incrementalC, out.fullC);
++  assert.equal(out.evalCounts.c, 1);
++  assert.ok(out.order.indexOf('e') < out.order.indexOf('c'));
++  assert.ok(out.order.indexOf('b') < out.order.indexOf('c'));
++});
++
++run('POS-2: independent sibling branch is skipped on incremental recompute', () => {
++  const g = new TopoRecomputeGraph();
++  g.addNode('a', [], () => 1);
++  g.addNode('b', ['a'], ([a]) => a + 2);
++  g.addNode('unrel', [], () => 99);
++  const inc = g.recomputeIncremental({ a: () => 5 });
++  assert.equal(inc.evaluatedCount, 2);
++  assert.equal(g.getValue('b'), 7);
++  assert.equal(g.getValue('unrel'), 99);
++});
++
++run('POS-3: multi-level deep diamond evaluates each node strictly once', () => {
++  const g = new TopoRecomputeGraph();
++  g.addNode('r', [], () => 2);
++  g.addNode('l1', ['r'], ([r]) => r + 1);
++  g.addNode('l2', ['l1'], ([l1]) => l1 * 2);
++  g.addNode('r1', ['r'], ([r]) => r * 3);
++  g.addNode('m', ['l2', 'r1'], ([l2, r1]) => l2 + r1);
++  const inc = g.recomputeIncremental({ r: () => 4 });
++  assert.equal(g.getValue('m'), g.recomputeFull().get('m'));
++  assert.equal(g.getValue('m'), 22);
++  for (const k of Object.keys(inc.evalCounts)) {
++    assert.equal(inc.evalCounts[k], 1);
++  }
++});
++
++run('POS-4: leaf update evaluates only 1 node', () => {
++  const g = new TopoRecomputeGraph();
++  g.addNode('a', [], () => 1);
++  g.addNode('b', ['a'], ([a]) => a * 10);
++  const inc = g.recomputeIncremental({ b: ([a]) => a * 20 });
++  assert.equal(inc.evaluatedCount, 1);
++  assert.equal(g.getValue('b'), 20);
++});
++
++run('POS-5: multiple dirty roots merged cleanly without duplicate evals', () => {
++  const g = new TopoRecomputeGraph();
++  g.addNode('x', [], () => 1);
++  g.addNode('y', [], () => 2);
++  g.addNode('z', ['x', 'y'], ([x, y]) => x + y);
++  const inc = g.recomputeIncremental({ x: () => 10, y: () => 20 });
++  assert.equal(g.getValue('z'), 30);
++  assert.equal(inc.evalCounts.z, 1);
++});
++
++run('POS-6: duplicate dependency entries deduplicated automatically', () => {
++  const g = new TopoRecomputeGraph();
++  g.addNode('x', [], () => 3);
++  g.addNode('y', ['x', 'x'], ([x]) => x * 2);
++  assert.equal(g.getValue('y'), 6);
++});
++
++run('POS-7: exact 1.111 float sum matches full recompute', () => {
++  const g = new TopoRecomputeGraph();
++  g.addNode('a', [], () => 1);
++  g.addNode('b', ['a'], ([a]) => a * 0.1);
++  g.addNode('d', ['a'], ([a]) => a * 1);
++  g.addNode('e', ['d'], ([d]) => d * 0.01);
++  g.addNode('c', ['b', 'e'], ([b, e]) => Number((1 + b + e + 0.001).toFixed(6)));
++  g.recomputeIncremental({ a: () => 1 });
++  assert.equal(g.getValue('c'), 1.111);
++  assert.equal(g.getValue('c'), g.recomputeFull().get('c'));
++});
++
++run('POS-8: sequential incremental updates preserve parity with full recompute', () => {
++  const g = new TopoRecomputeGraph();
++  g.addNode('a', [], () => 1);
++  g.addNode('b', ['a'], ([a]) => a + 1);
++  g.addNode('c', ['b'], ([b]) => b * 3);
++  for (let v = 2; v <= 6; v += 1) {
++    g.recomputeIncremental({ a: () => v });
++    assert.equal(g.getValue('c'), g.recomputeFull().get('c'));
++  }
++});
++
++// 12 Negative tests
++run('NEG-1: reject duplicate node id', () => {
++  const g = new TopoRecomputeGraph();
++  g.addNode('a', [], () => 1);
++  assert.throws(() => g.addNode('a', [], () => 2), /DUPLICATE_NODE_ID/);
++});
++
++run('NEG-2: reject missing dependency node', () => {
++  const g = new TopoRecomputeGraph();
++  assert.throws(() => g.addNode('b', ['missing'], () => 1), /MISSING_DEPENDENCY/);
++});
++
++run('NEG-3: reject empty node id', () => {
++  const g = new TopoRecomputeGraph();
++  assert.throws(() => g.addNode('  ', [], () => 1), /INVALID_NODE_ID/);
++});
++
++run('NEG-4: reject non-array inputs', () => {
++  const g = new TopoRecomputeGraph();
++  assert.throws(() => g.addNode('a', 'bad', () => 1), /INVALID_INPUTS/);
++});
++
++run('NEG-5: reject non-function computeFn', () => {
++  const g = new TopoRecomputeGraph();
++  assert.throws(() => g.addNode('a', [], 123), /INVALID_COMPUTE_FN/);
++});
++
++run('NEG-6: reject getValue on unknown node', () => {
++  const g = new TopoRecomputeGraph();
++  assert.throws(() => g.getValue('nope'), /NODE_NOT_FOUND/);
++});
++
++run('NEG-7: reject empty dirtyUpdates object', () => {
++  const g = new TopoRecomputeGraph();
++  assert.throws(() => g.recomputeIncremental({}), /EMPTY_UPDATES/);
++});
++
++run('NEG-8: reject array passed as dirtyUpdates', () => {
++  const g = new TopoRecomputeGraph();
++  assert.throws(() => g.recomputeIncremental([]), /INVALID_UPDATES/);
++});
++
++run('NEG-9: reject unknown node in dirtyUpdates', () => {
++  const g = new TopoRecomputeGraph();
++  g.addNode('a', [], () => 1);
++  assert.throws(() => g.recomputeIncremental({ missing: () => 2 }), /NODE_NOT_FOUND/);
++});
++
++run('NEG-10: reject non-function updater in dirtyUpdates', () => {
++  const g = new TopoRecomputeGraph();
++  g.addNode('a', [], () => 1);
++  assert.throws(() => g.recomputeIncremental({ a: 42 }), /INVALID_UPDATER/);
++});
++
++run('NEG-11: reject null dirtyUpdates', () => {
++  const g = new TopoRecomputeGraph();
++  assert.throws(() => g.recomputeIncremental(null), /INVALID_UPDATES/);
++});
++
++run('NEG-12: reject self-cycle detected by topoOrder', () => {
++  const g = new TopoRecomputeGraph();
++  g.addNode('a', [], () => 1);
++  g._parents.get('a').push('a');
++  g._children.get('a').push('a');
++  assert.throws(() => g.recomputeIncremental({ a: () => 2 }), /CYCLE_DETECTED/);
++});
++
++const totalMs = Number(results.reduce((s, r) => s + r.ms, 0).toFixed(3));
++console.log(JSON.stringify({ module: 'vw_night_fix_0201_p1', passed: results.length, total: results.length, totalMs, results }, null, 2));
+diff --git a/research/vw_night_fix_0201_p1/topoRecompute.mjs b/research/vw_night_fix_0201_p1/topoRecompute.mjs
+new file mode 100644
+index 0000000..76fb1d3
+--- /dev/null
++++ b/research/vw_night_fix_0201_p1/topoRecompute.mjs
+@@ -0,0 +1,168 @@
++// P0 VW-497/504: Topological incremental recompute engine fixing the 02:01 diamond BFS counterexample.
++// Previously BFS non-topological traversal evaluated diamond node c=1.1101 vs full=1.111.
++// Kahn's topological sort guarantees every node evaluates strictly once after all dirty parents.
++
++export class TopoRecomputeGraph {
++  constructor() {
++    this._nodes = new Map();
++    this._children = new Map();
++    this._parents = new Map();
++    this._values = new Map();
++  }
++
++  addNode(id, inputs, computeFn) {
++    if (typeof id !== 'string' || !id.trim()) {
++      throw new TypeError('INVALID_NODE_ID');
++    }
++    if (this._nodes.has(id)) {
++      throw new Error(`DUPLICATE_NODE_ID: ${id}`);
++    }
++    if (!Array.isArray(inputs)) {
++      throw new TypeError('INVALID_INPUTS: array required');
++    }
++    if (typeof computeFn !== 'function') {
++      throw new TypeError('INVALID_COMPUTE_FN');
++    }
++    const uniqueInputs = [...new Set(inputs)];
++    for (const dep of uniqueInputs) {
++      if (!this._nodes.has(dep)) {
++        throw new Error(`MISSING_DEPENDENCY: ${id} -> ${dep}`);
++      }
++    }
++    this._nodes.set(id, { id, inputs: uniqueInputs, computeFn });
++    this._parents.set(id, uniqueInputs);
++    this._children.set(id, []);
++    for (const dep of uniqueInputs) {
++      this._children.get(dep).push(id);
++    }
++    const resolved = uniqueInputs.map((dep) => this._values.get(dep));
++    this._values.set(id, computeFn(resolved));
++    return this._values.get(id);
++  }
++
++  getValue(id) {
++    if (!this._nodes.has(id)) {
++      throw new Error(`NODE_NOT_FOUND: ${id}`);
++    }
++    return this._values.get(id);
++  }
++
++  _collectAffected(seedIds) {
++    const affected = new Set();
++    const stack = [...seedIds];
++    while (stack.length > 0) {
++      const cur = stack.pop();
++      if (!this._nodes.has(cur)) {
++        throw new Error(`NODE_NOT_FOUND: ${cur}`);
++      }
++      if (affected.has(cur)) continue;
++      affected.add(cur);
++      for (const ch of this._children.get(cur)) {
++        stack.push(ch);
++      }
++    }
++    return affected;
++  }
++
++  _topoOrder(subset) {
++    const inDegree = new Map();
++    for (const id of subset) {
++      let deg = 0;
++      for (const p of this._parents.get(id)) {
++        if (subset.has(p)) deg += 1;
++      }
++      inDegree.set(id, deg);
++    }
++    const queue = [];
++    for (const [id, deg] of inDegree.entries()) {
++      if (deg === 0) queue.push(id);
++    }
++    const order = [];
++    while (queue.length > 0) {
++      const id = queue.shift();
++      order.push(id);
++      for (const ch of this._children.get(id)) {
++        if (!subset.has(ch)) continue;
++        const nextDeg = inDegree.get(ch) - 1;
++        inDegree.set(ch, nextDeg);
++        if (nextDeg === 0) queue.push(ch);
++      }
++    }
++    if (order.length !== subset.size) {
++      throw new Error('CYCLE_DETECTED');
++    }
++    return order;
++  }
++
++  recomputeIncremental(dirtyUpdates) {
++    if (!dirtyUpdates || typeof dirtyUpdates !== 'object' || Array.isArray(dirtyUpdates)) {
++      throw new TypeError('INVALID_UPDATES');
++    }
++    const seedIds = Object.keys(dirtyUpdates);
++    if (seedIds.length === 0) {
++      throw new RangeError('EMPTY_UPDATES');
++    }
++    for (const id of seedIds) {
++      if (!this._nodes.has(id)) {
++        throw new Error(`NODE_NOT_FOUND: ${id}`);
++      }
++      if (typeof dirtyUpdates[id] !== 'function') {
++        throw new TypeError(`INVALID_UPDATER: ${id}`);
++      }
++    }
++
++    const affected = this._collectAffected(seedIds);
++    const order = this._topoOrder(affected);
++    const evalCounts = {};
++
++    for (const id of order) {
++      const node = this._nodes.get(id);
++      const nextFn = dirtyUpdates[id] || node.computeFn;
++      const inputs = node.inputs.map((dep) => this._values.get(dep));
++      this._values.set(id, nextFn(inputs));
++      if (dirtyUpdates[id]) {
++        node.computeFn = dirtyUpdates[id];
++      }
++      evalCounts[id] = (evalCounts[id] || 0) + 1;
++    }
++
++    return Object.freeze({
++      order: Object.freeze(order),
++      evalCounts: Object.freeze(evalCounts),
++      evaluatedCount: order.length,
++    });
++  }
++
++  recomputeFull() {
++    const all = new Set(this._nodes.keys());
++    const order = this._topoOrder(all);
++    const snapshot = new Map();
++    for (const id of order) {
++      const node = this._nodes.get(id);
++      const inputs = node.inputs.map((dep) => snapshot.get(dep));
++      snapshot.set(id, node.computeFn(inputs));
++    }
++    return snapshot;
++  }
++}
++
++export function runDiamondCounterexample() {
++  // Exact 02:01 diamond: a -> b, a -> d -> e, (b, e) -> c
++  // With old a=1, updating a to 10 with BFS evaluates c before e finishes -> c=1.1101 instead of 1.111.
++  const g = new TopoRecomputeGraph();
++  g.addNode('a', [], () => 1);
++  g.addNode('b', ['a'], ([a]) => a * 0.1);
++  g.addNode('d', ['a'], ([a]) => a * 0.01);
++  g.addNode('e', ['d'], ([d]) => d * 0.1);
++  g.addNode('c', ['b', 'e'], ([b, e]) => Number((b + e + 0.001).toFixed(6)));
++
++  const inc = g.recomputeIncremental({ a: () => 10 });
++  const full = g.recomputeFull();
++  return Object.freeze({
++    incrementalC: g.getValue('c'),
++    fullC: full.get('c'),
++    order: inc.order,
++    evalCounts: inc.evalCounts,
++    exactMatch: g.getValue('c') === full.get('c'),
++  });
++}
+-- 
+2.39.5
+

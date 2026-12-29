@@ -1,0 +1,254 @@
+From 1500db8844a29a079d20e528a6c8854b717a206c Mon Sep 17 00:00:00 2001
+From: Verify Bot <verify@vector-world.local>
+Date: Mon, 28 Dec 2026 19:18:25 +0000
+Subject: [PATCH 4/5] VW-175/176/460/464: Board UUID frame and opKey
+ idempotency conflict guard
+
+---
+ .../strictBoardTxGuard.mjs                    |  83 ++++++++++
+ .../test_strict_board_tx_guard.mjs            | 143 ++++++++++++++++++
+ 2 files changed, 226 insertions(+)
+ create mode 100644 research/vw_night_fix_0201_p4/strictBoardTxGuard.mjs
+ create mode 100644 research/vw_night_fix_0201_p4/test_strict_board_tx_guard.mjs
+
+diff --git a/research/vw_night_fix_0201_p4/strictBoardTxGuard.mjs b/research/vw_night_fix_0201_p4/strictBoardTxGuard.mjs
+new file mode 100644
+index 0000000..f11d88e
+--- /dev/null
++++ b/research/vw_night_fix_0201_p4/strictBoardTxGuard.mjs
+@@ -0,0 +1,83 @@
++// P1 VW-175/176/460/462/464: Board-identity & strict opKey idempotency guard fixing the 02:01 counterexamples:
++// 1. Suggestion built on board A (2,0) must NEVER commit on board B (10,0)/(12,2) even with matching id/version.
++// 2. Re-using the same opKey with a DIFFERENT payload digest must throw IDEMPOTENCY_CONFLICT.
++
++function canonicalDigest(obj) {
++  const keys = Object.keys(obj).sort();
++  return JSON.stringify(obj, keys);
++}
++
++export class StrictBoardTxGuard {
++  constructor() {
++    this._opLog = new Map(); // opKey -> { digest, result }
++  }
++
++  commitSuggestion(board, suggestion, opKey) {
++    if (!board || typeof board !== 'object') {
++      throw new TypeError('INVALID_BOARD');
++    }
++    if (typeof board.boardUuid !== 'string' || !board.boardUuid.trim()) {
++      throw new TypeError('INVALID_BOARD_UUID');
++    }
++    if (!Array.isArray(board.originXZ) || board.originXZ.length !== 2 || board.originXZ.some((n) => !Number.isFinite(n))) {
++      throw new RangeError('INVALID_BOARD_ORIGIN');
++    }
++    if (!suggestion || typeof suggestion !== 'object') {
++      throw new TypeError('INVALID_SUGGESTION');
++    }
++    if (typeof suggestion.sourceBoardUuid !== 'string' || !suggestion.sourceBoardUuid.trim()) {
++      throw new TypeError('INVALID_SUGGESTION_BOARD_UUID');
++    }
++    if (!Array.isArray(suggestion.sourceOriginXZ) || suggestion.sourceOriginXZ.length !== 2 || suggestion.sourceOriginXZ.some((n) => !Number.isFinite(n))) {
++      throw new RangeError('INVALID_SUGGESTION_ORIGIN');
++    }
++    if (!Number.isInteger(suggestion.version) || suggestion.version < 1) {
++      throw new RangeError('INVALID_VERSION');
++    }
++    if (typeof opKey !== 'string' || !opKey.trim()) {
++      throw new TypeError('INVALID_OP_KEY');
++    }
++
++    const payloadDigest = canonicalDigest({
++      boardUuid: board.boardUuid,
++      boardOriginXZ: board.originXZ,
++      sourceBoardUuid: suggestion.sourceBoardUuid,
++      sourceOriginXZ: suggestion.sourceOriginXZ,
++      memberId: suggestion.memberId || '',
++      version: suggestion.version,
++      action: suggestion.action || '',
++    });
++
++    const existing = this._opLog.get(opKey);
++    if (existing) {
++      if (existing.digest !== payloadDigest) {
++        throw new Error(`IDEMPOTENCY_CONFLICT: opKey ${opKey} reused with different payload`);
++      }
++      return Object.freeze({ ...existing.result, replayedIdempotent: true });
++    }
++
++    // Strict cross-board UUID + world origin frame match (version alone is NEVER enough).
++    if (board.boardUuid !== suggestion.sourceBoardUuid) {
++      throw new Error(`CROSS_BOARD_MISMATCH: expected ${suggestion.sourceBoardUuid}, got ${board.boardUuid}`);
++    }
++    const dx = Math.abs(board.originXZ[0] - suggestion.sourceOriginXZ[0]);
++    const dz = Math.abs(board.originXZ[1] - suggestion.sourceOriginXZ[1]);
++    if (dx > 1e-6 || dz > 1e-6) {
++      throw new Error(`BOARD_FRAME_DRIFT: dx=${dx}, dz=${dz}`);
++    }
++    if (board.version !== suggestion.version) {
++      throw new Error(`VERSION_MISMATCH: board ${board.version} != suggestion ${suggestion.version}`);
++    }
++
++    const result = Object.freeze({
++      committed: true,
++      boardUuid: board.boardUuid,
++      memberId: suggestion.memberId || '',
++      opKey,
++      digest: payloadDigest,
++      replayedIdempotent: false,
++    });
++    this._opLog.set(opKey, { digest: payloadDigest, result });
++    return result;
++  }
++}
+diff --git a/research/vw_night_fix_0201_p4/test_strict_board_tx_guard.mjs b/research/vw_night_fix_0201_p4/test_strict_board_tx_guard.mjs
+new file mode 100644
+index 0000000..3fb611f
+--- /dev/null
++++ b/research/vw_night_fix_0201_p4/test_strict_board_tx_guard.mjs
+@@ -0,0 +1,143 @@
++import assert from 'node:assert/strict';
++import { performance } from 'node:perf_hooks';
++import { StrictBoardTxGuard } from './strictBoardTxGuard.mjs';
++
++const boardA = () => ({ boardUuid: 'uuid_board_A', originXZ: [2, 0], version: 3 });
++const boardB = () => ({ boardUuid: 'uuid_board_B', originXZ: [10, 0], version: 3 });
++const suggA = () => ({
++  sourceBoardUuid: 'uuid_board_A',
++  sourceOriginXZ: [2, 0],
++  memberId: 'post_1',
++  version: 3,
++  action: 'attach_corner_post',
++});
++
++const results = [];
++function run(name, fn) {
++  const t0 = performance.now();
++  fn();
++  const ms = Number((performance.now() - t0).toFixed(3));
++  results.push({ name, status: 'PASS', ms });
++}
++
++// 8 Positive tests
++run('POS-1: matching boardUuid, originXZ, and version commits cleanly', () => {
++  const g = new StrictBoardTxGuard();
++  const out = g.commitSuggestion(boardA(), suggA(), 'op_1');
++  assert.equal(out.committed, true);
++  assert.equal(out.replayedIdempotent, false);
++});
++
++run('POS-2: identical opKey + identical payload replays idempotently', () => {
++  const g = new StrictBoardTxGuard();
++  g.commitSuggestion(boardA(), suggA(), 'op_2');
++  const out = g.commitSuggestion(boardA(), suggA(), 'op_2');
++  assert.equal(out.committed, true);
++  assert.equal(out.replayedIdempotent, true);
++});
++
++run('POS-3: exact 02:01 cross-board counterexample (same version=3, different board/origin) rejected', () => {
++  const g = new StrictBoardTxGuard();
++  assert.throws(() => g.commitSuggestion(boardB(), suggA(), 'op_x'), /CROSS_BOARD_MISMATCH/);
++});
++
++run('POS-4: exact 02:01 same opKey with different payload throws IDEMPOTENCY_CONFLICT', () => {
++  const g = new StrictBoardTxGuard();
++  g.commitSuggestion(boardA(), suggA(), 'op_dup');
++  assert.throws(() => g.commitSuggestion(boardA(), { ...suggA(), action: 'delete_wall' }, 'op_dup'), /IDEMPOTENCY_CONFLICT/);
++});
++
++run('POS-5: distinct opKeys allow multiple valid suggestions on same board', () => {
++  const g = new StrictBoardTxGuard();
++  const a = g.commitSuggestion(boardA(), suggA(), 'op_a');
++  const b = g.commitSuggestion(boardA(), { ...suggA(), memberId: 'post_2' }, 'op_b');
++  assert.notEqual(a.digest, b.digest);
++});
++
++run('POS-6: same boardUuid with moved originXZ (12,2) rejected as BOARD_FRAME_DRIFT', () => {
++  const g = new StrictBoardTxGuard();
++  assert.throws(() => g.commitSuggestion({ ...boardA(), originXZ: [12, 2] }, suggA(), 'op_drift'), /BOARD_FRAME_DRIFT/);
++});
++
++run('POS-7: floating point sub-epsilon origin match succeeds', () => {
++  const g = new StrictBoardTxGuard();
++  const out = g.commitSuggestion({ ...boardA(), originXZ: [2 + 1e-8, 0] }, suggA(), 'op_eps');
++  assert.equal(out.committed, true);
++});
++
++run('POS-8: digest is deterministic regardless of object key insertion order', () => {
++  const g = new StrictBoardTxGuard();
++  const s1 = { version: 3, memberId: 'post_1', action: 'attach_corner_post', sourceOriginXZ: [2, 0], sourceBoardUuid: 'uuid_board_A' };
++  const s2 = { sourceBoardUuid: 'uuid_board_A', sourceOriginXZ: [2, 0], action: 'attach_corner_post', memberId: 'post_1', version: 3 };
++  g.commitSuggestion(boardA(), s1, 'op_ord');
++  const out = g.commitSuggestion(boardA(), s2, 'op_ord');
++  assert.equal(out.replayedIdempotent, true);
++});
++
++// 12 Negative tests
++run('NEG-1: reject mismatched board version', () => {
++  const g = new StrictBoardTxGuard();
++  assert.throws(() => g.commitSuggestion({ ...boardA(), version: 4 }, suggA(), 'op_v'), /VERSION_MISMATCH/);
++});
++
++run('NEG-2: reject empty opKey', () => {
++  const g = new StrictBoardTxGuard();
++  assert.throws(() => g.commitSuggestion(boardA(), suggA(), '  '), /INVALID_OP_KEY/);
++});
++
++run('NEG-3: reject missing boardUuid', () => {
++  const g = new StrictBoardTxGuard();
++  assert.throws(() => g.commitSuggestion({ ...boardA(), boardUuid: '' }, suggA(), 'op_u'), /INVALID_BOARD_UUID/);
++});
++
++run('NEG-4: reject missing sourceBoardUuid', () => {
++  const g = new StrictBoardTxGuard();
++  assert.throws(() => g.commitSuggestion(boardA(), { ...suggA(), sourceBoardUuid: '' }, 'op_su'), /INVALID_SUGGESTION_BOARD_UUID/);
++});
++
++run('NEG-5: reject invalid board origin length', () => {
++  const g = new StrictBoardTxGuard();
++  assert.throws(() => g.commitSuggestion({ ...boardA(), originXZ: [2] }, suggA(), 'op_o'), /INVALID_BOARD_ORIGIN/);
++});
++
++run('NEG-6: reject NaN in board originXZ', () => {
++  const g = new StrictBoardTxGuard();
++  assert.throws(() => g.commitSuggestion({ ...boardA(), originXZ: [Number.NaN, 0] }, suggA(), 'op_on'), /INVALID_BOARD_ORIGIN/);
++});
++
++run('NEG-7: reject NaN in suggestion sourceOriginXZ', () => {
++  const g = new StrictBoardTxGuard();
++  assert.throws(() => g.commitSuggestion(boardA(), { ...suggA(), sourceOriginXZ: [2, Infinity] }, 'op_sn'), /INVALID_SUGGESTION_ORIGIN/);
++});
++
++run('NEG-8: reject version 0 in suggestion', () => {
++  const g = new StrictBoardTxGuard();
++  assert.throws(() => g.commitSuggestion(boardA(), { ...suggA(), version: 0 }, 'op_v0'), /INVALID_VERSION/);
++});
++
++run('NEG-9: reject null board', () => {
++  const g = new StrictBoardTxGuard();
++  assert.throws(() => g.commitSuggestion(null, suggA(), 'op_nb'), /INVALID_BOARD/);
++});
++
++run('NEG-10: reject null suggestion', () => {
++  const g = new StrictBoardTxGuard();
++  assert.throws(() => g.commitSuggestion(boardA(), null, 'op_ns'), /INVALID_SUGGESTION/);
++});
++
++run('NEG-11: idempotency conflict rejects changed boardUuid on same opKey', () => {
++  const g = new StrictBoardTxGuard();
++  g.commitSuggestion(boardA(), suggA(), 'op_cb');
++  assert.throws(() => g.commitSuggestion(boardB(), suggA(), 'op_cb'), /IDEMPOTENCY_CONFLICT/);
++});
++
++run('NEG-12: rejected first attempt does not poison opKey log', () => {
++  const g = new StrictBoardTxGuard();
++  assert.throws(() => g.commitSuggestion(boardB(), suggA(), 'op_retry'), /CROSS_BOARD_MISMATCH/);
++  const out = g.commitSuggestion(boardA(), suggA(), 'op_retry');
++  assert.equal(out.committed, true);
++  assert.equal(out.replayedIdempotent, false);
++});
++
++const totalMs = Number(results.reduce((s, r) => s + r.ms, 0).toFixed(3));
++console.log(JSON.stringify({ module: 'vw_night_fix_0201_p4', passed: results.length, total: results.length, totalMs, results }, null, 2));
+-- 
+2.39.5
+

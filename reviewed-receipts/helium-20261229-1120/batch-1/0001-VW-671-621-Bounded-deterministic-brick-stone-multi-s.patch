@@ -1,0 +1,304 @@
+From 20407d6ce60de12523adc1a57ea966b83c0390a0 Mon Sep 17 00:00:00 2001
+From: Verify Bot <verify@vector-world.local>
+Date: Mon, 28 Dec 2026 17:09:34 +0000
+Subject: [PATCH 1/8] VW-671/621: Bounded deterministic brick/stone multi-shape
+ templates
+
+---
+ .../vw_craft_0020_s1/brickTemplateSet.mjs     | 137 +++++++++++++++++
+ .../vw_craft_0020_s1/test_brick_templates.mjs | 139 ++++++++++++++++++
+ 2 files changed, 276 insertions(+)
+ create mode 100644 research/vw_craft_0020_s1/brickTemplateSet.mjs
+ create mode 100644 research/vw_craft_0020_s1/test_brick_templates.mjs
+
+diff --git a/research/vw_craft_0020_s1/brickTemplateSet.mjs b/research/vw_craft_0020_s1/brickTemplateSet.mjs
+new file mode 100644
+index 0000000..b787203
+--- /dev/null
++++ b/research/vw_craft_0020_s1/brickTemplateSet.mjs
+@@ -0,0 +1,137 @@
++// VW-671/621 Slice 1: Bounded deterministic multi-shape brick/stone templates.
++// Source inspiration: StoneWorks (#393) staggered courses, small template sets, bounded corner variation.
++// Pure display/variant layer over authoritative wall units; never alters source wall dimensions or creates a second build system.
++
++export const BRICK_TEMPLATE_CATALOG = Object.freeze([
++  Object.freeze({ templateId: 'brick_full_a', widthScale: 1.0, heightScale: 1.0, depthOffsetM: 0.0, cornerInsetM: 0.002 }),
++  Object.freeze({ templateId: 'brick_full_b', widthScale: 1.0, heightScale: 0.992, depthOffsetM: 0.004, cornerInsetM: 0.003 }),
++  Object.freeze({ templateId: 'brick_header_c', widthScale: 0.985, heightScale: 1.0, depthOffsetM: -0.003, cornerInsetM: 0.004 }),
++  Object.freeze({ templateId: 'brick_hand_d', widthScale: 0.995, heightScale: 0.988, depthOffsetM: 0.005, cornerInsetM: 0.005 }),
++]);
++
++export const MAX_ALLOWED_TEMPLATES = 4;
++export const MAX_DEPTH_OFFSET_M = 0.008;
++export const SUPPORTED_FAMILIES = Object.freeze(['brick', 'stone']);
++
++export function fnv1a32(str) {
++  let h = 0x811c9dc5;
++  for (let i = 0; i < str.length; i += 1) {
++    h ^= str.charCodeAt(i);
++    h = Math.imul(h, 0x01000193) >>> 0;
++  }
++  return h >>> 0;
++}
++
++export function normalizeSeed(seed) {
++  if (typeof seed === 'number' && Number.isInteger(seed) && Number.isFinite(seed)) {
++    return (seed >>> 0);
++  }
++  if (typeof seed === 'string' && seed.trim().length > 0) {
++    return fnv1a32(seed.trim());
++  }
++  throw new TypeError('INVALID_SEED: seed must be a finite integer or non-empty string');
++}
++
++export function validateUnitInput(unit) {
++  if (!unit || typeof unit !== 'object') {
++    throw new TypeError('INVALID_UNIT: unit must be an object');
++  }
++  if (typeof unit.unitId !== 'string' || unit.unitId.trim().length === 0) {
++    throw new TypeError('INVALID_UNIT_ID: unitId must be a non-empty string');
++  }
++  if (typeof unit.sourceWallId !== 'string' || unit.sourceWallId.trim().length === 0) {
++    throw new TypeError('INVALID_SOURCE_WALL_ID: sourceWallId must be a non-empty string');
++  }
++  if (!SUPPORTED_FAMILIES.includes(unit.family)) {
++    throw new RangeError(`UNSUPPORTED_FAMILY: ${String(unit.family)} (only brick/stone allowed)`);
++  }
++  if (!Number.isInteger(unit.course) || unit.course < 0) {
++    throw new RangeError('INVALID_COURSE: course must be a non-negative integer');
++  }
++  if (!Number.isInteger(unit.col) || unit.col < 0) {
++    throw new RangeError('INVALID_COL: col must be a non-negative integer');
++  }
++  for (const field of ['widthM', 'heightM', 'depthM']) {
++    const v = unit[field];
++    if (typeof v !== 'number' || !Number.isFinite(v) || v <= 0) {
++      throw new RangeError(`INVALID_DIMENSION: ${field} must be a positive finite number`);
++    }
++  }
++}
++
++export function assignUnitTemplate(unit, seed, options = {}) {
++  validateUnitInput(unit);
++  const seedHash = normalizeSeed(seed);
++  const templates = Array.isArray(options.templates) ? options.templates : BRICK_TEMPLATE_CATALOG;
++  if (templates.length === 0 || templates.length > MAX_ALLOWED_TEMPLATES) {
++    throw new RangeError(`INVALID_TEMPLATE_SET: length must be in [1, ${MAX_ALLOWED_TEMPLATES}]`);
++  }
++  for (const tpl of templates) {
++    if (!tpl || typeof tpl.templateId !== 'string' || !tpl.templateId.trim()) {
++      throw new TypeError('INVALID_TEMPLATE: templateId required');
++    }
++    if (typeof tpl.depthOffsetM !== 'number' || !Number.isFinite(tpl.depthOffsetM) || Math.abs(tpl.depthOffsetM) > MAX_DEPTH_OFFSET_M) {
++      throw new RangeError(`DEPTH_OFFSET_OUT_OF_RANGE: ${tpl.templateId} exceeds +/-${MAX_DEPTH_OFFSET_M}m`);
++    }
++    if (typeof tpl.widthScale !== 'number' || tpl.widthScale <= 0 || tpl.widthScale > 1.0) {
++      throw new RangeError(`WIDTH_SCALE_OUT_OF_RANGE: ${tpl.templateId} must be in (0, 1]`);
++    }
++    if (typeof tpl.heightScale !== 'number' || tpl.heightScale <= 0 || tpl.heightScale > 1.0) {
++      throw new RangeError(`HEIGHT_SCALE_OUT_OF_RANGE: ${tpl.templateId} must be in (0, 1]`);
++    }
++  }
++
++  // Identity key excludes seed so changing seed never alters unitId or sourceWallId.
++  const identityKey = `${unit.sourceWallId}:${unit.unitId}:${unit.course}:${unit.col}`;
++  const variantHash = fnv1a32(`${seedHash}:${identityKey}`);
++  const templateIdx = variantHash % templates.length;
++  const tpl = templates[templateIdx];
++
++  // Bounded corner micro-shift clamped away from contact faces.
++  const isCorner = Boolean(unit.isCorner);
++  const allowOffset = !unit.isContactLocked;
++  const depthOffsetM = allowOffset ? tpl.depthOffsetM * (isCorner ? 0.5 : 1.0) : 0.0;
++  const yawRad = allowOffset && !isCorner ? (((variantHash >>> 8) % 5) - 2) * 0.004 : 0.0;
++
++  return Object.freeze({
++    unitId: unit.unitId,
++    sourceWallId: unit.sourceWallId,
++    family: unit.family,
++    course: unit.course,
++    col: unit.col,
++    templateId: tpl.templateId,
++    templateIndex: templateIdx,
++    authoritativeWidthM: unit.widthM,
++    authoritativeHeightM: unit.heightM,
++    authoritativeDepthM: unit.depthM,
++    visualWidthM: Number((unit.widthM * tpl.widthScale).toFixed(6)),
++    visualHeightM: Number((unit.heightM * tpl.heightScale).toFixed(6)),
++    depthOffsetM: Number(depthOffsetM.toFixed(6)),
++    cornerInsetM: tpl.cornerInsetM,
++    yawRad: Number(yawRad.toFixed(6)),
++    seedUsed: seedHash,
++    displayOnly: true,
++    mutatesPhysics: false,
++  });
++}
++
++export function buildWallTemplateAssignments(units, seed, options = {}) {
++  if (!Array.isArray(units) || units.length === 0) {
++    throw new TypeError('INVALID_UNITS: non-empty array required');
++  }
++  const seenIds = new Set();
++  const assignments = [];
++  for (const unit of units) {
++    validateUnitInput(unit);
++    if (seenIds.has(unit.unitId)) {
++      throw new Error(`DUPLICATE_UNIT_ID: ${unit.unitId}`);
++    }
++    seenIds.add(unit.unitId);
++    assignments.push(assignUnitTemplate(unit, seed, options));
++  }
++  return Object.freeze({
++    seedUsed: normalizeSeed(seed),
++    count: assignments.length,
++    assignments: Object.freeze(assignments),
++  });
++}
+diff --git a/research/vw_craft_0020_s1/test_brick_templates.mjs b/research/vw_craft_0020_s1/test_brick_templates.mjs
+new file mode 100644
+index 0000000..156caf2
+--- /dev/null
++++ b/research/vw_craft_0020_s1/test_brick_templates.mjs
+@@ -0,0 +1,139 @@
++import assert from 'node:assert/strict';
++import { performance } from 'node:perf_hooks';
++import {
++  BRICK_TEMPLATE_CATALOG,
++  assignUnitTemplate,
++  buildWallTemplateAssignments,
++} from './brickTemplateSet.mjs';
++
++const makeWallUnits = () => ([
++  { unitId: 'w1_c0_u0', sourceWallId: 'wall_01', family: 'brick', course: 0, col: 0, widthM: 0.24, heightM: 0.065, depthM: 0.115, isCorner: true },
++  { unitId: 'w1_c0_u1', sourceWallId: 'wall_01', family: 'brick', course: 0, col: 1, widthM: 0.24, heightM: 0.065, depthM: 0.115 },
++  { unitId: 'w1_c0_u2', sourceWallId: 'wall_01', family: 'brick', course: 0, col: 2, widthM: 0.24, heightM: 0.065, depthM: 0.115 },
++  { unitId: 'w1_c1_u0', sourceWallId: 'wall_01', family: 'brick', course: 1, col: 0, widthM: 0.12, heightM: 0.065, depthM: 0.115, isContactLocked: true },
++  { unitId: 'w1_c1_u1', sourceWallId: 'wall_01', family: 'brick', course: 1, col: 1, widthM: 0.24, heightM: 0.065, depthM: 0.115 },
++  { unitId: 'w1_c1_u2', sourceWallId: 'wall_01', family: 'stone', course: 1, col: 2, widthM: 0.30, heightM: 0.10, depthM: 0.15 },
++]);
++
++const results = [];
++function run(name, fn) {
++  const t0 = performance.now();
++  fn();
++  const ms = Number((performance.now() - t0).toFixed(3));
++  results.push({ name, status: 'PASS', ms });
++}
++
++// 8 Positive tests
++run('POS-1: same seed rebuild preserves exact unitId and templateId', () => {
++  const a = buildWallTemplateAssignments(makeWallUnits(), 42);
++  const b = buildWallTemplateAssignments(makeWallUnits(), 42);
++  assert.deepEqual(a, b);
++});
++
++run('POS-2: changing seed keeps exact unitId/sourceWallId and authoritative dims', () => {
++  const a = buildWallTemplateAssignments(makeWallUnits(), 101);
++  const b = buildWallTemplateAssignments(makeWallUnits(), 202);
++  assert.deepEqual(a.assignments.map((u) => u.unitId), b.assignments.map((u) => u.unitId));
++  assert.deepEqual(a.assignments.map((u) => u.sourceWallId), b.assignments.map((u) => u.sourceWallId));
++  assert.deepEqual(a.assignments.map((u) => u.authoritativeWidthM), b.assignments.map((u) => u.authoritativeWidthM));
++});
++
++run('POS-3: changing seed produces allowed visual template variation', () => {
++  const picks = new Set();
++  for (let s = 1; s <= 32; s += 1) {
++    const out = assignUnitTemplate(makeWallUnits()[1], s);
++    picks.add(out.templateId);
++  }
++  assert.ok(picks.size >= 3, `expected >=3 distinct templates across seeds, got ${picks.size}`);
++});
++
++run('POS-4: string seed deterministically maps to same hash', () => {
++  const a = buildWallTemplateAssignments(makeWallUnits(), 'terracotta-a');
++  const b = buildWallTemplateAssignments(makeWallUnits(), ' terracotta-a ');
++  assert.deepEqual(a, b);
++});
++
++run('POS-5: corner unit halves depthOffset and zeros yawRad', () => {
++  const out = assignUnitTemplate(makeWallUnits()[0], 7);
++  const tpl = BRICK_TEMPLATE_CATALOG[out.templateIndex];
++  assert.equal(out.yawRad, 0);
++  assert.equal(out.depthOffsetM, Number((tpl.depthOffsetM * 0.5).toFixed(6)));
++});
++
++run('POS-6: contact-locked unit disables depthOffset and yawRad', () => {
++  const out = assignUnitTemplate(makeWallUnits()[3], 99);
++  assert.equal(out.depthOffsetM, 0);
++  assert.equal(out.yawRad, 0);
++  assert.equal(out.mutatesPhysics, false);
++});
++
++run('POS-7: stone family supported alongside brick without separate engine', () => {
++  const out = assignUnitTemplate(makeWallUnits()[5], 123);
++  assert.equal(out.family, 'stone');
++  assert.equal(out.displayOnly, true);
++  assert.ok(out.visualWidthM <= out.authoritativeWidthM);
++});
++
++run('POS-8: custom bounded template subset of size 2 works deterministically', () => {
++  const custom = BRICK_TEMPLATE_CATALOG.slice(0, 2);
++  const out = buildWallTemplateAssignments(makeWallUnits(), 55, { templates: custom });
++  for (const item of out.assignments) {
++    assert.ok(item.templateIndex === 0 || item.templateIndex === 1);
++  }
++});
++
++// 12 Negative tests
++run('NEG-1: reject non-brick/stone family (glass)', () => {
++  assert.throws(() => assignUnitTemplate({ ...makeWallUnits()[0], family: 'glass' }, 1), /UNSUPPORTED_FAMILY/);
++});
++
++run('NEG-2: reject empty unitId', () => {
++  assert.throws(() => assignUnitTemplate({ ...makeWallUnits()[0], unitId: '  ' }, 1), /INVALID_UNIT_ID/);
++});
++
++run('NEG-3: reject missing sourceWallId', () => {
++  assert.throws(() => assignUnitTemplate({ ...makeWallUnits()[0], sourceWallId: '' }, 1), /INVALID_SOURCE_WALL_ID/);
++});
++
++run('NEG-4: reject negative course index', () => {
++  assert.throws(() => assignUnitTemplate({ ...makeWallUnits()[0], course: -1 }, 1), /INVALID_COURSE/);
++});
++
++run('NEG-5: reject non-integer col index', () => {
++  assert.throws(() => assignUnitTemplate({ ...makeWallUnits()[0], col: 1.5 }, 1), /INVALID_COL/);
++});
++
++run('NEG-6: reject zero or negative widthM', () => {
++  assert.throws(() => assignUnitTemplate({ ...makeWallUnits()[0], widthM: 0 }, 1), /INVALID_DIMENSION/);
++});
++
++run('NEG-7: reject NaN heightM', () => {
++  assert.throws(() => assignUnitTemplate({ ...makeWallUnits()[0], heightM: Number.NaN }, 1), /INVALID_DIMENSION/);
++});
++
++run('NEG-8: reject empty seed string', () => {
++  assert.throws(() => assignUnitTemplate(makeWallUnits()[0], '   '), /INVALID_SEED/);
++});
++
++run('NEG-9: reject template set exceeding MAX_ALLOWED_TEMPLATES (5)', () => {
++  const tooMany = [...BRICK_TEMPLATE_CATALOG, { ...BRICK_TEMPLATE_CATALOG[0], templateId: 'extra_5' }];
++  assert.throws(() => assignUnitTemplate(makeWallUnits()[0], 1, { templates: tooMany }), /INVALID_TEMPLATE_SET/);
++});
++
++run('NEG-10: reject template with excessive depthOffsetM', () => {
++  const bad = [{ ...BRICK_TEMPLATE_CATALOG[0], depthOffsetM: 0.05 }];
++  assert.throws(() => assignUnitTemplate(makeWallUnits()[0], 1, { templates: bad }), /DEPTH_OFFSET_OUT_OF_RANGE/);
++});
++
++run('NEG-11: reject template with widthScale > 1.0', () => {
++  const bad = [{ ...BRICK_TEMPLATE_CATALOG[0], widthScale: 1.2 }];
++  assert.throws(() => assignUnitTemplate(makeWallUnits()[0], 1, { templates: bad }), /WIDTH_SCALE_OUT_OF_RANGE/);
++});
++
++run('NEG-12: reject duplicate unitId in wall batch', () => {
++  const units = [makeWallUnits()[0], { ...makeWallUnits()[1], unitId: 'w1_c0_u0' }];
++  assert.throws(() => buildWallTemplateAssignments(units, 1), /DUPLICATE_UNIT_ID/);
++});
++
++const totalMs = Number(results.reduce((s, r) => s + r.ms, 0).toFixed(3));
++console.log(JSON.stringify({ module: 'vw_craft_0020_s1', passed: results.length, total: results.length, totalMs, results }, null, 2));
+-- 
+2.39.5
+
