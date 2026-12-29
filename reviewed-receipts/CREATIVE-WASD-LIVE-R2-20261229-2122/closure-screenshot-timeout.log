@@ -1,0 +1,28 @@
+start 7 7 true {'active': False, 'visible': False, 'samples': 0, 'points': [], 'segmentCount': 0, 'newChildren': 0, 'totalChildren': 0, 'triangles': 0, 'host': None, 'code': None, 'previewStale': False, 'captured': False} 按住拖出墙线 · WASD 同时移动视角 · 松开建造 · Esc 取消
+circleHeld 7 7 true {'active': True, 'visible': True, 'samples': 13, 'points': [[0.043911, 3.266717], [-0.056569999999999995, 3.641717], [-0.331088, 3.9162359999999996], [-0.7060879999999999, 4.016717], [-1.081089, 3.9162359999999996], [-1.355608, 3.6417159999999997], [-1.456089, 3.266717], [-1.355608, 2.891717], [-1.081088, 2.6171979999999997], [-0.7060879999999999, 2.516717], [-0.33108899999999997, 2.6171979999999997], [-0.056568999999999994, 2.891717], [0.043911, 3.266717]], 'segmentCount': 12, 'newChildren': 180, 'totalChildren': 187, 'triangles': 2160, 'host': {'kind': 'platform', 'id': 'platform', 'topY': 0.18}, 'code': None, 'previewStale': False, 'captured': True} 12 段 · 180 子件 · 松开建造
+Traceback (most recent call last):
+  File "/workspace/scratch/47c84ac6d5b2/vw-creative-wasd-live-20261229-2105/r2/verify_closure.py", line 49, in <module>
+    settle(p);g=snap(p,'circleHeld',True);same(a,g);assert g['gesture']['active'] and g['gesture']['visible'] and g['gesture']['points'][0]==g['gesture']['points'][-1] and g['gesture']['segmentCount']>=8
+                ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/workspace/scratch/47c84ac6d5b2/vw-creative-wasd-live-20261229-2105/r2/verify_closure.py", line 11, in snap
+    if shot:p.screenshot(path=str(out/(name+'-'+k+'.png')),timeout=60000)
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/codex/runtimes/codex-primary-runtime/dependencies/python/lib/python3.12/site-packages/playwright/sync_api/_generated.py", line 10872, in screenshot
+    self._sync(
+  File "/opt/codex/runtimes/codex-primary-runtime/dependencies/python/lib/python3.12/site-packages/playwright/_impl/_sync_base.py", line 115, in _sync
+    return task.result()
+           ^^^^^^^^^^^^^
+  File "/opt/codex/runtimes/codex-primary-runtime/dependencies/python/lib/python3.12/site-packages/playwright/_impl/_page.py", line 828, in screenshot
+    encoded_binary = await self._channel.send(
+                     ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/codex/runtimes/codex-primary-runtime/dependencies/python/lib/python3.12/site-packages/playwright/_impl/_connection.py", line 76, in send
+    return await self._connection.wrap_api_call(
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/codex/runtimes/codex-primary-runtime/dependencies/python/lib/python3.12/site-packages/playwright/_impl/_connection.py", line 632, in wrap_api_call
+    raise rewrite_error(error, f"{parsed_st['apiName']}: {error}") from None
+playwright._impl._errors.TimeoutError: Page.screenshot: Timeout 60000ms exceeded.
+Call log:
+  - taking page screenshot
+  - waiting for fonts to load...
+  - fonts loaded
+

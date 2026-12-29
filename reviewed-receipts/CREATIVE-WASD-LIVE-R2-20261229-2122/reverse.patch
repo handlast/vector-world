@@ -1,0 +1,81 @@
+diff --git a/tools/creative_corner/gesture.mjs b/tools/creative_corner/gesture.mjs
+--- a/tools/creative_corner/gesture.mjs
++++ b/tools/creative_corner/gesture.mjs
+@@ -37,27 +37,6 @@
+     return left.slice(0, -1).concat(right);
+   }
+   return [first, last];
+-}
+-
+-// Pointer samples can describe small, valid changes of direction finer than
+-// the 5cm geometric segment contract. Remove only interior vertices adjacent
+-// to a short edge; never discard the actual start or release point. Select the
+-// least disruptive removal by point-to-segment distance. Raw and simplified
+-// topology are checked before this step and again after it, so tiny turns do
+-// not hide actual crossings, foldbacks or degenerate closed loops.
+-function collapseShortSegments(points) {
+-  const out=points.slice();
+-  for(let i=0;i<out.length-1;){
+-    if(Math.hypot(out[i+1][0]-out[i][0],out[i+1][1]-out[i][1])>=MIN_SEG_M-1e-9){i++;continue;}
+-    const choices=[i,i+1].filter(j=>j>0&&j<out.length-1);
+-    if(!choices.length)throw Error('SEGMENT_TOO_SHORT');
+-    const cost=j=>perpDist(out[j],out[j-1],out[j+1]);
+-    const drop=choices.reduce((best,j)=>cost(j)<cost(best)?j:best);
+-    out.splice(drop,1);
+-    // A removal can create a new short neighbour; recheck its predecessor.
+-    i=Math.max(0,drop-1);
+-  }
+-  return out;
+ }
+ 
+ const equal = (a, b) => a[0] === b[0] && a[1] === b[1];
+@@ -113,9 +92,7 @@
+   }
+   if (path.length<2) throw Error('ZERO_LENGTH_AFTER_QUANTIZE');
+   checkTopology(path);
+-  const simplified=simplifyDP(path,simplifyTolM);
+-  checkTopology(simplified);
+-  const points=collapseShortSegments(simplified);
++  const points=simplifyDP(path,simplifyTolM);
+   checkTopology(points);
+   return points;
+ }
+diff --git a/tools/creative_corner/stroke_input.mjs b/tools/creative_corner/stroke_input.mjs
+--- a/tools/creative_corner/stroke_input.mjs
++++ b/tools/creative_corner/stroke_input.mjs
+@@ -46,12 +46,8 @@
+     const g=stroke;
+     if(!g)return;
+     if(!live(g))return cancel();
+-    // Keep the last rendered shape available as a red invalid preview when
+-    // current samples temporarily cannot form legal geometry. Release still
+-    // recomputes and validates the *current* samples rather than this shape.
++    clearPlacement();
+     g.plan=null;
+-    g.previewStale=false;
+-    g.previewReason=null;
+     try{
+       let plan,coarse=false,blocked=false;
+       try{plan=planGesture(g.samples,{...g.options,mode:'preview'});}
+@@ -72,12 +68,7 @@
+       g.plan=plan;
+       const count=(plan.complete===false?'至少 ':'')+plan.newChildren;
+       tell(blocked?rejectReason(plan):(coarse?'简化虚影 · ':'')+plan.specs.length+' 段 · '+count+' 子件 · 松开建造',blocked);
+-    }catch(err){
+-      g.previewReason=err.code??err.message;
+-      g.previewStale=marker.visible;
+-      if(marker.visible)marker.material=previewBad;
+-      tell(rejectReason(err)+(g.previewStale?' · 红色为上次有效虚影，当前不能建造':''),true);
+-    }
++    }catch(err){tell(rejectReason(err),true);}
+     draw();
+   }
+   function begin(e){
+@@ -174,6 +165,6 @@
+     return {active:!!g,visible:!!g&&marker.visible,samples:g?.samples.length??0,
+       points:p?.points??[],segmentCount:p?.specs.length??0,newChildren:p?.newChildren??0,
+       totalChildren:p?.totalChildren??0,triangles:p?.triangles??0,host:g?{...g.host}:null,
+-      code:p?.code??g?.previewReason??null,previewStale:!!g?.previewStale,captured:!!g&&canvas.hasPointerCapture(g.id)};
++      code:p?.code??null,captured:!!g&&canvas.hasPointerCapture(g.id)};
+   }};
+ }
