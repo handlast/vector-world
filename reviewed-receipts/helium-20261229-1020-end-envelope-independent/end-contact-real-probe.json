@@ -1,0 +1,179 @@
+{
+  "rows": [
+    {
+      "role": "tile",
+      "construction": "runningBond",
+      "w": 2,
+      "h": 1.6,
+      "children": 35,
+      "firstRowActual": 5,
+      "physicalBounds": {
+        "start": 0,
+        "end": 2
+      },
+      "claimedPhysicalContact": true,
+      "yGood": 0.11,
+      "goodHits": 1,
+      "yGap": 0.23,
+      "gapHits": 0,
+      "defaultSolverStatus": true,
+      "defaultSolverPieces": 4,
+      "defaultSolverTail": 0.125,
+      "actualTail": 0,
+      "actualParentId": "test/part",
+      "candidateFirstId": "test/part:0",
+      "actualFirstId": "test/part/derived/panel/r0c0/whole"
+    },
+    {
+      "role": "concrete",
+      "construction": "precast",
+      "w": 2.1,
+      "h": 1.6,
+      "children": 4,
+      "firstRowActual": 2,
+      "physicalBounds": {
+        "start": 0,
+        "end": 2.1
+      },
+      "claimedPhysicalContact": true,
+      "yGood": 0.4,
+      "goodHits": 1,
+      "yGap": 0.81,
+      "gapHits": 0,
+      "defaultSolverStatus": true,
+      "defaultSolverPieces": 1,
+      "defaultSolverTail": 1,
+      "actualTail": 0,
+      "actualParentId": "test/part",
+      "candidateFirstId": "test/part:0",
+      "actualFirstId": "test/part/derived/panel/r0c0/whole"
+    },
+    {
+      "role": "wood",
+      "construction": "slats",
+      "w": 1.79,
+      "h": 1.6,
+      "children": 6,
+      "firstRowActual": 6,
+      "physicalBounds": {
+        "start": 0,
+        "end": 1.64
+      },
+      "claimedPhysicalContact": true,
+      "yGood": 0.8,
+      "goodHits": 1,
+      "yGap": null,
+      "gapHits": null,
+      "defaultSolverStatus": true,
+      "defaultSolverPieces": 6,
+      "defaultSolverTail": 0.15,
+      "actualTail": 0.15,
+      "actualParentId": "test/part",
+      "candidateFirstId": "test/part:0",
+      "actualFirstId": "test/part/derived/panel/r0c0/whole"
+    },
+    {
+      "role": "metal",
+      "construction": "thinRibs",
+      "w": 1.32,
+      "h": 1.6,
+      "children": 5,
+      "firstRowActual": 5,
+      "physicalBounds": {
+        "start": 0,
+        "end": 1.15
+      },
+      "claimedPhysicalContact": true,
+      "yGood": 0.8,
+      "goodHits": 1,
+      "yGap": null,
+      "gapHits": null,
+      "defaultSolverStatus": true,
+      "defaultSolverPieces": 5,
+      "defaultSolverTail": 0.17,
+      "actualTail": 0.17,
+      "actualParentId": "test/part",
+      "candidateFirstId": "test/part:0",
+      "actualFirstId": "test/part/derived/panel/r0c0/whole"
+    },
+    {
+      "role": "wood",
+      "construction": "slats",
+      "w": 0.1,
+      "h": 1.6,
+      "children": 1,
+      "firstRowActual": 1,
+      "physicalBounds": {
+        "start": 0,
+        "end": 0.1
+      },
+      "claimedPhysicalContact": true,
+      "yGood": 0.8,
+      "goodHits": 1,
+      "yGap": null,
+      "gapHits": null,
+      "defaultSolverStatus": false,
+      "actualTail": 0,
+      "actualParentId": "test/part",
+      "actualFirstId": "test/part/derived/panel/r0c0/whole"
+    },
+    {
+      "role": "wood",
+      "construction": "slats",
+      "w": 1.75,
+      "h": 1.6,
+      "children": 6,
+      "firstRowActual": 6,
+      "physicalBounds": {
+        "start": 0,
+        "end": 1.64
+      },
+      "claimedPhysicalContact": true,
+      "yGood": 0.8,
+      "goodHits": 1,
+      "yGap": null,
+      "gapHits": null,
+      "defaultSolverStatus": true,
+      "defaultSolverPieces": 6,
+      "defaultSolverTail": 0.11,
+      "actualTail": 0.11,
+      "actualParentId": "test/part",
+      "candidateFirstId": "test/part:0",
+      "actualFirstId": "test/part/derived/panel/r0c0/whole"
+    }
+  ],
+  "tiny": {
+    "ok": true,
+    "policy": "trim_last",
+    "parentId": "test",
+    "pieces": [
+      {
+        "id": "test:0",
+        "kind": "trimmed",
+        "start": 0,
+        "end": 0
+      }
+    ],
+    "trailingGap": 0
+  },
+  "overflow": {
+    "ok": true,
+    "construction": "solid",
+    "axis": "width",
+    "pieceCount": 1,
+    "logicalSpan": 1e+308,
+    "occupiedSpan": 1,
+    "leadingGap": 0,
+    "trailingGap": null,
+    "occupiedBounds": {
+      "start": 0,
+      "end": 1
+    },
+    "logicalBounds": {
+      "start": 1e+308,
+      "end": null
+    },
+    "hasPhysicalVoidAtEnd": true,
+    "status": "overflow_clipped"
+  }
+}
