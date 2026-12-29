@@ -1,0 +1,11 @@
+✔ only fresh real receipts, duplicate and rapid commits, undo and new branch (13.956576ms)
+✔ no untrusted unlock, no backlog on mute, suspension or close (2.415139ms)
+✔ missing device, failed oscillator and failed resume leave committed records intact (2.989821ms)
+ℹ tests 3
+ℹ suites 0
+ℹ pass 3
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 189.078254

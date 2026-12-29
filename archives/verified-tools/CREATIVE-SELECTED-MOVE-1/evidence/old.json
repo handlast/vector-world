@@ -1,0 +1,742 @@
+{
+ "gl": 0,
+ "renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+ "webgl": "WebGL 2.0 (OpenGL ES 3.0 Chromium)",
+ "cam": [
+  0.9999997170044527,
+  1.3552527156068805e-20,
+  0.0007523237432414345,
+  0,
+  0.00019977820494105264,
+  0.9640975890267877,
+  -0.2655481103706144,
+  0,
+  -0.0007253135070266751,
+  0.26554818551956844,
+  0.9640973161914628,
+  0,
+  -0.007978448577293426,
+  4.171030040715253,
+  10.605070478106091,
+  1
+ ],
+ "proj": [
+  1.3546650381863208,
+  0,
+  0,
+  0,
+  0,
+  2.0503038415792965,
+  0,
+  0,
+  0,
+  0,
+  -1.0001875175797732,
+  -1,
+  0,
+  0,
+  -0.09000843829108979,
+  0
+ ],
+ "seed": 11,
+ "preset": "day",
+ "city": [
+  [
+   "231906d3eeb423d8a2dfd7409c51b824b569cecc25e755a1fcab1dcf6278af50",
+   "83159f1accbad7f5107da2c5e1c7c40e3f197bae28d441b396a5e95bc5847e87",
+   "c5d25534076f65fd4ef4c2744c2daa465156af82a91ab17685e2aefbb5509cda",
+   "fa1431d4ac332cd09093877a4148fed1d2d5578488ad9f0eefe8a8c8711ae8a4",
+   "6f25b55771a47b162094a942f05fffbba03ef54b0fcf626836ca5281975eb361",
+   "ca3ac30322ae12e38c5e3f7ac33559e9808a1c8a39259377d3f590bbd3b688d1"
+  ],
+  [
+   "493a82fdea060c0cb7c2db2dd18e40163cef84cbcfdfcfdbd42cfa8049554b35",
+   "6f57ee9ddf2158e48c2f82d3437ba6f93d657c7865c695da968074b53815d74d",
+   "bd44d91bf2a6f189bda4038d0a55dedc938a3e8cfc9616806e71c42fcd34a6fe",
+   "338df757e11060afa8ab9cb7c118d57e0ecc643d62e093fd8426b1d6ce1184b5",
+   "274aae1ac993996037f1776553f4567257d1f4c007cdd404c41b3301f202b423",
+   "25c489d53126818dff25e687f4514bcce11c89423eb7333b9a00d33e9cd1e9f0"
+  ],
+  [
+   "594741d3369edadc36acbba77e3dda585c1a54ae2bdfadcdf9262a5de7ae1182",
+   "f09e68c6623dc9ad82c8961875b19cb8790ddc58236c188c0154e87b9dd932ba",
+   "e340ace87721ebe6b8d8cf00a62dfb2d86ea67cb66485d177cd488f1d44640b0",
+   "4abd5a00390d00183890e32eb9271963a06c43860ecde1042b0751e213287ca1",
+   "c04db20e4717b55681049df0eb04ac4fa3fa207eca49354255f7f24f494e77fe",
+   "e77286156c912232abd0cc3d5ce6583ce77946fee9c86456305e8c433bf54c01"
+  ],
+  [
+   "1a6a4270d9632531f304b1ad24b2585682132efb1de20c02e534d82100105878",
+   "d74123c8496ca3505155c4aa36d4a7c6d34def240b577e2ed36457776435ef00",
+   "9c5bc920ec83aec42f2c48184b0cdd350ff2ec17f9fed63923a1c240dc4055c7",
+   "63124a5f7aef0427d0dfa64db9d7a98e0ffb4d871a46bf4f8c3ac7febfff5f20",
+   "23592d7df6fa14e8f570356b740b2322334e7f1060a9cfab34c8ba3e3be5d073",
+   "e7dffa987f418ac699174cd98cc3892b2633824448451fe8eb56767b4be0a811"
+  ]
+ ],
+ "street": [
+  "e251dd6c375e3c07f4a63ed736d85170838934b2398a921e64b234e3a4f9725b",
+  "4a949980aa153810d26b37e0ce942e7d184737656ea373dc34686835719cb18f",
+  "609ba7ea8a8d776150d563c9b13970af1b54eea109301ff6fc8369c1bec3c504",
+  "cff8724e2c0d5c1a480d3820a62df410e75983e97ab4931a93f0d6ca44cea46a",
+  "22757d671237a6e8803d029b39dd46fce11bf5b9c9fa13c58cdb1f17e7db61b1",
+  "822d1eced8eb92bdd72b6b23be4ed4b415b38e86fa935a552ca941c8903711a3"
+ ],
+ "board": [
+  {
+   "id": "corner/背板",
+   "sourceId": "corner/背板",
+   "part": {
+    "id": "corner/背板",
+    "role": "metal",
+    "color": 2653306,
+    "poly": [
+     [
+      -1.6,
+      0.18
+     ],
+     [
+      1.6,
+      0.18
+     ],
+     [
+      1.6,
+      2.6300000000000003
+     ],
+     [
+      -1.6,
+      2.6300000000000003
+     ]
+    ],
+    "z": [
+     -0.08,
+     0.08
+    ],
+    "origin": [
+     0,
+     -0.95
+    ],
+    "yaw": 0,
+    "lod": "detail",
+    "seedVal": 0.1,
+    "meta": {
+     "yawRad": 0,
+     "widthM": 3.2,
+     "depthM": 0.16,
+     "height": 2.45,
+     "baseY": 0.18,
+     "origin": [
+      0,
+      -0.95
+     ]
+    }
+   },
+   "generation": 1,
+   "version": 1
+  },
+  {
+   "id": "corner/左柱",
+   "sourceId": "corner/左柱",
+   "part": {
+    "id": "corner/左柱",
+    "role": "wood",
+    "color": 13797961,
+    "poly": [
+     [
+      -0.09,
+      0.18
+     ],
+     [
+      0.09,
+      0.18
+     ],
+     [
+      0.09,
+      2.6300000000000003
+     ],
+     [
+      -0.09,
+      2.6300000000000003
+     ]
+    ],
+    "z": [
+     -0.09,
+     0.09
+    ],
+    "origin": [
+     -1.51,
+     0.68
+    ],
+    "yaw": 0,
+    "lod": "detail",
+    "seedVal": 0.1,
+    "meta": {
+     "yawRad": 0,
+     "widthM": 0.18,
+     "depthM": 0.18,
+     "height": 2.45,
+     "baseY": 0.18,
+     "origin": [
+      -1.51,
+      0.68
+     ]
+    }
+   },
+   "generation": 2,
+   "version": 2
+  },
+  {
+   "id": "corner/右柱",
+   "sourceId": "corner/右柱",
+   "part": {
+    "id": "corner/右柱",
+    "role": "wood",
+    "color": 13797961,
+    "poly": [
+     [
+      -0.09,
+      0.18
+     ],
+     [
+      0.09,
+      0.18
+     ],
+     [
+      0.09,
+      2.6300000000000003
+     ],
+     [
+      -0.09,
+      2.6300000000000003
+     ]
+    ],
+    "z": [
+     -0.09,
+     0.09
+    ],
+    "origin": [
+     1.51,
+     0.68
+    ],
+    "yaw": 0,
+    "lod": "detail",
+    "seedVal": 0.1,
+    "meta": {
+     "yawRad": 0,
+     "widthM": 0.18,
+     "depthM": 0.18,
+     "height": 2.45,
+     "baseY": 0.18,
+     "origin": [
+      1.51,
+      0.68
+     ]
+    }
+   },
+   "generation": 3,
+   "version": 3
+  },
+  {
+   "id": "corner/顶棚",
+   "sourceId": "corner/顶棚",
+   "part": {
+    "id": "corner/顶棚",
+    "role": "concrete",
+    "color": 14736850,
+    "poly": [
+     [
+      -1.92,
+      2.6300000000000003
+     ],
+     [
+      1.92,
+      2.6300000000000003
+     ],
+     [
+      1.92,
+      2.7900000000000005
+     ],
+     [
+      -1.92,
+      2.7900000000000005
+     ]
+    ],
+    "z": [
+     -1.21,
+     1.21
+    ],
+    "origin": [
+     0,
+     -0.1
+    ],
+    "yaw": 0,
+    "lod": "detail",
+    "seedVal": 0.1,
+    "meta": {
+     "yawRad": 0,
+     "widthM": 3.84,
+     "depthM": 2.42,
+     "height": 0.16000000000000014,
+     "baseY": 2.6300000000000003,
+     "origin": [
+      0,
+      -0.1
+     ]
+    }
+   },
+   "generation": 4,
+   "version": 4
+  },
+  {
+   "id": "corner/檐板",
+   "sourceId": "corner/檐板",
+   "part": {
+    "id": "corner/檐板",
+    "role": "tile",
+    "color": 14442561,
+    "poly": [
+     [
+      -1.92,
+      2.41
+     ],
+     [
+      1.92,
+      2.41
+     ],
+     [
+      1.92,
+      2.68
+     ],
+     [
+      -1.92,
+      2.68
+     ]
+    ],
+    "z": [
+     -0.06,
+     0.06
+    ],
+    "origin": [
+     0,
+     1.07
+    ],
+    "yaw": 0,
+    "lod": "detail",
+    "seedVal": 0.1,
+    "meta": {
+     "yawRad": 0,
+     "widthM": 3.84,
+     "depthM": 0.12,
+     "height": 0.27,
+     "baseY": 2.41,
+     "origin": [
+      0,
+      1.07
+     ]
+    }
+   },
+   "generation": 5,
+   "version": 5
+  },
+  {
+   "id": "corner/台面",
+   "sourceId": "corner/台面",
+   "part": {
+    "id": "corner/台面",
+    "role": "wood",
+    "color": 13797961,
+    "poly": [
+     [
+      -1.73,
+      1.11
+     ],
+     [
+      1.73,
+      1.11
+     ],
+     [
+      1.73,
+      1.23
+     ],
+     [
+      -1.73,
+      1.23
+     ]
+    ],
+    "z": [
+     -0.42,
+     0.42
+    ],
+    "origin": [
+     0,
+     0.56
+    ],
+    "yaw": 0,
+    "lod": "detail",
+    "seedVal": 0.1,
+    "meta": {
+     "yawRad": 0,
+     "widthM": 3.46,
+     "depthM": 0.84,
+     "height": 0.11999999999999988,
+     "baseY": 1.11,
+     "origin": [
+      0,
+      0.56
+     ]
+    }
+   },
+   "generation": 6,
+   "version": 6
+  },
+  {
+   "id": "corner/柜台",
+   "sourceId": "corner/柜台",
+   "part": {
+    "id": "corner/柜台",
+    "role": "wood",
+    "color": 13797961,
+    "poly": [
+     [
+      -1.42,
+      0.18
+     ],
+     [
+      1.42,
+      0.18
+     ],
+     [
+      1.42,
+      1.11
+     ],
+     [
+      -1.42,
+      1.11
+     ]
+    ],
+    "z": [
+     -0.26,
+     0.26
+    ],
+    "origin": [
+     0,
+     0.56
+    ],
+    "yaw": 0,
+    "lod": "detail",
+    "seedVal": 0.1,
+    "meta": {
+     "yawRad": 0,
+     "widthM": 2.84,
+     "depthM": 0.52,
+     "height": 0.9300000000000002,
+     "baseY": 0.18,
+     "origin": [
+      0,
+      0.56
+     ]
+    }
+   },
+   "generation": 7,
+   "version": 7
+  },
+  {
+   "id": "corner/墙板 8",
+   "sourceId": "corner/墙板 8",
+   "part": {
+    "id": "corner/墙板 8",
+    "role": "wood",
+    "color": 13797961,
+    "poly": [
+     [
+      -0.9,
+      0.18
+     ],
+     [
+      0.9,
+      0.18
+     ],
+     [
+      0.9,
+      1.98
+     ],
+     [
+      -0.9,
+      1.98
+     ]
+    ],
+    "z": [
+     -0.09,
+     0.09
+    ],
+    "origin": [
+     -3.9399999305664863,
+     2.3000000691040015
+    ],
+    "yaw": 0,
+    "lod": "detail",
+    "seedVal": 0.1,
+    "meta": {
+     "yawRad": 0,
+     "widthM": 1.8,
+     "depthM": 0.18,
+     "height": 1.8,
+     "baseY": 0.18,
+     "origin": [
+      -3.9399999305664863,
+      2.3000000691040015
+     ],
+     "construction": "slats"
+    }
+   },
+   "generation": 8,
+   "version": 8
+  },
+  {
+   "id": "corner/墙板 9",
+   "sourceId": "corner/墙板 9",
+   "part": {
+    "id": "corner/墙板 9",
+    "role": "tile",
+    "color": 14442561,
+    "poly": [
+     [
+      -0.9,
+      0.18
+     ],
+     [
+      0.9,
+      0.18
+     ],
+     [
+      0.9,
+      1.98
+     ],
+     [
+      -0.9,
+      1.98
+     ]
+    ],
+    "z": [
+     -0.09,
+     0.09
+    ],
+    "origin": [
+     -1.9700000114693654,
+     2.2999996542667063
+    ],
+    "yaw": 0,
+    "lod": "detail",
+    "seedVal": 0.1,
+    "meta": {
+     "yawRad": 0,
+     "widthM": 1.8,
+     "depthM": 0.18,
+     "height": 1.8,
+     "baseY": 0.18,
+     "origin": [
+      -1.9700000114693654,
+      2.2999996542667063
+     ],
+     "construction": "runningBond"
+    }
+   },
+   "generation": 9,
+   "version": 9
+  },
+  {
+   "id": "corner/墙板 10",
+   "sourceId": "corner/墙板 10",
+   "part": {
+    "id": "corner/墙板 10",
+    "role": "concrete",
+    "color": 14736850,
+    "poly": [
+     [
+      -0.9,
+      0.18
+     ],
+     [
+      0.9,
+      0.18
+     ],
+     [
+      0.9,
+      1.98
+     ],
+     [
+      -0.9,
+      1.98
+     ]
+    ],
+    "z": [
+     -0.09,
+     0.09
+    ],
+    "origin": [
+     -3.1311122861144014e-08,
+     2.299999600456921
+    ],
+    "yaw": 0,
+    "lod": "detail",
+    "seedVal": 0.1,
+    "meta": {
+     "yawRad": 0,
+     "widthM": 1.8,
+     "depthM": 0.18,
+     "height": 1.8,
+     "baseY": 0.18,
+     "origin": [
+      -3.1311122861144014e-08,
+      2.299999600456921
+     ],
+     "construction": "precast"
+    }
+   },
+   "generation": 10,
+   "version": 10
+  },
+  {
+   "id": "corner/墙板 11",
+   "sourceId": "corner/墙板 11",
+   "part": {
+    "id": "corner/墙板 11",
+    "role": "metal",
+    "color": 2653306,
+    "poly": [
+     [
+      -0.9,
+      0.18
+     ],
+     [
+      0.9,
+      0.18
+     ],
+     [
+      0.9,
+      1.98
+     ],
+     [
+      -0.9,
+      1.98
+     ]
+    ],
+    "z": [
+     -0.09,
+     0.09
+    ],
+    "origin": [
+     1.969999671533284,
+     2.2999999079829045
+    ],
+    "yaw": 0,
+    "lod": "detail",
+    "seedVal": 0.1,
+    "meta": {
+     "yawRad": 0,
+     "widthM": 1.8,
+     "depthM": 0.18,
+     "height": 1.8,
+     "baseY": 0.18,
+     "origin": [
+      1.969999671533284,
+      2.2999999079829045
+     ],
+     "construction": "openFrame"
+    }
+   },
+   "generation": 11,
+   "version": 11
+  },
+  {
+   "id": "corner/墙板 12",
+   "sourceId": "corner/墙板 12",
+   "part": {
+    "id": "corner/墙板 12",
+    "role": "glass",
+    "color": 8168125,
+    "poly": [
+     [
+      -0.9,
+      0.18
+     ],
+     [
+      0.9,
+      0.18
+     ],
+     [
+      0.9,
+      1.98
+     ],
+     [
+      -0.9,
+      1.98
+     ]
+    ],
+    "z": [
+     -0.09,
+     0.09
+    ],
+    "origin": [
+     3.9400000186370723,
+     2.299999748977978
+    ],
+    "yaw": 0,
+    "lod": "detail",
+    "seedVal": 0.1,
+    "meta": {
+     "yawRad": 0,
+     "widthM": 1.8,
+     "depthM": 0.18,
+     "height": 1.8,
+     "baseY": 0.18,
+     "origin": [
+      3.9400000186370723,
+      2.299999748977978
+     ],
+     "construction": "glazedFrame"
+    }
+   },
+   "generation": 12,
+   "version": 12
+  }
+ ],
+ "revision": 12,
+ "selected": "corner/墙板 12",
+ "manual": [
+  "5bd64779927ddf4ff7ab7528a0716bc99ba7de28222db653b523785f4d7e2907",
+  "94e255007e812f18025802cf94f8af505236f8c9ca6bb97d9ac2ab7b3e439994",
+  "a82cf9e93dbabb8e54fee842d1cf40a24b6a2697e84fd710fa70cfdc013df514",
+  "3e9988749adfbfe71c7800be22778605b3b26815052c6c1f44342190605c7680",
+  "8cbd6a024aebada5cfe5db0b91f15355043604723c4ec9871e74c5c625c4cb86",
+  "995688e7b56d0428e40058f3f22b257c2ba9f354f5bb77ee5d31ca0e6333a624"
+ ],
+ "shadow": "b8e9f0e025c510aec4ea4cf9865be0541d95e1464c0b899c9174bd07f7a8b08a",
+ "direct": [
+  [
+   5,
+   9,
+   4
+  ],
+  [
+   1,
+   0.8879231178794776,
+   0.6938717612856897
+  ],
+  2.15
+ ],
+ "ambient": [
+  [
+   0.7912979403281551,
+   0.9215818562755338,
+   1
+  ],
+  [
+   1,
+   0.8069522576650873,
+   0.6307571363387763
+  ],
+  1.55
+ ],
+ "pixels": "7a1d85bfdd8c7411bb36378c20cdbec9820c64ea86c4cfa915573a26d83aa749"
+}

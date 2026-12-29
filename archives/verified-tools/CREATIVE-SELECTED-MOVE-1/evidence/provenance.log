@@ -1,0 +1,18 @@
+818d1839005d439baa48f4f569a54dc105c39c95 web/tw-buildings/city/editor/pointer_viewport_ray.mjs
+e1b0b29f490b8d740012e41c98d6f02f2f41c4b9 web/tw-buildings/city/editor/plane_drag_metric.mjs
+214bb6810a12cea88caaa40557340391d4c7e932 web/tw-buildings/city/editor/pointer_transaction_events.mjs
+88c84217f63c3952b02493519bfbc5e900b3f262 web/tw-buildings/city/editor/orbit_edit_arbitration.mjs
+45a271eef78b8616dd4b3505aeb7795e4da46706 research/vw_636/manualPartMove.mjs
+ddfc2311bba63305314857c81d997e4e9efcac68 research/vw_636/manualPartTransaction.mjs
+f0da04bd2f15acde9d95ba84659b63bfad0c02323cea1ba15d97b414a3c2b09c  ../../.chains-work/EDITOR-GESTURE-1/forward.patch
+0ebe7819b87d24fd417fb314233e2316bd49116dad3e7bc2eb92015553f2c2f7  root-research/vw-creative-move-access.py
+0ebe7819b87d24fd417fb314233e2316bd49116dad3e7bc2eb92015553f2c2f7  workspace/creative-selected-move-joint-1/out/replay/vw-creative-move-access.py
+workspace/creative-touch-commit-joint-1/out
+51
+workspace/creative-touch-commit-joint-1/out-r2
+48
+ tools/creative_corner/README.md         |   6 ++
+ tools/creative_corner/app.mjs           |  19 +++-
+ tools/creative_corner/index.html        |   3 +-
+ tools/creative_corner/selected_move.mjs | 174 ++++++++++++++++++++++++++++++++
+ 4 files changed, 200 insertions(+), 2 deletions(-)

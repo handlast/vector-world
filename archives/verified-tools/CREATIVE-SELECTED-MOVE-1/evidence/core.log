@@ -1,0 +1,29 @@
+{"status":"VW-636_PASS","threeRevision":"180","elapsedMs":62.11,"positive":{"emptyCanvasTris":0,"cityLintelTris":12,"twoPartTris":24,"A1PosSha":"81a8e7c9e4abc4ad924c4f59751a3bdd311eb545c41d8b76a6ac25423410fac8","BPosSha":"bebdb0cbc32cab0d93c53ec7e617bc09066ba6a114208ff9a680aededfcff93a","A2PosSha":"81a8e7c9e4abc4ad924c4f59751a3bdd311eb545c41d8b76a6ac25423410fac8","neighborUnchanged":true,"undoRestoredExact":true},"negativeCount":18}
+✔ research/vw_636/test_vw636.mjs (344.441234ms)
+VW-593 positive elapsed: 108.40 ms
+✔ VW-593 positive: offset canvas, different aspects/DPR map same projected world point consistently (111.395363ms)
+✔ VW-593 negative: empty rect, NaN pointer, outside canvas, stale revision, aspect mismatch rejected (0.54154ms)
+✔ VW-593 tooth check: invalid negative DPR must be caught (0.178195ms)
+✔ VW-593 rework: missing/mismatched viewportRevision and rect.revision strictly rejected (0.413579ms)
+VW-596 positive elapsed: 4.91 ms
+✔ VW-596 positive: oblique ground plane & rotated facade plane preserve initial grab offset (7.937198ms)
+✔ VW-596 negative: behind camera, near-parallel ray, zero normal, host bounds violation rejected (0.861503ms)
+✔ VW-596 rework: non-finite/inverted bounds rejected and bounds snapshot is frozen (0.734734ms)
+VW-597 positive elapsed: 1.71 ms
+✔ VW-597 positive: pointerdown captures, move previews only, pointerup commits exactly once (4.387844ms)
+✔ VW-597 negative: foreign pointerId, duplicate up, cancel/Escape/lostcapture/detach, late move rejected (0.762937ms)
+✔ VW-597 tooth check: stale revision on pointermove auto-cancels instead of committing (0.273866ms)
+✔ VW-597 rework: NaN pointer coords and missing rev rejected at both down and up (0.453414ms)
+✔ VW-597 R2: re-entrant pointerUp inside onRelease cannot double-commit (0.400885ms)
+VW-598 positive elapsed: 6.16 ms
+✔ VW-598 positive: real OrbitControls locked during edit drag, restored on up, trailing click suppressed (9.147168ms)
+✔ VW-598 negative: pre-disabled orbit stays disabled, right-click/secondary touch/foreign pointer/dispose cleanup (1.529821ms)
+✔ VW-598 rework: cancel clears click suppression; foreign pointer click never swallowed (0.655154ms)
+ℹ tests 16
+ℹ suites 0
+ℹ pass 16
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 428.842174

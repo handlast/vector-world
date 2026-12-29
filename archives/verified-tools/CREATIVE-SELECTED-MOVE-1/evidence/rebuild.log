@@ -1,0 +1,22 @@
+A1 d33cdacae8309b52054dc778c1ea2c7d741a9c29
+36 1500463
+(node:51) ExperimentalWarning: VM Modules is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+d4efe0f8acb9010cab7601bdc980fc8c62fdb4be514621c63b0a6ded1c98a7db  workspace/creative-selected-move-joint-1/check.TCmq6d/Vector-World-Corner.html
+../baseline.html: OK
+B 13c53c12c42becc8a759a51393c0c955a0031da3
+40 1535553
+(node:70) ExperimentalWarning: VM Modules is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+89bd4af92e59a7df41f7fd6369ccc67be7edaa6cc388de529812cfee91654fb0  workspace/creative-selected-move-joint-1/check.TCmq6d/out/Vector-World-Corner.html
+A2 d33cdacae8309b52054dc778c1ea2c7d741a9c29
+36 1500463
+(node:87) ExperimentalWarning: VM Modules is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+d4efe0f8acb9010cab7601bdc980fc8c62fdb4be514621c63b0a6ded1c98a7db  workspace/creative-selected-move-joint-1/check.TCmq6d/A2/Vector-World-Corner.html
+B 13c53c12c42becc8a759a51393c0c955a0031da3
+40 1535553
+(node:104) ExperimentalWarning: VM Modules is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+89bd4af92e59a7df41f7fd6369ccc67be7edaa6cc388de529812cfee91654fb0  workspace/creative-selected-move-joint-1/check.TCmq6d/out/Vector-World-Corner.html
+byte-identical A1 and A2, B matches delivery twice

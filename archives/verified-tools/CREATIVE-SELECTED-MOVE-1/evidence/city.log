@@ -1,0 +1,101 @@
+(node:30) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("./tools/vw138_three_loader.mjs", pathToFileURL("./")); register("./tools/vw138_three_loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ blank VW-162 template is schema-valid and honestly marked WAIT_INPUT/UNTESTED (8.0545ms)
+✔ rejects forbidden FPS metric keys (enforces ms-only) (2.871568ms)
+✔ allows fpsAim flag name without false positive FPS rejection (1.1046ms)
+✔ rejects exposing internal experimental templates or pre-locking style (3.245052ms)
+✔ rejects claiming reference image or design mockup as runtime visual proof (2.084125ms)
+✔ rejects playability PASS or GPU PASS without live verification (1.67242ms)
+✔ enforces all 6 rubric dimensions and objective metric when PASS (0.958316ms)
+✔ counterfeit all-PASS record rejects missing evidence, wrong baseline, URL, and negative timing (1.322571ms)
+✔ route must be exact real Ward and only change switch; partial failure is not success (3.698074ms)
+✔ a structurally complete self-report can only be READY_REVIEW, never PASS (1.700703ms)
+(node:31) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("./tools/vw138_three_loader.mjs", pathToFileURL("./")); register("./tools/vw138_three_loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+{"seed":11,"buildMs":1500.4,"members":13817,"occluders":69,"placements":421,"duplicateLegacyVolumeLabels":39,"triangles":170156}
+{"seed":23,"buildMs":1048.3,"members":13753,"occluders":72,"placements":318,"duplicateLegacyVolumeLabels":42,"triangles":169388}
+{"seed":47,"buildMs":831.6,"members":13236,"occluders":71,"placements":320,"duplicateLegacyVolumeLabels":41,"triangles":163184}
+{"vehicleRays":17,"oldReturnedStreet":17,"cpuProjectMedianMs":1.4930629999998928,"cpuProjectMaxMs":4.324534999999742}
+{"removed":"nw_01/gf/front/col1","depth":0.8000001144409161,"nextSurface":"nw_01/core/main","nextDepth":1.276904983520506,"neighbor":"nw_01/gf/front/col2","blockTriangles":[37356,22416,37356],"generation":2,"presentedPixels":"UNKNOWN","authority":"DISPLAY_ONLY"}
+{"vehiclePart":"tpl/lamp","siblingVehiclePart":"tpl/lamp","canopyCPUHit":true}
+✔ tuple boundaries; every real surface and every non-rendered volume is unique (3579.385593ms)
+✔ all 17 vehicles: distance agrees with separate Three transformed template raycast; street remains underneath (1004.424636ms)
+✔ held hits/callbacks are single-use; LOD, unload and revisit cannot reinsert removed triangles or erase the neighbor (1885.122991ms)
+✔ per-instance subpart deletion does not delete the shared mesh, and unsupported pixel reports cannot change flags (696.371693ms)
+(node:32) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("./tools/vw138_three_loader.mjs", pathToFileURL("./")); register("./tools/vw138_three_loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ createCity and material uniforms: night (163.150192ms)
+✔ createCity and material uniforms: day (161.149795ms)
+✔ createCity and material uniforms: dusk (112.944091ms)
+✔ createCity and material uniforms: neutral_clear_day (127.590497ms)
+✔ createCity and material uniforms: warm_oblique_dusk (156.917701ms)
+✔ A/B/A on the same city restores depth bytes and keeps geometry and material identities (897.151426ms)
+✔ unknown, prototype, empty and coercible keys fail without changing the city (366.690406ms)
+✔ frozen, disjoint vectors including inherited day and dusk colours (1.268971ms)
+✔ reject invalid preset authoring inputs at publication (0.647248ms)
+✔ failed bake, malformed payload and commit failure keep the live light and release candidates (140.64813ms)
+✔ throwing retired texture listener is separate from commit (151.795548ms)
+(node:38) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("./tools/vw138_three_loader.mjs", pathToFileURL("./")); register("./tools/vw138_three_loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ city measurement cannot count a warm-up GPU timer carried over from a prior frame (4.658875ms)
+✔ city window reset is valid without a GPU timer extension (0.79118ms)
+(node:44) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("./tools/vw138_three_loader.mjs", pathToFileURL("./")); register("./tools/vw138_three_loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ district plan produces 30 contiguous non-overlapping lots with nested 1/10/30 slices and all 5 archetypes (7.700604ms)
+✔ unified parametric grammar builds real vector members across all 5 archetypes and 3 seeds (177.726193ms)
+✔ streetscape generates unified roads, sidewalks, crosswalks, streetlights, trees, vehicles, and facilities (3.251985ms)
+✔ determinism across same seed and controlled variation across seeds 11, 23, 47 (2903.272786ms)
+✔ LOD/detail toggle updates only index buffer drawRange without re-uploading vertices (267.990081ms)
+✔ district volume bakes (shadow, coarse 3D AO, 2D urban light field) are fast, finite, and bounded (162.474849ms)
+✔ feature flags parseOff and flagString round-trip for every FEATURES key (0.82298ms)
+✔ city entry defaults missing, empty and invalid query parameters without treating an explicit zero as missing (0.560164ms)
+✔ varying display count never replaces an existing facade, roof or building (64.624445ms)
+✔ a real ray at the intersection does not pick hidden street geometry (146.902547ms)
+(node:45) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("./tools/vw138_three_loader.mjs", pathToFileURL("./")); register("./tools/vw138_three_loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ target samples exist in sources.json (1.340806ms)
+✔ lakeside_cottage: finish pipeline never mutates compose(src, 11) output (63.43222ms)
+✔ lakeside_cottage: ray clearance across all openings, solid jamb walls, and both roof slopes (93.969396ms)
+✔ lakeside_cottage: clearOfOpenings negative control rejects parts inside real doorway and window (43.855298ms)
+✔ lakeside_cottage: determinism across same seed (11) and controlled variation for seed (17) (85.42971ms)
+✔ lakeside_cottage: semantic roles map cleanly and linear albedos stay within (0, 0.75] (45.590326ms)
+✔ lakeside_cottage: lights respect MAX_LIGHTS <= 16 and rooms match layer bounds (16.639639ms)
+✔ lakeside_cottage: category toggle shrinks draw range to exact base tris without vertex re-upload (27.238301ms)
+✔ lakeside_cottage: CPU bakes (bakeSunDepth, bakeAO) produce finite bounded grids (172.638255ms)
+✔ gable_inn_2f: finish pipeline never mutates compose(src, 11) output (26.359265ms)
+✔ gable_inn_2f: ray clearance across all openings, solid jamb walls, and both roof slopes (25.666817ms)
+✔ gable_inn_2f: clearOfOpenings negative control rejects parts inside real doorway and window (28.866195ms)
+✔ gable_inn_2f: determinism across same seed (11) and controlled variation for seed (17) (182.700854ms)
+✔ gable_inn_2f: semantic roles map cleanly and linear albedos stay within (0, 0.75] (71.909766ms)
+✔ gable_inn_2f: lights respect MAX_LIGHTS <= 16 and rooms match layer bounds (43.877148ms)
+✔ gable_inn_2f: category toggle shrinks draw range to exact base tris without vertex re-upload (26.970818ms)
+✔ gable_inn_2f: CPU bakes (bakeSunDepth, bakeAO) produce finite bounded grids (170.843084ms)
+✔ feature flags parseOff and flagString round-trip for every FEATURES key (0.672046ms)
+(node:51) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("./tools/vw138_three_loader.mjs", pathToFileURL("./")); register("./tools/vw138_three_loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ lakeside_cottage same source, separate roof/room/opening geometry (84.364505ms)
+✔ gable_inn_2f same source, separate roof/room/opening geometry (68.374674ms)
+✔ oracle rejects a filled entrance, missing roof, and cross-owner identity; novel seed/layout (49.92626ms)
+(node:52) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("./tools/vw138_three_loader.mjs", pathToFileURL("./")); register("./tools/vw138_three_loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ TW live bridge reuses existing TW city presets and defaults to night (2.804802ms)
+✔ maps formal renderer material families to TW semantic roles and keeps water/foliage native (0.469845ms)
+✔ GLSL snippet enforces zero extra textures, cut-face guard, and rollback blend (1.150658ms)
+✔ bindToMaterial is idempotent and supports A/B/A toggle and preset switch (0.984474ms)
+✔ live wiring respects Ward default and explicit disable and never binds to actorLayer or fractures (4.861457ms)
+ℹ tests 63
+ℹ suites 0
+ℹ pass 63
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 7679.539497

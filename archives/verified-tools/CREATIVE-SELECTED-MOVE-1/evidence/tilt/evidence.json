@@ -1,0 +1,183 @@
+[
+  [
+    "desktop beam on true elevated host with tilt handle",
+    true,
+    null
+  ],
+  [
+    "actual negative tilt preview source differs, anchor/host fixed and no write",
+    true,
+    {
+      "angleRad": -0.5235987755982983,
+      "corners": [
+        [
+          1.2215391690303703,
+          1.5599999999999987,
+          -1.5500003645498128
+        ],
+        [
+          3.300000138113024,
+          0.3600000000000001,
+          -1.5500003645498128
+        ],
+        [
+          1.3715391690303702,
+          1.8198076211353305,
+          -1.5500003645498128
+        ],
+        [
+          3.4500001381130234,
+          0.6198076211353318,
+          -1.5500003645498128
+        ],
+        [
+          1.2215391690303703,
+          1.5599999999999987,
+          -1.250000364549813
+        ],
+        [
+          3.300000138113024,
+          0.3600000000000001,
+          -1.250000364549813
+        ],
+        [
+          1.3715391690303702,
+          1.8198076211353305,
+          -1.250000364549813
+        ],
+        [
+          3.4500001381130234,
+          0.6198076211353318,
+          -1.250000364549813
+        ]
+      ],
+      "axis": {
+        "x": [
+          0.866025403784439,
+          -0.4999999999999994,
+          0
+        ],
+        "y": [
+          0.4999999999999995,
+          0.8660254037844388,
+          0
+        ],
+        "z": [
+          0,
+          0,
+          1
+        ]
+      },
+      "dimensions": {
+        "widthM": 2.4,
+        "height": 0.3000000000000001,
+        "depthM": 0.3
+      },
+      "lowestY": 0.3600000000000001,
+      "topY": 1.8198076211353305,
+      "lowestCenter": [
+        3.300000138113024,
+        0.3600000000000001,
+        -1.400000364549813
+      ],
+      "topCenter": [
+        1.3715391690303702,
+        1.8198076211353305,
+        -1.400000364549813
+      ],
+      "center": [
+        2.3357696535716967,
+        1.0899038105676653,
+        -1.400000364549813
+      ],
+      "handles": {
+        "x": [
+          3.3750001381130237,
+          0.48990381056766596,
+          -1.250000364549813
+        ],
+        "y": [
+          2.410769653571697,
+          1.219807621135331,
+          -1.250000364549813
+        ],
+        "z": [
+          2.260769653571697,
+          0.9599999999999994,
+          -1.250000364549813
+        ]
+      }
+    }
+  ],
+  [
+    "tilt release no commit, suggestion paused",
+    true,
+    null
+  ],
+  [
+    "true yaw combines with real inclination, same lowest contact",
+    true,
+    null
+  ],
+  [
+    "true tilted local width resized in virtual stage without losing support",
+    true,
+    null
+  ],
+  [
+    "actual tilted resized beam exact source spec and six buffers one commit",
+    true,
+    null
+  ],
+  [
+    "selected tilt preview no commit",
+    true,
+    null
+  ],
+  [
+    "selected tilt one transaction and lowest contact retained",
+    true,
+    null
+  ],
+  [
+    "selected tilt undo exact source geometry",
+    true,
+    null
+  ],
+  [
+    "desktop no page errors/network",
+    true,
+    [
+      [],
+      []
+    ]
+  ],
+  [
+    "touch true elevated beam tilt handle visible",
+    true,
+    null
+  ],
+  [
+    "touch upward drag actual nonhorizontal tilt only ghost",
+    true,
+    null
+  ],
+  [
+    "touch local size on actual tilted source same lowest anchor",
+    true,
+    null
+  ],
+  [
+    "touch explicit tilted resized commit exact six buffers",
+    true,
+    null
+  ],
+  [
+    "touch no page errors/network",
+    true,
+    [
+      [],
+      []
+    ]
+  ]
+]

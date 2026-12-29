@@ -1,0 +1,306 @@
+diff --git b/tools/creative_corner/README.md a/tools/creative_corner/README.md
+index 09ada73b6b09d940a57d884d3b566aeda8337d4e..27bf207276bdfc09efc74aa57949f54dc3b2e4ba 100644
+--- b/tools/creative_corner/README.md
++++ a/tools/creative_corner/README.md
+@@ -135,9 +135,3 @@ Run standalone acceptance with local Chromium: CORNER_HTML=/path/to/HTML CHROME=
+ 仅 commitPlacement 创建成功后将账本回执交给 placement_sound.mjs。回执 version 是本次递增修订号，也作为音色微调种子。只有当前回执能触发，预览、撤销及编辑不触发。同一音频上下文共用限幅输出，最多同时保留 16 个短音，满时释放最早的。静音释放上下文，关闭入口后永久停用。浏览器暂停时仅由真实手势尝试恢复，150 ms 超时释放，没有等待播放的事务。未运行期间的建造仍有效。getAppearanceFeedback 的 audioPlays 只计运行中已成功安排的短音，不能据此证明扬声器出声。
+ 
+ 在仓根运行 `node --test tools/creative_corner/placement_sound.test.mjs` 检查实际账本回执、重复触发与故障隔离。此单测使用音频替身。真实 Web Audio 波形和设备听感需分别验收。
+-
+-### 移动已选构件
+-
+-先点选一个构件，再点底栏「移动」。按住这个构件的可见表面拖动，沿抓取点所在的水平面预览，松开应用一次。原地松开、拖回原位、移出工作区或按 Esc 取消。未抓住时可再点「移动」退出。旋转面板打开时请先应用或取消旋转。普通选择模式仍可拖动观察。
+-
+-高度和倾斜不变，以构件最低边或底面中心的水平投影是否仍在平台内为准，允许局部悬出和有意重叠。只移动这一个父件及其构法子件，其他构件不会跟随。未检查承重、连接或碰撞。移动高处构件后可能悬空，可用撤销恢复。
+diff --git b/tools/creative_corner/app.mjs a/tools/creative_corner/app.mjs
+index 3c206bbb49f1c8ec32e6c5830c3b4fda9bcb1ee5..9ce492ccbd74b2931126c1aebcce4495d24ded46 100644
+--- b/tools/creative_corner/app.mjs
++++ a/tools/creative_corner/app.mjs
+@@ -1,5 +1,4 @@
+ import * as T from 'three';
+-import {bindSelectedMove} from './selected_move.mjs';
+ import {bindButtonActions} from './button_action.mjs';
+ import {createPlacementSound} from './placement_sound.mjs';
+ import {OrbitControls} from '../../web/vendor/three/examples/jsm/controls/OrbitControls.js';
+@@ -353,9 +352,7 @@ function setLeader(axis,projected,xy){
+ function updateHandles(){
+   if(!baked)return;
+   const controlsBox=$('selected-rotation-tools'),leaders=$('selected-leaders');
+-  $('move-selected').hidden=placing;
+-  $('move-selected').disabled=!!(rotationOpen||resizing||selectedGesture);
+-  const visible=!placing&&!move.enabled&&board.has(selected);
++  const visible=!placing&&board.has(selected);
+   controlsBox.hidden=!visible;leaders.style.display=visible?'':'none';
+   for(const el of handleEls)el.hidden=!visible;
+   if(!visible){selectedLayout=null;$('measure').hidden=true;return;}
+@@ -677,7 +674,6 @@ for(const handle of handleEls){
+   on(handle,'lostpointercapture',()=>{if(resizing){stopResize(false);draw();}});
+ }
+ function cancel() {
+-  move.cancel();
+   stopDirectSize(false);closeSizePanel(false);stopDirectRotation(false);closeRotation(false);cameraMode=false;lastPlacement=null;directReset=null;tiltReset=null;sizeReset=null;suggestion=null;adoptedSuggestion=null;approachingGhostTools=false;
+   finishAppearance();
+   if(touchId!==null){try{if(canvas.hasPointerCapture(touchId))canvas.releasePointerCapture(touchId);}catch{}touchId=null;}
+@@ -821,7 +817,6 @@ function undo() {
+ on($('undo'),'click',undo);
+ on($('parts'),'change',()=>{cancel(); selected=$('parts').value; sync(); tell('');});
+ on(lighting,'change',()=>{
+-  move.cancel();
+   let result;
+   try { result=changeLighting(lighting.value); }
+   catch {
+@@ -844,7 +839,6 @@ on($('street'),'click',()=>{cancel(); view(true); tell('街面观察 · 拖动
+ on($('home'),'click',()=>{cancel(); view(); tell('');});
+ on($('select-mode'),'click',()=>{cancel();tell('');draw();});
+ function chooseBlueprint(item){
+-  move.cancel();
+   if (placing && blueprint.id===item.id) { cancel(); tell('已取消放置'); draw(); return; }
+   stopDirectSize(false);closeSizePanel(false);stopDirectRotation(false);closeRotation(false);stopResize(false);cameraMode=false;controls.enabled=true;directReset=null;tiltReset=null;sizeReset=null;suggestion=null;adoptedSuggestion=null;approachingGhostTools=false;
+   blueprint=item;blueprintDims=dimsFrom(item);
+@@ -1028,7 +1022,6 @@ function updateHover(e){
+   hover=mouseOnCanvas(e)?{clientX:e.clientX,clientY:e.clientY,buttons:e.buttons}:null;
+ }
+ function openRotationKind(kind){
+-  move.cancel();
+   if(selectedGesture)return;
+   if(rotationOpen){if(rotationKind===kind){closeRotation(true);draw();return;}closeRotation(true);}
+   if(directSize||directRotation)return;if(sizePanelState)closeSizePanel(sizePanelState.valid);
+@@ -1053,13 +1046,6 @@ function toggleCameraMode(){
+   else{restorePlacementAnchor();tell('建造模式 · 继续移动构件虚影');}
+   rotationUi();draw();
+ }
+-const move=bindSelectedMove({
+-  on,canvas,camera,controls,board,manual,platform,selectButton:$('select-mode'),button:$('move-selected'),
+-  draw,tell,outline,drawEdges,clearEdges,commitChecked,refresh,
+-  read:()=>({selected,baked,city,ready:!closed&&!placing&&!rotationOpen&&!resizing&&!selectedGesture&&
+-    !pointer&&board.has(selected)&&revision===board.revision&&head===board.historyHead})
+-});
+-export function getMovePreview(){return move.preview;}
+ // Hiding the rotation panel exposes canvas under a stationary cursor. That
+ // DOM-induced pointerenter is not an intent to move the world anchor.
+ on(document,'pointermove',e=>{if(e.pointerType!=='touch')lastScreenPointer={x:e.clientX,y:e.clientY};},true);
+@@ -1112,7 +1098,6 @@ bindButtonActions({
+     [$('cancel-placement'),()=>{cancel();tell('已取消');draw();}],
+     [$('rotation-apply'),()=>{if(rotationOpen){closeRotation(true);draw();}}],
+     [$('rotation-cancel'),()=>{if(rotationOpen){closeRotation(false);draw();tell('已取消旋转');}}],
+-    [$('move-selected'),()=>{finishAppearance();move.toggle();}],
+     [$('camera-tool'),toggleCameraMode]
+   ])
+ });
+@@ -1140,7 +1125,6 @@ on(canvas,'pointerup',e=>{
+   if(rotationOpen)closeRotation(false);
+   const h=hit(e);
+   if(h?.object===manual){
+-    move.cancel();
+     selected=baked.memberAt(h);sync();tell('已选中'+selected.split('/')[1]);
+   }else tell('点击手建构件选中，或先选下方建造工具');
+ },true);
+@@ -1159,7 +1143,6 @@ const observer=new ResizeObserver(size);
+ observer.observe(canvas);
+ export function close() {
+   if (closed) return;
+-  move.close();
+   stopDirectSize(false);closeSizePanel(false);stopDirectRotation(false);closeRotation(false);finishAppearance();
+   closed=true;
+   sound.close();
+diff --git b/tools/creative_corner/index.html a/tools/creative_corner/index.html
+index a97709a872d781150b89d17d2d5e4c633917a9d2..9152fb5710f30c4352612b30a7ab124dd6775557 100644
+--- b/tools/creative_corner/index.html
++++ a/tools/creative_corner/index.html
+@@ -115,7 +115,6 @@ body:has(#material-note:not([hidden])) #selection{bottom:181px}body:has(#materia
+ @media(max-width:380px){#selected-rotation-tools button{gap:3px;padding:4px 6px;font-size:10px}}
+ #construction-select{height:33px;padding:3px 5px;max-width:112px;font-size:11px;background:#fffdf5}.construction-label{font-size:10px;white-space:nowrap;color:#625e50}
+ @media(max-width:560px){#tools .utility-row{gap:3px;flex-wrap:nowrap}#construction-select{max-width:94px;padding:2px;font-size:10px}.construction-label{display:none}#tools .label-tool{min-width:35px;padding:2px 3px}}
+-#tools #move-selected[aria-pressed=true]{color:white;background:#537340;border-color:#435e34}
+ </style>
+ <script type="importmap">{"imports":{"three":"../../web/vendor/three/build/three.module.min.js"}}</script>
+ </head>
+@@ -145,7 +144,7 @@ body:has(#material-note:not([hidden])) #selection{bottom:181px}body:has(#materia
+ <div class="sep"></div><button id="undo" class="tool" disabled title="撤销" aria-label="撤销"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5-5 5 5 5M4 10h10a6 6 0 0 1 6 6v2"/></svg><span>撤销</span></button>
+ </div>
+ <div class="tool-row"><span class="row-label">材质</span><div id="finish" role="group" aria-label="构件材质"></div></div>
+-<div class="tool-row utility-row"><label class="construction-label" for="construction-select">构法</label><select id="construction-select" aria-label="构法"></select><button id="rotate" class="tool label-tool" aria-pressed="false" title="旋转构件" aria-label="旋转构件"><svg viewBox="0 0 24 24"><path d="M5 11a7 7 0 1 1 2 6M3 6v5h5M11 12h4v4h-4z"/></svg><small>水平</small></button><button id="tilt" class="tool label-tool" aria-pressed="false" title="局部纵面倾斜" aria-label="局部纵面倾斜"><svg viewBox="0 0 24 24"><path d="M4 20 20 8M6 16 3 19 6 22M18 12l3-3-3-3M12 3v6"/></svg><small>倾斜</small></button><button id="move-selected" class="tool label-tool" aria-pressed="false" aria-label="移动选中构件" title="开启后拖动选中件，保持高度"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v20M2 12h20M8 6l4-4 4 4M8 18l4 4 4-4M6 8l-4 4 4 4M18 8l4 4-4 4"/></svg><small>移动</small></button><button id="camera-tool" hidden class="tool label-tool" aria-pressed="false" title="转动视角" aria-label="转动视角"><svg viewBox="0 0 24 24"><path d="M3 7h4l2-2h6l2 2h4v12H3z"/><circle cx="12" cy="13" r="4"/></svg><small>转视角</small></button><button id="suggest-mode" class="tool label-tool" hidden aria-pressed="true" aria-label="切换几何建议"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 2.5 6.5L21 12l-6.5 2.5L12 21l-2.5-6.5L3 12l6.5-2.5z"/></svg><small>建议开</small></button></div>
++<div class="tool-row utility-row"><label class="construction-label" for="construction-select">构法</label><select id="construction-select" aria-label="构法"></select><button id="rotate" class="tool label-tool" aria-pressed="false" title="旋转构件" aria-label="旋转构件"><svg viewBox="0 0 24 24"><path d="M5 11a7 7 0 1 1 2 6M3 6v5h5M11 12h4v4h-4z"/></svg><small>水平</small></button><button id="tilt" class="tool label-tool" aria-pressed="false" title="局部纵面倾斜" aria-label="局部纵面倾斜"><svg viewBox="0 0 24 24"><path d="M4 20 20 8M6 16 3 19 6 22M18 12l3-3-3-3M12 3v6"/></svg><small>倾斜</small></button><button id="camera-tool" hidden class="tool label-tool" aria-pressed="false" title="转动视角" aria-label="转动视角"><svg viewBox="0 0 24 24"><path d="M3 7h4l2-2h6l2 2h4v12H3z"/><circle cx="12" cy="13" r="4"/></svg><small>转视角</small></button><button id="suggest-mode" class="tool label-tool" hidden aria-pressed="true" aria-label="切换几何建议"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 2.5 6.5L21 12l-6.5 2.5L12 21l-2.5-6.5L3 12l6.5-2.5z"/></svg><small>建议开</small></button></div>
+ <div id="material-note" hidden>玻璃：创作透视预览，非物理折射</div>
+ </div>
+ <div id="touch-actions" hidden><button id="cancel-placement">取消</button><button id="confirm-placement" disabled>✓ 建造</button></div>
+diff --git b/tools/creative_corner/selected_move.mjs a/tools/creative_corner/selected_move.mjs
+deleted file mode 100644
+index 2454fa8f10e718a4b661eb04547d829646479e3a..0000000000000000000000000000000000000000
+--- b/tools/creative_corner/selected_move.mjs
++++ /dev/null
+@@ -1,174 +0,0 @@
+-// Horizontal drag of the selected parent on the existing creative mesh.
+-import {Box3} from 'three';
+-import {pointerToCameraRay} from '../../web/tw-buildings/city/editor/pointer_viewport_ray.mjs';
+-import {createPlaneDragSession,updatePlaneDragMetric} from '../../web/tw-buildings/city/editor/plane_drag_metric.mjs';
+-import {createPointerTransactionController} from '../../web/tw-buildings/city/editor/pointer_transaction_events.mjs';
+-import {createOrbitEditArbitrator} from '../../web/tw-buildings/city/editor/orbit_edit_arbitration.mjs';
+-import {manualTiltFrame} from './manual_tilt.mjs';
+-import {bakeCreativeParts} from './creative_material_consumer.mjs';
+-
+-function horizontalDraft(board,record,rev,dxM,dzM){
+-  const {id,part,version}=record;
+-  const options={expectedRevision:rev,expectedVersion:version};
+-  const ticket=board.previewMove(id,{dxM,dzM},options);
+-  // VW-636 remeasures the sloping edges. Even 1 ULP of dimension drift
+-  // could change a family subdivision. Retain the source metadata verbatim.
+-  const moved=ticket.part;
+-  if(['widthM','height','depthM','baseY'].every(k=>moved.meta[k]===part.meta[k]))return ticket;
+-  ticket.cancel();
+-  return board.previewControlledEdit(id,{...options,op:'move',
+-    transform:()=>({...moved,meta:{...part.meta,origin:moved.origin}})});
+-}
+-
+-export function bindSelectedMove({on,canvas,camera,controls,board,manual,platform,selectButton,button,
+-  read,draw,tell,outline,drawEdges,clearEdges,commitChecked,refresh}){
+-  let enabled=false,drag=null;
+-  const orbit=createOrbitEditArbitrator({orbitControls:controls,camera,isEditHit:()=>!!drag});
+-  function mode(value){
+-    enabled=value;
+-    button.setAttribute('aria-pressed',String(value));
+-    selectButton.setAttribute('aria-pressed',String(!value));
+-    canvas.style.cursor=value?'move':'grab';
+-  }
+-  function signature(){
+-    const r=canvas.getBoundingClientRect();
+-    camera.updateMatrixWorld();
+-    return [r.left,r.top,r.width,r.height,canvas.width,canvas.height,devicePixelRatio,
+-      ...camera.matrixWorld.elements,...camera.projectionMatrix.elements].join('/');
+-  }
+-  function ray(x,y){
+-    return pointerToCameraRay({clientX:x,clientY:y,camera,rect:canvas.getBoundingClientRect()});
+-  }
+-  function current(g){
+-    const state=read();
+-    return enabled && drag===g && state.ready && g.record.id===state.selected &&
+-      board.revision===g.rev && board.historyHead===g.head && board.get(state.selected)===g.record &&
+-      state.baked===g.baked && manual.geometry===(g.preview?.geometry??g.baked.geometry) &&
+-      g.view===signature();
+-  }
+-  function restore(g){
+-    if(g.preview){
+-      if(manual.geometry===g.preview.geometry)manual.geometry=g.baked.geometry;
+-      g.preview.geometry.dispose();g.preview=null;
+-    }
+-    clearEdges();outline.visible=true;
+-  }
+-  function finish(commit,message){
+-    const g=drag;
+-    if(!g)return;
+-    const apply=commit && g.ticket && current(g);
+-    drag=null;
+-    if(apply)orbit.onPointerUp(g);else orbit.onPointerCancel(g);
+-    restore(g);mode(false);
+-    if(apply){
+-      try{commitChecked(g.ticket);}
+-      catch{tell('移动未应用，请重新选择。',true);draw();return;}
+-      refresh();tell('已水平移动 · 可撤销');
+-    }else{
+-      g.ticket?.cancel();
+-      tell(message||'已取消移动');draw();
+-    }
+-  }
+-  let reason='';
+-  const tx=createPointerTransactionController({
+-    onCapture:id=>canvas.setPointerCapture(id),
+-    onRelease:id=>{if(canvas.hasPointerCapture(id))canvas.releasePointerCapture(id);},
+-    onCancel:()=>finish(false,reason),
+-    onPreview:({x,y})=>preview(x,y),
+-    onCommit:()=>finish(true)
+-  });
+-  function cancel(message='已取消移动'){
+-    if(!enabled)return;
+-    if(drag){
+-      reason=message;
+-      tx.detach();
+-      if(drag)finish(false,message);
+-    }else{mode(false);tell(message);draw();}
+-  }
+-  function preview(x,y){
+-    const g=drag;
+-    if(!current(g)||document.elementFromPoint(x,y)!==canvas)return cancel('移出工作区，已取消');
+-    if(g.x===x && g.y===y)return;
+-    const r=ray(x,y);
+-    const result=r.ok && updatePlaneDragMetric(g.session,r);
+-    if(!result.ok)return cancel('超出平台或视角过低，已取消');
+-    g.x=x;g.y=y;
+-    g.ticket?.cancel();g.ticket=null;
+-    restore(g);
+-    const [dx,,dz]=result.deltaMeters;
+-    if(Math.hypot(x-g.startX,y-g.startY)<=3 || Math.hypot(dx,dz)<1e-9){
+-      tell('拖动选中件 · 原处松开取消');draw();return;
+-    }
+-    g.ticket=horizontalDraft(board,g.record,g.rev,dx,dz);
+-    const part=g.ticket.part;
+-    // Show the same parent/child bake as refresh(), including material groups.
+-    // Only the displayed geometry changes. The committed bake remains owned by the app.
+-    g.preview=bakeCreativeParts(board.list().map(r=>r===g.record?part:r.part));
+-    manual.geometry=g.preview.geometry;
+-    outline.visible=false;drawEdges(part,true);
+-    tell('水平移动 '+Math.hypot(dx,dz).toFixed(2)+' m · 松开应用，拖回原处取消');
+-    draw();
+-  }
+-  function begin(e){
+-    if(!enabled||drag||!e.isTrusted||!e.isPrimary||e.button!==0||e.buttons!==1)return;
+-    const {ready,selected,baked,city}=read();
+-    if(!ready || manual.geometry!==baked.geometry)return cancel();
+-    const start=ray(e.clientX,e.clientY);
+-    if(!start.ok||document.elementFromPoint(e.clientX,e.clientY)!==canvas)return;
+-    const hit=start.raycaster.intersectObjects([manual,platform,...city.blockBatches.map(b=>b.mesh)],false)[0];
+-    if(hit?.object!==manual||baked.memberAt(hit)!==selected)return; // normal orbit or selection
+-    e.preventDefault();e.stopImmediatePropagation();
+-    const record=board.get(selected);
+-    const bounds=new Box3().setFromObject(platform);
+-    // As for placement, limit the lowest edge/face centre, not the whole footprint.
+-    const result=createPlaneDragSession({objectOrigin:manualTiltFrame(record.part).lowestCenter,
+-      planePoint:hit.point.toArray(),planeNormal:[0,1,0],startRay:start,
+-      bounds:{minX:bounds.min.x,maxX:bounds.max.x,minZ:bounds.min.z,maxZ:bounds.max.z}});
+-    if(!result.ok)return cancel('视角过低，请转动视角后重新移动');
+-    drag={record,baked,rev:board.revision,head:board.historyHead,view:signature(),session:result.session,
+-      pointerId:e.pointerId,type:e.pointerType,startX:e.clientX,startY:e.clientY};
+-    reason='';
+-    orbit.onPointerDown(e);
+-    try{
+-      if(!tx.pointerDown(e,{source:record.id,rev:drag.rev}).ok||!canvas.hasPointerCapture(e.pointerId))return cancel();
+-      canvas.style.cursor='grabbing';
+-    }catch{cancel();}
+-  }
+-  function sample(e){
+-    if(!drag||drag.pointerId!==e.pointerId)return;
+-    e.stopImmediatePropagation();
+-    const up=e.type==='pointerup';
+-    if(!e.isTrusted||!e.isPrimary||e.pointerType!==drag.type||!canvas.hasPointerCapture(e.pointerId)||
+-        (up?e.button!==0||e.buttons!==0:e.buttons!==1))return cancel();
+-    try{
+-      const opts={currentRev:board.revision};
+-      if(!tx.pointerMove(e,opts).ok)return cancel();
+-      if(up&&drag)tx.pointerUp(e,opts);
+-    }catch{cancel('无法移动，已保留原件');}
+-  }
+-  on(window,'pointerdown',e=>{
+-    if(!drag)return;
+-    if(e.target===canvas)e.stopImmediatePropagation();
+-    cancel('多点操作，已取消移动');
+-  },true);
+-  on(canvas,'pointerdown',begin,true);
+-  on(canvas,'pointermove',sample,true);
+-  on(canvas,'pointerup',sample,true);
+-  on(canvas,'pointercancel',e=>tx.pointerCancel(e),true);
+-  on(canvas,'lostpointercapture',e=>tx.lostPointerCapture(e),true);
+-  on(window,'resize',()=>cancel(),true);
+-  on(window,'pagehide',()=>cancel());
+-  on(document,'visibilitychange',()=>{if(document.hidden)cancel();});
+-  return {
+-    get enabled(){return enabled;},
+-    get preview(){return drag?.ticket?.part??null;},
+-    toggle(){
+-      if(enabled)return cancel();
+-      if(!read().ready)return;
+-      mode(true);draw();
+-      tell('拖动选中件 · 保持高度，不检测承重 · 再点移动取消');
+-    },
+-    cancel,
+-    close(){cancel();orbit.dispose();}
+-  };
+-}

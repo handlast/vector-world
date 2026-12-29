@@ -1,0 +1,754 @@
+[
+  {
+    "size": [
+      1280,
+      800
+    ],
+    "mobile": false,
+    "target": "柜台",
+    "start": {
+      "x": 589.7600689174503,
+      "y": 462.832232574794,
+      "dx": 55,
+      "dy": -25,
+      "hit": "corner/柜台",
+      "world": [
+        0.006363140061678152,
+        0.7994634126133366,
+        0.8199999928474426
+      ]
+    },
+    "before": {
+      "rev": 7,
+      "depth": 7,
+      "selected": "corner/柜台",
+      "records": "6616297be27e2881dec0093ad25c349582c7f0e2e4d180eeced1b0ff74a60dfc",
+      "source": {
+        "id": "corner/柜台",
+        "role": "wood",
+        "color": 13797961,
+        "poly": [
+          [
+            -1.42,
+            0.18
+          ],
+          [
+            1.42,
+            0.18
+          ],
+          [
+            1.42,
+            1.11
+          ],
+          [
+            -1.42,
+            1.11
+          ]
+        ],
+        "z": [
+          -0.26,
+          0.26
+        ],
+        "origin": [
+          0,
+          0.56
+        ],
+        "yaw": 0,
+        "lod": "detail",
+        "seedVal": 0.1,
+        "meta": {
+          "yawRad": 0,
+          "widthM": 2.84,
+          "depthM": 0.52,
+          "height": 0.9300000000000002,
+          "baseY": 0.18,
+          "origin": [
+            0,
+            0.56
+          ]
+        }
+      },
+      "geometry": [
+        "a8285cb6159e01892934afa84a55acfbed614f69b85281468651aa5f9c4cd0b5",
+        "55ca92e1a375517f29f73bd587951627ad19c845178b2a9a7bbd6eab3ffa1f6d",
+        "b63a9e57abf52ba900e2f881957a0e32c00f089a1d06ba68859c9bf4abbea5cb",
+        "a2896baf1b3fd5c925fc28c67c71b792c5d2c680938bfe54bec359f8f48147bb",
+        "0044cf37671b9c819ca956f45f2b5c05dfc2d8ff2a54074861256f085d74a824",
+        "3766ca9934fce31d7ea39cc580f8e50e513c4f0a03acea5f3075bda694c567da"
+      ],
+      "camera": [
+        5.2,
+        4.150000000000001,
+        6.449999999999999
+      ],
+      "quat": [
+        -0.1580051139109595,
+        0.32808040591613924,
+        0.05575991189946705,
+        0.9296711587743538
+      ],
+      "gl": 0,
+      "footer": "已选中柜台"
+    },
+    "after": {
+      "rev": 7,
+      "depth": 7,
+      "selected": "corner/柜台",
+      "records": "6616297be27e2881dec0093ad25c349582c7f0e2e4d180eeced1b0ff74a60dfc",
+      "source": {
+        "id": "corner/柜台",
+        "role": "wood",
+        "color": 13797961,
+        "poly": [
+          [
+            -1.42,
+            0.18
+          ],
+          [
+            1.42,
+            0.18
+          ],
+          [
+            1.42,
+            1.11
+          ],
+          [
+            -1.42,
+            1.11
+          ]
+        ],
+        "z": [
+          -0.26,
+          0.26
+        ],
+        "origin": [
+          0,
+          0.56
+        ],
+        "yaw": 0,
+        "lod": "detail",
+        "seedVal": 0.1,
+        "meta": {
+          "yawRad": 0,
+          "widthM": 2.84,
+          "depthM": 0.52,
+          "height": 0.9300000000000002,
+          "baseY": 0.18,
+          "origin": [
+            0,
+            0.56
+          ]
+        }
+      },
+      "geometry": [
+        "a8285cb6159e01892934afa84a55acfbed614f69b85281468651aa5f9c4cd0b5",
+        "55ca92e1a375517f29f73bd587951627ad19c845178b2a9a7bbd6eab3ffa1f6d",
+        "b63a9e57abf52ba900e2f881957a0e32c00f089a1d06ba68859c9bf4abbea5cb",
+        "a2896baf1b3fd5c925fc28c67c71b792c5d2c680938bfe54bec359f8f48147bb",
+        "0044cf37671b9c819ca956f45f2b5c05dfc2d8ff2a54074861256f085d74a824",
+        "3766ca9934fce31d7ea39cc580f8e50e513c4f0a03acea5f3075bda694c567da"
+      ],
+      "camera": [
+        2.121212545355808,
+        2.477938983859259,
+        8.428826916561032
+      ],
+      "quat": [
+        -0.06958498493594412,
+        0.12265638931259519,
+        0.008621523816762575,
+        0.9899691961669002
+      ],
+      "gl": 0,
+      "footer": "已选中柜台"
+    },
+    "isolatedCore": {
+      "sameSource": true,
+      "preNoWrite": true,
+      "delta": [
+        0.375,
+        0.125,
+        -0.25
+      ],
+      "maxErr": 1.1175870895385742e-08,
+      "vertexSamples": 36,
+      "unchangedOthers": true,
+      "previewEqualsCommitted": true,
+      "aba": true,
+      "sourceRestored": true,
+      "revisionSequence": [
+        7,
+        8,
+        9
+      ],
+      "id": "corner/柜台"
+    },
+    "appUnchangedByProbe": true,
+    "errors": [],
+    "external": []
+  },
+  {
+    "size": [
+      1280,
+      800
+    ],
+    "mobile": false,
+    "target": "背板",
+    "start": {
+      "x": 659.0912380146932,
+      "y": 388.74021623614874,
+      "dx": 55,
+      "dy": -25,
+      "hit": "corner/背板",
+      "world": [
+        -0.4106952200582752,
+        1.0641176752428358,
+        -0.8700000047683707
+      ]
+    },
+    "before": {
+      "rev": 7,
+      "depth": 7,
+      "selected": "corner/背板",
+      "records": "6616297be27e2881dec0093ad25c349582c7f0e2e4d180eeced1b0ff74a60dfc",
+      "source": {
+        "id": "corner/背板",
+        "role": "metal",
+        "color": 2653306,
+        "poly": [
+          [
+            -1.6,
+            0.18
+          ],
+          [
+            1.6,
+            0.18
+          ],
+          [
+            1.6,
+            2.6300000000000003
+          ],
+          [
+            -1.6,
+            2.6300000000000003
+          ]
+        ],
+        "z": [
+          -0.08,
+          0.08
+        ],
+        "origin": [
+          0,
+          -0.95
+        ],
+        "yaw": 0,
+        "lod": "detail",
+        "seedVal": 0.1,
+        "meta": {
+          "yawRad": 0,
+          "widthM": 3.2,
+          "depthM": 0.16,
+          "height": 2.45,
+          "baseY": 0.18,
+          "origin": [
+            0,
+            -0.95
+          ]
+        }
+      },
+      "geometry": [
+        "a8285cb6159e01892934afa84a55acfbed614f69b85281468651aa5f9c4cd0b5",
+        "55ca92e1a375517f29f73bd587951627ad19c845178b2a9a7bbd6eab3ffa1f6d",
+        "b63a9e57abf52ba900e2f881957a0e32c00f089a1d06ba68859c9bf4abbea5cb",
+        "a2896baf1b3fd5c925fc28c67c71b792c5d2c680938bfe54bec359f8f48147bb",
+        "0044cf37671b9c819ca956f45f2b5c05dfc2d8ff2a54074861256f085d74a824",
+        "3766ca9934fce31d7ea39cc580f8e50e513c4f0a03acea5f3075bda694c567da"
+      ],
+      "camera": [
+        5.2,
+        4.150000000000001,
+        6.449999999999999
+      ],
+      "quat": [
+        -0.1580051139109595,
+        0.32808040591613924,
+        0.05575991189946705,
+        0.9296711587743538
+      ],
+      "gl": 0,
+      "footer": "已选中背板"
+    },
+    "after": {
+      "rev": 7,
+      "depth": 7,
+      "selected": "corner/背板",
+      "records": "6616297be27e2881dec0093ad25c349582c7f0e2e4d180eeced1b0ff74a60dfc",
+      "source": {
+        "id": "corner/背板",
+        "role": "metal",
+        "color": 2653306,
+        "poly": [
+          [
+            -1.6,
+            0.18
+          ],
+          [
+            1.6,
+            0.18
+          ],
+          [
+            1.6,
+            2.6300000000000003
+          ],
+          [
+            -1.6,
+            2.6300000000000003
+          ]
+        ],
+        "z": [
+          -0.08,
+          0.08
+        ],
+        "origin": [
+          0,
+          -0.95
+        ],
+        "yaw": 0,
+        "lod": "detail",
+        "seedVal": 0.1,
+        "meta": {
+          "yawRad": 0,
+          "widthM": 3.2,
+          "depthM": 0.16,
+          "height": 2.45,
+          "baseY": 0.18,
+          "origin": [
+            0,
+            -0.95
+          ]
+        }
+      },
+      "geometry": [
+        "a8285cb6159e01892934afa84a55acfbed614f69b85281468651aa5f9c4cd0b5",
+        "55ca92e1a375517f29f73bd587951627ad19c845178b2a9a7bbd6eab3ffa1f6d",
+        "b63a9e57abf52ba900e2f881957a0e32c00f089a1d06ba68859c9bf4abbea5cb",
+        "a2896baf1b3fd5c925fc28c67c71b792c5d2c680938bfe54bec359f8f48147bb",
+        "0044cf37671b9c819ca956f45f2b5c05dfc2d8ff2a54074861256f085d74a824",
+        "3766ca9934fce31d7ea39cc580f8e50e513c4f0a03acea5f3075bda694c567da"
+      ],
+      "camera": [
+        2.121212545355808,
+        2.477938983859259,
+        8.428826916561032
+      ],
+      "quat": [
+        -0.06958498493594412,
+        0.12265638931259519,
+        0.008621523816762575,
+        0.9899691961669002
+      ],
+      "gl": 0,
+      "footer": ""
+    },
+    "isolatedCore": {
+      "sameSource": true,
+      "preNoWrite": true,
+      "delta": [
+        0.375,
+        0.125,
+        -0.25
+      ],
+      "maxErr": 0,
+      "vertexSamples": 36,
+      "unchangedOthers": true,
+      "previewEqualsCommitted": true,
+      "aba": true,
+      "sourceRestored": true,
+      "revisionSequence": [
+        7,
+        8,
+        9
+      ],
+      "id": "corner/背板"
+    },
+    "appUnchangedByProbe": true,
+    "errors": [],
+    "external": []
+  },
+  {
+    "size": [
+      430,
+      900
+    ],
+    "mobile": true,
+    "target": "柜台",
+    "start": {
+      "x": 133.53501979890893,
+      "y": 481.6334320257617,
+      "dx": 55,
+      "dy": -25,
+      "hit": "corner/柜台",
+      "world": [
+        -1.0488747861061114,
+        0.6953498341685735,
+        0.8199999928474426
+      ]
+    },
+    "before": {
+      "rev": 7,
+      "depth": 7,
+      "selected": "corner/柜台",
+      "records": "6616297be27e2881dec0093ad25c349582c7f0e2e4d180eeced1b0ff74a60dfc",
+      "source": {
+        "id": "corner/柜台",
+        "role": "wood",
+        "color": 13797961,
+        "poly": [
+          [
+            -1.42,
+            0.18
+          ],
+          [
+            1.42,
+            0.18
+          ],
+          [
+            1.42,
+            1.11
+          ],
+          [
+            -1.42,
+            1.11
+          ]
+        ],
+        "z": [
+          -0.26,
+          0.26
+        ],
+        "origin": [
+          0,
+          0.56
+        ],
+        "yaw": 0,
+        "lod": "detail",
+        "seedVal": 0.1,
+        "meta": {
+          "yawRad": 0,
+          "widthM": 2.84,
+          "depthM": 0.52,
+          "height": 0.9300000000000002,
+          "baseY": 0.18,
+          "origin": [
+            0,
+            0.56
+          ]
+        }
+      },
+      "geometry": [
+        "a8285cb6159e01892934afa84a55acfbed614f69b85281468651aa5f9c4cd0b5",
+        "55ca92e1a375517f29f73bd587951627ad19c845178b2a9a7bbd6eab3ffa1f6d",
+        "b63a9e57abf52ba900e2f881957a0e32c00f089a1d06ba68859c9bf4abbea5cb",
+        "a2896baf1b3fd5c925fc28c67c71b792c5d2c680938bfe54bec359f8f48147bb",
+        "0044cf37671b9c819ca956f45f2b5c05dfc2d8ff2a54074861256f085d74a824",
+        "3766ca9934fce31d7ea39cc580f8e50e513c4f0a03acea5f3075bda694c567da"
+      ],
+      "camera": [
+        5.875999999999999,
+        4.527000000000001,
+        7.288499999999998
+      ],
+      "quat": [
+        -0.1580051139109595,
+        0.32808040591613924,
+        0.055759911899467045,
+        0.9296711587743538
+      ],
+      "gl": 0,
+      "footer": "已选中柜台"
+    },
+    "after": {
+      "rev": 7,
+      "depth": 7,
+      "selected": "corner/柜台",
+      "records": "6616297be27e2881dec0093ad25c349582c7f0e2e4d180eeced1b0ff74a60dfc",
+      "source": {
+        "id": "corner/柜台",
+        "role": "wood",
+        "color": 13797961,
+        "poly": [
+          [
+            -1.42,
+            0.18
+          ],
+          [
+            1.42,
+            0.18
+          ],
+          [
+            1.42,
+            1.11
+          ],
+          [
+            -1.42,
+            1.11
+          ]
+        ],
+        "z": [
+          -0.26,
+          0.26
+        ],
+        "origin": [
+          0,
+          0.56
+        ],
+        "yaw": 0,
+        "lod": "detail",
+        "seedVal": 0.1,
+        "meta": {
+          "yawRad": 0,
+          "widthM": 2.84,
+          "depthM": 0.52,
+          "height": 0.9300000000000002,
+          "baseY": 0.18,
+          "origin": [
+            0,
+            0.56
+          ]
+        }
+      },
+      "geometry": [
+        "a8285cb6159e01892934afa84a55acfbed614f69b85281468651aa5f9c4cd0b5",
+        "55ca92e1a375517f29f73bd587951627ad19c845178b2a9a7bbd6eab3ffa1f6d",
+        "b63a9e57abf52ba900e2f881957a0e32c00f089a1d06ba68859c9bf4abbea5cb",
+        "a2896baf1b3fd5c925fc28c67c71b792c5d2c680938bfe54bec359f8f48147bb",
+        "0044cf37671b9c819ca956f45f2b5c05dfc2d8ff2a54074861256f085d74a824",
+        "3766ca9934fce31d7ea39cc580f8e50e513c4f0a03acea5f3075bda694c567da"
+      ],
+      "camera": [
+        2.8417153021004973,
+        2.8514969863759045,
+        9.36740085586374
+      ],
+      "quat": [
+        -0.08011739978307744,
+        0.1462554060696482,
+        0.01188487520890829,
+        0.9859256098655058
+      ],
+      "gl": 0,
+      "footer": "已选中柜台"
+    },
+    "isolatedCore": {
+      "sameSource": true,
+      "preNoWrite": true,
+      "delta": [
+        0.375,
+        0.125,
+        -0.25
+      ],
+      "maxErr": 1.1175870895385742e-08,
+      "vertexSamples": 36,
+      "unchangedOthers": true,
+      "previewEqualsCommitted": true,
+      "aba": true,
+      "sourceRestored": true,
+      "revisionSequence": [
+        7,
+        8,
+        9
+      ],
+      "id": "corner/柜台"
+    },
+    "appUnchangedByProbe": true,
+    "errors": [],
+    "external": []
+  },
+  {
+    "size": [
+      360,
+      740
+    ],
+    "mobile": true,
+    "target": "背板",
+    "start": {
+      "x": 152.38915306694156,
+      "y": 354.99250412873386,
+      "dx": 55,
+      "dy": -25,
+      "hit": "corner/背板",
+      "world": [
+        -1.5035180205100644,
+        1.042227654900671,
+        -0.8700000047683725
+      ]
+    },
+    "before": {
+      "rev": 7,
+      "depth": 7,
+      "selected": "corner/背板",
+      "records": "6616297be27e2881dec0093ad25c349582c7f0e2e4d180eeced1b0ff74a60dfc",
+      "source": {
+        "id": "corner/背板",
+        "role": "metal",
+        "color": 2653306,
+        "poly": [
+          [
+            -1.6,
+            0.18
+          ],
+          [
+            1.6,
+            0.18
+          ],
+          [
+            1.6,
+            2.6300000000000003
+          ],
+          [
+            -1.6,
+            2.6300000000000003
+          ]
+        ],
+        "z": [
+          -0.08,
+          0.08
+        ],
+        "origin": [
+          0,
+          -0.95
+        ],
+        "yaw": 0,
+        "lod": "detail",
+        "seedVal": 0.1,
+        "meta": {
+          "yawRad": 0,
+          "widthM": 3.2,
+          "depthM": 0.16,
+          "height": 2.45,
+          "baseY": 0.18,
+          "origin": [
+            0,
+            -0.95
+          ]
+        }
+      },
+      "geometry": [
+        "a8285cb6159e01892934afa84a55acfbed614f69b85281468651aa5f9c4cd0b5",
+        "55ca92e1a375517f29f73bd587951627ad19c845178b2a9a7bbd6eab3ffa1f6d",
+        "b63a9e57abf52ba900e2f881957a0e32c00f089a1d06ba68859c9bf4abbea5cb",
+        "a2896baf1b3fd5c925fc28c67c71b792c5d2c680938bfe54bec359f8f48147bb",
+        "0044cf37671b9c819ca956f45f2b5c05dfc2d8ff2a54074861256f085d74a824",
+        "3766ca9934fce31d7ea39cc580f8e50e513c4f0a03acea5f3075bda694c567da"
+      ],
+      "camera": [
+        5.875999999999999,
+        4.527000000000001,
+        7.288499999999998
+      ],
+      "quat": [
+        -0.1580051139109595,
+        0.32808040591613924,
+        0.055759911899467045,
+        0.9296711587743538
+      ],
+      "gl": 0,
+      "footer": "精确角度 · 点应用旋转确认一次"
+    },
+    "after": {
+      "rev": 7,
+      "depth": 7,
+      "selected": "corner/背板",
+      "records": "6616297be27e2881dec0093ad25c349582c7f0e2e4d180eeced1b0ff74a60dfc",
+      "source": {
+        "id": "corner/背板",
+        "role": "metal",
+        "color": 2653306,
+        "poly": [
+          [
+            -1.6,
+            0.18
+          ],
+          [
+            1.6,
+            0.18
+          ],
+          [
+            1.6,
+            2.6300000000000003
+          ],
+          [
+            -1.6,
+            2.6300000000000003
+          ]
+        ],
+        "z": [
+          -0.08,
+          0.08
+        ],
+        "origin": [
+          0,
+          -0.95
+        ],
+        "yaw": 0,
+        "lod": "detail",
+        "seedVal": 0.1,
+        "meta": {
+          "yawRad": 0,
+          "widthM": 3.2,
+          "depthM": 0.16,
+          "height": 2.45,
+          "baseY": 0.18,
+          "origin": [
+            0,
+            -0.95
+          ]
+        }
+      },
+      "geometry": [
+        "a8285cb6159e01892934afa84a55acfbed614f69b85281468651aa5f9c4cd0b5",
+        "55ca92e1a375517f29f73bd587951627ad19c845178b2a9a7bbd6eab3ffa1f6d",
+        "b63a9e57abf52ba900e2f881957a0e32c00f089a1d06ba68859c9bf4abbea5cb",
+        "a2896baf1b3fd5c925fc28c67c71b792c5d2c680938bfe54bec359f8f48147bb",
+        "0044cf37671b9c819ca956f45f2b5c05dfc2d8ff2a54074861256f085d74a824",
+        "3766ca9934fce31d7ea39cc580f8e50e513c4f0a03acea5f3075bda694c567da"
+      ],
+      "camera": [
+        2.0663510028263428,
+        2.4810403400368344,
+        9.623048917277753
+      ],
+      "quat": [
+        -0.06182700487231269,
+        0.10535745493120999,
+        0.006563233193452768,
+        0.9924888675088428
+      ],
+      "gl": 0,
+      "footer": "精确角度 · 点应用旋转确认一次"
+    },
+    "isolatedCore": {
+      "sameSource": true,
+      "preNoWrite": true,
+      "delta": [
+        0.375,
+        0.125,
+        -0.25
+      ],
+      "maxErr": 0,
+      "vertexSamples": 36,
+      "unchangedOthers": true,
+      "previewEqualsCommitted": true,
+      "aba": true,
+      "sourceRestored": true,
+      "revisionSequence": [
+        7,
+        8,
+        9
+      ],
+      "id": "corner/背板"
+    },
+    "appUnchangedByProbe": true,
+    "errors": [],
+    "external": []
+  }
+]

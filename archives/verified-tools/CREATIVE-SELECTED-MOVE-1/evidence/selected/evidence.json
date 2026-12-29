@@ -1,0 +1,720 @@
+[
+  [
+    "actual touch selected starter thin roof",
+    true,
+    null
+  ],
+  [
+    "430x900 roof three handles+rotation cluster nonoverlap",
+    true,
+    {
+      "handles": [
+        {
+          "x": 257.546875,
+          "y": 370.515625,
+          "w": 47,
+          "h": 44,
+          "hidden": false,
+          "disabled": false
+        },
+        {
+          "x": 141.28125,
+          "y": 343.8125,
+          "w": 47,
+          "h": 44,
+          "hidden": false,
+          "disabled": false
+        },
+        {
+          "x": 195.59375,
+          "y": 355.15625,
+          "w": 47,
+          "h": 44,
+          "hidden": false,
+          "disabled": false
+        }
+      ],
+      "rotation": {
+        "x": 206,
+        "y": 283.390625,
+        "w": 217,
+        "h": 54,
+        "hidden": false,
+        "disabled": null
+      },
+      "fixed": [
+        {
+          "x": 56,
+          "y": 752,
+          "w": 318,
+          "h": 135,
+          "hidden": false,
+          "disabled": null
+        },
+        {
+          "x": 350.359375,
+          "y": 9,
+          "w": 70.640625,
+          "h": 35.59375,
+          "hidden": false,
+          "disabled": null
+        },
+        {
+          "x": 8,
+          "y": 43,
+          "w": 70.015625,
+          "h": 32.796875,
+          "hidden": false,
+          "disabled": null
+        }
+      ],
+      "leaders": [
+        false,
+        false,
+        true,
+        true
+      ],
+      "width": 430,
+      "height": 900
+    }
+  ],
+  [
+    "offset true leader visible for coincident projections",
+    true,
+    null
+  ],
+  [
+    "touch actual roof yaw pending single real draft",
+    true,
+    null
+  ],
+  [
+    "touch release waits explicit angle apply",
+    true,
+    null
+  ],
+  [
+    "touch actual roof horizontal rotation commits one identical real geometry",
+    true,
+    null
+  ],
+  [
+    "touch roof rotation undo exact six buffers",
+    true,
+    null
+  ],
+  [
+    "touch roof actual tilt pending source draft",
+    true,
+    null
+  ],
+  [
+    "touch tilt cancel leaves exact original roof",
+    true,
+    null
+  ],
+  [
+    "touch actual selected roof tilt commits once",
+    true,
+    null
+  ],
+  [
+    "roof layout still nonoverlap after tilt undo",
+    true,
+    {
+      "handles": [
+        {
+          "x": 257.546875,
+          "y": 370.515625,
+          "w": 47,
+          "h": 44,
+          "hidden": false,
+          "disabled": false
+        },
+        {
+          "x": 141.28125,
+          "y": 343.8125,
+          "w": 47,
+          "h": 44,
+          "hidden": false,
+          "disabled": false
+        },
+        {
+          "x": 195.59375,
+          "y": 355.15625,
+          "w": 47,
+          "h": 44,
+          "hidden": false,
+          "disabled": false
+        }
+      ],
+      "rotation": {
+        "x": 206,
+        "y": 283.390625,
+        "w": 217,
+        "h": 54,
+        "hidden": false,
+        "disabled": null
+      },
+      "fixed": [
+        {
+          "x": 56,
+          "y": 752,
+          "w": 318,
+          "h": 135,
+          "hidden": false,
+          "disabled": null
+        },
+        {
+          "x": 350.359375,
+          "y": 9,
+          "w": 70.640625,
+          "h": 35.59375,
+          "hidden": false,
+          "disabled": null
+        },
+        {
+          "x": 8,
+          "y": 43,
+          "w": 70.015625,
+          "h": 32.796875,
+          "hidden": false,
+          "disabled": null
+        }
+      ],
+      "leaders": [
+        false,
+        false,
+        true,
+        true
+      ],
+      "width": 430,
+      "height": 900
+    }
+  ],
+  [
+    "touch roof x direct resize one local dimension",
+    true,
+    null
+  ],
+  [
+    "roof x undo exact",
+    true,
+    null
+  ],
+  [
+    "touch roof y direct resize one local dimension",
+    true,
+    null
+  ],
+  [
+    "roof y undo exact",
+    true,
+    null
+  ],
+  [
+    "touch roof z direct resize one local dimension",
+    true,
+    null
+  ],
+  [
+    "roof z undo exact",
+    true,
+    null
+  ],
+  [
+    "touch real pinch changed camera with selection unchanged",
+    true,
+    null
+  ],
+  [
+    "zoomed 430px roof control disjoint",
+    true,
+    {
+      "handles": [
+        {
+          "x": 274.453125,
+          "y": 355.796875,
+          "w": 47,
+          "h": 44,
+          "hidden": false,
+          "disabled": false
+        },
+        {
+          "x": 130.453125,
+          "y": 325.640625,
+          "w": 47,
+          "h": 44,
+          "hidden": false,
+          "disabled": false
+        },
+        {
+          "x": 130.90625,
+          "y": 377.546875,
+          "w": 47,
+          "h": 44,
+          "hidden": false,
+          "disabled": false
+        }
+      ],
+      "rotation": {
+        "x": 206,
+        "y": 264.859375,
+        "w": 217,
+        "h": 54,
+        "hidden": false,
+        "disabled": null
+      },
+      "fixed": [
+        {
+          "x": 56,
+          "y": 752,
+          "w": 318,
+          "h": 135,
+          "hidden": false,
+          "disabled": null
+        },
+        {
+          "x": 350.359375,
+          "y": 9,
+          "w": 70.640625,
+          "h": 35.59375,
+          "hidden": false,
+          "disabled": null
+        },
+        {
+          "x": 8,
+          "y": 43,
+          "w": 70.015625,
+          "h": 32.796875,
+          "hidden": false,
+          "disabled": null
+        }
+      ],
+      "leaders": [
+        false,
+        false,
+        true,
+        true
+      ],
+      "width": 430,
+      "height": 900
+    }
+  ],
+  [
+    "360x800 roof control disjoint",
+    true,
+    {
+      "handles": [
+        {
+          "x": 230.234375,
+          "y": 313.828125,
+          "w": 47,
+          "h": 44,
+          "hidden": false,
+          "disabled": false
+        },
+        {
+          "x": 122.5625,
+          "y": 295.4375,
+          "w": 47,
+          "h": 44,
+          "hidden": false,
+          "disabled": false
+        },
+        {
+          "x": 67.53125,
+          "y": 313.90625,
+          "w": 47,
+          "h": 44,
+          "hidden": false,
+          "disabled": false
+        }
+      ],
+      "rotation": {
+        "x": 154,
+        "y": 227.65625,
+        "w": 199,
+        "h": 54,
+        "hidden": false,
+        "disabled": null
+      },
+      "fixed": [
+        {
+          "x": 21,
+          "y": 652,
+          "w": 318,
+          "h": 135,
+          "hidden": false,
+          "disabled": null
+        },
+        {
+          "x": 280.359375,
+          "y": 9,
+          "w": 70.640625,
+          "h": 35.59375,
+          "hidden": false,
+          "disabled": null
+        },
+        {
+          "x": 8,
+          "y": 43,
+          "w": 70.015625,
+          "h": 32.796875,
+          "hidden": false,
+          "disabled": null
+        }
+      ],
+      "leaders": [
+        false,
+        true,
+        true,
+        true
+      ],
+      "width": 360,
+      "height": 800
+    }
+  ],
+  [
+    "320x640 roof control disjoint",
+    true,
+    {
+      "handles": [
+        {
+          "x": 195.484375,
+          "y": 246.65625,
+          "w": 47,
+          "h": 44,
+          "hidden": false,
+          "disabled": false
+        },
+        {
+          "x": 113.40625,
+          "y": 233.625,
+          "w": 47,
+          "h": 44,
+          "hidden": false,
+          "disabled": false
+        },
+        {
+          "x": 58.296875,
+          "y": 249.640625,
+          "w": 47,
+          "h": 44,
+          "hidden": false,
+          "disabled": false
+        }
+      ],
+      "rotation": {
+        "x": 114,
+        "y": 168.125,
+        "w": 199,
+        "h": 54,
+        "hidden": false,
+        "disabled": null
+      },
+      "fixed": [
+        {
+          "x": 10.9296875,
+          "y": 492,
+          "w": 298.140625,
+          "h": 135,
+          "hidden": false,
+          "disabled": null
+        },
+        {
+          "x": 240.359375,
+          "y": 9,
+          "w": 70.640625,
+          "h": 35.59375,
+          "hidden": false,
+          "disabled": null
+        },
+        {
+          "x": 8,
+          "y": 43,
+          "w": 70.015625,
+          "h": 32.796875,
+          "hidden": false,
+          "disabled": null
+        }
+      ],
+      "leaders": [
+        false,
+        true,
+        true,
+        true
+      ],
+      "width": 320,
+      "height": 640
+    }
+  ],
+  [
+    "touch actual newly placed column selected",
+    true,
+    null
+  ],
+  [
+    "new column touch selected controls disjoint",
+    true,
+    {
+      "handles": [
+        {
+          "x": 336.75,
+          "y": 501.859375,
+          "w": 47,
+          "h": 44,
+          "hidden": false,
+          "disabled": false
+        },
+        {
+          "x": 349.0625,
+          "y": 414.875,
+          "w": 47,
+          "h": 44,
+          "hidden": false,
+          "disabled": false
+        },
+        {
+          "x": 318.671875,
+          "y": 587.3125,
+          "w": 47,
+          "h": 44,
+          "hidden": false,
+          "disabled": false
+        }
+      ],
+      "rotation": {
+        "x": 206,
+        "y": 348.515625,
+        "w": 217,
+        "h": 54,
+        "hidden": false,
+        "disabled": null
+      },
+      "fixed": [
+        {
+          "x": 56,
+          "y": 752,
+          "w": 318,
+          "h": 135,
+          "hidden": false,
+          "disabled": null
+        },
+        {
+          "x": 350.359375,
+          "y": 9,
+          "w": 70.640625,
+          "h": 35.59375,
+          "hidden": false,
+          "disabled": null
+        },
+        {
+          "x": 8,
+          "y": 43,
+          "w": 70.015625,
+          "h": 32.796875,
+          "hidden": false,
+          "disabled": null
+        }
+      ],
+      "leaders": [
+        false,
+        true,
+        false,
+        true
+      ],
+      "width": 430,
+      "height": 900
+    }
+  ],
+  [
+    "touch newly placed column actual yaw commit once",
+    true,
+    null
+  ],
+  [
+    "touch selection uses nearest actual visible member",
+    true,
+    null
+  ],
+  [
+    "touch no errors/network",
+    true,
+    [
+      [],
+      []
+    ]
+  ],
+  [
+    "desktop roof local axes disjoint",
+    true,
+    {
+      "handles": [
+        {
+          "x": 719.6875,
+          "y": 288.203125,
+          "w": 47,
+          "h": 44,
+          "hidden": false,
+          "disabled": false
+        },
+        {
+          "x": 539.84375,
+          "y": 249.46875,
+          "w": 47,
+          "h": 44,
+          "hidden": false,
+          "disabled": false
+        },
+        {
+          "x": 554.921875,
+          "y": 301.984375,
+          "w": 47,
+          "h": 44,
+          "hidden": false,
+          "disabled": false
+        }
+      ],
+      "rotation": {
+        "x": 670.15625,
+        "y": 184.578125,
+        "w": 217,
+        "h": 54,
+        "hidden": false,
+        "disabled": null
+      },
+      "fixed": [
+        {
+          "x": 444.5,
+          "y": 642,
+          "w": 391,
+          "h": 145,
+          "hidden": false,
+          "disabled": null
+        },
+        {
+          "x": 1183.359375,
+          "y": 16,
+          "w": 78.640625,
+          "h": 41.59375,
+          "hidden": false,
+          "disabled": null
+        },
+        {
+          "x": 16,
+          "y": 77,
+          "w": 78.015625,
+          "h": 38.796875,
+          "hidden": false,
+          "disabled": null
+        }
+      ],
+      "leaders": [
+        false,
+        false,
+        true,
+        true
+      ],
+      "width": 1280,
+      "height": 800
+    }
+  ],
+  [
+    "new actual wall selected desktop",
+    true,
+    null
+  ],
+  [
+    "desktop new wall controls disjoint",
+    true,
+    {
+      "handles": [
+        {
+          "x": 1075.65625,
+          "y": 455.90625,
+          "w": 47,
+          "h": 44,
+          "hidden": false,
+          "disabled": false
+        },
+        {
+          "x": 1000.703125,
+          "y": 356.40625,
+          "w": 47,
+          "h": 44,
+          "hidden": false,
+          "disabled": false
+        },
+        {
+          "x": 958.203125,
+          "y": 514.75,
+          "w": 47,
+          "h": 44,
+          "hidden": false,
+          "disabled": false
+        }
+      ],
+      "rotation": {
+        "x": 1035.53125,
+        "y": 290.671875,
+        "w": 217,
+        "h": 54,
+        "hidden": false,
+        "disabled": null
+      },
+      "fixed": [
+        {
+          "x": 444.5,
+          "y": 642,
+          "w": 391,
+          "h": 145,
+          "hidden": false,
+          "disabled": null
+        },
+        {
+          "x": 1183.359375,
+          "y": 16,
+          "w": 78.640625,
+          "h": 41.59375,
+          "hidden": false,
+          "disabled": null
+        },
+        {
+          "x": 16,
+          "y": 77,
+          "w": 78.015625,
+          "h": 38.796875,
+          "hidden": false,
+          "disabled": null
+        }
+      ],
+      "leaders": [
+        false,
+        true,
+        false,
+        true
+      ],
+      "width": 1280,
+      "height": 800
+    }
+  ],
+  [
+    "desktop wall honest one yaw commit exact draft",
+    true,
+    null
+  ],
+  [
+    "desktop Escape cancels captured direct tilt exact geometry",
+    true,
+    null
+  ],
+  [
+    "desktop no errors/network",
+    true,
+    [
+      [],
+      []
+    ]
+  ]
+]
