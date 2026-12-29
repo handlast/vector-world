@@ -1,0 +1,453 @@
+{
+  "woodFinishOptions": [
+    {
+      "id": "natural_grain",
+      "idx": 0,
+      "label": "自然顺纹"
+    },
+    {
+      "id": "planed_varnish",
+      "idx": 1,
+      "label": "刨光清漆"
+    }
+  ],
+  "unavailable": "UNKNOWN_SURFACE_FINISH:wood:varnished",
+  "results": [
+    {
+      "grainAxis": "x",
+      "tiltRad": 0,
+      "yawRad": 0,
+      "dir": [
+        1,
+        0,
+        0
+      ],
+      "faces": [
+        {
+          "n": [
+            0,
+            0,
+            -1
+          ],
+          "correct": false,
+          "shader": false,
+          "finish": {
+            "active": true,
+            "finishIdx": 1,
+            "worldAnchor": false,
+            "isSubpart": false,
+            "solidPattern": true
+          }
+        },
+        {
+          "n": [
+            0,
+            0,
+            1
+          ],
+          "correct": false,
+          "shader": false,
+          "finish": {
+            "active": true,
+            "finishIdx": 1,
+            "worldAnchor": false,
+            "isSubpart": false,
+            "solidPattern": true
+          }
+        },
+        {
+          "n": [
+            0,
+            -1,
+            0
+          ],
+          "correct": false,
+          "shader": true,
+          "finish": {
+            "active": true,
+            "finishIdx": 1,
+            "worldAnchor": false,
+            "isSubpart": false,
+            "solidPattern": true
+          }
+        },
+        {
+          "n": [
+            1,
+            0,
+            0
+          ],
+          "correct": true,
+          "shader": false,
+          "finish": {
+            "active": true,
+            "finishIdx": 1,
+            "worldAnchor": false,
+            "isSubpart": false,
+            "solidPattern": true
+          }
+        },
+        {
+          "n": [
+            0,
+            1,
+            0
+          ],
+          "correct": false,
+          "shader": true,
+          "finish": {
+            "active": true,
+            "finishIdx": 1,
+            "worldAnchor": false,
+            "isSubpart": false,
+            "solidPattern": true
+          }
+        },
+        {
+          "n": [
+            -1,
+            0,
+            0
+          ],
+          "correct": true,
+          "shader": false,
+          "finish": {
+            "active": true,
+            "finishIdx": 1,
+            "worldAnchor": false,
+            "isSubpart": false,
+            "solidPattern": true
+          }
+        }
+      ],
+      "mismatchFaces": 4
+    },
+    {
+      "grainAxis": "x",
+      "tiltRad": 0,
+      "yawRad": 0.47,
+      "dir": [
+        0.891568288195329,
+        0,
+        -0.4528862853790683
+      ],
+      "faces": [
+        {
+          "n": [
+            -0.45288628339767456,
+            0,
+            -0.8915683031082153
+          ],
+          "correct": false,
+          "shader": false,
+          "finish": {
+            "active": true,
+            "finishIdx": 1,
+            "worldAnchor": false,
+            "isSubpart": false,
+            "solidPattern": true
+          }
+        },
+        {
+          "n": [
+            0.45288628339767456,
+            0,
+            0.8915683031082153
+          ],
+          "correct": false,
+          "shader": false,
+          "finish": {
+            "active": true,
+            "finishIdx": 1,
+            "worldAnchor": false,
+            "isSubpart": false,
+            "solidPattern": true
+          }
+        },
+        {
+          "n": [
+            0,
+            -1,
+            0
+          ],
+          "correct": false,
+          "shader": true,
+          "finish": {
+            "active": true,
+            "finishIdx": 1,
+            "worldAnchor": false,
+            "isSubpart": false,
+            "solidPattern": true
+          }
+        },
+        {
+          "n": [
+            0.8915683031082153,
+            0,
+            -0.45288628339767456
+          ],
+          "correct": true,
+          "shader": false,
+          "finish": {
+            "active": true,
+            "finishIdx": 1,
+            "worldAnchor": false,
+            "isSubpart": false,
+            "solidPattern": true
+          }
+        },
+        {
+          "n": [
+            0,
+            1,
+            0
+          ],
+          "correct": false,
+          "shader": true,
+          "finish": {
+            "active": true,
+            "finishIdx": 1,
+            "worldAnchor": false,
+            "isSubpart": false,
+            "solidPattern": true
+          }
+        },
+        {
+          "n": [
+            -0.8915683031082153,
+            0,
+            0.45288628339767456
+          ],
+          "correct": true,
+          "shader": false,
+          "finish": {
+            "active": true,
+            "finishIdx": 1,
+            "worldAnchor": false,
+            "isSubpart": false,
+            "solidPattern": true
+          }
+        }
+      ],
+      "mismatchFaces": 4
+    },
+    {
+      "grainAxis": "y",
+      "tiltRad": 0,
+      "yawRad": 0,
+      "dir": [
+        0,
+        1,
+        0
+      ],
+      "faces": [
+        {
+          "n": [
+            0,
+            0,
+            -1
+          ],
+          "correct": false,
+          "shader": false,
+          "finish": {
+            "active": true,
+            "finishIdx": 1,
+            "worldAnchor": false,
+            "isSubpart": false,
+            "solidPattern": true
+          }
+        },
+        {
+          "n": [
+            0,
+            0,
+            1
+          ],
+          "correct": false,
+          "shader": false,
+          "finish": {
+            "active": true,
+            "finishIdx": 1,
+            "worldAnchor": false,
+            "isSubpart": false,
+            "solidPattern": true
+          }
+        },
+        {
+          "n": [
+            0,
+            -1,
+            0
+          ],
+          "correct": true,
+          "shader": true,
+          "finish": {
+            "active": true,
+            "finishIdx": 1,
+            "worldAnchor": false,
+            "isSubpart": false,
+            "solidPattern": true
+          }
+        },
+        {
+          "n": [
+            1,
+            0,
+            0
+          ],
+          "correct": false,
+          "shader": false,
+          "finish": {
+            "active": true,
+            "finishIdx": 1,
+            "worldAnchor": false,
+            "isSubpart": false,
+            "solidPattern": true
+          }
+        },
+        {
+          "n": [
+            0,
+            1,
+            0
+          ],
+          "correct": true,
+          "shader": true,
+          "finish": {
+            "active": true,
+            "finishIdx": 1,
+            "worldAnchor": false,
+            "isSubpart": false,
+            "solidPattern": true
+          }
+        },
+        {
+          "n": [
+            -1,
+            0,
+            0
+          ],
+          "correct": false,
+          "shader": false,
+          "finish": {
+            "active": true,
+            "finishIdx": 1,
+            "worldAnchor": false,
+            "isSubpart": false,
+            "solidPattern": true
+          }
+        }
+      ],
+      "mismatchFaces": 0
+    },
+    {
+      "grainAxis": "y",
+      "tiltRad": 1.0471975511965976,
+      "yawRad": 0.47,
+      "dir": [
+        -0.7721207867857603,
+        0.5000000000000002,
+        0.39221102816384207
+      ],
+      "faces": [
+        {
+          "n": [
+            -0.45288628339767456,
+            1.0408340855860843e-16,
+            -0.8915683031082153
+          ],
+          "correct": false,
+          "shader": false,
+          "finish": {
+            "active": true,
+            "finishIdx": 1,
+            "worldAnchor": false,
+            "isSubpart": false,
+            "solidPattern": true
+          }
+        },
+        {
+          "n": [
+            0.45288628339767456,
+            8.673617379884035e-17,
+            0.8915683031082153
+          ],
+          "correct": false,
+          "shader": false,
+          "finish": {
+            "active": true,
+            "finishIdx": 1,
+            "worldAnchor": false,
+            "isSubpart": false,
+            "solidPattern": true
+          }
+        },
+        {
+          "n": [
+            0.7721207737922668,
+            -0.5,
+            -0.39221101999282837
+          ],
+          "correct": true,
+          "shader": false,
+          "finish": {
+            "active": true,
+            "finishIdx": 1,
+            "worldAnchor": false,
+            "isSubpart": false,
+            "solidPattern": true
+          }
+        },
+        {
+          "n": [
+            0.44578415155410767,
+            0.8660253882408142,
+            -0.22644314169883728
+          ],
+          "correct": false,
+          "shader": true,
+          "finish": {
+            "active": true,
+            "finishIdx": 1,
+            "worldAnchor": false,
+            "isSubpart": false,
+            "solidPattern": true
+          }
+        },
+        {
+          "n": [
+            -0.7721207737922668,
+            0.5,
+            0.39221101999282837
+          ],
+          "correct": true,
+          "shader": false,
+          "finish": {
+            "active": true,
+            "finishIdx": 1,
+            "worldAnchor": false,
+            "isSubpart": false,
+            "solidPattern": true
+          }
+        },
+        {
+          "n": [
+            -0.44578415155410767,
+            -0.8660253882408142,
+            0.22644314169883728
+          ],
+          "correct": false,
+          "shader": true,
+          "finish": {
+            "active": true,
+            "finishIdx": 1,
+            "worldAnchor": false,
+            "isSubpart": false,
+            "solidPattern": true
+          }
+        }
+      ],
+      "mismatchFaces": 4
+    }
+  ]
+}

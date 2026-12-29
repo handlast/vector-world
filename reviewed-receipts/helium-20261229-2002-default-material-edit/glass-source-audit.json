@@ -1,0 +1,15 @@
+{
+  "glassFS_exact_source": true,
+  "glassFSSHA256": [
+    "670ccdfeabe3da50d00bd314e4a16a32738bcac1382ac6b34d40168283c9d18a",
+    "670ccdfeabe3da50d00bd314e4a16a32738bcac1382ac6b34d40168283c9d18a"
+  ],
+  "finishCol_exact_source": true,
+  "finishColSHA256": [
+    "29a9ca8e1e79c7757335e8d39e2befd0e28b98ab11967bb732e761cecec2ffc0",
+    "29a9ca8e1e79c7757335e8d39e2befd0e28b98ab11967bb732e761cecec2ffc0"
+  ],
+  "glassCallsPaintedSurface": false,
+  "glassUsesCelMode": false,
+  "explanation": "only shared uniforms/other lighting functions changed; true transparent main and finishCol unchanged"
+}

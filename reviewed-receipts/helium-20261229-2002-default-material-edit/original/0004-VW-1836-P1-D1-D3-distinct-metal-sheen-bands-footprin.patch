@@ -1,0 +1,217 @@
+From 1ae40dd5934e19f83f1c6e5ab42b96b8ae0b9754 Mon Sep 17 00:00:00 2001
+From: Helium Agent <helium@local>
+Date: Tue, 29 Dec 2026 10:44:56 +0000
+Subject: [PATCH 4/7] VW-1836 P1(D1-D3): distinct metal sheen bands,
+ footprint-limited flecks, Fresnel glass sort
+
+---
+ .../metal_glass_naturalism.test.mjs           | 135 ++++++++++++++++++
+ web/tw-buildings/city/shaders.mjs             |  31 ++--
+ 2 files changed, 152 insertions(+), 14 deletions(-)
+ create mode 100644 tools/creative_corner/metal_glass_naturalism.test.mjs
+
+diff --git a/tools/creative_corner/metal_glass_naturalism.test.mjs b/tools/creative_corner/metal_glass_naturalism.test.mjs
+new file mode 100644
+index 0000000..cefa0d6
+--- /dev/null
++++ b/tools/creative_corner/metal_glass_naturalism.test.mjs
+@@ -0,0 +1,135 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import * as T from 'three';
++import { CITY_FS, CREATIVE_GLASS_FS } from '../../web/tw-buildings/city/shaders.mjs';
++import { syncGlassPaneGroup } from './glass_sort.mjs';
++import { bakeCreativeParts } from './creative_material_consumer.mjs';
++import { buildManualPartFromSpec } from '../../research/vw_636/manualPartTransaction.mjs';
++
++const metalFn = CITY_FS.match(/void creativeMetalMat\([\s\S]*?\n\}/)?.[0] ?? '';
++const glassMain = CREATIVE_GLASS_FS.match(/void main\(\)\{[\s\S]*?\n\}/)?.[0] ?? '';
++
++// --- Positive tests (8+) ---
++test('POS-1: metal distinguishes brushed, bead-blasted, polished, and mill-rolled', () => {
++  assert.match(metalFn, /s\.metal=\.90;s\.aniso=\.84;s\.spec=\.54;/);
++  assert.match(metalFn, /s\.metal=\.82;s\.aniso=\.04;s\.spec=\.34;/);
++  assert.match(metalFn, /s\.metal=\.96;s\.aniso=0\.;s\.spec=\.84;/);
++  assert.match(metalFn, /s\.metal=\.84;s\.aniso=\.48;s\.spec=\.42;/);
++});
++
++test('POS-2: bidirectional screen-derivative brushFootprint preserved before branching', () => {
++  assert.match(CITY_FS, /vec2 brushFootprint=vec2\(138\.,220\.\)\*length\(vec2\(dFdx\(uv\.y\),dFdy\(uv\.y\)\)\);/);
++});
++
++test('POS-3: sparse metal fleck band is footprint-limited via uFa.z', () => {
++  assert.match(metalFn, /float fleckFade=uFa\.z>\.5\?1\.-smoothstep\(\.008,\.040,fp\):1\.;/);
++  assert.match(metalFn, /float sparseFleck=\(smoothstep\(\.76,\.93,vn\(uv\*28\.\+seed\*17\.\)\)-\.5\)\*\.06\*fleckFade;/);
++});
++
++test('POS-4: cel_crisp retains broad view-dependent sky sheen band on metal and glass', () => {
++  assert.match(CITY_FS, /if\(uFc\.w>1\.5&&uFa\.x>\.5&&\(sem==2\.\|\|sem==3\.\)\)/);
++  assert.match(CITY_FS, /float shine=smoothstep\(\.035,\.066,band\)\*\(1\.-smoothstep\(\.14,\.23,band\)\);/);
++});
++
++test('POS-5: glass shader uses Schlick Fresnel and transparent alpha blend', () => {
++  assert.match(CREATIVE_GLASS_FS, /float fres=f0\+\(1\.-f0\)\*pow\(1\.-ndv,5\.\);/);
++  assert.match(CREATIVE_GLASS_FS, /float alpha=clamp\(baseAlpha\+fres\*\.56\+min\(sunGlint\*\.25,\.22\),\.16,\.88\);/);
++  assert.match(CREATIVE_GLASS_FS, /gl_FragColor=vec4\(finishCol\(col,wp\),alpha\);/);
++});
++
++test('POS-6: metal F0 stays strongly metallic & distinct from neutral grey concrete', () => {
++  assert.match(metalFn, /s\.F0=mix\(vec3\(\.04\),clamp\(s\.alb\*1\.20\+vec3\(\.18\),vec3\(\.20\),vec3\(\.98\)\),s\.metal\);/);
++});
++
++test('POS-7: real non-intersecting glass pane bakes and syncs via syncGlassPaneGroup', () => {
++  const pane = buildManualPartFromSpec({
++    id: 'corner/pane_1', origin: [0, 0], baseY: 0.18,
++    widthM: 1.2, height: 1.6, depthM: 0.04, role: 'glass', color: 0x7ca2bd, construction: 'solid'
++  });
++  const baked = bakeCreativeParts([pane]);
++  const group = new T.Group();
++  const mat = new T.ShaderMaterial({ vertexShader: '', fragmentShader: CREATIVE_GLASS_FS, transparent: true, depthWrite: false });
++  try {
++    const stats = syncGlassPaneGroup(group, baked, mat);
++    assert.equal(stats.paneCount, 1);
++    assert.equal(stats.intersections.status, 'SUPPORTED_NON_INTERSECTING');
++  } finally {
++    syncGlassPaneGroup(group, null, mat);
++    baked.geometry.dispose();
++    mat.dispose();
++  }
++});
++
++test('POS-8: dual non-intersecting glass panes sort without intersection errors', () => {
++  const p1 = buildManualPartFromSpec({ id: 'corner/g1', origin: [0, -0.5], baseY: 0.18, widthM: 1.0, height: 1.2, depthM: 0.04, role: 'glass', color: 0x7ca2bd });
++  const p2 = buildManualPartFromSpec({ id: 'corner/g2', origin: [0, 0.5], baseY: 0.18, widthM: 1.0, height: 1.2, depthM: 0.04, role: 'glass', color: 0x7ca2bd });
++  const baked = bakeCreativeParts([p1, p2]);
++  const group = new T.Group();
++  const mat = new T.ShaderMaterial({ vertexShader: '', fragmentShader: CREATIVE_GLASS_FS, transparent: true, depthWrite: false });
++  try {
++    const stats = syncGlassPaneGroup(group, baked, mat);
++    assert.equal(stats.paneCount, 2);
++    assert.equal(stats.intersections.supported, true);
++  } finally {
++    syncGlassPaneGroup(group, null, mat);
++    baked.geometry.dispose();
++    mat.dispose();
++  }
++});
++
++// --- Negative tests (12+) ---
++test('NEG-1: creativeMetalMat never reads world position wp', () => {
++  assert.equal(/\bwp\b/.test(metalFn), false);
++});
++
++test('NEG-2: metal never falls below metallic 0.80 across all 4 finishes', () => {
++  const vals = [...metalFn.matchAll(/s\.metal=(\.\d+);/g)].map(m => Number(m[1]));
++  assert.ok(vals.length === 4 && vals.every(v => v >= 0.80));
++});
++
++test('NEG-3: polished metal has zero anisotropy (aniso == 0)', () => {
++  assert.match(metalFn, /s\.metal=\.96;s\.aniso=0\.;/);
++});
++
++test('NEG-4: glass shader never forces opaque alpha = 1.0', () => {
++  assert.equal(glassMain.includes(',1.);'), false);
++});
++
++test('NEG-5: glass shader has zero fake smudged world-position noise', () => {
++  assert.equal(glassMain.includes('gl_FragCoord'), false);
++});
++
++test('NEG-6: metal brushed streak uses footprint parameter rather than constant 0', () => {
++  assert.match(metalFn, /uFc\.w>\.5\?brushFootprint\.x:fp/);
++  assert.match(metalFn, /uFc\.w>\.5\?brushFootprint\.y:fp/);
++});
++
++test('NEG-7: metal shader has zero uTime flicker', () => {
++  assert.equal(metalFn.includes('uTime'), false);
++});
++
++test('NEG-8: metal shader has zero gl_FragCoord screen-locked patterns', () => {
++  assert.equal(metalFn.includes('gl_FragCoord'), false);
++});
++
++test('NEG-9: brushed metal roughness stays lower than bead-blasted matte', () => {
++  assert.match(metalFn, /clamp\(\.24\+\.065\*streak,\.17,\.36\)/);
++  assert.match(metalFn, /clamp\(\.44\+\.05\*peen,\.38,\.54\)/);
++});
++
++test('NEG-10: metal detail height respects uFa.y toggle', () => {
++  const matches = metalFn.match(/if\(uFa\.y>\.5\)/g) ?? [];
++  assert.equal(matches.length, 4);
++});
++
++test('NEG-11: glass shader declares honest non-refracting boundary comment', () => {
++  assert.match(CREATIVE_GLASS_FS, /Distinct glass tint\/transmission profiles/);
++});
++
++test('NEG-12: syncGlassPaneGroup(null) cleanly disposes without throwing', () => {
++  const group = new T.Group();
++  const mat = new T.ShaderMaterial({ vertexShader: '', fragmentShader: CREATIVE_GLASS_FS, transparent: true, depthWrite: false });
++  const stats = syncGlassPaneGroup(group, null, mat);
++  assert.equal(stats.paneCount, 0);
++  mat.dispose();
++});
+diff --git a/web/tw-buildings/city/shaders.mjs b/web/tw-buildings/city/shaders.mjs
+index 5a68168..56e6ea7 100644
+--- a/web/tw-buildings/city/shaders.mjs
++++ b/web/tw-buildings/city/shaders.mjs
+@@ -570,39 +570,42 @@ void creativeMetalMat(inout S s,vec2 uv,float fp,float seed,float finishIdx,bool
+  float h1=h11(seed*59.3+2.7),h2=h11(seed*101.9+6.1);
+  vec3 lotTint=vec3(1.+(h1-.5)*.05,1.+(h2-.5)*.04,1.-(h1-.5)*.05);
+  s.alb*=lotTint;
++ // D2: Keep sparse machining fleck frequency band-limited via metric UV footprint
++ float fleckFade=uFa.z>.5?1.-smoothstep(.008,.040,fp):1.;
++ float sparseFleck=(smoothstep(.76,.93,vn(uv*28.+seed*17.))-.5)*.06*fleckFade;
+  int fi=int(floor(finishIdx+.5));
+  if(fi==0){
+-  // Fine directional brushed architectural metal
++  // D1: Fine directional brushed architectural metal (broad soft anisotropic band)
+   float streak=fbmL(vec2(uv.x*2.4+seed*9.,uv.y*138.+seed*17.),1.,uFc.w>.5?brushFootprint.x:fp,3);
+   float micro=fbmL(vec2(uv.x*7.+seed*3.,uv.y*220.+seed*23.),1.,uFc.w>.5?brushFootprint.y:fp,2);
+-  s.alb*=.96+.075*streak+.03*micro;
+-  s.rough=clamp(.25+.065*streak,.17,.36);
+-  s.metal=.88;s.aniso=.82;s.spec=.50;
++  s.alb*=.96+.085*streak+.03*micro+sparseFleck*.5;
++  s.rough=clamp(.24+.065*streak,.17,.36);
++  s.metal=.90;s.aniso=.84;s.spec=.54;
+   if(uFa.y>.5)s.h=streak*.00075+micro*.00035;
+  }else if(fi==1){
+-  // Bead-blasted satin matte metal
++  // Bead-blasted satin matte metal (distinct from concrete via metal=.82 & soft broad F0)
+   float peen=fbmL(uv+seed*11.,72.,fp,3);
+-  s.alb*=.96+.07*peen;
+-  s.rough=clamp(.45+.05*peen,.38,.54);
+-  s.metal=.80;s.aniso=.04;s.spec=.30;
++  s.alb*=.96+.075*peen+sparseFleck;
++  s.rough=clamp(.44+.05*peen,.38,.54);
++  s.metal=.82;s.aniso=.04;s.spec=.34;
+   if(uFa.y>.5)s.h=peen*.00075;
+  }else if(fi==2){
+   // Polished mirror-crisp architectural metal
+   float swirl=fbmL(uv+seed*5.,14.,fp,2);
+   s.alb*=.98+.035*swirl;
+-  s.rough=clamp(.09+.025*swirl,.06,.14);
+-  s.metal=.95;s.aniso=0.;s.spec=.80;
++  s.rough=clamp(.08+.025*swirl,.05,.13);
++  s.metal=.96;s.aniso=0.;s.spec=.84;
+   if(uFa.y>.5)s.h=swirl*.0002;
+  }else{
+   // Industrial mill-rolled metal
+   float roll=fbmL(vec2(uv.x*1.8+seed*7.,uv.y*22.+seed*13.),1.,fp,3);
+   float scale=fbmL(uv+seed*19.,32.,fp,3);
+-  s.alb*=.92+.12*roll+.05*scale;
+-  s.rough=clamp(.36+.09*roll,.24,.50);
+-  s.metal=.82;s.aniso=.46;s.spec=.38;
++  s.alb*=.92+.12*roll+.05*scale+sparseFleck;
++  s.rough=clamp(.35+.09*roll,.24,.50);
++  s.metal=.84;s.aniso=.48;s.spec=.42;
+   if(uFa.y>.5)s.h=roll*.0011+scale*.00055;
+  }
+- s.F0=mix(vec3(.04),clamp(s.alb*1.18+vec3(.16),vec3(.18),vec3(.98)),s.metal);
++ s.F0=mix(vec3(.04),clamp(s.alb*1.20+vec3(.18),vec3(.20),vec3(.98)),s.metal);
+ }
+ `;
+ 
+-- 
+2.39.5
+

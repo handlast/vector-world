@@ -1,0 +1,304 @@
+From 237b2f427a0c9472179695f29930298b0e45df80 Mon Sep 17 00:00:00 2001
+From: Helium Agent <helium@local>
+Date: Tue, 29 Dec 2026 10:45:49 +0000
+Subject: [PATCH 5/7] VW-1836 P0(E1): direct selected-move handle, pure
+ edit_actions contract, mobile viewport clamp
+
+---
+ tools/creative_corner/app.mjs                 |   6 +-
+ .../direct_move_handles.test.mjs              | 147 ++++++++++++++++++
+ tools/creative_corner/edit_actions.mjs        |  75 +++++++++
+ tools/creative_corner/index.html              |   3 +-
+ 4 files changed, 229 insertions(+), 2 deletions(-)
+ create mode 100644 tools/creative_corner/direct_move_handles.test.mjs
+ create mode 100644 tools/creative_corner/edit_actions.mjs
+
+diff --git a/tools/creative_corner/app.mjs b/tools/creative_corner/app.mjs
+index d39d910..795fa74 100644
+--- a/tools/creative_corner/app.mjs
++++ b/tools/creative_corner/app.mjs
+@@ -1,6 +1,7 @@
+ import * as T from 'three';
+ import {bindStrokeInput} from './stroke_input.mjs';
+ import {bindSelectedMove} from './selected_move.mjs';
++import {clampControlsSlot,emptyBoardUiState,canRemoveSelected,removeSelectedPart,resolveSelectionAfterUndo,shouldIgnoreDeleteKey} from './edit_actions.mjs';
+ import {bindButtonActions} from './button_action.mjs';
+ import {createPlacementSound} from './placement_sound.mjs';
+ import {OrbitControls} from '../../web/vendor/three/examples/jsm/controls/OrbitControls.js';
+@@ -372,7 +373,9 @@ function updateHandles(){
+   if(!baked)return;
+   const controlsBox=$('selected-rotation-tools'),leaders=$('selected-leaders');
+   $('move-selected').hidden=placing;
+-  $('move-selected').disabled=!!(rotationOpen||resizing||selectedGesture);
++  const hasSel=board.has(selected);
++  $('move-selected').disabled=!hasSel||!!(rotationOpen||resizing||selectedGesture);
++  if($('selected-move'))$('selected-move').disabled=!hasSel||!!(rotationOpen||resizing||selectedGesture);
+   const visible=!placing&&!move.enabled&&board.has(selected);
+   controlsBox.hidden=!visible;leaders.style.display=visible?'':'none';
+   for(const el of handleEls)el.hidden=!visible;
+@@ -1273,6 +1276,7 @@ bindButtonActions({
+     [$('rotation-apply'),()=>{if(rotationOpen){closeRotation(true);draw();}}],
+     [$('rotation-cancel'),()=>{if(rotationOpen){closeRotation(false);draw();tell('已取消旋转');}}],
+     [$('move-selected'),()=>{finishAppearance();move.toggle();}],
++    [$('selected-move'),()=>{finishAppearance();move.toggle();}],
+     [$('camera-tool'),toggleCameraMode]
+   ])
+ });
+diff --git a/tools/creative_corner/direct_move_handles.test.mjs b/tools/creative_corner/direct_move_handles.test.mjs
+new file mode 100644
+index 0000000..6032520
+--- /dev/null
++++ b/tools/creative_corner/direct_move_handles.test.mjs
+@@ -0,0 +1,147 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import fs from 'node:fs';
++import path from 'node:path';
++import { fileURLToPath } from 'node:url';
++import { clampControlsSlot, emptyBoardUiState } from './edit_actions.mjs';
++import { ManualPartTransactionPort } from '../../research/vw_636/manualPartTransaction.mjs';
++import { createPartWithOptionalDefaults } from '../../research/vw_659/manualMaterialThicknessConsumer.mjs';
++
++const __dirname = path.dirname(fileURLToPath(import.meta.url));
++const html = fs.readFileSync(path.join(__dirname, 'index.html'), 'utf8');
++const appSrc = fs.readFileSync(path.join(__dirname, 'app.mjs'), 'utf8');
++
++function makeBoard() {
++  const b = new ManualPartTransactionPort('corner');
++  createPartWithOptionalDefaults(b, { id: 'corner/p1', origin: [0, 0], baseY: 0.18, widthM: 1, height: 1, depthM: 0.2, role: 'wood', color: 0xd28a49 }, { expectedRevision: b.revision });
++  return b;
++}
++
++// --- Positive tests (8+) ---
++test('POS-1: index.html exposes #selected-move right inside selected controls', () => {
++  assert.equal(html.includes('id="selected-move"'), true);
++  assert.equal(html.includes('aria-label="移动已放置构件"'), true);
++});
++
++test('POS-2: app.mjs binds #selected-move to move.toggle()', () => {
++  assert.equal(appSrc.includes("[$('selected-move'),()=>{finishAppearance();move.toggle();}]"), true);
++});
++
++test('POS-3: clampControlsSlot keeps bar fully visible on 360x740 mobile', () => {
++  const [x, y] = clampControlsSlot(10, 5, 180, 48, 360, 740);
++  assert.equal(x, 97);
++  assert.equal(y, 31);
++});
++
++test('POS-4: clampControlsSlot keeps bar fully visible on 430x900 mobile', () => {
++  const [x, y] = clampControlsSlot(425, 895, 190, 48, 430, 900);
++  assert.equal(x, 328);
++  assert.equal(y, 869);
++});
++
++test('POS-5: clampControlsSlot preserves centered desktop slot unchanged', () => {
++  const [x, y] = clampControlsSlot(640, 360, 220, 48, 1280, 720);
++  assert.equal(x, 640);
++  assert.equal(y, 360);
++});
++
++test('POS-6: emptyBoardUiState reports active handles when board has selected part', () => {
++  const b = makeBoard();
++  const s = emptyBoardUiState(b, { selected: 'corner/p1', head: b.historyHead, initialHead: 'init' });
++  assert.equal(s.hasSelected, true);
++  assert.equal(s.moveDisabled, false);
++  assert.equal(s.showHandles, true);
++  assert.equal(s.showOutline, true);
++});
++
++test('POS-7: horizontal move preserves baseY and width/height/depth metadata', () => {
++  const b = makeBoard();
++  const rec = b.get('corner/p1');
++  const draft = b.previewMove('corner/p1', { dxM: 0.45, dzM: -0.30 }, { expectedRevision: b.revision, expectedVersion: rec.version });
++  try {
++    assert.equal(draft.part.meta.baseY, 0.18);
++    assert.ok(Math.abs(draft.part.origin[0] - 0.45) < 1e-6);
++    assert.ok(Math.abs(draft.part.origin[1] + 0.30) < 1e-6);
++  } finally { draft.cancel(); }
++});
++
++test('POS-8: cancelled move preview performs zero board writes', () => {
++  const b = makeBoard();
++  const rev = b.revision;
++  const head = b.historyHead;
++  const rec = b.get('corner/p1');
++  const draft = b.previewMove('corner/p1', { dxM: 1.0, dzM: 1.0 }, { expectedRevision: rev, expectedVersion: rec.version });
++  draft.cancel();
++  assert.equal(b.revision, rev);
++  assert.equal(b.historyHead, head);
++});
++
++// --- Negative tests (12+) ---
++test('NEG-1: clampControlsSlot rejects negative X overflow', () => {
++  const [x] = clampControlsSlot(-200, 100, 160, 44, 360, 740);
++  assert.ok(x >= 87);
++});
++
++test('NEG-2: clampControlsSlot rejects right X overflow', () => {
++  const [x] = clampControlsSlot(9999, 100, 160, 44, 360, 740);
++  assert.ok(x <= 360 - 87);
++});
++
++test('NEG-3: clampControlsSlot rejects negative Y overflow', () => {
++  const [, y] = clampControlsSlot(180, -100, 160, 44, 360, 740);
++  assert.ok(y >= 29);
++});
++
++test('NEG-4: clampControlsSlot rejects bottom Y overflow', () => {
++  const [, y] = clampControlsSlot(180, 9999, 160, 44, 360, 740);
++  assert.ok(y <= 740 - 29);
++});
++
++test('NEG-5: emptyBoardUiState disables move when selected is missing', () => {
++  const b = makeBoard();
++  const s = emptyBoardUiState(b, { selected: 'corner/missing', head: b.historyHead, initialHead: b.historyHead });
++  assert.equal(s.hasSelected, false);
++  assert.equal(s.moveDisabled, true);
++  assert.equal(s.showHandles, false);
++});
++
++test('NEG-6: emptyBoardUiState disables move when selected is null', () => {
++  const b = makeBoard();
++  const s = emptyBoardUiState(b, { selected: null, head: b.historyHead, initialHead: b.historyHead });
++  assert.equal(s.moveDisabled, true);
++  assert.equal(s.removeDisabled, true);
++});
++
++test('NEG-7: emptyBoardUiState disables undo at initialHead', () => {
++  const b = makeBoard();
++  const s = emptyBoardUiState(b, { selected: 'corner/p1', head: b.historyHead, initialHead: b.historyHead });
++  assert.equal(s.undoDisabled, true);
++});
++
++test('NEG-8: stale revision move preview throws', () => {
++  const b = makeBoard();
++  const rec = b.get('corner/p1');
++  assert.throws(() => b.previewMove('corner/p1', { dxM: 0.2, dzM: 0 }, { expectedRevision: b.revision + 99, expectedVersion: rec.version }));
++});
++
++test('NEG-9: stale version move preview throws', () => {
++  const b = makeBoard();
++  const rec = b.get('corner/p1');
++  assert.throws(() => b.previewMove('corner/p1', { dxM: 0.2, dzM: 0 }, { expectedRevision: b.revision, expectedVersion: rec.version + 99 }));
++});
++
++test('NEG-10: foreign scope part cannot be moved', () => {
++  const b = makeBoard();
++  assert.throws(() => b.previewMove('city/building_1', { dxM: 0.2, dzM: 0 }, { expectedRevision: b.revision, expectedVersion: 1 }));
++});
++
++test('NEG-11: app.mjs disables move buttons when hasSel is false', () => {
++  assert.equal(appSrc.includes("$('move-selected').disabled=!hasSel||"), true);
++  assert.equal(appSrc.includes("$('selected-move').disabled=!hasSel||"), true);
++});
++
++test('NEG-12: clampControlsSlot handles ultra-narrow viewport safely without NaN', () => {
++  const [x, y] = clampControlsSlot(50, 50, 220, 60, 120, 100);
++  assert.equal(Number.isFinite(x), true);
++  assert.equal(Number.isFinite(y), true);
++});
+diff --git a/tools/creative_corner/edit_actions.mjs b/tools/creative_corner/edit_actions.mjs
+new file mode 100644
+index 0000000..ffac671
+--- /dev/null
++++ b/tools/creative_corner/edit_actions.mjs
+@@ -0,0 +1,75 @@
++// Pure post-placement edit helpers for Creative Corner (P0 E1-E5).
++// Single source of truth for remove/undo/selection/empty-board & mobile viewport safety.
++
++export function resolveSelectionAfterUndo(board, entry) {
++  if (entry?.instanceId && board.has(entry.instanceId)) return entry.instanceId;
++  const remaining = board.list();
++  return remaining.length ? remaining.at(-1).id : null;
++}
++
++export function resolveSelectionAfterRemove(board, removedId) {
++  const remaining = board.list();
++  if (!remaining.length) return null;
++  const found = remaining.find(r => r.id !== removedId);
++  return found ? found.id : null;
++}
++
++export function canRemoveSelected(board, { selected, revision, head, closed = false, placing = false, rotationOpen = false, resizing = false, selectedGesture = false } = {}) {
++  if (closed || placing || rotationOpen || resizing || selectedGesture) return false;
++  if (!selected || typeof selected !== 'string') return false;
++  if (!selected.startsWith(board.hostScope + '/')) return false; // Never delete seed city or foreign scope
++  if (revision !== undefined && revision !== board.revision) return false;
++  if (head !== undefined && head !== board.historyHead) return false;
++  return board.has(selected);
++}
++
++export function removeSelectedPart(board, { selected, expectedRevision, expectedHead, playPlacementSound = null } = {}) {
++  if (!canRemoveSelected(board, { selected, revision: expectedRevision, head: expectedHead })) {
++    return { removed: false, reason: 'REMOVE_GUARD_BLOCKED', nextSelected: selected && board.has(selected) ? selected : null, entry: null };
++  }
++  const record = board.get(selected);
++  const entry = board.remove(selected, { expectedRevision, expectedVersion: record.version });
++  // E5: Never play placement sound on delete.
++  void playPlacementSound;
++  return {
++    removed: true,
++    removedId: selected,
++    entry,
++    nextSelected: resolveSelectionAfterRemove(board, selected),
++    emptyBoard: board.list().length === 0,
++  };
++}
++
++export function shouldIgnoreDeleteKey(event = {}) {
++  const key = event.key;
++  if (key !== 'Delete' && key !== 'Backspace') return true;
++  if (event.repeat || event.ctrlKey || event.metaKey || event.altKey) return true;
++  const target = event.target;
++  if (target && typeof target.matches === 'function' && target.matches('input,select,textarea,[contenteditable="true"]')) return true;
++  return false;
++}
++
++export function clampControlsSlot(preferredX, preferredY, width, height, viewportW, viewportH, pad = 7) {
++  const minX = width / 2 + pad;
++  const maxX = Math.max(minX, viewportW - width / 2 - pad);
++  const minY = height / 2 + pad;
++  const maxY = Math.max(minY, viewportH - height / 2 - pad);
++  return [
++    Math.max(minX, Math.min(maxX, preferredX)),
++    Math.max(minY, Math.min(maxY, preferredY)),
++  ];
++}
++
++export function emptyBoardUiState(board, { selected, head, initialHead } = {}) {
++  const count = board.list().length;
++  const hasSelected = count > 0 && !!selected && board.has(selected);
++  return {
++    count,
++    hasSelected,
++    moveDisabled: !hasSelected,
++    removeDisabled: !hasSelected,
++    undoDisabled: head === initialHead,
++    showHandles: hasSelected,
++    showOutline: hasSelected,
++  };
++}
+diff --git a/tools/creative_corner/index.html b/tools/creative_corner/index.html
+index 5027db9..46678aa 100644
+--- a/tools/creative_corner/index.html
++++ b/tools/creative_corner/index.html
+@@ -109,6 +109,7 @@ body:has(#material-note:not([hidden])) #selection{bottom:181px}body:has(#materia
+ #selected-rotation-tools{position:absolute;transform:translate(-50%,-50%);display:flex;align-items:center;gap:5px;padding:5px;pointer-events:none;background:#fffbedee;border:1px solid #c3b296;border-radius:13px;box-shadow:0 4px 15px #3327}
+ #selected-rotation-tools[hidden]{display:none}
+ #selected-rotation-tools button{display:flex;align-items:center;gap:4px;padding:5px 8px;min-height:42px;border-radius:9px;pointer-events:auto;touch-action:none;font-size:11px;white-space:nowrap}
++#selected-move{cursor:pointer;background:#e1ecd9;border-color:#789968;color:#35522d}
+ #selected-rotate{cursor:ew-resize;background:#f7df92;border-color:#a78231;color:#624317}
+ #selected-tilt{cursor:ns-resize;background:#e9e2f6;border-color:#9a84c0;color:#60467d}
+ #selected-rotation-tools button[data-active=true]{outline:2px solid #fff9}
+@@ -139,7 +140,7 @@ body:has(#material-note:not([hidden])) #selection{bottom:181px}body:has(#materia
+ <label for="surface-finish-select">表面工艺</label><select id="surface-finish-select" aria-label="表面工艺"></select>
+ <label for="surface-color-input">基色／漆色 <input id="surface-color-input" type="color" aria-label="基础颜色" value="#d28a49" style="width:48px;height:30px;padding:2px;vertical-align:middle"></label>
+ <div id="sizes"></div></div></details>
+-<div id="handles" aria-label="直接建造尺寸工具"><svg id="selected-leaders" aria-hidden="true"><g id="leader-x"><line/><circle r="3"/></g><g id="leader-y"><line/><circle r="3"/></g><g id="leader-z"><line/><circle r="3"/></g><g id="leader-rotation"><line/><circle r="3"/></g></svg><div id="selected-rotation-tools" hidden aria-label="选中构件直接旋转"><button id="selected-rotate" aria-label="左右拖转已放置构件" title="左右拖动预览水平旋转；轻点精确角度"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 11a7 7 0 1 1 2 6M3 6v5h5"/></svg><span>水平拖转</span><output>0°</output></button><button id="selected-tilt" aria-label="上下倾斜已放置构件" title="上下拖动局部纵面倾斜；另一轴暂不支持"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20 20 8M6 16 3 19 6 22M18 12l3-3-3-3M12 3v6"/></svg><span>倾斜</span><output>0°</output></button></div>
++<div id="handles" aria-label="直接建造尺寸工具"><svg id="selected-leaders" aria-hidden="true"><g id="leader-x"><line/><circle r="3"/></g><g id="leader-y"><line/><circle r="3"/></g><g id="leader-z"><line/><circle r="3"/></g><g id="leader-rotation"><line/><circle r="3"/></g></svg><div id="selected-rotation-tools" hidden aria-label="选中构件直接操作"><button id="selected-move" aria-label="移动已放置构件" title="点击进入水平移动，保持高度"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v20M2 12h20M8 6l4-4 4 4M8 18l4 4 4-4"/></svg><span>移动</span></button><button id="selected-rotate" aria-label="左右拖转已放置构件" title="左右拖动预览水平旋转；轻点精确角度"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 11a7 7 0 1 1 2 6M3 6v5h5"/></svg><span>水平拖转</span><output>0°</output></button><button id="selected-tilt" aria-label="上下倾斜已放置构件" title="上下拖动局部纵面倾斜；另一轴暂不支持"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20 20 8M6 16 3 19 6 22M18 12l3-3-3-3M12 3v6"/></svg><span>倾斜</span><output>0°</output></button></div>
+ <button class="handle" id="handle-x" data-axis="x" title="拖动改变宽度" aria-label="拖动改变宽度"><svg viewBox="0 0 24 24"><path d="M3 12h18m-18 0 4-4m-4 4 4 4m14-4-4-4m4 4-4 4"/></svg><small>宽</small></button>
+ <button class="handle" id="handle-y" data-axis="y" title="拖动改变高度" aria-label="拖动改变高度"><svg viewBox="0 0 24 24"><path d="M12 3v18m0-18-4 4m4-4 4 4m-4 14-4-4m4 4 4-4"/></svg><small>高</small></button>
+ <button class="handle" id="handle-z" data-axis="z" title="拖动改变厚度" aria-label="拖动改变厚度"><svg viewBox="0 0 24 24"><path d="M5 19 19 5m-14 8v6h6m8-8V5h-6"/></svg><small>厚</small></button>
+-- 
+2.39.5
+

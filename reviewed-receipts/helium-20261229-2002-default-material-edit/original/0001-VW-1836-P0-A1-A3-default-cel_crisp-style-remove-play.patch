@@ -1,0 +1,392 @@
+From 05b863c42638153cd97a9910c811eb195bcfd4fa Mon Sep 17 00:00:00 2001
+From: Helium Agent <helium@local>
+Date: Tue, 29 Dec 2026 10:42:50 +0000
+Subject: [PATCH 1/7] VW-1836 P0(A1-A3): default cel_crisp style, remove player
+ switcher, add layer ablation
+
+---
+ tools/creative_corner/app.mjs                 |  29 ++-
+ .../default_cel_ablation.test.mjs             | 185 ++++++++++++++++++
+ tools/creative_corner/index.html              |   1 -
+ web/tw-buildings/city/render.mjs              |  25 ++-
+ web/tw-buildings/city/shaders.mjs             |  19 +-
+ 5 files changed, 231 insertions(+), 28 deletions(-)
+ create mode 100644 tools/creative_corner/default_cel_ablation.test.mjs
+
+diff --git a/tools/creative_corner/app.mjs b/tools/creative_corner/app.mjs
+index 99a3c6f..d39d910 100644
+--- a/tools/creative_corner/app.mjs
++++ b/tools/creative_corner/app.mjs
+@@ -99,7 +99,7 @@ function loadDistrict(value) {
+   if (+value === seed) return tell('已是当前街区');
+   // Existing city pipeline owns planDistrict, generateBuilding, bakeSector and all its resources.
+   const next = createPreviewCity({seed:+value,count:6,presetKey:cityKey(look),on:parseOff(''),shadowSize:512});
+-  next.setCelMode(city?.state.celMode??'realistic');
++  next.setCelMode(city?.state.celMode??'cel_crisp');
+   // World-space baked manual geometry uses the same aCol/aUv/aSem contract as a city block.
+   // Borrow the exact static ShaderMaterial, including its current city-owned uniforms.
+   const surface = next.blockBatches[0]?.mesh.material;
+@@ -885,23 +885,18 @@ function undo() {
+ }
+ on($('undo'),'click',undo);
+ on($('parts'),'change',()=>{cancel(); selected=$('parts').value; sync(); tell('');});
+-const celMode=$('cel-mode');
+-celMode.value='realistic';
+-on(celMode,'change',()=>{
+-  try{
+-    city.setCelMode(celMode.value,()=>{
+-      draw();
+-      const gl=renderer.getContext(), programs=renderer.info.programs;
+-      if(gl.isContextLost()||!programs?.length||programs.some(p=>!gl.getProgramParameter(p.program,gl.LINK_STATUS)))
+-        throw Error('WEBGL2_LINK_FAILED');
+-    });
+-    tell('');
+-  }catch{
+-    celMode.value=city.state.celMode;
+-    tell('无法切换画风，已恢复原设置。',true);
++// Player-facing style switcher removed; warm hand-painted cel_crisp is the single default.
++// Developer diagnostic hook only (not exposed in player UI).
++export function setCelModeDiagnostic(mode){
++  city.setCelMode(mode,()=>{
+     draw();
+-  }
+-});
++    const gl=renderer.getContext(), programs=renderer.info.programs;
++    if(gl.isContextLost()||!programs?.length||programs.some(p=>!gl.getProgramParameter(p.program,gl.LINK_STATUS)))
++      throw Error('WEBGL2_LINK_FAILED');
++  });
++  return city.state.celMode;
++}
++export function setCelAblationDiagnostic(patch){const res=city.setCelAblation(patch);draw();return res;}
+ on(lighting,'change',()=>{
+   move.cancel();
+   let result;
+diff --git a/tools/creative_corner/default_cel_ablation.test.mjs b/tools/creative_corner/default_cel_ablation.test.mjs
+new file mode 100644
+index 0000000..53bb3b1
+--- /dev/null
++++ b/tools/creative_corner/default_cel_ablation.test.mjs
+@@ -0,0 +1,185 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import fs from 'node:fs';
++import path from 'node:path';
++import { fileURLToPath } from 'node:url';
++import { CITY_FS, CITY_UNIFORMS } from '../../web/tw-buildings/city/shaders.mjs';
++import { createPreviewCity } from '../../web/tw-buildings/city/render.mjs';
++import { parseOff } from '../../web/tw-buildings/city/flags.mjs';
++
++const __dirname = path.dirname(fileURLToPath(import.meta.url));
++const html = fs.readFileSync(path.join(__dirname, 'index.html'), 'utf8');
++const appSrc = fs.readFileSync(path.join(__dirname, 'app.mjs'), 'utf8');
++
++function makeCity(seed = 11, presetKey = 'day') {
++  return createPreviewCity({ seed, count: 2, presetKey, on: parseOff(''), shadowSize: 128, aoCell: 3.2, lightFieldSize: 32 });
++}
++
++// --- Positive tests (8+) ---
++test('POS-1: render.mjs defaults to cel_crisp with uFc.w === 2', () => {
++  const c = makeCity(11, 'day');
++  try {
++    assert.equal(c.state.celMode, 'cel_crisp');
++    assert.equal(c.uniforms.uFc.value.w, 2);
++  } finally { c.dispose(); }
++});
++
++test('POS-2: new seed keeps single default cel_crisp style', () => {
++  const c1 = makeCity(11, 'day');
++  const c2 = makeCity(27, 'dusk');
++  const c3 = makeCity(42, 'night');
++  try {
++    assert.equal(c1.state.celMode, 'cel_crisp');
++    assert.equal(c2.state.celMode, 'cel_crisp');
++    assert.equal(c3.state.celMode, 'cel_crisp');
++    assert.equal(c2.state.preset, 'dusk');
++    assert.equal(c3.state.preset, 'night');
++  } finally { c1.dispose(); c2.dispose(); c3.dispose(); }
++});
++
++test('POS-3: lighting preset switch does not alter celMode', () => {
++  const c = makeCity(11, 'day');
++  try {
++    for (const key of ['dusk', 'night', 'day', 'neutral_clear_day', 'warm_oblique_dusk']) {
++      c.setPreset(key);
++      assert.equal(c.state.celMode, 'cel_crisp');
++      assert.equal(c.uniforms.uFc.value.w, 2);
++    }
++  } finally { c.dispose(); }
++});
++
++test('POS-4: player-facing style switcher (#cel-mode) removed from index.html', () => {
++  assert.equal(html.includes('id="cel-mode"'), false);
++  assert.equal(html.includes('for="cel-mode"'), false);
++  assert.equal(html.includes('画风<select'), false);
++});
++
++test('POS-5: app.mjs defaults loadDistrict to cel_crisp and exposes dev diagnostics only', () => {
++  assert.equal(appSrc.includes("city?.state.celMode??'cel_crisp'"), true);
++  assert.equal(appSrc.includes("export function setCelModeDiagnostic("), true);
++  assert.equal(appSrc.includes("export function setCelAblationDiagnostic("), true);
++});
++
++test('POS-6: shaders expose uAblate and uProcTex independent ablation uniforms', () => {
++  assert.match(CITY_UNIFORMS, /uniform vec4 uAblate;/);
++  assert.match(CITY_UNIFORMS, /uniform float uProcTex;/);
++  assert.match(CITY_FS, /uAblate\.x/);
++  assert.match(CITY_FS, /uAblate\.y/);
++  assert.match(CITY_FS, /uAblate\.z/);
++  assert.match(CITY_FS, /uAblate\.w/);
++  assert.match(CITY_FS, /uProcTex>\.5/);
++});
++
++test('POS-7: calibrated defaults reduce uniform plastic flattening vs old 1.0/0.32', () => {
++  const c = makeCity(11, 'day');
++  try {
++    assert.ok(c.uniforms.uAblate.value.x < 0.5, 'hSuppress should stay below 0.5');
++    assert.ok(c.uniforms.uAblate.value.y < 0.2, 'albFlatten should stay below 0.2');
++    assert.equal(c.uniforms.uAblate.value.z, 1.0);
++    assert.equal(c.uniforms.uAblate.value.w, 1.0);
++    assert.equal(c.uniforms.uProcTex.value, 1.0);
++  } finally { c.dispose(); }
++});
++
++test('POS-8: setCelAblation toggles each layer independently and updates uniforms', () => {
++  const c = makeCity(11, 'day');
++  try {
++    const r = c.setCelAblation({ hSuppress: 0, albFlatten: 0, macroBands: false, softSpec: false, procTex: false });
++    assert.deepEqual(r, { hSuppress: 0, albFlatten: 0, macroBands: false, softSpec: false, procTex: false });
++    assert.equal(c.uniforms.uAblate.value.x, 0);
++    assert.equal(c.uniforms.uAblate.value.y, 0);
++    assert.equal(c.uniforms.uAblate.value.z, 0);
++    assert.equal(c.uniforms.uAblate.value.w, 0);
++    assert.equal(c.uniforms.uProcTex.value, 0);
++  } finally { c.dispose(); }
++});
++
++test('POS-9: macro cel bands remain strictly driven by geometric normal Ng', () => {
++  assert.match(CITY_FS, /vec3 diffuseN=cel\?Ng:N;/);
++  assert.match(CITY_FS, /smoothstep\(\.22-width,\.22\+width,ndg\)/);
++  assert.match(CITY_FS, /smoothstep\(\.68-width,\.68\+width,ndg\)/);
++});
++
++// --- Negative tests (12+) ---
++test('NEG-1: unknown celMode rejected with RangeError', () => {
++  const c = makeCity(11, 'day');
++  try { assert.throws(() => c.setCelMode('anime_magic'), RangeError); }
++  finally { c.dispose(); }
++});
++
++test('NEG-2: non-string celMode rejected', () => {
++  const c = makeCity(11, 'day');
++  try { assert.throws(() => c.setCelMode(2), RangeError); }
++  finally { c.dispose(); }
++});
++
++test('NEG-3: redraw failure rolls back celMode and uFc.w', () => {
++  const c = makeCity(11, 'day');
++  try {
++    assert.throws(() => c.setCelMode('realistic', () => { throw new Error('LINK_FAIL'); }), /LINK_FAIL/);
++    assert.equal(c.state.celMode, 'cel_crisp');
++    assert.equal(c.uniforms.uFc.value.w, 2);
++  } finally { c.dispose(); }
++});
++
++test('NEG-4: hSuppress < 0 rejected', () => {
++  const c = makeCity(11, 'day');
++  try { assert.throws(() => c.setCelAblation({ hSuppress: -0.1 }), RangeError); }
++  finally { c.dispose(); }
++});
++
++test('NEG-5: hSuppress > 1 rejected', () => {
++  const c = makeCity(11, 'day');
++  try { assert.throws(() => c.setCelAblation({ hSuppress: 1.01 }), RangeError); }
++  finally { c.dispose(); }
++});
++
++test('NEG-6: albFlatten NaN rejected', () => {
++  const c = makeCity(11, 'day');
++  try { assert.throws(() => c.setCelAblation({ albFlatten: Number.NaN }), RangeError); }
++  finally { c.dispose(); }
++});
++
++test('NEG-7: albFlatten Infinity rejected', () => {
++  const c = makeCity(11, 'day');
++  try { assert.throws(() => c.setCelAblation({ albFlatten: Infinity }), RangeError); }
++  finally { c.dispose(); }
++});
++
++test('NEG-8: non-boolean macroBands rejected', () => {
++  const c = makeCity(11, 'day');
++  try { assert.throws(() => c.setCelAblation({ macroBands: 1 }), RangeError); }
++  finally { c.dispose(); }
++});
++
++test('NEG-9: non-boolean softSpec rejected', () => {
++  const c = makeCity(11, 'day');
++  try { assert.throws(() => c.setCelAblation({ softSpec: 'yes' }), RangeError); }
++  finally { c.dispose(); }
++});
++
++test('NEG-10: non-boolean procTex rejected', () => {
++  const c = makeCity(11, 'day');
++  try { assert.throws(() => c.setCelAblation({ procTex: 0 }), RangeError); }
++  finally { c.dispose(); }
++});
++
++test('NEG-11: app.mjs no longer binds player cel-mode DOM element', () => {
++  assert.equal(appSrc.includes("$('cel-mode')"), false);
++  assert.equal(appSrc.includes("celMode.value='realistic'"), false);
++});
++
++test('NEG-12: old hard-coded uniform plastic flattening removed from CITY_FS', () => {
++  assert.equal(CITY_FS.includes('s.h*=1.-amount;'), false);
++  assert.equal(CITY_FS.includes('mix(s.alb,vC,amount*.32)'), false);
++});
++
++test('NEG-13: mutating returned ablation object does not mutate internal state', () => {
++  const c = makeCity(11, 'day');
++  try {
++    const snap = c.setCelAblation({ hSuppress: 0.2 });
++    snap.hSuppress = 0.99;
++    assert.equal(c.state.ablation.hSuppress, 0.2);
++    assert.equal(c.uniforms.uAblate.value.x, 0.2);
++  } finally { c.dispose(); }
++});
+diff --git a/tools/creative_corner/index.html b/tools/creative_corner/index.html
+index 25884eb..5027db9 100644
+--- a/tools/creative_corner/index.html
++++ b/tools/creative_corner/index.html
+@@ -130,7 +130,6 @@ body:has(#material-note:not([hidden])) #selection{bottom:181px}body:has(#materia
+ <div id="title">街角工坊<small>VECTOR WORLD</small></div>
+ <details id="menu"><summary title="街景与视角">⚙ 街区</summary><div class="surface">
+ <label class="lighting" for="lighting">光照<select id="lighting" autocomplete="off"><option value="original">原版 · 默认</option></select></label>
+-<label class="lighting" for="cel-mode">画风<select id="cel-mode" autocomplete="off" style="flex:1"><option value="realistic">原版 · 默认</option><option value="cel_soft">柔和色阶</option><option value="cel_crisp">晴日手绘</option></select></label>
+ <form id="district" novalidate><label for="seed">种子</label><input id="seed" aria-label="街区种子" inputmode="numeric" value="11"><button>生成</button></form>
+ <div class="lighting"><button id="sound" aria-pressed="false">声音：开启</button><button id="material-sound" aria-pressed="false">材质声音：关</button></div>
+ <button id="street">街面视角</button><button id="home">回到全景</button><p id="info"></p>
+diff --git a/web/tw-buildings/city/render.mjs b/web/tw-buildings/city/render.mjs
+index bbd0fa1..a0e5d4c 100644
+--- a/web/tw-buildings/city/render.mjs
++++ b/web/tw-buildings/city/render.mjs
+@@ -124,7 +124,9 @@ function buildCity({ seed = 11, count = 30, on, presetKey = 'night', shadowSize
+     uSharedSky: { value: 0 },
+     uFogDen: { value: 0 }, uExposure: { value: 1 }, uNight: { value: 1 }, uAmbI: { value: 1 },
+     uLampOn: { value: 1 }, uSignOn: { value: 1 }, uWetness: { value: 0.4 }, uMoon: { value: 1 },
+-    uFa: { value: V4(1, 1, 1, 1) }, uFb: { value: V4(1, 1, 1, 1) }, uFc: { value: V4(1, 1, 1, 0) },
++    uFa: { value: V4(1, 1, 1, 1) }, uFb: { value: V4(1, 1, 1, 1) }, uFc: { value: V4(1, 1, 1, 2) },
++    uAblate: { value: V4(0.35, 0.10, 1.0, 1.0) },
++    uProcTex: { value: 1.0 },
+     uShadow: { value: null }, uShU: { value: V3() }, uShV: { value: V3() }, uShMin: { value: V3() }, uShScale: { value: V3(1, 1, 1) }, uShTexel: { value: 0.15 },
+     uAO: { value: null }, uAOMin: { value: V3() }, uAOInv: { value: V3(1, 1, 1) },
+     uLightField: { value: null }, uLFRect: { value: V4() },
+@@ -207,7 +209,8 @@ function buildCity({ seed = 11, count = 30, on, presetKey = 'night', shadowSize
+   const S = {
+     on: { ...on },
+     preset: presetKey,
+-    celMode: 'realistic',
++    celMode: 'cel_crisp',
++    ablation: { hSuppress: 0.35, albFlatten: 0.10, macroBands: true, softSpec: true, procTex: true },
+     sun: null,
+     bakes: {
+       district_ms: Math.round(districtMs * 100) / 100,
+@@ -282,6 +285,22 @@ function buildCity({ seed = 11, count = 30, on, presetKey = 'night', shadowSize
+     }
+   }
+ 
++  function setCelAblation(patch = {}) {
++    const next = { ...S.ablation, ...patch };
++    for (const k of ['hSuppress', 'albFlatten']) {
++      if (typeof next[k] !== 'number' || !Number.isFinite(next[k]) || next[k] < 0 || next[k] > 1) {
++        throw new RangeError(`INVALID_ABLATION_${k}`);
++      }
++    }
++    for (const k of ['macroBands', 'softSpec', 'procTex']) {
++      if (typeof next[k] !== 'boolean') throw new RangeError(`INVALID_ABLATION_${k}`);
++    }
++    S.ablation = next;
++    U.uAblate.value.set(next.hSuppress, next.albFlatten, +next.macroBands, +next.softSpec);
++    U.uProcTex.value = +next.procTex;
++    return { ...S.ablation };
++  }
++
+   function setFlags(next) {
+     S.on = { ...next };
+     const o = S.on;
+@@ -418,7 +437,7 @@ function buildCity({ seed = 11, count = 30, on, presetKey = 'night', shadowSize
+     blockBatches,
+     uniforms: U,
+     setPreset,
+-    setCelMode,
++    setCelMode, setCelAblation,
+     setFlags,
+     update,
+     pickMember,
+diff --git a/web/tw-buildings/city/shaders.mjs b/web/tw-buildings/city/shaders.mjs
+index cec931d..0656284 100644
+--- a/web/tw-buildings/city/shaders.mjs
++++ b/web/tw-buildings/city/shaders.mjs
+@@ -10,6 +10,8 @@ uniform float uFogDen,uExposure,uNight,uAmbI,uLampOn,uSignOn,uWetness,uMoon;
+ uniform vec4 uFa; // x mat, y detail, z lod, w sun
+ uniform vec4 uFb; // x shadow, y ao, z lights, w interior
+ uniform vec4 uFc; // x street, y props, z sky/fog, w 0 original, 1 soft cel, 2 crisp cel
++uniform vec4 uAblate; // x h-suppress scale (0=off), y albedo-flatten scale, z macro-band enable, w soft-spec enable
++uniform float uProcTex; // 1.0 procedural texture on, 0.0 off (developer ablation)
+ uniform sampler2D uShadow; uniform vec3 uShU,uShV,uShMin,uShScale; uniform float uShTexel;
+ uniform highp sampler3D uAO; uniform vec3 uAOMin,uAOInv;
+ uniform sampler2D uLightField; uniform vec4 uLFRect;
+@@ -108,7 +110,7 @@ vec3 localLights(vec3 wp,vec3 N,vec3 V,float rough,float spec){
+ // Retain actual light visibility, reflected glints and local colour identity.
+ vec3 paintedSurface(vec3 radiance,S s,float sunT,float aov,vec3 Ng){
+  if(uFc.w<.5)return radiance;
+- float amount=(uFc.w>1.5?.86:.38)*(1.-uNight*.88);
++ float amount=(uFc.w>1.5?.72:.34)*(1.-uNight*.88);
+  float sky=clamp(Ng.y*.5+.5,0.,1.);
+  vec3 pigment=pow(max(s.alb,vec3(0.)),vec3(.82));
+  float value=dot(pigment,vec3(.25,.65,.10));
+@@ -120,7 +122,7 @@ vec3 paintedSurface(vec3 radiance,S s,float sunT,float aov,vec3 Ng){
+  vec3 wash=(pigment*(bounce+cream*sunT)+vec3(.032,.041,.064)*(1.-sunT))
+             *mix(.52,1.,aov)*mix(.54,1.,s.ao);
+  // Compress specular peaks into a broad highlight without losing metal identity.
+- vec3 glaze=min(vec3(.34),radiance*(.12+.25*s.metal));
++ vec3 glaze=uAblate.w>.5?min(vec3(.38),radiance*(.14+.28*s.metal)):vec3(0.);
+  return mix(radiance,wash+glaze,amount);
+ }
+ vec3 shadeUrban(S s,vec3 Ng,vec3 N,vec3 wp,vec2 uv){
+@@ -132,7 +134,7 @@ vec3 shadeUrban(S s,vec3 Ng,vec3 N,vec3 wp,vec2 uv){
+  // Only the geometric normal drives cel bands. Preserve fractional shadow
+  // coverage across penumbrae, then tint the sun and indirect light separately.
+  float sunT=max(ndl,0.)*sh*uFa.w;
+- bool cel=uFc.w>.5;
++ bool cel=uFc.w>.5 && uAblate.z>.5;
+  if(cel){
+   float width=min(.19,max(uFc.w<1.5?.115:.035,.65*fwidth(ndg)));
+   float lo=smoothstep(.22-width,.22+width,ndg);
+@@ -629,7 +631,7 @@ void main(){
+  float cFinish=floor(mod(floor(cCode/2.),16.));
+  bool cSubpart=mod(floor(cCode/128.),2.)>.5;
+  bool cSolidPat=mod(floor(cCode/256.),2.)>.5;
+- if(uFa.x>.5){
++ if(uFa.x>.5&&uProcTex>.5){
+   if(sem<.5){if(isCreative)creativeConcreteMat(s,uv,fp,seed,cFinish,cSubpart,cSolidPat);else concreteMat(s,wp,uv,fp);}
+   else if(sem<1.5){if(isCreative)creativeTileMat(s,uv,fp,seed,cFinish,cSubpart,cSolidPat);else claddingMat(s,wp,uv,fp);}
+   else if(sem<2.5){if(isCreative)creativeMetalMat(s,uv,fp,seed,cFinish,cSubpart,brushFootprint);else metalMat(s,wp,uv,fp);}
+@@ -654,10 +656,13 @@ void main(){
+   if(sem>2.5&&sem<3.5&&uFb.z>.5&&uFb.w>.5&&emis>.05)s.emis=vec3(1.,.8,.55)*emis*uLampOn;
+  }
+  if(uFc.w>.5){
++  // A2/A3 calibrated channel separation: keep creative material microstructure &
++  // color variation readable instead of flattening toward uniform plastic blocks.
+   float amount=uFc.w>1.5?.70:.35;
+-  s.h*=1.-amount;
+-  // Keep joints and windows distinct. Soften the grain and mineral flecks.
+-  if(isCreative||sem<2.5||sem==13.)s.alb=mix(s.alb,vC,amount*.32);
++  float hSup=clamp(amount*uAblate.x,0.,0.95);
++  float aFlat=clamp(amount*uAblate.y,0.,0.95);
++  s.h*=1.-hSup;
++  if(isCreative||sem<2.5||sem==13.)s.alb=mix(s.alb,vC,aFlat);
+  }
+  float bf=uFa.z>.5?1.-smoothstep(.008,.045,fp):1.;
+  if(uFa.y>.5&&abs(s.h)>1e-6)N=bumpN(Ng,wp,s.h*bf);
+-- 
+2.39.5
+

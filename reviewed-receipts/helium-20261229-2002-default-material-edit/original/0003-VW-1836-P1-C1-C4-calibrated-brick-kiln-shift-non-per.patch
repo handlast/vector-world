@@ -1,0 +1,198 @@
+From f6900fd83d8a394932ddb053711163ae8f4556c0 Mon Sep 17 00:00:00 2001
+From: Helium Agent <helium@local>
+Date: Tue, 29 Dec 2026 10:43:55 +0000
+Subject: [PATCH 3/7] VW-1836 P1(C1-C4): calibrated brick kiln shift,
+ non-periodic pores, concrete & paint finishes
+
+---
+ .../brick_concrete_paint.test.mjs             | 126 ++++++++++++++++++
+ web/tw-buildings/city/shaders.mjs             |  29 ++--
+ 2 files changed, 143 insertions(+), 12 deletions(-)
+ create mode 100644 tools/creative_corner/brick_concrete_paint.test.mjs
+
+diff --git a/tools/creative_corner/brick_concrete_paint.test.mjs b/tools/creative_corner/brick_concrete_paint.test.mjs
+new file mode 100644
+index 0000000..2b495ea
+--- /dev/null
++++ b/tools/creative_corner/brick_concrete_paint.test.mjs
+@@ -0,0 +1,126 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import { CITY_FS } from '../../web/tw-buildings/city/shaders.mjs';
++import { bakeCreativeParts } from './creative_material_consumer.mjs';
++import { buildManualPartFromSpec } from '../../research/vw_636/manualPartTransaction.mjs';
++
++const tileFn = CITY_FS.match(/void creativeTileMat\([\s\S]*?\n\}/)?.[0] ?? '';
++const concFn = CITY_FS.match(/void creativeConcreteMat\([\s\S]*?\n\}/)?.[0] ?? '';
++
++// --- Positive tests (8+) ---
++test('POS-1: brick kiln value shift calibrated to ~+-6% (within 3-8% band)', () => {
++  assert.match(tileFn, /float kilnVal=mix\(\.94,1\.06,h1\);/);
++});
++
++test('POS-2: brick pores masked by low-frequency non-periodic patch', () => {
++  assert.match(tileFn, /float poreMask=smoothstep\(\.52,\.88,vn\(uv\*11\.3\+bSeed\*19\.7\)\);/);
++  assert.match(tileFn, /pores=smoothstep\(\.78,\.94,vn\(uv\*64\.\+bSeed\*41\.\)\)\*poreMask;/);
++});
++
++test('POS-3: real independent bricks skip internal mortar seams', () => {
++  assert.match(tileFn, /if\(solidPattern&&!isSubpart\)\{/);
++  assert.match(tileFn, /\/\/ Real independent brick unit: ZERO fake internal mortar seams!/);
++});
++
++test('POS-4: concrete supports 3 distinct processes (raw, precast formwork, steel-trowel)', () => {
++  assert.match(concFn, /if\(fi==0\)\{/);
++  assert.match(concFn, /else if\(fi==1\)\{/);
++  assert.match(concFn, /else if\(fi==2\)\{/);
++  assert.match(concFn, /s\.spec=\.032;/);
++  assert.match(concFn, /s\.spec=\.046;/);
++  assert.match(concFn, /s\.spec=\.054;/);
++});
++
++test('POS-5: paint finish distinguishes matte (3), satin (4), and semi-gloss (5)', () => {
++  assert.match(concFn, /if\(fi==3\)\{s\.rough=clamp\(\.78\+wearMask\*\.06,\.72,\.88\);s\.spec=\.038;\}/);
++  assert.match(concFn, /else if\(fi==4\)\{s\.rough=clamp\(\.40\+wearMask\*\.08,\.34,\.54\);s\.spec=\.070;\}/);
++  assert.match(concFn, /else\{s\.rough=clamp\(\.16\+wearMask\*\.10,\.13,\.32\);s\.spec=\.115;\}/);
++});
++
++test('POS-6: paint wear is low-coverage subtle micro-wear (<= 6% darkening)', () => {
++  assert.match(concFn, /wearMask=smoothstep\(\.72,\.92,/);
++  assert.match(concFn, /\(1\.-wearMask\*\.06\)/);
++});
++
++test('POS-7: real runningBond brick wall bakes independent brick children with distinct seeds', () => {
++  const wall = buildManualPartFromSpec({
++    id: 'corner/brick_wall', origin: [0, 0], baseY: 0.18,
++    widthM: 1.8, height: 1.2, depthM: 0.18, role: 'tile', color: 0x808080, construction: 'runningBond'
++  });
++  const b = bakeCreativeParts([wall]);
++  try {
++    assert.ok(b.totalChildren > 1, 'running bond should produce multiple real brick units');
++    const sem = b.geometry.attributes.aSem.array;
++    const seeds = new Set();
++    for (let i = 0; i < sem.length; i += 4) seeds.add(sem[i + 1].toFixed(4));
++    assert.ok(seeds.size > 1, 'independent bricks should carry distinct child seeds');
++  } finally { b.geometry.dispose(); }
++});
++
++test('POS-8: neutral grey concrete bakes clean metric UVs without fake world-space lock', () => {
++  const slab = buildManualPartFromSpec({
++    id: 'corner/conc_slab', origin: [1.5, -0.5], baseY: 0.18,
++    widthM: 2.0, height: 0.2, depthM: 1.0, role: 'concrete', color: 0x808080
++  });
++  const slabMoved = buildManualPartFromSpec({
++    id: 'corner/conc_slab', origin: [-2.0, 1.5], baseY: 0.18,
++    widthM: 2.0, height: 0.2, depthM: 1.0, role: 'concrete', color: 0x808080
++  });
++  const b0 = bakeCreativeParts([slab]);
++  const b1 = bakeCreativeParts([slabMoved]);
++  try {
++    assert.deepEqual(Array.from(b0.geometry.attributes.aUv.array), Array.from(b1.geometry.attributes.aUv.array));
++  } finally { b0.geometry.dispose(); b1.geometry.dispose(); }
++});
++
++// --- Negative tests (12+) ---
++test('NEG-1: creativeTileMat never reads world position wp', () => {
++  assert.equal(/\bwp\b/.test(tileFn), false);
++});
++
++test('NEG-2: creativeConcreteMat never reads world position wp', () => {
++  assert.equal(/\bwp\b/.test(concFn), false);
++});
++
++test('NEG-3: old aggressive (.86+.26*h1) brick swing removed', () => {
++  assert.equal(tileFn.includes('(.86+.26*h1)'), false);
++});
++
++test('NEG-4: precast formwork skips fake panel grid on real sub-parts', () => {
++  assert.match(concFn, /if\(solidPattern&&!isSubpart\)\{\s*\n\s*float pw=1\.1,ph=\.8/);
++});
++
++test('NEG-5: brick remains dielectric (metal == 0)', () => {
++  assert.match(tileFn, /s\.metal=0\.;/);
++});
++
++test('NEG-6: concrete & paint remain dielectric (metal == 0)', () => {
++  assert.match(concFn, /s\.metal=0\.;/);
++});
++
++test('NEG-7: brick uses footprint-filtered fbmL instead of unfiltered noise for grit', () => {
++  assert.match(tileFn, /float grit=fbmL\(uv\+bSeed\*13\.,42\.,fp,3\);/);
++});
++
++test('NEG-8: concrete tie-rod holes respect LOD visibility clamp', () => {
++  assert.match(concFn, /float tieVis=uFa\.z>\.5\?clamp\(\.015\/\(fp\*1\.8\),0\.,1\.\):1\.;/);
++});
++
++test('NEG-9: paint never overwrites player base color s.alb with a hard-coded RGB', () => {
++  assert.equal(concFn.includes('s.alb=vec3('), false);
++});
++
++test('NEG-10: no uTime flicker in brick or concrete shaders', () => {
++  assert.equal(tileFn.includes('uTime'), false);
++  assert.equal(concFn.includes('uTime'), false);
++});
++
++test('NEG-11: no gl_FragCoord screen-locked pattern in brick or concrete', () => {
++  assert.equal(tileFn.includes('gl_FragCoord'), false);
++  assert.equal(concFn.includes('gl_FragCoord'), false);
++});
++
++test('NEG-12: glazed brick roughness stays clearly lower than matte mortar (0.20 < 0.94)', () => {
++  assert.match(tileFn, /glazed\?\.20:/);
++  assert.match(tileFn, /mix\(\.94,glazed/);
++});
+diff --git a/web/tw-buildings/city/shaders.mjs b/web/tw-buildings/city/shaders.mjs
+index 21d6e46..5a68168 100644
+--- a/web/tw-buildings/city/shaders.mjs
++++ b/web/tw-buildings/city/shaders.mjs
+@@ -475,14 +475,17 @@ void creativeTileMat(inout S s,vec2 uv,float fp,float seed,float finishIdx,bool
+   joint=smoothstep(0.,lw,dj);
+   bSeed=h21(vec2(col,row)+vec2(seed*37.1,seed*19.7));
+  }
+- // Per-brick deterministic kiln firing color & value variation
++ // C1/C2: Per-brick deterministic kiln firing variation (calibrated 3-8% value shift + subtle warm/cool mottling)
+  float h1=h11(bSeed*47.3+2.1),h2=h11(bSeed*89.1+5.7),h3=h11(bSeed*131.7+9.3);
+- vec3 kilnTint=vec3(1.+(h1-.5)*.18,1.+(h2-.5)*.11,1.+(h3-.5)*.13);
+- float flash=(vn(uv*2.4+bSeed*17.)-.5)*.12;
++ float kilnVal=mix(.94,1.06,h1); // ~+-6% within calibrated 3-8% band
++ vec3 kilnTint=vec3(1.+(h1-.5)*.10,1.+(h2-.5)*.07,1.+(h3-.5)*.08);
++ float flash=(vn(uv*2.1+bSeed*17.)-.5)*.10;
+  float grit=fbmL(uv+bSeed*13.,42.,fp,3);
+- float pores=smoothstep(.74,.92,vn(uv*68.+bSeed*41.))*smoothstep(.40,.85,vn(uv*16.+bSeed*19.));
+- float wireCut=fbmL(vec2(uv.x*5.5+bSeed*7.,uv.y*48.),1.,fp,2);
+- vec3 brickCol=s.alb*kilnTint*(.86+.26*h1)*(1.+flash+.085*grit+.035*wireCut-pores*.22);
++ // Non-periodic sparse micro-pores (masked by low-freq patch, never regular grid)
++ float poreMask=smoothstep(.52,.88,vn(uv*11.3+bSeed*19.7));
++ float pores=smoothstep(.78,.94,vn(uv*64.+bSeed*41.))*poreMask;
++ float wireCut=fbmL(vec2(uv.x*5.2+bSeed*7.,uv.y*42.),1.,fp,2);
++ vec3 brickCol=s.alb*kilnTint*kilnVal*(1.+flash+.075*grit+.028*wireCut-pores*.18);
+  if(solidPattern&&!isSubpart){
+   vec3 mortarCol=mix(vec3(.62,.60,.56),s.alb*.46,.20)*(1.+.07*grit);
+   float mMix=mix(1.,joint,vis*(uFa.y>.5?1.:.45));
+@@ -548,14 +551,16 @@ void creativeConcreteMat(inout S s,vec2 uv,float fp,float seed,float finishIdx,b
+   s.spec=.054;
+   if(uFa.y>.5)s.h=arc*.0010+dust*.00035;
+  }else{
+-  // Independently colored architectural paint: 3=matte, 4=satin, 5=semi-gloss
++  // C4: Independently colored architectural paint: 3=matte, 4=satin, 5=semi-gloss
++  // Subtle low-coverage roller stipple & gentle micro-wear (never overwrites user color)
+   float stipple=fbmL(uv+seed*13.,74.,fp,2);
+   float wave=fbmL(uv+seed*5.,3.4,fp,2);
+-  s.alb*=(.98+.04*h1)*(1.+.018*wave+.020*stipple);
+-  if(fi==3){s.rough=.76;s.spec=.042;}
+-  else if(fi==4){s.rough=.38;s.spec=.072;}
+-  else{s.rough=.16;s.spec=.11;}
+-  if(uFa.y>.5)s.h=wave*.00045+stipple*.00048;
++  float wearMask=smoothstep(.72,.92,vn(uv*6.5+seed*29.))*smoothstep(.55,.85,vn(uv*1.9+seed*11.));
++  s.alb*=(.98+.04*h1)*(1.+.018*wave+.020*stipple)*(1.-wearMask*.06);
++  if(fi==3){s.rough=clamp(.78+wearMask*.06,.72,.88);s.spec=.038;}
++  else if(fi==4){s.rough=clamp(.40+wearMask*.08,.34,.54);s.spec=.070;}
++  else{s.rough=clamp(.16+wearMask*.10,.13,.32);s.spec=.115;}
++  if(uFa.y>.5)s.h=wave*.00045+stipple*.00048-wearMask*.0003;
+  }
+  s.F0=vec3(s.spec);
+  s.metal=0.;
+-- 
+2.39.5
+

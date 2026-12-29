@@ -1,0 +1,260 @@
+From 51f2e0392098fc621f369ec27ce356548ea75a5a Mon Sep 17 00:00:00 2001
+From: Helium Agent <helium@local>
+Date: Tue, 29 Dec 2026 10:43:27 +0000
+Subject: [PATCH 2/7] VW-1836 P1(B1-B3): organic wood grain warp, end-grain
+ rings, sparse knots, 3 craft finishes
+
+---
+ .../creative_corner/wood_naturalism.test.mjs  | 125 ++++++++++++++++++
+ web/tw-buildings/city/shaders.mjs             |  77 +++++++----
+ 2 files changed, 175 insertions(+), 27 deletions(-)
+ create mode 100644 tools/creative_corner/wood_naturalism.test.mjs
+
+diff --git a/tools/creative_corner/wood_naturalism.test.mjs b/tools/creative_corner/wood_naturalism.test.mjs
+new file mode 100644
+index 0000000..8092128
+--- /dev/null
++++ b/tools/creative_corner/wood_naturalism.test.mjs
+@@ -0,0 +1,125 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import { CITY_FS } from '../../web/tw-buildings/city/shaders.mjs';
++import { bakeCreativeParts } from './creative_material_consumer.mjs';
++import { buildManualPartFromSpec } from '../../research/vw_636/manualPartTransaction.mjs';
++
++const woodFn = CITY_FS.match(/void creativeWoodMat\([\s\S]*?\n\}/)?.[0] ?? '';
++
++function woodPart(id, { w = 0.24, h = 2.4, d = 0.24, yawRad = 0, construction = 'solid', surfaceFinish, grainAxis, color = 0x808080 } = {}) {
++  return buildManualPartFromSpec({
++    id, origin: [0, 0], baseY: 0.18, widthM: w, height: h, depthM: d,
++    role: 'wood', color, yawRad, construction,
++    ...(surfaceFinish ? { surfaceFinish } : {}),
++    ...(grainAxis ? { grainAxis } : {}),
++  });
++}
++
++// --- Positive tests (8+) ---
++test('POS-1: creativeWoodMat receives real face normal Ng', () => {
++  assert.match(woodFn, /void creativeWoodMat\(inout S s,vec2 uv,float fp,float seed,float finishIdx,bool isSubpart,bool solidPattern,vec3 Ng\)/);
++  assert.match(CITY_FS, /creativeWoodMat\(s,uv,fp,seed,cFinish,cSubpart,cSolidPat,Ng\)/);
++});
++
++test('POS-2: two-scale curved & forked grain replaces single warp stripe', () => {
++  assert.match(woodFn, /float bend=fbmL\(/);
++  assert.match(woodFn, /float fork=fbmL\(/);
++  assert.match(woodFn, /ringPhase=\(v\*19\.\+bend\*3\.1\+fork\*1\.15/);
++});
++
++test('POS-3: end-grain eccentric growth rings gated by face normal', () => {
++  assert.match(woodFn, /bool isEndGrain=abs\(Ng\.y\)>\.72;/);
++  assert.match(woodFn, /vec2 pith=/);
++  assert.match(woodFn, /float eRing=/);
++});
++
++test('POS-4: sparse resinous pin-knot uses cell-hashed probability instead of fixed mod grid', () => {
++  assert.match(woodFn, /vec2 knotCell=floor\(/);
++  assert.match(woodFn, /float knotChance=h21\(/);
++  assert.match(woodFn, /step\(\.78,knotChance\)/);
++});
++
++test('POS-5: raw, planed, and varnished wood finishes have distinct roughness & spec', () => {
++  assert.match(woodFn, /if\(fi==0\)\{/);
++  assert.match(woodFn, /else if\(fi==1\)\{/);
++  assert.match(woodFn, /s\.spec=\.036;/);
++  assert.match(woodFn, /s\.spec=\.050;/);
++  assert.match(woodFn, /s\.spec=\.082;/);
++});
++
++test('POS-6: cel_crisp wood preserves organic grain rather than flattening with 0.94 stroke mix', () => {
++  assert.equal(woodFn.includes('uFc.w>1.5?.94:.60'), false);
++  assert.match(woodFn, /uFc\.w>1\.5\?\.48:\.30/);
++});
++
++test('POS-7: real wood slat sub-parts retain local metric UV and stable child seed across rotation', () => {
++  const p0 = woodPart('corner/post_0', { yawRad: 0 });
++  const p1 = woodPart('corner/post_0', { yawRad: Math.PI / 3 });
++  const b0 = bakeCreativeParts([p0]);
++  const b1 = bakeCreativeParts([p1]);
++  try {
++    assert.deepEqual(Array.from(b0.geometry.attributes.aUv.array), Array.from(b1.geometry.attributes.aUv.array));
++    assert.deepEqual(Array.from(b0.geometry.attributes.aSem.array), Array.from(b1.geometry.attributes.aSem.array));
++  } finally { b0.geometry.dispose(); b1.geometry.dispose(); }
++});
++
++test('POS-8: neutral grey wood still gets earlywood/latewood contrast and fiber micro-structure', () => {
++  const p = woodPart('corner/grey_wood', { color: 0x808080 });
++  const b = bakeCreativeParts([p]);
++  try {
++    assert.ok(b.geometry.attributes.position.count > 0);
++    assert.match(woodFn, /vec3 earlyWood=s\.alb\*1\.11;/);
++    assert.match(woodFn, /vec3 lateWood=s\.alb\*vec3\(\.70,\.64,\.57\);/);
++  } finally { b.geometry.dispose(); }
++});
++
++// --- Negative tests (12+) ---
++test('NEG-1: creativeWoodMat never reads world position wp', () => {
++  assert.equal(/\bwp\b/.test(woodFn), false);
++});
++
++test('NEG-2: real wood sub-parts skip internal plank seam branch', () => {
++  assert.match(woodFn, /if\(solidPattern&&!isSubpart\)\{/);
++  assert.match(woodFn, /float hPlank=\(solidPattern&&!isSubpart\)\?/);
++});
++
++test('NEG-3: old harsh cel tint (1.35, 1.12, 0.80) at 0.90 removed', () => {
++  assert.equal(woodFn.includes('vec3(1.35,1.12,.80)'), false);
++});
++
++test('NEG-4: old repeating mod(u,1.6) knot grid removed', () => {
++  assert.equal(woodFn.includes('mod(u,1.6)'), false);
++});
++
++test('NEG-5: wood remains dielectric (metal == 0)', () => {
++  assert.match(woodFn, /s\.metal=0\.;/);
++});
++
++test('NEG-6: knot occlusion does not exceed 0.20 AO dip', () => {
++  assert.match(woodFn, /s\.ao\*=1\.-knot\*\.20;/);
++});
++
++test('NEG-7: varnished wood roughness stays glossy (< 0.40)', () => {
++  assert.match(woodFn, /clamp\(mix\(\.18,\.34,ring\),\.16,\.38\)/);
++});
++
++test('NEG-8: raw wood roughness stays matte (>= 0.62)', () => {
++  assert.match(woodFn, /clamp\(mix\(\.68,\.88,ring\)\+fibers\*\.05,\.62,\.92\)/);
++});
++
++test('NEG-9: chatter frequency respects LOD footprint gate uFa.z', () => {
++  assert.match(woodFn, /chatter=.*uFa\.z>\.5\?clamp/);
++});
++
++test('NEG-10: micro-height h respects detail gate uFa.y', () => {
++  assert.match(woodFn, /if\(uFa\.y>\.5\)\{/);
++});
++
++test('NEG-11: end-grain does not stamp heavy full-strength side knots on cut ends', () => {
++  assert.match(woodFn, /\(isEndGrain\?\.25:1\.\)/);
++});
++
++test('NEG-12: wood shader has zero Math.random or uTime flicker', () => {
++  assert.equal(woodFn.includes('uTime'), false);
++  assert.equal(woodFn.includes('gl_FragCoord'), false);
++});
+diff --git a/web/tw-buildings/city/shaders.mjs b/web/tw-buildings/city/shaders.mjs
+index 0656284..21d6e46 100644
+--- a/web/tw-buildings/city/shaders.mjs
++++ b/web/tw-buildings/city/shaders.mjs
+@@ -384,11 +384,12 @@ void vehicleBodyMat(inout S s,vec3 wp,vec2 uv,float fp){
+ // Purely driven by local metric uv, deterministic per-child seed, and packed surfaceMode.
+ // Never reads world wp for intrinsic pattern; never draws panel-level fake seams on real sub-parts.
+ 
+-void creativeWoodMat(inout S s,vec2 uv,float fp,float seed,float finishIdx,bool isSubpart,bool solidPattern){
++void creativeWoodMat(inout S s,vec2 uv,float fp,float seed,float finishIdx,bool isSubpart,bool solidPattern,vec3 Ng){
+  float h1=h11(seed*53.1+1.7),h2=h11(seed*91.7+3.1),h3=h11(seed*137.3+7.9);
+  float pSeed=seed;
+  float boardSeam=1.;
+  float visSeam=0.;
++ int fi=int(floor(finishIdx+.5));
+  if(solidPattern&&!isSubpart){
+   // Solid timber board: distinct horizontal edge-glued planks (different from real vertical slats)
+   float pw=.22;
+@@ -401,39 +402,61 @@ void creativeWoodMat(inout S s,vec2 uv,float fp,float seed,float finishIdx,bool
+   float pTone=.91+.18*h11(pi*31.1+seed*23.9);
+   s.alb*=pTone*mix(.76,1.,mix(1.,boardSeam,visSeam));
+  }else{
+-  // True wood bar/slat: stable per-member color/warmth shift, ZERO fake internal slat lines
+-  vec3 tint=vec3(1.+(h1-.5)*.13,1.+(h2-.5)*.09,1.-(h1-.5)*.14);
+-  s.alb*=tint*(.89+.22*h3);
++  // True wood bar/slat: stable per-member warm/cool color shift, ZERO fake internal slat lines
++  vec3 tint=vec3(1.+(h1-.5)*.14,1.+(h2-.5)*.09,1.-(h1-.5)*.15);
++  s.alb*=tint*(.89+.20*h3);
+  }
+- // Longitudinal grain along uv.x, growth rings across uv.y
++ // B1: Respect local metric long axis uv.x with two-scale curved & forked grain (no straight stripes)
+  float u=uv.x,v=uv.y;
+- float warp=fbmL(vec2(u*.9+pSeed*17.,v*2.6+pSeed*7.),1.,fp,3);
+- float ringPhase=(v*24.+warp*2.8+pSeed*6.283)*6.2832;
+- float ring=pow(.5+.5*sin(ringPhase),1.6);
++ float bend=fbmL(vec2(u*.55+pSeed*13.,v*1.4+pSeed*5.),1.,fp,3);
++ float fork=fbmL(vec2(u*1.7+bend*1.2+pSeed*19.,v*4.2+pSeed*9.),1.,fp,3);
++ float ringPhase=(v*19.+bend*3.1+fork*1.15+pSeed*6.283)*6.2832;
++ float ring=pow(.5+.5*sin(ringPhase),1.75);
++ // B2: End-grain detection via face normal alignment (eccentric growth rings on cut ends only)
++ bool isEndGrain=abs(Ng.y)>.72;
++ if(isEndGrain){
++  vec2 ec=vec2(fract(u*.65+pSeed*3.1)-.5,fract(v*.65+pSeed*5.7)-.5)*2.0;
++  vec2 pith=vec2((h1-.5)*.45,(h2-.5)*.45);
++  float er=length(ec-pith);
++  float eRing=pow(.5+.5*sin((er*28.+fork*1.8+pSeed*9.1)*6.2832),1.5);
++  ring=mix(ring,eRing,.82);
++ }
+  if(uFc.w>.5){
+-  float stroke=smoothstep(.43,.71,vn(vec2(u*1.5+pSeed*7.,v*9.+warp*1.65)));
+-  ring=mix(ring,stroke*.75+.08,uFc.w>1.5?.94:.60);
+-  s.alb*=mix(vec3(1.),vec3(1.35,1.12,.80),uFc.w>1.5?.90:.35);
++  // Preserve distinct organic wood grain in hand-painted cel mode instead of washing to flat tone
++  float stroke=smoothstep(.34,.74,vn(vec2(u*1.35+pSeed*7.,v*8.5+bend*1.8)));
++  ring=mix(ring,stroke*.82+.10,uFc.w>1.5?.48:.30);
++  s.alb*=mix(vec3(1.),vec3(1.12,1.04,.90),uFc.w>1.5?.28:.14);
++ }
++ float fibers=fbmL(vec2(u*2.8+pSeed*11.,v*48.+pSeed*29.),1.,fp,3);
++ // B2: Sparse deterministic resinous pin-knot (non-uniformly placed per plank/member)
++ vec2 knotCell=floor(vec2(u*.75+pSeed*11.3,v*2.6+pSeed*5.9));
++ float knotChance=h21(knotCell+pSeed*71.3);
++ vec2 knotCenter=vec2(.20+h21(knotCell+3.1)*.60,.25+h21(knotCell+7.7)*.50);
++ vec2 kd=vec2((fract(u*.75+pSeed*11.3)-knotCenter.x)*.32,fract(v*2.6+pSeed*5.9)-knotCenter.y);
++ float knot=exp(-dot(kd,kd)*190.)*step(.78,knotChance)*(isEndGrain?.25:1.);
++ float chatter=sin(u*52.+pSeed*19.)*.012*(uFa.z>.5?clamp(.018/(fp*2.2),0.,1.):1.);
++ vec3 earlyWood=s.alb*1.11;
++ vec3 lateWood=s.alb*vec3(.70,.64,.57);
++ s.alb=mix(earlyWood,lateWood,ring*.80)*(1.+.075*fibers+chatter);
++ s.alb=mix(s.alb,s.alb*vec3(.48,.39,.31),knot*.68);
++ // B3: Distinct wood craft finishes: 0=raw, 1=planed, 2+=varnished
++ if(fi==0){
++  s.rough=clamp(mix(.68,.88,ring)+fibers*.05,.62,.92);
++  s.spec=.036;
++ }else if(fi==1){
++  s.rough=clamp(mix(.46,.66,ring),.42,.70);
++  s.spec=.050;
++ }else{
++  s.rough=clamp(mix(.18,.34,ring),.16,.38);
++  s.spec=.082;
+  }
+- float fibers=fbmL(vec2(u*3.2+pSeed*11.,v*56.+pSeed*29.),1.,fp,3);
+- // Subtle deterministic machining micro-imperfection: tight pin-knot + faint planer ripple
+- vec2 knotPos=vec2(.22+fract(pSeed*7.3)*1.15,.04+fract(pSeed*13.7)*.18);
+- vec2 kd=vec2((mod(u,1.6)-knotPos.x)*.28,mod(v,.32)-knotPos.y);
+- float knot=exp(-dot(kd,kd)*420.)*step(.42,h11(pSeed*71.3));
+- float chatter=sin(u*58.+pSeed*19.)*.014*(uFa.z>.5?clamp(.018/(fp*2.2),0.,1.):1.);
+- vec3 earlyWood=s.alb*1.09;
+- vec3 lateWood=s.alb*vec3(.74,.69,.63);
+- s.alb=mix(earlyWood,lateWood,ring*.78)*(1.+.07*fibers+chatter);
+- s.alb=mix(s.alb,s.alb*vec3(.52,.44,.38),knot*.65);
+- bool varnished=finishIdx>.5;
+- s.rough=varnished?mix(.22,.36,ring):mix(.52,.76,ring);
+- s.spec=varnished?.075:.045;
+  s.F0=vec3(s.spec);
+  s.metal=0.;
+- s.ao*=1.-knot*.18;
++ s.ao*=1.-knot*.20;
+  if(uFa.y>.5){
+   float hPlank=(solidPattern&&!isSubpart)?(boardSeam-1.)*.0024*visSeam:0.;
+-  s.h=hPlank+(ring-.5)*.0010+fibers*.0009-knot*.0014;
++  float hDepth=fi==0?.0016:(fi==1?.0010:.0005);
++  s.h=hPlank+(ring-.5)*hDepth+fibers*(hDepth*.85)-knot*.0018;
+  }
+ }
+ 
+@@ -647,7 +670,7 @@ void main(){
+   }else if(sem<10.5)signEmisMat(s,wp,uv,fp,seed,emis);
+   else if(sem<11.5)lampEmisMat(s,wp,seed,emis);
+   else if(sem<12.5)roofMembraneMat(s,wp,uv,fp);
+-  else if(sem<13.5){if(isCreative)creativeWoodMat(s,uv,fp,seed,cFinish,cSubpart,cSolidPat);else woodAccentMat(s,wp,uv,fp,seed);}
++  else if(sem<13.5){if(isCreative)creativeWoodMat(s,uv,fp,seed,cFinish,cSubpart,cSolidPat,Ng);else woodAccentMat(s,wp,uv,fp,seed);}
+   else if(sem<14.5){ s.rough=.92;s.spec=.02; } // bark
+   else vehicleBodyMat(s,wp,uv,fp);
+  }else{
+-- 
+2.39.5
+

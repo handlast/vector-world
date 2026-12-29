@@ -1,0 +1,20 @@
+{
+  "original": {
+    "paneMask": 6003,
+    "modeChangedInMask": 0,
+    "wholeModeDiff": 281296,
+    "meanOverlayDiff": 0.0
+  },
+  "dusk": {
+    "paneMask": 6003,
+    "modeChangedInMask": 0,
+    "wholeModeDiff": 281287,
+    "meanOverlayDiff": 0.0
+  },
+  "night": {
+    "paneMask": 6003,
+    "modeChangedInMask": 0,
+    "wholeModeDiff": 254526,
+    "meanOverlayDiff": 0.0
+  }
+}

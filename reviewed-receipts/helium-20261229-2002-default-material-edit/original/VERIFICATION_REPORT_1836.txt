@@ -1,0 +1,65 @@
+VECTOR WORLD — BATCH 20 (18:36) VERIFICATION REPORT
+Date: 2026-12-29
+Brief: handlast/agent-briefs @ 237147b7c8d7cad2ec5a3bb3764592b8c1e7dca2 (batches/helium-creative-default-material-edit-20261229-1836.md)
+Product main untouched: c24d267347167d932f0bc8b84139ff7ddfd53852 (tree 031f1e56c44b5c59385326641c1f3e8a7841e388)
+Reconstruction Step 1: 5dd4c1943d799a302a314c49ae98295d1d745831 (cmr1 full.patch 1613627 B, SHA256 978eb72245a3faad51ca3fb3dfa147764267d33437591cf3e7622078a8a8f463)
+Reconstruction Step 2: Astra 1824 forward.patch (67239 B, SHA256 df6d4c1765b117ca944fbc10aaf8a37f12e89693adefc1892b2cb938c0a3bcf3)
+Verified Base Tree: be877b9b22679d4e270b4ed8cc42518af0345d64
+Joint Replay Head: 6224419ce4053200ea41d1877735cd35573b1ceb
+Joint Replay Tree: da34bdeb4d674ec84f37944408cbb4d72bb2c499
+TREE_MATCH: OK
+ROUNDTRIP_INDEX_MATCH: OK (reverted cleanly back to be877b9b22679d4e270b4ed8cc42518af0345d64)
+Remote Writes: NONE (zero git push, zero branch/PR, product main untouched)
+
+STANDALONE PATCHES (7):
+1. 0001-VW-1836-P0-A1-A3-default-cel_crisp-style-remove-play.patch
+   Size: 18237 bytes
+   SHA256: 6da6ffadbf91a2a5169741a2d23910c0652e5184ed139c576f965ccdc44aac46
+   Tests: 22/22 PASS (9 POS / 13 NEG) | 1252.159 ms
+   Summary: Default cel_crisp single style across load/seed/day-dusk-night; remove player #cel-mode switcher; keep dev diagnostic hooks & add uAblate/uProcTex layer ablation uniforms.
+
+2. 0002-VW-1836-P1-B1-B3-organic-wood-grain-warp-end-grain-r.patch
+   Size: 11935 bytes
+   SHA256: 6043e867526aafbab17531b6f975d56acaca18c6f4269cfcb6a83b35b48c7f7a
+   Tests: 20/20 PASS (8 POS / 12 NEG) | 27.788 ms
+   Summary: Organic two-scale curved/forked wood grain warp, normal-gated end-grain eccentric rings, sparse cell-hashed pin-knots, distinct raw/planed/varnished finishes.
+
+3. 0003-VW-1836-P1-C1-C4-calibrated-brick-kiln-shift-non-per.patch
+   Size: 9338 bytes
+   SHA256: 55215e1bb16483a4d4c2fe261b8710d2ff401973654623fdc0e8eb3fcf9dbd4c
+   Tests: 20/20 PASS (8 POS / 12 NEG) | 53.781 ms
+   Summary: Calibrated ~+-6% brick kiln value shift (within 3-8%), masked non-periodic brick pores, mortar only in true gaps, distinct concrete & matte/satin/semi-gloss paint finishes with subtle wear.
+
+4. 0004-VW-1836-P1-D1-D3-distinct-metal-sheen-bands-footprin.patch
+   Size: 9899 bytes
+   SHA256: 730f9facd30ac957e38f382a292f91804e951ed98d00c0ed767073e18a481528
+   Tests: 20/20 PASS (8 POS / 12 NEG) | 30.463 ms
+   Summary: Distinct brushed/bead-blasted/polished/mill-rolled metal sheen bands, footprint-limited sparse fleck filtering, preserved Fresnel glass sorting.
+
+5. 0005-VW-1836-P0-E1-direct-selected-move-handle-pure-edit_.patch
+   Size: 16773 bytes
+   SHA256: d14138f5a2c28606e4b7971a0eae2488d438b53ce299985d605a07d2da94591b
+   Tests: 20/20 PASS (8 POS / 12 NEG) | 34.872 ms
+   Summary: Direct #selected-move button inside selected controls, pure edit_actions.mjs contract, mobile-safe viewport clamp (360x740 / 430x900 / desktop).
+
+6. 0006-VW-1836-P0-E2-E5-real-remove-button-Delete-Backspace.patch
+   Size: 27117 bytes
+   SHA256: 90ab200df9acb653b23454603be1265b2387a0510a54dc1ae3953cf93935947e
+   Tests: 21/21 PASS (9 POS / 12 NEG) | 64.025 ms
+   Summary: Real #remove-selected & #selected-remove buttons + Delete/Backspace wired to board.remove(id, opts); empty-board/last-item-deleted safe sync/updateToolUi/undo/updateHandles; zero placement sound on delete; seed-city & stale-rev guards.
+
+7. 0007-VW-1836-P2-F1-F2-joint-2x2-ablation-5-material-grey-.patch
+   Size: 10073 bytes
+   SHA256: e9e7f987b02399a10bc4fb809bc16e6b126fbf695b4dc86904a00dc4a578f538
+   Tests: 14/14 PASS (6 POS / 8 NEG) | 472.397 ms
+   Summary: Joint 2x2 ablation matrix, 5-material same-grey-base bake & glass sort diagnostics, full place->move->remove->empty->undo->rebuild lifecycle, budget overflow & unrelated-edit-before-stroke undo guards.
+
+JOINT SUITE + REGRESSION (clean replay):
+Total: 159/159 PASS (137 new + 22 gesture.test.mjs regression)
+Total Duration: 4461.495 ms (Node v18.20.4, --experimental-loader ./tools/vw138_three_loader.mjs)
+
+HONEST WAIT_INPUT BOUNDARIES:
+- WAIT_INPUT: Real WebGL2 GPU shader compilation, link status, and pixel screenshots (near/mid/far, day/dusk/night, 5-material same-grey-base, 2x2 visual ablation) require live browser/GPU runner.
+- WAIT_INPUT: Native mobile touch verification on 360x740 and 430x900 devices (tap, drag-move, remove, cancel, multi-touch).
+- WAIT_INPUT: Complex intersecting glass OIT remains unsupported; only non-intersecting pane sorting is verified.
+- WAIT_INPUT: Live placement audio playback & hardware GPU draw/triangle timing.

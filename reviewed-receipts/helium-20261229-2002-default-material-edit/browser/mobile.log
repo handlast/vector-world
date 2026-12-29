@@ -1,0 +1,8 @@
+initial {'n': 7, 'rev': 7, 'active': 'false', 'visible': False, 'gesture': {'active': False, 'visible': False, 'samples': 0, 'points': [], 'segmentCount': 0, 'newChildren': 0, 'totalChildren': 0, 'triangles': 0, 'host': None, 'code': None, 'captured': False}, 'status': '选择下方构件类型开始建造；点选已有构件可拖动手柄调整。'} ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver) [6.516323877973297, 4.884103701177418, 8.082747887101492, -0.15800511391095953, 0.32808040591613924, 0.055759911899467066, 0.9296711587743538]
+start 7 7 corner/柜台 0
+ghost 7 7 corner/柜台 0
+placed 8 8 corner/连绘 8/1 0
+move_mode 8 8 corner/连绘 8/1 0
+moved 8 9 corner/连绘 8/1 0
+removed 7 10 corner/背板 0
+undo_remove 8 11 corner/连绘 8/1 0

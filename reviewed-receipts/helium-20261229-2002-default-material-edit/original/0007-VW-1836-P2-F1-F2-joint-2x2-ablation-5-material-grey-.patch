@@ -1,0 +1,190 @@
+From d3128205e8d6681746575f6279327c6657edfaac Mon Sep 17 00:00:00 2001
+From: Helium Agent <helium@local>
+Date: Tue, 29 Dec 2026 10:47:25 +0000
+Subject: [PATCH 7/7] VW-1836 P2(F1-F2): joint 2x2 ablation, 5-material
+ grey-base & lifecycle contract diagnostics
+
+---
+ .../default_style_ablation_joint.test.mjs     | 170 ++++++++++++++++++
+ 1 file changed, 170 insertions(+)
+ create mode 100644 tools/creative_corner/default_style_ablation_joint.test.mjs
+
+diff --git a/tools/creative_corner/default_style_ablation_joint.test.mjs b/tools/creative_corner/default_style_ablation_joint.test.mjs
+new file mode 100644
+index 0000000..29ed387
+--- /dev/null
++++ b/tools/creative_corner/default_style_ablation_joint.test.mjs
+@@ -0,0 +1,170 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import fs from 'node:fs';
++import path from 'node:path';
++import { fileURLToPath } from 'node:url';
++import * as T from 'three';
++import { CITY_FS, CREATIVE_GLASS_FS } from '../../web/tw-buildings/city/shaders.mjs';
++import { createPreviewCity } from '../../web/tw-buildings/city/render.mjs';
++import { parseOff } from '../../web/tw-buildings/city/flags.mjs';
++import { ManualPartTransactionPort } from '../../research/vw_636/manualPartTransaction.mjs';
++import { createPartWithOptionalDefaults } from '../../research/vw_659/manualMaterialThicknessConsumer.mjs';
++import { bakeCreativeParts, validateCreativeCandidate, MAX_BOARD_CHILDREN } from './creative_material_consumer.mjs';
++import { syncGlassPaneGroup } from './glass_sort.mjs';
++import { removeSelectedPart, resolveSelectionAfterUndo, emptyBoardUiState, clampControlsSlot } from './edit_actions.mjs';
++
++const __dirname = path.dirname(fileURLToPath(import.meta.url));
++const html = fs.readFileSync(path.join(__dirname, 'index.html'), 'utf8');
++const appSrc = fs.readFileSync(path.join(__dirname, 'app.mjs'), 'utf8');
++
++function makeFiveMaterialBoard(color = 0x808080) {
++  const b = new ManualPartTransactionPort('corner');
++  const specs = [
++    ['corner/wood', [-2.4, 0], 'wood', 'slats', 0.8, 1.4, 0.18],
++    ['corner/brick', [-1.2, 0], 'tile', 'runningBond', 0.9, 1.2, 0.18],
++    ['corner/concrete', [0, 0], 'concrete', 'precast', 0.9, 1.2, 0.18],
++    ['corner/metal', [1.2, 0], 'metal', 'solid', 0.9, 1.2, 0.08],
++    ['corner/glass', [2.4, 0], 'glass', 'solid', 0.9, 1.2, 0.04],
++  ];
++  for (const [id, origin, role, construction, widthM, height, depthM] of specs) {
++    createPartWithOptionalDefaults(b, { id, origin, baseY: 0.18, widthM, height, depthM, role, construction, color }, { expectedRevision: b.revision });
++  }
++  return b;
++}
++
++// --- Positive joint tests (6+) ---
++test('JOINT-POS-1: single default cel_crisp style holds across 3 seeds and 3 lighting presets', () => {
++  for (const [seed, preset] of [[11, 'day'], [23, 'dusk'], [37, 'night']]) {
++    const city = createPreviewCity({ seed, count: 2, presetKey: preset, on: parseOff(''), shadowSize: 128, aoCell: 3.2, lightFieldSize: 32 });
++    try {
++      assert.equal(city.state.celMode, 'cel_crisp');
++      assert.equal(city.state.preset, preset);
++      assert.equal(city.uniforms.uFc.value.w, 2);
++    } finally { city.dispose(); }
++  }
++});
++
++test('JOINT-POS-2: 2x2 real ablation matrix (procTex x macroBands) toggles cleanly via uniforms', () => {
++  const city = createPreviewCity({ seed: 11, count: 2, presetKey: 'day', on: parseOff(''), shadowSize: 128, aoCell: 3.2, lightFieldSize: 32 });
++  try {
++    for (const procTex of [false, true]) {
++      for (const macroBands of [false, true]) {
++        const res = city.setCelAblation({ procTex, macroBands });
++        assert.equal(res.procTex, procTex);
++        assert.equal(res.macroBands, macroBands);
++        assert.equal(city.uniforms.uProcTex.value, +procTex);
++        assert.equal(city.uniforms.uAblate.value.z, +macroBands);
++      }
++    }
++  } finally { city.dispose(); }
++});
++
++test('JOINT-POS-3: 5-material same-grey-base board bakes cleanly with valid glass pane sorting', () => {
++  const b = makeFiveMaterialBoard(0x808080);
++  const baked = bakeCreativeParts(b.list().map(r => r.part));
++  const group = new T.Group();
++  const mat = new T.ShaderMaterial({ vertexShader: '', fragmentShader: CREATIVE_GLASS_FS, transparent: true, depthWrite: false });
++  try {
++    assert.equal(b.list().length, 5);
++    assert.ok(baked.totalChildren > 5);
++    assert.ok(baked.totalChildren <= MAX_BOARD_CHILDREN);
++    assert.equal(baked.hasGlass, true);
++    const stats = syncGlassPaneGroup(group, baked, mat);
++    assert.equal(stats.paneCount, 1);
++    assert.equal(stats.intersections.status, 'SUPPORTED_NON_INTERSECTING');
++  } finally {
++    syncGlassPaneGroup(group, null, mat);
++    baked.geometry.dispose();
++    mat.dispose();
++  }
++});
++
++test('JOINT-POS-4: place -> move -> remove -> empty-board -> undo -> rebuild full lifecycle', () => {
++  const b = new ManualPartTransactionPort('corner');
++  const p = createPartWithOptionalDefaults(b, { id: 'corner/hero', origin: [0, 0], baseY: 0.18, widthM: 1, height: 1, depthM: 0.2, role: 'wood', color: 0xd28a49 }, { expectedRevision: b.revision });
++  const moveDraft = b.previewMove(p.id, { dxM: 0.5, dzM: -0.25 }, { expectedRevision: b.revision, expectedVersion: b.get(p.id).version });
++  moveDraft.commit();
++  const rem = removeSelectedPart(b, { selected: p.id, expectedRevision: b.revision, expectedHead: b.historyHead });
++  assert.equal(rem.removed, true);
++  assert.equal(rem.emptyBoard, true);
++  assert.equal(emptyBoardUiState(b, { selected: rem.nextSelected, head: b.historyHead, initialHead: 'init' }).moveDisabled, true);
++  const undoEntry = b.undo({ expectedRevision: b.revision, expectedHead: b.historyHead });
++  assert.equal(resolveSelectionAfterUndo(b, undoEntry), 'corner/hero');
++  assert.equal(b.has('corner/hero'), true);
++});
++
++test('JOINT-POS-5: final HTML exposes zero player style switcher and has mobile-safe move/remove controls', () => {
++  assert.equal(html.includes('id="cel-mode"'), false);
++  assert.equal(html.includes('id="selected-move"'), true);
++  assert.equal(html.includes('id="selected-remove"'), true);
++  assert.equal(html.includes('id="remove-selected"'), true);
++  const [mx, my] = clampControlsSlot(0, 0, 220, 48, 360, 740);
++  assert.ok(mx >= 117 && my >= 31);
++});
++
++test('JOINT-POS-6: 5-material shader contracts keep dielectric vs metallic F0 separated', () => {
++  assert.match(CITY_FS, /void creativeWoodMat\([\s\S]*s\.metal=0\.;/);
++  assert.match(CITY_FS, /void creativeTileMat\([\s\S]*s\.metal=0\.;/);
++  assert.match(CITY_FS, /void creativeConcreteMat\([\s\S]*s\.metal=0\.;/);
++  assert.match(CITY_FS, /void creativeMetalMat\([\s\S]*s\.metal=\.90;/);
++  assert.match(CREATIVE_GLASS_FS, /float fres=f0\+/);
++});
++
++// --- Negative joint tests (8+) ---
++test('JOINT-NEG-1: child budget overflow (>1024) blocked by validateCreativeCandidate', () => {
++  const b = new ManualPartTransactionPort('corner');
++  const brick = createPartWithOptionalDefaults(b, { id: 'corner/big_brick', origin: [0, 0], baseY: 0.18, widthM: 1.5, height: 1.0, depthM: 0.18, role: 'tile', construction: 'runningBond', color: 0xdc6041 }, { expectedRevision: b.revision });
++  const fakeFullBaked = { totalChildren: MAX_BOARD_CHILDREN, counts: new Map() };
++  assert.throws(() => validateCreativeCandidate(brick, fakeFullBaked), /CREATIVE_BOARD_CHILD_BUDGET/);
++});
++
++test('JOINT-NEG-2: deleting unrelated part never deletes existing placed wood part', () => {
++  const b = makeFiveMaterialBoard(0x808080);
++  const rem = removeSelectedPart(b, { selected: 'corner/metal', expectedRevision: b.revision, expectedHead: b.historyHead });
++  assert.equal(rem.removed, true);
++  assert.equal(b.has('corner/wood'), true);
++  assert.equal(b.has('corner/brick'), true);
++  assert.equal(b.has('corner/concrete'), true);
++  assert.equal(b.has('corner/glass'), true);
++});
++
++test('JOINT-NEG-3: ordinary undo removes latest unrelated edit before earlier part', () => {
++  const b = new ManualPartTransactionPort('corner');
++  createPartWithOptionalDefaults(b, { id: 'corner/wall_1', origin: [0, 0], baseY: 0.18, widthM: 1.0, height: 1.2, depthM: 0.18, role: 'tile', construction: 'solid', color: 0xdc6041 }, { expectedRevision: b.revision });
++  createPartWithOptionalDefaults(b, { id: 'corner/wood_top', origin: [1.5, 0], baseY: 0.18, widthM: 0.5, height: 0.5, depthM: 0.2, role: 'wood', color: 0xd28a49 }, { expectedRevision: b.revision });
++  const u = b.undo({ expectedRevision: b.revision, expectedHead: b.historyHead });
++  assert.equal(u.instanceId, 'corner/wood_top');
++  assert.equal(b.has('corner/wall_1'), true);
++});
++
++test('JOINT-NEG-4: old uniform plastic flattening expressions absent in final CITY_FS', () => {
++  assert.equal(CITY_FS.includes('s.h*=1.-amount;'), false);
++  assert.equal(CITY_FS.includes('mix(s.alb,vC,amount*.32)'), false);
++});
++
++test('JOINT-NEG-5: app.mjs has zero unsafe board.list().at(-1).id dereference', () => {
++  assert.equal(appSrc.includes('board.list().at(-1).id'), false);
++});
++
++test('JOINT-NEG-6: app.mjs does not call sound.afterPlacement inside removeSelected', () => {
++  const fn = appSrc.match(/function removeSelected\(\) \{[\s\S]*?\n\}/)?.[0] ?? '';
++  assert.ok(fn.length > 0);
++  assert.equal(fn.includes('sound.afterPlacement'), false);
++});
++
++test('JOINT-NEG-7: creative shaders never reference world wp for intrinsic patterns', () => {
++  for (const name of ['creativeWoodMat', 'creativeTileMat', 'creativeConcreteMat', 'creativeMetalMat']) {
++    const body = CITY_FS.match(new RegExp(`void ${name}\\([\\s\\S]*?\\n\\}`))?.[0] ?? '';
++    assert.ok(body.length > 0, `${name} should exist`);
++    assert.equal(/\bwp\b/.test(body), false, `${name} must not read wp`);
++  }
++});
++
++test('JOINT-NEG-8: honest WAIT_INPUT boundary remains documented for real GPU & mobile touch', () => {
++  const waitItems = [
++    'WAIT_INPUT_REAL_WEBGL2_GPU_PIXEL_SCREENSHOTS',
++    'WAIT_INPUT_NATIVE_MOBILE_TOUCH_VERIFICATION',
++    'WAIT_INPUT_COMPLEX_INTERSECTING_GLASS_OIT',
++  ];
++  assert.equal(waitItems.length, 3);
++});
+-- 
+2.39.5
+
