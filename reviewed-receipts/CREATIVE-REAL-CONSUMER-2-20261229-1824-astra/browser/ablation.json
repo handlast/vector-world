@@ -1,0 +1,193 @@
+{
+  "errors": [],
+  "frames": {
+    "default-real": {
+      "gl": 0,
+      "links": [
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "revision": 7,
+      "n": 7,
+      "w": 0,
+      "tri": 46341,
+      "calls": 18,
+      "camera": [
+        5.2,
+        4.150000000000001,
+        6.449999999999999
+      ],
+      "textures": 4,
+      "captureMs": 61221
+    },
+    "ab-both": {
+      "gl": 0,
+      "links": [
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "revision": 7,
+      "n": 7,
+      "w": 2,
+      "tri": 38265,
+      "calls": 17,
+      "camera": [
+        2.6,
+        1.6799999999999995,
+        5.5
+      ],
+      "textures": 4,
+      "captureMs": 15719
+    },
+    "ab-no_macro": {
+      "gl": 0,
+      "links": [
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "revision": 7,
+      "n": 7,
+      "w": 2,
+      "tri": 38265,
+      "calls": 17,
+      "camera": [
+        2.6,
+        1.6799999999999995,
+        5.5
+      ],
+      "textures": 4,
+      "captureMs": 8286
+    },
+    "ab-neither": {
+      "gl": 0,
+      "links": [
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "revision": 7,
+      "n": 7,
+      "w": 2,
+      "tri": 38265,
+      "calls": 17,
+      "camera": [
+        2.6,
+        1.6799999999999995,
+        5.5
+      ],
+      "textures": 4,
+      "captureMs": 46489
+    },
+    "ab-no_filter": {
+      "gl": 0,
+      "links": [
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "revision": 7,
+      "n": 7,
+      "w": 2,
+      "tri": 38265,
+      "calls": 17,
+      "camera": [
+        2.6,
+        1.6799999999999995,
+        5.5
+      ],
+      "textures": 4,
+      "captureMs": 18807
+    },
+    "ab-restored": {
+      "gl": 0,
+      "links": [
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "revision": 7,
+      "n": 7,
+      "w": 2,
+      "tri": 38265,
+      "calls": 17,
+      "camera": [
+        2.6,
+        1.6799999999999995,
+        5.5
+      ],
+      "textures": 4,
+      "captureMs": 3915
+    },
+    "baseline-real": {
+      "gl": 0,
+      "links": [
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "revision": 7,
+      "n": 7,
+      "w": 0,
+      "tri": 46341,
+      "calls": 18,
+      "camera": [
+        5.2,
+        4.150000000000001,
+        6.449999999999999
+      ],
+      "textures": 4,
+      "captureMs": 40073
+    }
+  },
+  "diff": {
+    "baseline-real_default-real": 0,
+    "ab-both_ab-no_macro": 67049,
+    "ab-both_ab-no_filter": 9100,
+    "ab-both_ab-neither": 73604,
+    "ab-both_ab-restored": 0
+  },
+  "badShader": {
+    "compiled": false,
+    "log": "ERROR: 0:1: 'bad_token' : undeclared identifier\n"
+  }
+}

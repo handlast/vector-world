@@ -1,0 +1,707 @@
+{
+  "positive": [
+    {
+      "name": "8m sample-invariant source and six buffers",
+      "ms": 2368.3205930000004
+    },
+    {
+      "name": "all canonical role + construction pairs through board and baked geometry",
+      "ms": 521.9796999999999
+    },
+    {
+      "name": "yaw, both endpoints, midpoint, base and thickness from baked positions",
+      "ms": 5.338613999999325
+    },
+    {
+      "name": "deduplicate stationary samples",
+      "ms": 37.51689999999962
+    },
+    {
+      "name": "L turns preserved at sparse and dense rates",
+      "ms": 3.9405070000002524
+    },
+    {
+      "name": "shallow wobbles simplify in world metres",
+      "ms": 0.40242899999975634
+    },
+    {
+      "name": "short meaningful right angle persists",
+      "ms": 0.43767400000069756
+    },
+    {
+      "name": "valid closed square",
+      "ms": 154.13377299999956
+    },
+    {
+      "name": "solid plus real finish, edge-on direction and immutable receipt",
+      "ms": 1.1415719999995417
+    },
+    {
+      "name": "240 bricks",
+      "result": {
+        "new": 240,
+        "total": 240,
+        "triangles": 2880
+      },
+      "ms": 110.32056600000033
+    },
+    {
+      "name": "800 bricks",
+      "result": {
+        "new": 800,
+        "total": 800,
+        "triangles": 9600
+      },
+      "ms": 393.859786
+    },
+    {
+      "name": "980 tall bricks",
+      "result": {
+        "new": 980,
+        "total": 980,
+        "triangles": 11760
+      },
+      "ms": 307.61729000000014
+    },
+    {
+      "name": "90 + four low walls",
+      "result": {
+        "new": 700,
+        "total": 790,
+        "triangles": 8400
+      },
+      "ms": 403.8358499999995
+    },
+    {
+      "name": "preview exactly 256",
+      "result": {
+        "new": 256,
+        "total": 256,
+        "triangles": 3072
+      },
+      "ms": 56.8632120000002
+    },
+    {
+      "name": "commit 257 across parents",
+      "result": {
+        "new": 257,
+        "total": 257,
+        "triangles": 3084
+      },
+      "ms": 82.36051899999984
+    },
+    {
+      "name": "commit exactly 1024",
+      "result": {
+        "new": 256,
+        "total": 1024,
+        "triangles": 3072
+      },
+      "ms": 271.1867220000004
+    },
+    {
+      "name": "temporary geometry released and no board writes on both paths",
+      "result": {
+        "atSuccess": 179,
+        "atFailure": 1245
+      },
+      "ms": 213.4518109999999
+    }
+  ],
+  "negative": [
+    {
+      "name": "1225 actual vs 880 estimate",
+      "reason": "BOARD_BUDGET_EXCEEDED",
+      "total": 1225,
+      "triangles": 14700,
+      "ms": 109.12634499999967
+    },
+    {
+      "name": "1050 vs limit 1024",
+      "reason": "BOARD_BUDGET_EXCEEDED",
+      "total": 1050,
+      "triangles": 12600,
+      "ms": 115.48698299999978
+    },
+    {
+      "name": "90 existing + 4×245",
+      "reason": "BOARD_BUDGET_EXCEEDED",
+      "total": 1070,
+      "triangles": 11760,
+      "ms": 100.26323800000137
+    },
+    {
+      "name": "preview 257",
+      "reason": "PREVIEW_BUDGET_EXCEEDED",
+      "total": 257,
+      "triangles": 3084,
+      "ms": 24.816211999999723
+    },
+    {
+      "name": "commit 1025",
+      "reason": "BOARD_BUDGET_EXCEEDED",
+      "total": 1025,
+      "triangles": 3084,
+      "ms": 21.13414499999999
+    },
+    {
+      "name": "per-parent 257",
+      "reason": "PANEL_CHILD_BUDGET_EXCEEDED",
+      "ms": 0.35966799999914656
+    },
+    {
+      "name": "tiny",
+      "reason": "ZERO_LENGTH_AFTER_QUANTIZE",
+      "ms": 0.023994999999558786
+    },
+    {
+      "name": "all duplicate",
+      "reason": "ZERO_LENGTH_AFTER_QUANTIZE",
+      "ms": 0.013084000000162632
+    },
+    {
+      "name": "backtrack",
+      "reason": "COLLAPSED_BACKTRACK",
+      "ms": 0.019567000001188717
+    },
+    {
+      "name": "partial reverse",
+      "reason": "COLLAPSED_BACKTRACK",
+      "ms": 0.02976699999999255
+    },
+    {
+      "name": "bowtie",
+      "reason": "SELF_INTERSECTION",
+      "ms": 0.02410499999859894
+    },
+    {
+      "name": "T intersection",
+      "reason": "SELF_INTERSECTION",
+      "ms": 0.20758099999875412
+    },
+    {
+      "name": "short final corner",
+      "reason": "SEGMENT_TOO_SHORT",
+      "ms": 0.04032600000027742
+    },
+    {
+      "name": "NaN",
+      "reason": "INVALID_POINT_2D",
+      "ms": 0.015679999998610583
+    },
+    {
+      "name": "infinite",
+      "reason": "INVALID_POINT_2D",
+      "ms": 0.010890999999901396
+    },
+    {
+      "name": "enormous",
+      "reason": "WORLD_COORD_OUT_OF_RANGE",
+      "ms": 0.023433999998815125
+    },
+    {
+      "name": "slope",
+      "reason": "INVALID_POINT_2D",
+      "ms": 0.009367999999085441
+    },
+    {
+      "name": "single point",
+      "reason": "NEED_MIN_TWO_POINTS",
+      "ms": 0.0066919999990204815
+    },
+    {
+      "name": "quantize zero",
+      "reason": "INVALID_QUANTIZE_M",
+      "ms": 0.0393739999999525
+    },
+    {
+      "name": "invalid quantize",
+      "reason": "INVALID_QUANTIZE_M",
+      "ms": 0.018264000000272063
+    },
+    {
+      "name": "negative tolerance",
+      "reason": "INVALID_SIMPLIFY_TOL_M",
+      "ms": 0.015870000001086737
+    },
+    {
+      "name": "zero rate",
+      "reason": "UNKNOWN_GESTURE_FIELD:childrenPerMeter",
+      "ms": 0.029957000000649714
+    },
+    {
+      "name": "NaN rate",
+      "reason": "UNKNOWN_GESTURE_FIELD:childrenPerMeter",
+      "ms": 0.010088999999425141
+    },
+    {
+      "name": "budget override",
+      "reason": "UNKNOWN_GESTURE_FIELD:budget",
+      "ms": 0.009428000001207693
+    },
+    {
+      "name": "caller cap",
+      "reason": "UNKNOWN_GESTURE_FIELD:maxChildren",
+      "ms": 0.007193999999799416
+    },
+    {
+      "name": "invented existing count",
+      "reason": "UNKNOWN_GESTURE_FIELD:existingChildren",
+      "ms": 0.006161999999676482
+    },
+    {
+      "name": "no board snapshot",
+      "reason": "EXISTING_PARTS_REQUIRED",
+      "ms": 0.006072000000131084
+    },
+    {
+      "name": "duplicate existing",
+      "reason": "INVALID_OR_DUPLICATE_ID",
+      "ms": 0.02529800000047544
+    },
+    {
+      "name": "reused ID",
+      "reason": "INVALID_OR_DUPLICATE_ID",
+      "ms": 0.09012900000016089
+    },
+    {
+      "name": "invalid id",
+      "reason": "INVALID_ID",
+      "ms": 0.020868999999947846
+    },
+    {
+      "name": "unknown role",
+      "reason": "UNSUPPORTED_CREATIVE_ROLE:pillar",
+      "ms": 0.020147999999608146
+    },
+    {
+      "name": "plank",
+      "reason": "UNKNOWN_CONSTRUCTION",
+      "ms": 0.01029000000016822
+    },
+    {
+      "name": "framed",
+      "reason": "UNKNOWN_CONSTRUCTION",
+      "ms": 0.008146000000124332
+    },
+    {
+      "name": "unknown mode",
+      "reason": "INVALID_MODE",
+      "ms": 0.021600000000034925
+    },
+    {
+      "name": "bad height",
+      "reason": "INVALID_HEIGHT",
+      "ms": 0.011762000000089756
+    },
+    {
+      "name": "bad thickness",
+      "reason": "INVALID_DEPTH_M",
+      "ms": 0.010570000000370783
+    },
+    {
+      "name": "bad y",
+      "reason": "INVALID_BASE_Y",
+      "ms": 0.009557999999742606
+    },
+    {
+      "name": "fake width",
+      "reason": "UNKNOWN_GESTURE_FIELD:widthM",
+      "ms": 0.06948100000045088
+    },
+    {
+      "name": "fake angle",
+      "reason": "UNKNOWN_GESTURE_FIELD:yawRad",
+      "ms": 0.01562000000012631
+    },
+    {
+      "name": "finish mismatch",
+      "reason": "UNKNOWN_SURFACE_FINISH:tile:paint_gloss",
+      "ms": 0.022202000000106636
+    },
+    {
+      "name": "bad grain",
+      "reason": "INVALID_GRAIN_AXIS",
+      "ms": 0.0891780000001745
+    },
+    {
+      "name": "invalid color",
+      "reason": "INVALID_COLOR",
+      "ms": 0.016061000000263448
+    }
+  ],
+  "errors": [],
+  "orientations": [
+    {
+      "angle": 0,
+      "yaw": 0,
+      "maxPerp": 0.059999942779541016,
+      "bounds": [
+        0,
+        2,
+        -0.059999942779541016,
+        0.059999942779541016,
+        2.799999952316284,
+        5.199999809265137
+      ]
+    },
+    {
+      "angle": 0.37,
+      "yaw": -0.37000000759968443,
+      "maxPerp": 0.0600001118054192,
+      "bounds": [
+        -1.2868694384410295e-8,
+        2.000000394524423,
+        -0.06000003109161284,
+        0.0600001118054192,
+        2.799999952316284,
+        5.199999809265137
+      ]
+    },
+    {
+      "angle": 1.5707963267948966,
+      "yaw": -1.5707963267948966,
+      "maxPerp": 0.05999994277954114,
+      "bounds": [
+        -3.673936893699463e-18,
+        2,
+        -0.059999942779541016,
+        0.05999994277954114,
+        2.799999952316284,
+        5.199999809265137
+      ]
+    },
+    {
+      "angle": -0.37,
+      "yaw": 0.37000000759968465,
+      "maxPerp": 0.06000003109161284,
+      "bounds": [
+        -1.2868694384410295e-8,
+        2.0000003514165043,
+        -0.06000003109161284,
+        0.06000003109161284,
+        2.799999952316284,
+        5.199999809265137
+      ]
+    },
+    {
+      "angle": 3.141592653589793,
+      "yaw": -3.141592653589793,
+      "maxPerp": 0.05999994277954126,
+      "bounds": [
+        -7.347873787398926e-18,
+        2,
+        -0.059999942779541016,
+        0.05999994277954126,
+        2.799999952316284,
+        5.199999809265137
+      ]
+    },
+    {
+      "angle": 3.5115926535897932,
+      "yaw": 2.7715926459901086,
+      "maxPerp": 0.06000004377125745,
+      "bounds": [
+        -1.2868694384410295e-8,
+        2.000000240274424,
+        -0.06000003109161284,
+        0.06000004377125745,
+        2.799999952316284,
+        5.199999809265137
+      ]
+    },
+    {
+      "angle": 2.771592653589793,
+      "yaw": -2.7715926459901086,
+      "maxPerp": 0.06000015491333732,
+      "bounds": [
+        -1.286869440175753e-8,
+        2.0000002833823425,
+        -0.06000015491333732,
+        0.06000003109161284,
+        2.799999952316284,
+        5.199999809265137
+      ]
+    }
+  ],
+  "samplings": [
+    {
+      "n": 2,
+      "segments": 1,
+      "children": 175,
+      "triangles": 2100,
+      "sig": {
+        "ids": "3057cb3e291490f33a025a382db7f25fbc1f19c91db6fbb4e119d109eb4371ca",
+        "position": "a8de3f51d12061b777e8a4b810e0e9e2b802e7a873657ad3ce9c4107fb8e712e",
+        "normal": "9f58f3ec7fa6140297b0c3034c8f275081097027ff2893c3c030a00686d9ac1b",
+        "aCol": "8d6b26e38ac251eb1cf2d2c10a25369d59612b927d43f633fc44c03604a409fb",
+        "aUv": "38e96f66518dc1cbc2cb035e8c9e170da5be1c307e5392c723cbb6f6c9c3cad9",
+        "aSem": "2b3f17e7736b717d7806624ec540b52153a35c9e07711781bbd9812ae21ae548",
+        "index": "6db419c253d9b31ed65776fb501e0620d05644b68886559fd3ead93d8608e536"
+      }
+    },
+    {
+      "n": 9,
+      "segments": 1,
+      "children": 175,
+      "triangles": 2100,
+      "sig": {
+        "ids": "3057cb3e291490f33a025a382db7f25fbc1f19c91db6fbb4e119d109eb4371ca",
+        "position": "a8de3f51d12061b777e8a4b810e0e9e2b802e7a873657ad3ce9c4107fb8e712e",
+        "normal": "9f58f3ec7fa6140297b0c3034c8f275081097027ff2893c3c030a00686d9ac1b",
+        "aCol": "8d6b26e38ac251eb1cf2d2c10a25369d59612b927d43f633fc44c03604a409fb",
+        "aUv": "38e96f66518dc1cbc2cb035e8c9e170da5be1c307e5392c723cbb6f6c9c3cad9",
+        "aSem": "2b3f17e7736b717d7806624ec540b52153a35c9e07711781bbd9812ae21ae548",
+        "index": "6db419c253d9b31ed65776fb501e0620d05644b68886559fd3ead93d8608e536"
+      }
+    },
+    {
+      "n": 81,
+      "segments": 1,
+      "children": 175,
+      "triangles": 2100,
+      "sig": {
+        "ids": "3057cb3e291490f33a025a382db7f25fbc1f19c91db6fbb4e119d109eb4371ca",
+        "position": "a8de3f51d12061b777e8a4b810e0e9e2b802e7a873657ad3ce9c4107fb8e712e",
+        "normal": "9f58f3ec7fa6140297b0c3034c8f275081097027ff2893c3c030a00686d9ac1b",
+        "aCol": "8d6b26e38ac251eb1cf2d2c10a25369d59612b927d43f633fc44c03604a409fb",
+        "aUv": "38e96f66518dc1cbc2cb035e8c9e170da5be1c307e5392c723cbb6f6c9c3cad9",
+        "aSem": "2b3f17e7736b717d7806624ec540b52153a35c9e07711781bbd9812ae21ae548",
+        "index": "6db419c253d9b31ed65776fb501e0620d05644b68886559fd3ead93d8608e536"
+      }
+    },
+    {
+      "n": 161,
+      "segments": 1,
+      "children": 175,
+      "triangles": 2100,
+      "sig": {
+        "ids": "3057cb3e291490f33a025a382db7f25fbc1f19c91db6fbb4e119d109eb4371ca",
+        "position": "a8de3f51d12061b777e8a4b810e0e9e2b802e7a873657ad3ce9c4107fb8e712e",
+        "normal": "9f58f3ec7fa6140297b0c3034c8f275081097027ff2893c3c030a00686d9ac1b",
+        "aCol": "8d6b26e38ac251eb1cf2d2c10a25369d59612b927d43f633fc44c03604a409fb",
+        "aUv": "38e96f66518dc1cbc2cb035e8c9e170da5be1c307e5392c723cbb6f6c9c3cad9",
+        "aSem": "2b3f17e7736b717d7806624ec540b52153a35c9e07711781bbd9812ae21ae548",
+        "index": "6db419c253d9b31ed65776fb501e0620d05644b68886559fd3ead93d8608e536"
+      }
+    }
+  ],
+  "combos": [
+    {
+      "role": "wood",
+      "construction": "solid",
+      "count": 1,
+      "triangles": 12
+    },
+    {
+      "role": "wood",
+      "construction": "slats",
+      "count": 7,
+      "triangles": 84
+    },
+    {
+      "role": "wood",
+      "construction": "runningBond",
+      "count": 50,
+      "triangles": 600
+    },
+    {
+      "role": "wood",
+      "construction": "precast",
+      "count": 6,
+      "triangles": 72
+    },
+    {
+      "role": "wood",
+      "construction": "thinRibs",
+      "count": 8,
+      "triangles": 96
+    },
+    {
+      "role": "wood",
+      "construction": "openFrame",
+      "count": 36,
+      "triangles": 432
+    },
+    {
+      "role": "wood",
+      "construction": "glazedFrame",
+      "count": 45,
+      "triangles": 540
+    },
+    {
+      "role": "tile",
+      "construction": "solid",
+      "count": 1,
+      "triangles": 12
+    },
+    {
+      "role": "tile",
+      "construction": "slats",
+      "count": 7,
+      "triangles": 84
+    },
+    {
+      "role": "tile",
+      "construction": "runningBond",
+      "count": 50,
+      "triangles": 600
+    },
+    {
+      "role": "tile",
+      "construction": "precast",
+      "count": 6,
+      "triangles": 72
+    },
+    {
+      "role": "tile",
+      "construction": "thinRibs",
+      "count": 8,
+      "triangles": 96
+    },
+    {
+      "role": "tile",
+      "construction": "openFrame",
+      "count": 36,
+      "triangles": 432
+    },
+    {
+      "role": "tile",
+      "construction": "glazedFrame",
+      "count": 45,
+      "triangles": 540
+    },
+    {
+      "role": "concrete",
+      "construction": "solid",
+      "count": 1,
+      "triangles": 12
+    },
+    {
+      "role": "concrete",
+      "construction": "slats",
+      "count": 7,
+      "triangles": 84
+    },
+    {
+      "role": "concrete",
+      "construction": "runningBond",
+      "count": 50,
+      "triangles": 600
+    },
+    {
+      "role": "concrete",
+      "construction": "precast",
+      "count": 6,
+      "triangles": 72
+    },
+    {
+      "role": "concrete",
+      "construction": "thinRibs",
+      "count": 8,
+      "triangles": 96
+    },
+    {
+      "role": "concrete",
+      "construction": "openFrame",
+      "count": 36,
+      "triangles": 432
+    },
+    {
+      "role": "concrete",
+      "construction": "glazedFrame",
+      "count": 45,
+      "triangles": 540
+    },
+    {
+      "role": "metal",
+      "construction": "solid",
+      "count": 1,
+      "triangles": 12
+    },
+    {
+      "role": "metal",
+      "construction": "slats",
+      "count": 7,
+      "triangles": 84
+    },
+    {
+      "role": "metal",
+      "construction": "runningBond",
+      "count": 50,
+      "triangles": 600
+    },
+    {
+      "role": "metal",
+      "construction": "precast",
+      "count": 6,
+      "triangles": 72
+    },
+    {
+      "role": "metal",
+      "construction": "thinRibs",
+      "count": 8,
+      "triangles": 96
+    },
+    {
+      "role": "metal",
+      "construction": "openFrame",
+      "count": 36,
+      "triangles": 432
+    },
+    {
+      "role": "metal",
+      "construction": "glazedFrame",
+      "count": 45,
+      "triangles": 540
+    },
+    {
+      "role": "glass",
+      "construction": "solid",
+      "count": 1,
+      "triangles": 12
+    },
+    {
+      "role": "glass",
+      "construction": "slats",
+      "count": 7,
+      "triangles": 84
+    },
+    {
+      "role": "glass",
+      "construction": "runningBond",
+      "count": 50,
+      "triangles": 600
+    },
+    {
+      "role": "glass",
+      "construction": "precast",
+      "count": 6,
+      "triangles": 72
+    },
+    {
+      "role": "glass",
+      "construction": "thinRibs",
+      "count": 8,
+      "triangles": 96
+    },
+    {
+      "role": "glass",
+      "construction": "openFrame",
+      "count": 36,
+      "triangles": 432
+    },
+    {
+      "role": "glass",
+      "construction": "glazedFrame",
+      "count": 45,
+      "triangles": 540
+    }
+  ],
+  "summary": {
+    "positive": 17,
+    "negative": 42,
+    "errors": 0,
+    "ms": 5308.105566999999
+  }
+}

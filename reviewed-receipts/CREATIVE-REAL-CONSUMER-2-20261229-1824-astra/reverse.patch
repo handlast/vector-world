@@ -1,0 +1,1151 @@
+diff --git a/docs/RESEARCH_TOOL_INDEX.md b/docs/RESEARCH_TOOL_INDEX.md
+index 819de22aa1f26c2a805948b94d6455299ddaf13e..bcce7f1ba12fb49ca692d6757812911e23eac1cf 100644
+--- a/docs/RESEARCH_TOOL_INDEX.md
++++ b/docs/RESEARCH_TOOL_INDEX.md
+@@ -29,7 +29,6 @@
+ | 工具/编号 | 入口与来源 | 验证边界 |
+ | --- | --- | --- |
+ | 静态建筑两链合装（c24d267） | [Node 24 公共入口](../research/preview/index.mjs) · [调用和边界](../research/preview/README.md) · [联合回归](../research/preview/editability_aba/consumers.test.mjs) · [原 A/B/A](../research/preview/editability_aba/README.md) · [外观历史](../research/preview/appearance_history/README.md) · [角色预设](../research/preview/variant_role/variants.mjs) | OFFLINE_PREP。下列历史入口保留，已合装时不要重装前置。手建、尺寸输入、当前预览独立持有事务。仅静态 CPU，规划无写回，固定眼睛与 ART4 分树，原生输入、屏幕、GPU、生产 WAIT。 |
+-| 街角工坊连绘与画风 | [实际入口与操作](../tools/creative_corner/README.md)、[批量事务回归](../tools/creative_corner/gesture.test.mjs) | DISPLAY_ONLY。水平墙栏拖绘、单笔撤销和三档画风。真实浏览器软件 WebGL 2，自动开洞、持久保存、原生 GPU 和实战待验。 |
+ | EDITOR-GESTURE-1（VW-613） | [使用、复跑与回退](../tools/editor_gesture/GUIDE.md)、[入口](../tools/editor_gesture/index.mjs)、[静态画布](../tools/editor_gesture/index.html)、[联合回归](../tools/tests/editor_gesture.test.mjs) | DISPLAY_ONLY / OFFLINE_PREP。VW-593–599 与 EDIT-INPUT-1 连接 636、659，单网格手建件宽高深及水平移动。已验 Chromium 软件 WebGL 程序化鼠标，真人、原生 GPU、实战与生产接入待验。 |
+ | MANUAL-MATERIAL-1（VW-659 R2） | [材质与厚度事务](../research/vw_659/manualMaterialThicknessConsumer.mjs)、[回归](../research/vw_659/test_vw659.mjs) | OFFLINE_PREP。复用 VW-636，独立编辑材质和厚度，显式厚度优先。执行 `node --experimental-loader ./tools/vw138_three_loader.mjs --test research/vw_659/test*.mjs`。无实战接入。 |
+ | FREE-BUILD-CLOSURE-1（636、657） | [使用与复验](../research/vw_636/README.md)、[事务](../research/vw_636/manualPartTransaction.mjs)、[墙体会话](../research/vw_657/manualWallOpeningAdapter.mjs)、[联合测试](../research/vw_657/test_free_build_closure.mjs) | OFFLINE_PREP，复用 MANUAL-PART-1 和 WALL-OPENING-1。按 revision 执行单件编辑，按原栈顶撤销，验证 25 组正交墙开口及六缓冲。浏览器、GPU、玩家输入和生产接入 WAIT_INPUT。 |
+diff --git a/research/vw_633_635_r5/manualCopyInstanceLedger.mjs b/research/vw_633_635_r5/manualCopyInstanceLedger.mjs
+index 9442dbc1d179bd654eea0a218d195ffb9f8ae3e5..a401d20a313828bd0e9b24a11320470d70e32d91 100644
+--- a/research/vw_633_635_r5/manualCopyInstanceLedger.mjs
++++ b/research/vw_633_635_r5/manualCopyInstanceLedger.mjs
+@@ -92,7 +92,8 @@ export class ManualCopyInstanceLedger {
+   }
+ 
+   // Shared identity and history for prototype copies and already validated city parts.
+-  _assertAvailable(nextId) {
++  addInstance(record) {
++    const nextId = record.id;
+     this._assertScoped(nextId, 'instanceId');
+     if (this._prototypes.has(nextId)) {
+       throw new Error(`INSTANCE_PROTOTYPE_COLLISION:${nextId}`);
+@@ -102,10 +103,6 @@ export class ManualCopyInstanceLedger {
+     if (this._retiredInstanceIds.has(nextId)) {
+       throw new Error(`RETIRED_INSTANCE_ID_REUSE:${nextId}`);
+     }
+-  }
+-
+-  addInstance(record) {
+-    this._assertAvailable(record.id);
+     const generation = ++this._generation;
+     const rec = deepFreezeClone({ ...record, generation, version: ++this.revision });
+     this._instances.set(rec.id, rec);
+@@ -113,26 +110,6 @@ export class ManualCopyInstanceLedger {
+     return rec;
+   }
+ 
+-  // Build and freeze the whole stroke before publishing even its first member.
+-  // All children share a revision, but retain independent generations and IDs.
+-  addInstances(records) {
+-    if (!Array.isArray(records) || !records.length) throw new Error('EMPTY_BATCH');
+-    const ids = new Set(), version = this.revision + 1;
+-    const snapshots = Object.freeze(records.map((record, index) => {
+-      const rec = deepFreezeClone({ ...record, generation: this._generation + index + 1, version });
+-      this._assertAvailable(rec.id);
+-      if (ids.has(rec.id)) throw new Error(`DUPLICATE_INSTANCE_ID:${rec.id}`);
+-      ids.add(rec.id);
+-      return rec;
+-    }));
+-    const entry = Object.freeze({ type: 'addBatch', instanceId: snapshots[0].id, snapshots });
+-    for (const rec of snapshots) this._instances.set(rec.id, rec);
+-    this._generation += snapshots.length;
+-    this.revision = version;
+-    this._history.push(entry);
+-    return snapshots;
+-  }
+-
+   editPart(instanceId, part) {
+     const snapshot = this._instances.get(instanceId);
+     if (!snapshot || part.id !== instanceId) throw new Error('INSTANCE_MISMATCH');
+@@ -158,11 +135,6 @@ export class ManualCopyInstanceLedger {
+     this.revision++;
+     if (last.type === 'edit') {
+       this._instances.set(last.instanceId, last.snapshot);
+-    } else if (last.type === 'addBatch') {
+-      for (const { id } of last.snapshots) {
+-        this._instances.delete(id);
+-        this._retiredInstanceIds.add(id);
+-      }
+     } else if (last.type === 'add') {
+       this._instances.delete(last.instanceId);
+       this._retiredInstanceIds.add(last.instanceId);
+diff --git a/research/vw_636/manualPartTransaction.mjs b/research/vw_636/manualPartTransaction.mjs
+index 0ed5aa8d02e85237ba6cc0854058284f27b5eb14..1774e00de1ff473ce13352dc3756abd8e04e205c 100644
+--- a/research/vw_636/manualPartTransaction.mjs
++++ b/research/vw_636/manualPartTransaction.mjs
+@@ -152,40 +152,6 @@ export class ManualPartTransactionPort {
+     return this.#ledger.addInstance(record);
+   }
+ 
+-  // The candidate remains bound to this port. Callers can preflight its exact
+-  // frozen parts, including derived geometry, before a single ledger write.
+-  previewCreateBatch(rawSpecs, opts = {}) {
+-    return this.#prepare(() => {
+-      const { expectedRevision, expectedHead } = opts;
+-      if (expectedRevision === undefined) throw new Error('EXPECTED_REVISION_REQUIRED');
+-      this.#check({ expectedRevision });
+-      if (expectedHead !== this.historyHead) throw new Error('STALE_HISTORY_HEAD');
+-      if (!Array.isArray(rawSpecs) || !rawSpecs.length) throw new Error('EMPTY_BATCH');
+-      const seen = new Set();
+-      const records = Object.freeze(Array.from(rawSpecs, spec => {
+-        const record = this.#createRecord(spec);
+-        this.#ledger._assertAvailable(record.id);
+-        if (seen.has(record.id)) throw new Error(`DUPLICATE_INSTANCE_ID:${record.id}`);
+-        seen.add(record.id);
+-        return Object.freeze(record);
+-      }));
+-      let active = true;
+-      return Object.freeze({
+-        parts: Object.freeze(records.map(record => record.part)),
+-        revision: expectedRevision,
+-        cancel: () => { this.#assertIdle(); active = false; },
+-        commit: () => {
+-          this.#assertIdle();
+-          if (!active || this.revision !== expectedRevision || this.historyHead !== expectedHead) {
+-            throw new Error('STALE_PREVIEW');
+-          }
+-          active = false;
+-          return this.#ledger.addInstances(records);
+-        },
+-      });
+-    });
+-  }
+-
+   #createRecord(rawSpec) {
+     const part = buildManualPartFromSpec(rawSpec);
+     return { id: part.id, sourceId: part.id, part };
+@@ -307,7 +273,7 @@ export class ManualPartTransactionPort {
+       }
+     });
+     const entry = this.#ledger.undoLast();
+-    if (entry && (entry.type === 'edit' || entry.type === 'delete')) this.#restored.add(entry.snapshot);
++    if (entry && entry.type !== 'add') this.#restored.add(entry.snapshot);
+     return entry;
+   }
+ 
+diff --git a/tools/creative_corner/README.md b/tools/creative_corner/README.md
+index 03e27cb5f4b1b5dd3cee979565481a7c58803500..09ada73b6b09d940a57d884d3b566aeda8337d4e 100644
+--- a/tools/creative_corner/README.md
++++ b/tools/creative_corner/README.md
+@@ -1,14 +1,6 @@
+ # 街角工坊 · 连续虚影搭建
+ 双击独立 HTML 即可离线试玩（新版桌面浏览器，WebGL 2 + import maps）。仓内运行另可在仓根执行 `python -m http.server 8618 --bind 127.0.0.1`，打开 http://127.0.0.1:8618/tools/creative_corner/。
+ 
+-## 连绘与画风
+-
+-底部选「连绘」，设置材质、构法、高度和厚度。在平台或手建件的水平顶面按住鼠标或单指拖动，松开即建造，按一次撤销可移除整笔。起点锁定高度，宽度和方向沿拖绘路径计算。选原木默认使用竖栏，也可另选构法。Esc、第二触点、移出平台或移入面板会取消本次笔划。普通墙板仍沿用原有点放、拖转和尺寸手柄。
+-
+-连绘限制为水平折线，单段至少 5 厘米。自交、折返会拒绝。预览新增超过 256 个子件时可显示简化外形，提交仍计算真实构法，每个父件最多 256 个子件，整板最多 1024 个。仅锁定起点，不检查悬挑、碰撞或自动开洞。刷新会重置。
+-
+-右上角「街区」可选「原版」「柔和色阶」和「晴日手绘」。沿用同一几何和真实阴影，初始默认原版。使用软件 WebGL 2 复验，原生 GPU 和真机手感待验。仓根运行 `node --no-warnings --loader ./tools/vw138_three_loader.mjs --test tools/creative_corner/gesture.test.mjs` 检查批量撤销和真实预算。
+-
+ ## 操作
+ - 鼠标点选手建构件；右键也可选。拖动空白处旋转视角，滚轮缩放。
+ - 构件旁的三个圆形手柄分别控制宽、高、厚。沿对应方向拖动可预览真实构件的金色轮廓；松开才提交一次事务（宽和厚居中、高固定下沿）。Esc 或失焦取消。正对镜头的方向需稍转视角。手柄的 screen Jacobian 用开始拖动时的 1 米投影测量，拖动方向是近似投影映射；实时预览是原事务 draft.part 的真实烘焙。
+diff --git a/tools/creative_corner/app.mjs b/tools/creative_corner/app.mjs
+index 99a3c6f6c65b455407df6c994c25572c95f501aa..77e56624561639621fc91c9b585ef712c42f600a 100644
+--- a/tools/creative_corner/app.mjs
++++ b/tools/creative_corner/app.mjs
+@@ -1,5 +1,4 @@
+ import * as T from 'three';
+-import {bindStrokeInput} from './stroke_input.mjs';
+ import {bindSelectedMove} from './selected_move.mjs';
+ import {bindButtonActions} from './button_action.mjs';
+ import {createPlacementSound} from './placement_sound.mjs';
+@@ -99,7 +98,6 @@ function loadDistrict(value) {
+   if (+value === seed) return tell('已是当前街区');
+   // Existing city pipeline owns planDistrict, generateBuilding, bakeSector and all its resources.
+   const next = createPreviewCity({seed:+value,count:6,presetKey:cityKey(look),on:parseOff(''),shadowSize:512});
+-  next.setCelMode(city?.state.celMode??'realistic');
+   // World-space baked manual geometry uses the same aCol/aUv/aSem contract as a city block.
+   // Borrow the exact static ShaderMaterial, including its current city-owned uniforms.
+   const surface = next.blockBatches[0]?.mesh.material;
+@@ -155,7 +153,7 @@ manual.castShadow=manual.receiveShadow=true;
+ const outline = new T.Box3Helper(new T.Box3(),0xffdaad);
+ // Placement shows the exact canonical vector part that would be committed, in world coordinates.
+ // No temporary transaction board; only a transient immutable candidate and its baked geometry.
+-let blueprint=catalog[0],pathMode=false;
++let blueprint=catalog[0];
+ const dimsFrom=item=>({widthM:item.widthM,height:item.height,depthM:item.depthM});
+ let blueprintDims=dimsFrom(blueprint);
+ let blueprintConstruction=defaultConstruction(blueprint.id,blueprint.role),blueprintConstructionExplicit=false;
+@@ -216,10 +214,7 @@ function setResetRotation(kind,value){if(kind==='tilt')tiltReset=value;else dire
+ const rotationName=kind=>kind==='tilt'?'倾斜':'水平旋转';
+ function rotationUi(){
+   $('rotate').setAttribute('aria-pressed',String(rotationOpen&&rotationKind==='yaw'));$('tilt').setAttribute('aria-pressed',String(rotationOpen&&rotationKind==='tilt'));$('rotation-panel').hidden=!rotationOpen||!!selectedGesture;
+-  $('draw-path').setAttribute('aria-pressed',String(pathMode));
+-  $('path-size').hidden=!pathMode;
+-  $('rotate').hidden=$('tilt').hidden=pathMode;
+-  $('camera-tool').hidden=!placing||pathMode;$('camera-tool').setAttribute('aria-pressed',String(cameraMode));
++  $('camera-tool').hidden=!placing;$('camera-tool').setAttribute('aria-pressed',String(cameraMode));
+   $('camera-tool').querySelector('small').textContent=cameraMode?'回建造':'转视角';
+   if(rotationOpen){const angle=placing?blueprintRotation(rotationKind):rotationDraft?partRotation(rotationDraft.part,rotationKind):rotationOriginal;
+     $('rotation-kind-label').textContent=rotationKind==='tilt'?'局部纵面倾斜':'水平旋转';$('tilt-limit-note').hidden=rotationKind!=='tilt';
+@@ -229,7 +224,7 @@ function rotationUi(){
+   }
+   $('touch-actions').hidden=!(placing&&(touchPlacement||adoptedSuggestion));$('confirm-placement').disabled=cameraMode||!placement?.valid||!!directRotation||!!directSize||!!sizePanelState;
+   $('preview-size-panel').hidden=!sizePanelState;
+-  $('suggest-mode').hidden=!placing||pathMode;$('suggest-mode').setAttribute('aria-pressed',String(suggestionEnabled));$('suggest-mode').querySelector('small').textContent=!suggestionEnabled?'建议关':Math.abs(blueprintTilt)>1e-9?'建议暂停':'建议开';
++  $('suggest-mode').hidden=!placing;$('suggest-mode').setAttribute('aria-pressed',String(suggestionEnabled));$('suggest-mode').querySelector('small').textContent=!suggestionEnabled?'建议关':Math.abs(blueprintTilt)>1e-9?'建议暂停':'建议开';
+ }
+ function closeRotation(commit=false){
+   if(selectedGesture)releaseSelectedGesture();
+@@ -695,7 +690,6 @@ for(const handle of handleEls){
+   on(handle,'lostpointercapture',()=>{if(resizing){stopResize(false);draw();}});
+ }
+ function cancel() {
+-  stroke.cancel();pathMode=false;
+   move.cancel();
+   stopDirectSize(false);closeSizePanel(false);stopDirectRotation(false);closeRotation(false);cameraMode=false;lastPlacement=null;directReset=null;tiltReset=null;sizeReset=null;suggestion=null;adoptedSuggestion=null;approachingGhostTools=false;
+   finishAppearance();
+@@ -716,11 +710,10 @@ function updateToolUi(){
+   const n=placing?blueprintDims:p.meta;
+   const role=placing?blueprintRole:p.role;
+   const cons=placing?blueprintConstruction:constructionOf(p);
+-  $('selection').textContent=(placing?blueprint.label+'预览 · '+finishes.get(role)[0]:selected.slice(board.hostScope.length+1))+
++  $('selection').textContent=(placing?blueprint.label+'预览 · '+finishes.get(role)[0]:selected.split('/')[1])+
+     ' · '+[n.widthM,n.height,n.depthM].map(v=>+v.toFixed(2)).join(' × ')+' m';
+-  if(pathMode)$('selection').textContent='连绘 · '+finishes.get(role)[0]+' · '+CONSTRUCTION_LABELS[cons];
+   for(const el of $('finish').children)el.setAttribute('aria-pressed',String(el.dataset.role===role));
+-  for(const el of $('catalog').children)el.setAttribute('aria-pressed',String(placing&&!pathMode&&el.dataset.toolId===blueprint.id));
++  for(const el of $('catalog').children)el.setAttribute('aria-pressed',String(placing&&el.dataset.toolId===blueprint.id));
+   $('construction-select').value=cons;
+   const finishSel=$('surface-finish-select');
+   if(finishSel){
+@@ -738,7 +731,7 @@ function updateToolUi(){
+ }
+ function sync() {
+   const record=board.get(selected), p=record.part;
+-  $('parts').replaceChildren(...board.list().map(r=>new Option(r.id.slice(board.hostScope.length+1),r.id,false,r.id===selected)));
++  $('parts').replaceChildren(...board.list().map(r=>new Option(r.id.split('/')[1],r.id,false,r.id===selected)));
+   $('count').textContent=board.list().length+' 件';
+   $('undo').disabled=head===initialHead;
+   $('info').textContent='街区 '+seed+' · '+city.buildings.length+' 栋 · 编辑 '+revision;
+@@ -754,9 +747,9 @@ function sync() {
+   outline.box.expandByScalar(.009);
+   draw();
+ }
+-function refresh(animateId=null,prepared=null) {
++function refresh(animateId=null) {
+   finishAppearance();
+-  baked=prepared??bakeCreativeParts(board.list().map(r=>r.part),{legacyManualUv});
++  baked=bakeCreativeParts(board.list().map(r=>r.part),{legacyManualUv});
+   if(animateId){startAppearance(animateId);}
+   else{manual.geometry.dispose();manual.geometry=baked.geometry;manual.material=materialFor(baked);syncDisplayGlass(baked);}
+   revision=board.revision;
+@@ -793,8 +786,7 @@ for (const [role,[name,color]] of finishes) {
+       if(!blueprintConstructionExplicit)blueprintConstruction=defaultConstruction(blueprint.id,role);
+       updateToolUi();
+       const hadAnchor=!!lastPlacement;if(hadAnchor)restorePlacementAnchor();else refreshPlacement();
+-      if(pathMode)tell('连绘 · '+name+' · 拖动绘制，松开确认');
+-      else if(!placement&&!hadAnchor)tell('预览材质：'+name+' · '+(touchPlacement?'触摸真实顶面移动预览':'点击真实顶面放置，Esc 取消'));
++      if(!placement&&!hadAnchor)tell('预览材质：'+name+' · '+(touchPlacement?'触摸真实顶面移动预览':'点击真实顶面放置，Esc 取消'));
+       draw();
+       return;
+     }
+@@ -885,23 +877,6 @@ function undo() {
+ }
+ on($('undo'),'click',undo);
+ on($('parts'),'change',()=>{cancel(); selected=$('parts').value; sync(); tell('');});
+-const celMode=$('cel-mode');
+-celMode.value='realistic';
+-on(celMode,'change',()=>{
+-  try{
+-    city.setCelMode(celMode.value,()=>{
+-      draw();
+-      const gl=renderer.getContext(), programs=renderer.info.programs;
+-      if(gl.isContextLost()||!programs?.length||programs.some(p=>!gl.getProgramParameter(p.program,gl.LINK_STATUS)))
+-        throw Error('WEBGL2_LINK_FAILED');
+-    });
+-    tell('');
+-  }catch{
+-    celMode.value=city.state.celMode;
+-    tell('无法切换画风，已恢复原设置。',true);
+-    draw();
+-  }
+-});
+ on(lighting,'change',()=>{
+   move.cancel();
+   let result;
+@@ -926,7 +901,6 @@ on($('street'),'click',()=>{cancel(); view(true); tell('街面观察 · 拖动
+ on($('home'),'click',()=>{cancel(); view(); tell('');});
+ on($('select-mode'),'click',()=>{cancel();tell('');draw();});
+ function chooseBlueprint(item){
+-  if(pathMode)cancel();
+   move.cancel();
+   if (placing && blueprint.id===item.id) { cancel(); tell('已取消放置'); draw(); return; }
+   stopDirectSize(false);closeSizePanel(false);stopDirectRotation(false);closeRotation(false);stopResize(false);cameraMode=false;controls.enabled=true;directReset=null;tiltReset=null;sizeReset=null;suggestion=null;adoptedSuggestion=null;approachingGhostTools=false;
+@@ -984,14 +958,8 @@ function surfaceFromHit(h){
+ function sameSurface(a,b){
+   return !!a&&!!b&&a.kind===b.kind&&a.id===b.id&&a.childId===b.childId&&a.version===b.version&&a.generation===b.generation&&a.topY===b.topY;
+ }
+-function grainForTool(tool,construction){
+-  if(tool==='post'||construction==='slats'||construction==='thinRibs')return 'y';
+-  if(construction==='openFrame'||construction==='glazedFrame')return undefined;
+-  return 'x';
+-}
+ function makePlacementSpec(x,z,baseY){
+   const spec={...partSpec(blueprint.label.replace('/','／')+' '+(board.revision+1),x,z,blueprintDims.widthM,blueprintDims.height,blueprintDims.depthM,0,blueprintRole,rad(blueprintAngle)),baseY};
+-  if(blueprintRole==='wood')spec.grainAxis=grainForTool(blueprint.id,blueprintConstruction);
+   if(blueprintColor!==null)spec.color=blueprintColor;
+   if(blueprintConstruction!=='solid')spec.construction=blueprintConstruction;
+   if(blueprintSurfaceFinish!==null)spec.surfaceFinish=blueprintSurfaceFinish;
+@@ -1107,7 +1075,7 @@ function restorePlacementAnchor(){
+   return renderPlacement({spec,...verified,revision:board.revision});
+ }
+ function refreshPlacement(){
+-  if(pathMode||!placing)return null;
++  if(!placing)return null;
+   if(cameraMode||adoptedSuggestion||directRotation||directSize||sizePanelState)return placement;
+   if(!hover||(!touchPlacement&&hover.buttons)||!mouseOnCanvas(hover)){if(rotationOpen||touchPlacement&&lastPlacement)return restorePlacementAnchor();clearPlacement();return null;}
+   return showPlacement(hover);
+@@ -1185,46 +1153,6 @@ export function getMaterialRealismDiagnostics(){
+     totalChildren:baked?.totalChildren??0,
+   };
+ }
+-const stroke=bindStrokeInput({
+-  on,canvas,camera,controls,board,marker,previewGood,previewBad,hit,surfaceFromHit,
+-  mouseOnCanvas,rayAt,ray,clearPlacement,draw,tell,sound,legacyUV:()=>legacyManualUv,
+-  enabled:()=>pathMode,
+-  ready:()=>!closed&&placing&&!rotationOpen&&!resizing&&!move.enabled&&
+-    board.revision===revision&&board.historyHead===head&&manual.geometry===baked.geometry,
+-  options:()=>({
+-    idPrefix:board.hostScope+'/连绘 '+(board.revision+1),role:blueprintRole,construction:blueprintConstruction,
+-    height:$('path-height').valueAsNumber,depthM:$('path-depth').valueAsNumber,
+-    grainAxis:blueprintRole==='wood'?grainForTool('wall',blueprintConstruction):undefined,
+-    color:blueprintColor??finishes.get(blueprintRole)[1],surfaceFinish:blueprintSurfaceFinish??undefined,
+-  }),
+-  publish(records,next){
+-    const last=records.at(-1);
+-    cancel();
+-    selected=last.id;
+-    refresh(null,next);
+-    sound.afterPlacement(last,materialSound);
+-    tell('已建造 '+records.length+' 段 · 一次撤销整笔');
+-  }
+-});
+-export function getGesturePreview(){return stroke.read();}
+-on($('draw-path'),'click',()=>{
+-  const wasDrawing=pathMode;
+-  cancel();
+-  if(wasDrawing){draw();tell('已退出连绘');return;}
+-  pathMode=placing=true;
+-  blueprint=catalog.find(item=>item.id==='wall');
+-  blueprintDims=dimsFrom(blueprint);
+-  blueprintRole=blueprint.role;
+-  blueprintConstruction=defaultConstruction('wall',blueprintRole);
+-  blueprintConstructionExplicit=false;
+-  blueprintAngle=blueprintTilt=0;
+-  blueprintSurfaceFinish=blueprintColor=hover=null;
+-  outline.visible=false;
+-  canvas.style.cursor='crosshair';
+-  $('select-mode').setAttribute('aria-pressed','false');
+-  updateToolUi();draw();
+-  tell('按住拖出墙线 · 选原木画竖栏 · 松开建造 · Esc 取消');
+-});
+ // Hiding the rotation panel exposes canvas under a stationary cursor. That
+ // DOM-induced pointerenter is not an intent to move the world anchor.
+ on(document,'pointermove',e=>{if(e.pointerType!=='touch')lastScreenPointer={x:e.clientX,y:e.clientY};},true);
+@@ -1248,7 +1176,7 @@ on(canvas,'pointermove',e=>{
+   refreshPlacement();draw();
+ },true);
+ // A mouse may enter the confirm button after a touch preview. Keep its anchor.
+-on(canvas,'pointerleave',e=>{if(pathMode||cameraMode||rotationOpen||directRotation||directSize||sizePanelState||adoptedSuggestion||e.relatedTarget?.closest?.('#ghost-tools,#suggest-mode,#touch-actions'))return;if(placing&&touchPlacement&&e.pointerType==='touch')return;hover=null;clearPlacement();draw();});
++on(canvas,'pointerleave',e=>{if(cameraMode||rotationOpen||directRotation||directSize||sizePanelState||adoptedSuggestion||e.relatedTarget?.closest?.('#ghost-tools,#suggest-mode,#touch-actions'))return;if(placing&&touchPlacement&&e.pointerType==='touch')return;hover=null;clearPlacement();draw();});
+ on(canvas,'pointercancel',e=>{if(cameraMode)return;if(placing&&touchPlacement&&e.pointerType==='touch'){touchId=null;controls.enabled=true;}hover=null;pointer=null;clearPlacement();draw();});
+ on(canvas,'contextmenu',e=>e.preventDefault());
+ function commitPlacement(next){
+@@ -1306,7 +1234,7 @@ on(canvas,'pointerup',e=>{
+   const h=hit(e);
+   if(h?.object===manual){
+     move.cancel();
+-    selected=baked.memberAt(h);sync();tell('已选中'+selected.slice(board.hostScope.length+1));
++    selected=baked.memberAt(h);sync();tell('已选中'+selected.split('/')[1]);
+   }else tell('点击手建构件选中，或先选下方建造工具');
+ },true);
+ on(window,'keydown',e=>{
+@@ -1324,7 +1252,6 @@ const observer=new ResizeObserver(size);
+ observer.observe(canvas);
+ export function close() {
+   if (closed) return;
+-  stroke.cancel();
+   move.close();
+   stopDirectSize(false);closeSizePanel(false);stopDirectRotation(false);closeRotation(false);finishAppearance();
+   closed=true;
+diff --git a/tools/creative_corner/gesture.mjs b/tools/creative_corner/gesture.mjs
+deleted file mode 100644
+index e2b4a14e7246da3bdd1d68f6c45f65a5a03443b8..0000000000000000000000000000000000000000
+--- a/tools/creative_corner/gesture.mjs
++++ /dev/null
+@@ -1,172 +0,0 @@
+-// VW-181/613/671. Reuse the 17:20 R1 Douglas–Peucker pass and R2 endpoint
+-// conversion. All sizes are in world metres. Never accept a caller's cost.
+-import {buildManualPartFromSpec} from '../../research/vw_636/manualPartTransaction.mjs';
+-import {MAX_ABS_COORD_M, deepFreezeClone} from '../../research/vw_633_635_r5/manualVectorPartPort.mjs';
+-import {assertCreativeRole, assertSurfaceFinishForRole} from './material_realism.mjs';
+-import {
+-  CONSTRUCTION_LABELS, MAX_BOARD_CHILDREN, bakeCreativeParts,
+-} from './creative_material_consumer.mjs';
+-
+-const MIN_SEG_M = 0.05;
+-const MAX_PREVIEW_CHILDREN = 256;
+-const fields = new Set(['parts','role','construction','height','depthM','baseY','color',
+-  'grainAxis','surfaceFinish','idPrefix','mode','quantizeM','simplifyTolM']);
+-
+-function perpDist(p, a, b) {
+-  const dx = b[0] - a[0];
+-  const dy = b[1] - a[1];
+-  const lenSq = dx * dx + dy * dy;
+-  if (lenSq <= 1e-12) return Math.hypot(p[0] - a[0], p[1] - a[1]);
+-  const t = Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / lenSq));
+-  return Math.hypot(p[0] - (a[0] + t * dx), p[1] - (a[1] + t * dy));
+-}
+-
+-function simplifyDP(pts, tol) {
+-  if (pts.length <= 2) return pts.slice();
+-  let maxD = -1;
+-  let idx = -1;
+-  const first = pts[0];
+-  const last = pts[pts.length - 1];
+-  for (let i = 1; i < pts.length - 1; i++) {
+-    const d = perpDist(pts[i], first, last);
+-    if (d > maxD) { maxD = d; idx = i; }
+-  }
+-  if (maxD > tol && idx > 0) {
+-    const left = simplifyDP(pts.slice(0, idx + 1), tol);
+-    const right = simplifyDP(pts.slice(idx), tol);
+-    return left.slice(0, -1).concat(right);
+-  }
+-  return [first, last];
+-}
+-
+-const equal = (a, b) => a[0] === b[0] && a[1] === b[1];
+-const cross = (a, b, c) => (b[0]-a[0])*(c[1]-a[1]) - (b[1]-a[1])*(c[0]-a[0]);
+-function overlaps(a,b,c,d) {
+-  return Math.max(Math.min(a,b),Math.min(c,d)) <= Math.min(Math.max(a,b),Math.max(c,d));
+-}
+-
+-// Do not let a shortcut introduce or hide a crossing. A single shared end
+-// between the first and last edges is legal only for a simple closed path.
+-function checkTopology(p) {
+-  const last = p.length - 1, closed = equal(p[0],p[last]);
+-  let area = 0;
+-  for (let i=0; i<last; i++) {
+-    const a=p[i], b=p[i+1], next=p[i+2] ?? (closed ? p[1] : null);
+-    area += cross(p[0],a,b);
+-    if (next && Math.abs(cross(a,b,next)) <= 1e-12 &&
+-        (b[0]-a[0])*(next[0]-b[0])+(b[1]-a[1])*(next[1]-b[1]) < 0) {
+-      throw Error('COLLAPSED_BACKTRACK');
+-    }
+-    for (let j=i+2; j<last; j++) {
+-      if (closed && i===0 && j===last-1) continue;
+-      const c=p[j], d=p[j+1];
+-      if (overlaps(a[0],b[0],c[0],d[0]) && overlaps(a[1],b[1],c[1],d[1])
+-          && cross(a,b,c)*cross(a,b,d)<=0 && cross(c,d,a)*cross(c,d,b)<=0) {
+-        throw Error('SELF_INTERSECTION');
+-      }
+-    }
+-  }
+-  if (closed && (last<3 || Math.abs(area)<=1e-12)) throw Error('DEGENERATE_LOOP');
+-}
+-
+-function pathPoints(samples, quantizeM, simplifyTolM) {
+-  if (!Array.isArray(samples) || samples.length<2) throw Error('NEED_MIN_TWO_POINTS');
+-  if (!Number.isFinite(quantizeM) || quantizeM<=0 || quantizeM>0.1) throw Error('INVALID_QUANTIZE_M');
+-  if (!Number.isFinite(simplifyTolM) || simplifyTolM<0 || simplifyTolM>0.25) throw Error('INVALID_SIMPLIFY_TOL_M');
+-  const path=[];
+-  for (const p of samples) {
+-    if (!Array.isArray(p) || p.length!==2 || !Number.isFinite(p[0]) || !Number.isFinite(p[1])) {
+-      throw Error('INVALID_POINT_2D');
+-    }
+-    const q=p.map(x=>{
+-      const n=Math.round(x/quantizeM);
+-      if (!Number.isSafeInteger(n) || Math.abs(x)>MAX_ABS_COORD_M) throw Error('WORLD_COORD_OUT_OF_RANGE');
+-      return n*quantizeM || 0;
+-    });
+-    const a=path.at(-2), b=path.at(-1);
+-    if (b && equal(b,q)) continue;
+-    if (a && cross(a,b,q)===0 && (b[0]-a[0])*(q[0]-b[0])+(b[1]-a[1])*(q[1]-b[1])>0) path.pop();
+-    path.push(q);
+-    // Bound worst-case quadratic topology work on noisy pointer streams.
+-    if (path.length>4096) throw Error('GESTURE_SAMPLE_LIMIT');
+-  }
+-  if (path.length<2) throw Error('ZERO_LENGTH_AFTER_QUANTIZE');
+-  checkTopology(path);
+-  const points=simplifyDP(path,simplifyTolM);
+-  checkTopology(points);
+-  return points;
+-}
+-
+-function segmentSpec(id,a,b,{role,construction,height,depthM,baseY,color,surfaceFinish,grainAxis}) {
+-  const dx=b[0]-a[0], dz=b[1]-a[1], widthM=Math.hypot(dx,dz);
+-  if (widthM < MIN_SEG_M-1e-9) throw Error('SEGMENT_TOO_SHORT');
+-  // bakeSector maps local +X to (cos(yaw), -sin(yaw)) in XZ.
+-  const spec={id,role,widthM,height,depthM,origin:[(a[0]+b[0])/2,(a[1]+b[1])/2],
+-    baseY,yawRad:Math.atan2(-dz,dx) || 0,construction};
+-  if (color!==undefined) spec.color=color;
+-  if (surfaceFinish!==undefined) spec.surfaceFinish=surfaceFinish;
+-  if (grainAxis!==undefined) spec.grainAxis=grainAxis;
+-  return spec;
+-}
+-
+-// Cache only canonical, deeply immutable snapshots, never caller counts.
+-// A replacement part has a different identity even when it keeps its ID.
+-const costs = new WeakMap();
+-function measure(part) {
+-  if (costs.has(part)) return costs.get(part);
+-  const baked=bakeCreativeParts([part],{owner:'gesture_cost'});
+-  try {
+-    const cost={children:baked.totalChildren,triangles:baked.geometry.index.count/3};
+-    if (deepFreezeClone(part)===part) costs.set(part,cost);
+-    return cost;
+-  } finally {
+-    baked.geometry.dispose();
+-  }
+-}
+-
+-/** Read-only, horizontal, single-stroke candidate. Pass board.list().map(r=>r.part)
+- * at the captured revision. Never commit a failed candidate or preview receipt. */
+-export function planGesture(samples, options) {
+-  if (!options || typeof options!=='object' || Array.isArray(options)) throw Error('INVALID_GESTURE_OPTIONS');
+-  for (const key of Object.keys(options)) {
+-    if (!fields.has(key)) throw Error('UNKNOWN_GESTURE_FIELD:'+key);
+-  }
+-  const {parts,role,construction,height,depthM,baseY=0,color,surfaceFinish,idPrefix,
+-    mode='commit',quantizeM=1e-6,simplifyTolM=0.015}=options;
+-  if (!Array.isArray(parts)) throw Error('EXISTING_PARTS_REQUIRED');
+-  if (typeof idPrefix!=='string' || !idPrefix.trim()) throw Error('INVALID_ID');
+-  if (mode!=='preview' && mode!=='commit') throw Error('INVALID_MODE');
+-  assertCreativeRole(role);
+-  if (typeof construction!=='string' || !Object.hasOwn(CONSTRUCTION_LABELS,construction)) throw Error('UNKNOWN_CONSTRUCTION');
+-  if (surfaceFinish!==undefined) assertSurfaceFinishForRole(role,surfaceFinish);
+-  if (color!==undefined && (!Number.isInteger(color)||color<0||color>0xffffff)) throw Error('INVALID_COLOR');
+-  if (!Number.isFinite(height) || height<=0 || height>20) throw Error('INVALID_HEIGHT');
+-  if (!Number.isFinite(depthM) || depthM<=0 || depthM>5) throw Error('INVALID_DEPTH_M');
+-  if (!Number.isFinite(baseY)) throw Error('INVALID_BASE_Y');
+-  const points=pathPoints(samples,quantizeM,simplifyTolM);
+-  const specs=points.slice(1).map((p,i)=>segmentSpec(idPrefix+'/'+(i+1),points[i],p,{...options,baseY}));
+-  const ids=new Set();
+-  for (const {id} of [...parts,...specs]) {
+-    if (typeof id!=='string'||!id.trim()||ids.has(id)) throw Error('INVALID_OR_DUPLICATE_ID');
+-    ids.add(id);
+-  }
+-  if (ids.size>MAX_BOARD_CHILDREN) throw Error('BOARD_BUDGET_EXCEEDED');
+-  let existingChildren=0, newChildren=0, triangles=0;
+-  for (const part of parts) existingChildren+=measure(part).children;
+-  const newParts=[];
+-  for (const spec of specs) {
+-    const part=buildManualPartFromSpec(spec);
+-    newParts.push(part);
+-    const cost=measure(part);
+-    newChildren+=cost.children;
+-    triangles+=cost.triangles;
+-    if (newChildren+existingChildren>MAX_BOARD_CHILDREN) break;
+-  }
+-  const totalChildren=newChildren+existingChildren;
+-  const result=deepFreezeClone({points,specs,newParts,segmentCount:specs.length,
+-    existingChildren,newChildren,totalChildren,triangles});
+-  const code=totalChildren>MAX_BOARD_CHILDREN ? 'BOARD_BUDGET_EXCEEDED'
+-    : mode==='preview' && newChildren>MAX_PREVIEW_CHILDREN ? 'PREVIEW_BUDGET_EXCEEDED' : null;
+-  if (code) throw Object.assign(Error(code),result,{code,complete:newParts.length===specs.length});
+-  return result;
+-}
+diff --git a/tools/creative_corner/gesture.test.mjs b/tools/creative_corner/gesture.test.mjs
+deleted file mode 100644
+index 41593c8bdb248628d6b763a7d96d497de9508e0c..0000000000000000000000000000000000000000
+--- a/tools/creative_corner/gesture.test.mjs
++++ /dev/null
+@@ -1,107 +0,0 @@
+-import test from 'node:test';
+-import assert from 'node:assert/strict';
+-import {ManualPartTransactionPort} from '../../research/vw_636/manualPartTransaction.mjs';
+-import {planGesture} from './gesture.mjs';
+-import {bakeCreativeParts} from './creative_material_consumer.mjs';
+-import {defaultGrainAxis,restoreMaterialAnchorBatch} from './material_anchor.mjs';
+-
+-const line=[[0,0],[8,0]],turn=[[0,0],[2,0],[2,2]];
+-const config={height:2.4,depthM:.12,role:'tile',construction:'runningBond'};
+-function plan(b,points=turn,settings={}){
+-  return planGesture(points,{...config,...settings,idPrefix:b.hostScope+'/path'+b.revision,
+-    parts:b.list().map(r=>r.part)});
+-}
+-const opts=b=>({expectedRevision:b.revision,expectedHead:b.historyHead});
+-const make=()=>new ManualPartTransactionPort('creative_corner');
+-const batch=(b,specs=plan(b).specs)=>b.previewCreateBatch(specs,opts(b));
+-const simple={id:'creative_corner/old',role:'wood',grainAxis:'y'};
+-function bake(b,fn){
+-  const result=bakeCreativeParts(b.list().map(r=>r.part));
+-  try{return fn(result);}finally{result.geometry.dispose();}
+-}
+-const buffers=b=>bake(b,r=>['position','normal','aCol','aUv','aSem','index'].map(k=>
+-  (k==='index'?r.geometry.index:r.geometry.attributes[k]).array.slice()));
+-test('One stroke is a single revision and undo even with two editable parents',()=>{
+-  const b=make(),d=batch(b);
+-  assert.equal(b.revision,0);assert.equal(b.list().length,0);
+-  const r=d.commit();
+-  assert.equal(r.length,2);assert.equal(b.revision,1);assert.equal(b.historyDepth,1);
+-  assert.equal(r[0].version,r[1].version);assert.notEqual(r[0].generation,r[1].generation);
+-  b.undo(opts(b));assert.equal(b.list().length,0);assert.equal(b.revision,2);
+-  for(const row of r)assert.ok(b.isRetired(row.id));
+-});
+-test('Undo restores 6 buffers and the exact untouched record',()=>{
+-  const b=make(),old=b.create(simple),before=buffers(b);
+-  batch(b).commit();b.undo(opts(b));
+-  assert.equal(b.get(old.id),old);assert.deepEqual(buffers(b),before);
+-});
+-test('Original 8m counterexample really extends from x=0 to x=8',()=>{
+-  const b=make();batch(b,plan(b,line).specs).commit();
+-  bake(b,r=>{
+-    assert.equal(r.totalChildren,175);
+-    const x=r.geometry.attributes.position;
+-    const xs=Array.from({length:x.count},(_,i)=>x.getX(i));
+-    assert.equal(Math.min(...xs),0);assert.equal(Math.max(...xs),8);
+-  });
+-});
+-test('Draft is independent of mutable input, with frozen source metadata',()=>{
+-  const b=make(),spec=structuredClone(plan(b).specs),d=batch(b,spec);
+-  spec[0].origin[0]=99;spec.pop();
+-  assert.ok(Object.isFrozen(d.parts[0].meta));assert.equal(d.parts[0].origin[0],1);
+-  assert.equal(d.commit().length,2);
+-});
+-test('Edit a rail segment, undo its move and then the whole stroke',()=>{
+-  const b=make(),r=batch(b,plan(b,turn,{role:'wood',construction:'slats',grainAxis:'y'}).specs).commit();
+-  const old=buffers(b);b.move(r[0].id,{dzM:.25});
+-  assert.equal(b.get(r[1].id),r[1]);b.undo();assert.deepEqual(buffers(b),old);
+-  b.undo();assert.equal(b.list().length,0);
+-});
+-test('Wood metadata survives tilt, yaw, copy, resize and a material anchor restore',()=>{
+-  const b=make(),spec={...simple,widthM:.28,height:2.4,depthM:.28,tiltRad:.24,yawRad:.37};
+-  const [r]=restoreMaterialAnchorBatch(b,[JSON.parse(JSON.stringify(spec))]);
+-  const copy=b.copy(r.id,'creative_corner/copy',[1,0]);
+-  const resized=b.resize(copy.id,{axis:'y',deltaM:.02,anchor:'min'});
+-  for(const x of [r,copy,resized])assert.equal(defaultGrainAxis(x.part),'y');
+-  b.undo();assert.equal(b.get(copy.id),copy);
+-});
+-test('A legal closed stroke keeps four distinct segments',()=>{
+-  const b=make();batch(b,plan(b,[[0,0],[2,0],[2,2],[0,2],[0,0]]).specs).commit();
+-  assert.equal(b.list().length,4);assert.equal(b.historyDepth,1);
+-});
+-test('Cancel leaves current head, selection record and revision intact',()=>{
+-  const b=make(),r=b.create(simple),head=b.historyHead,d=batch(b);
+-  d.cancel();assert.equal(b.historyHead,head);assert.equal(b.revision,1);assert.equal(b.get(r.id),r);
+-});
+-test('980 real children plus 245 abort before write, prior board still bakes',()=>{
+-  const b=make();
+-  for(let i=0;i<4;i++)b.create({...config,id:'creative_corner/w'+i,widthM:8,height:3.2});
+-  const head=b.historyHead;
+-  assert.throws(()=>plan(b,line,{height:3.2}),e=>e.code==='BOARD_BUDGET_EXCEEDED'&&e.totalChildren===1225);
+-  assert.equal(b.historyHead,head);assert.equal(b.list().length,4);bake(b,r=>assert.equal(r.totalChildren,980));
+-});
+-for(const [name,fail,reason] of [
+-  ['empty',(b)=>batch(b,[]),/EMPTY_BATCH/],
+-  ['missing revision',(b,s)=>b.previewCreateBatch(s,{}),/REVISION_REQUIRED/],
+-  ['wrong head',(b,s)=>b.previewCreateBatch(s,{...opts(b),expectedHead:Symbol()}),/STALE_HISTORY/],
+-  ['late invalid member',(b,s)=>batch(b,[s[0],{...s[1],height:NaN}]),/FINITE/],
+-  ['invalid field',(b,s)=>batch(b,[s[0],{...s[1],comboKey:'fake'}]),/UNKNOWN_FIELD/],
+-  ['duplicate within batch',(b,s)=>batch(b,[s[0],s[0]]),/DUPLICATE/],
+-  ['collision with sibling',(b,s)=>batch(b,[s[0],simple]),/DUPLICATE/],
+-  ['cross scope',(b,s)=>batch(b,[s[0],{...s[1],id:'elsewhere/a'}]),/CROSS_SCOPE/],
+-  ['canceled ticket',(b,s)=>{const d=batch(b,s);d.cancel();d.commit();},/STALE_PREVIEW/],
+-  ['forged count',(b)=>plan(b,line,{existingChildren:0}),/UNKNOWN_GESTURE_FIELD/],
+-  ['fake zero rate',(b)=>plan(b,line,{childrenPerMeter:0}),/UNKNOWN_GESTURE_FIELD/],
+-  ['zero length',(b)=>plan(b,[[0,0],[.0000004,0]]),/ZERO_LENGTH/],
+-]){
+-  test('No write on '+name,()=>{
+-    const b=make(),old=b.create(simple),head=b.historyHead,s=plan(b).specs;
+-    assert.throws(()=>fail(b,s),reason);
+-    assert.equal(b.revision,1);assert.equal(b.historyHead,head);assert.deepEqual(b.list(),[old]);
+-  });
+-}
+-test('No repeated up, retired reuse or stale ticket after intervening undo',()=>{
+-  const b=make(),s=plan(b).specs,d=batch(b,s),old=batch(b,s);
+-  d.commit();assert.throws(()=>d.commit(),/STALE_PREVIEW/);
+-  b.undo();assert.throws(()=>old.commit(),/STALE_PREVIEW/);assert.throws(()=>batch(b,s),/RETIRED/);
+-  assert.equal(b.list().length,0);
+-});
+diff --git a/tools/creative_corner/index.html b/tools/creative_corner/index.html
+index 25884ebae78dd6837b51ee7b2423b9bf2487de8c..023c446fbdc901c552a0a6de136c2d0b719e06cb 100644
+--- a/tools/creative_corner/index.html
++++ b/tools/creative_corner/index.html
+@@ -27,8 +27,6 @@ svg{width:23px;height:23px;stroke:currentColor;stroke-width:1.7;fill:none;stroke
+ #finish button{font-size:0;width:29px;height:29px;padding:3px;border:2px solid transparent;border-radius:50%;background:none}
+ #finish i{display:block;width:100%;height:100%;border-radius:50%;box-shadow:inset 0 0 0 1px #0002,0 1px 2px #0001}
+ #finish button[aria-pressed=true]{border-color:#687c58}
+-#menu[open],#advanced[open]{z-index:4;max-height:calc(100dvh - 28px);overflow:auto}
+-#advanced[open]{max-height:calc(100dvh - 88px)}
+ #menu{top:16px;right:18px}#menu summary,#advanced summary{list-style:none;cursor:pointer;font-weight:650;background:var(--paper);box-shadow:0 3px 14px #3332;border:1px solid var(--stroke);border-radius:13px;padding:10px 14px}
+ summary::-webkit-details-marker{display:none}
+ #menu .surface,#advanced .surface{margin-top:8px;background:var(--paper);padding:12px;border:1px solid var(--stroke);border-radius:14px;box-shadow:0 8px 24px #3332;display:grid;gap:9px}
+@@ -118,10 +116,6 @@ body:has(#material-note:not([hidden])) #selection{bottom:181px}body:has(#materia
+ #construction-select{height:33px;padding:3px 5px;max-width:112px;font-size:11px;background:#fffdf5}.construction-label{font-size:10px;white-space:nowrap;color:#625e50}
+ @media(max-width:560px){#tools .utility-row{gap:3px;flex-wrap:nowrap}#construction-select{max-width:94px;padding:2px;font-size:10px}.construction-label{display:none}#tools .label-tool{min-width:35px;padding:2px 3px}}
+ #tools #move-selected[aria-pressed=true]{color:white;background:#537340;border-color:#435e34}
+-#path-size:not([hidden]){display:flex;gap:6px;align-items:center;font-size:11px}
+-#path-size input{padding:4px 5px;width:52px;height:32px;border-radius:8px}
+-#draw-path[aria-pressed=true]{background:#537340;color:white}
+-@media(max-width:560px){#tools .row-label{display:none}#tools #draw-path{min-width:34px}}
+ </style>
+ <script type="importmap">{"imports":{"three":"../../web/vendor/three/build/three.module.min.js"}}</script>
+ </head>
+@@ -130,7 +124,6 @@ body:has(#material-note:not([hidden])) #selection{bottom:181px}body:has(#materia
+ <div id="title">街角工坊<small>VECTOR WORLD</small></div>
+ <details id="menu"><summary title="街景与视角">⚙ 街区</summary><div class="surface">
+ <label class="lighting" for="lighting">光照<select id="lighting" autocomplete="off"><option value="original">原版 · 默认</option></select></label>
+-<label class="lighting" for="cel-mode">画风<select id="cel-mode" autocomplete="off" style="flex:1"><option value="realistic">原版 · 默认</option><option value="cel_soft">柔和色阶</option><option value="cel_crisp">晴日手绘</option></select></label>
+ <form id="district" novalidate><label for="seed">种子</label><input id="seed" aria-label="街区种子" inputmode="numeric" value="11"><button>生成</button></form>
+ <div class="lighting"><button id="sound" aria-pressed="false">声音：开启</button><button id="material-sound" aria-pressed="false">材质声音：关</button></div>
+ <button id="street">街面视角</button><button id="home">回到全景</button><p id="info"></p>
+@@ -153,10 +146,8 @@ body:has(#material-note:not([hidden])) #selection{bottom:181px}body:has(#materia
+ <div class="sep"></div><div id="catalog" role="group" aria-label="建造构件"></div>
+ <div class="sep"></div><button id="undo" class="tool" disabled title="撤销" aria-label="撤销"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5-5 5 5 5M4 10h10a6 6 0 0 1 6 6v2"/></svg><span>撤销</span></button>
+ </div>
+-<div class="tool-row"><span class="row-label">材质</span><div id="finish" role="group" aria-label="构件材质"></div>
+-<button id="draw-path" class="tool label-tool" aria-pressed="false" title="连续拖绘墙或栏杆" aria-label="连续拖绘墙或栏杆"><svg viewBox="0 0 24 24"><path d="M3 19 10 7l10 6M3 19V12L10 2l10 5v6M10 2v5"/></svg><small>连绘</small></button></div>
+-<div class="tool-row utility-row"><label class="construction-label" for="construction-select">构法</label><select id="construction-select" aria-label="构法"></select>
+-<span id="path-size" hidden><label>高 <input id="path-height" type="number" inputmode="decimal" min="0.01" step="any" value="2.4"></label><label>厚 <input id="path-depth" type="number" inputmode="decimal" min="0.01" step="any" value="0.12"></label>米</span><button id="rotate" class="tool label-tool" aria-pressed="false" title="旋转构件" aria-label="旋转构件"><svg viewBox="0 0 24 24"><path d="M5 11a7 7 0 1 1 2 6M3 6v5h5M11 12h4v4h-4z"/></svg><small>水平</small></button><button id="tilt" class="tool label-tool" aria-pressed="false" title="局部纵面倾斜" aria-label="局部纵面倾斜"><svg viewBox="0 0 24 24"><path d="M4 20 20 8M6 16 3 19 6 22M18 12l3-3-3-3M12 3v6"/></svg><small>倾斜</small></button><button id="move-selected" class="tool label-tool" aria-pressed="false" aria-label="移动选中构件" title="开启后拖动选中件，保持高度"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v20M2 12h20M8 6l4-4 4 4M8 18l4 4 4-4M6 8l-4 4 4 4M18 8l4 4-4 4"/></svg><small>移动</small></button><button id="camera-tool" hidden class="tool label-tool" aria-pressed="false" title="转动视角" aria-label="转动视角"><svg viewBox="0 0 24 24"><path d="M3 7h4l2-2h6l2 2h4v12H3z"/><circle cx="12" cy="13" r="4"/></svg><small>转视角</small></button><button id="suggest-mode" class="tool label-tool" hidden aria-pressed="true" aria-label="切换几何建议"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 2.5 6.5L21 12l-6.5 2.5L12 21l-2.5-6.5L3 12l6.5-2.5z"/></svg><small>建议开</small></button></div>
++<div class="tool-row"><span class="row-label">材质</span><div id="finish" role="group" aria-label="构件材质"></div></div>
++<div class="tool-row utility-row"><label class="construction-label" for="construction-select">构法</label><select id="construction-select" aria-label="构法"></select><button id="rotate" class="tool label-tool" aria-pressed="false" title="旋转构件" aria-label="旋转构件"><svg viewBox="0 0 24 24"><path d="M5 11a7 7 0 1 1 2 6M3 6v5h5M11 12h4v4h-4z"/></svg><small>水平</small></button><button id="tilt" class="tool label-tool" aria-pressed="false" title="局部纵面倾斜" aria-label="局部纵面倾斜"><svg viewBox="0 0 24 24"><path d="M4 20 20 8M6 16 3 19 6 22M18 12l3-3-3-3M12 3v6"/></svg><small>倾斜</small></button><button id="move-selected" class="tool label-tool" aria-pressed="false" aria-label="移动选中构件" title="开启后拖动选中件，保持高度"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v20M2 12h20M8 6l4-4 4 4M8 18l4 4 4-4M6 8l-4 4 4 4M18 8l4 4-4 4"/></svg><small>移动</small></button><button id="camera-tool" hidden class="tool label-tool" aria-pressed="false" title="转动视角" aria-label="转动视角"><svg viewBox="0 0 24 24"><path d="M3 7h4l2-2h6l2 2h4v12H3z"/><circle cx="12" cy="13" r="4"/></svg><small>转视角</small></button><button id="suggest-mode" class="tool label-tool" hidden aria-pressed="true" aria-label="切换几何建议"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 2.5 6.5L21 12l-6.5 2.5L12 21l-2.5-6.5L3 12l6.5-2.5z"/></svg><small>建议开</small></button></div>
+ <div id="material-note" hidden>玻璃：创作透视预览，非物理折射</div>
+ </div>
+ <div id="touch-actions" hidden><button id="cancel-placement">取消</button><button id="confirm-placement" disabled>✓ 建造</button></div>
+diff --git a/tools/creative_corner/stroke_input.mjs b/tools/creative_corner/stroke_input.mjs
+deleted file mode 100644
+index 465edc250de8efc2579436fb0200ff2b34e79c9e..0000000000000000000000000000000000000000
+--- a/tools/creative_corner/stroke_input.mjs
++++ /dev/null
+@@ -1,156 +0,0 @@
+-// Own one captured pointer and the horizontal plane of its first real hit.
+-// Candidate display never swaps the authoritative mesh.
+-import {Plane,Vector3} from 'three';
+-import {planGesture} from './gesture.mjs';
+-import {bakeCreativeParts,MAX_BOARD_CHILDREN} from './creative_material_consumer.mjs';
+-import {buildManualPartFromSpec} from '../../research/vw_636/manualPartTransaction.mjs';
+-
+-export function bindStrokeInput({on,canvas,camera,controls,board,marker,previewGood,previewBad,
+-  enabled,ready,options,hit,surfaceFromHit,mouseOnCanvas,rayAt,ray,clearPlacement,draw,tell,
+-  sound,legacyUV,publish}){
+-  let stroke=null, frame=0;
+-  function signature(){
+-    const r=canvas.getBoundingClientRect();
+-    camera.updateMatrixWorld();
+-    return [r.x,r.y,r.width,r.height,...camera.matrixWorld.elements,...camera.projectionMatrix.elements].join('/');
+-  }
+-  function live(g){
+-    return enabled() && ready() && g.revision===board.revision && g.head===board.historyHead &&
+-      g.view===signature() && (g.host.kind==='platform'||board.get(g.host.id)===g.hostRecord);
+-  }
+-  function release(){
+-    const g=stroke;
+-    stroke=null;
+-    if(frame)cancelAnimationFrame(frame);
+-    frame=0;
+-    if(!g)return;
+-    controls.enabled=g.controlsEnabled;
+-    try{if(canvas.hasPointerCapture(g.id))canvas.releasePointerCapture(g.id);}catch{}
+-    clearPlacement();
+-  }
+-  function cancel(message='已取消拖绘，构件未变'){
+-    if(!stroke)return;
+-    release();
+-    tell(message);
+-    draw();
+-  }
+-  function rejectReason(err){
+-    if(err.code==='BOARD_BUDGET_EXCEEDED')return '子件超过上限 '+MAX_BOARD_CHILDREN+'，无法建造';
+-    if(err.message.includes('BUDGET'))return '构法超出子件上限，请缩短路径或降低高度';
+-    if(/INTERSECTION|BACKTRACK|LOOP/.test(err.message))return '路径相交或折返，请重新拖绘';
+-    if(/LENGTH|SHORT|TWO_POINTS/.test(err.message))return '继续拖动，最短一段 5 厘米';
+-    return '无法建造，请检查路径、尺寸和构法';
+-  }
+-  function preview(){
+-    frame=0;
+-    const g=stroke;
+-    if(!g)return;
+-    if(!live(g))return cancel();
+-    clearPlacement();
+-    g.plan=null;
+-    try{
+-      let plan,coarse=false,blocked=false;
+-      try{plan=planGesture(g.samples,{...g.options,mode:'preview'});}
+-      catch(err){
+-        if(!err.specs||err.specs.length>256)throw err;
+-        coarse=true;
+-        blocked=err.code!=='PREVIEW_BUDGET_EXCEEDED';
+-        plan=err;
+-      }
+-      // The coarse preview uses one envelope per segment. Release always
+-      // preflights the actual recipe against the entire board.
+-      const parts=coarse ? plan.specs.map(s=>buildManualPartFromSpec({...s,construction:'solid'})) : plan.newParts;
+-      const next=bakeCreativeParts(parts,{owner:'corner_stroke_preview',legacyManualUv:legacyUV()});
+-      marker.geometry.dispose();
+-      marker.geometry=next.geometry;
+-      marker.material=blocked?previewBad:previewGood;
+-      marker.visible=true;
+-      g.plan=plan;
+-      const count=(plan.complete===false?'至少 ':'')+plan.newChildren;
+-      tell(blocked?rejectReason(plan):(coarse?'简化虚影 · ':'')+plan.specs.length+' 段 · '+count+' 子件 · 松开建造',blocked);
+-    }catch(err){tell(rejectReason(err),true);}
+-    draw();
+-  }
+-  function begin(e){
+-    if(!enabled())return;
+-    e.preventDefault();e.stopImmediatePropagation();
+-    if(!e.isTrusted||!e.isPrimary||e.button!==0||e.buttons!==1||!ready()||!mouseOnCanvas(e))return;
+-    const first=hit(e),host=surfaceFromHit(first);
+-    if(!host)return tell('请从平台或构件的水平顶面起笔',true);
+-    const config=options();
+-    if(!(config.height>0&&config.depthM>0))return tell('请输入有效高度和厚度',true);
+-    const {x,z}=first.point;
+-    stroke={id:e.pointerId,type:e.pointerType,host,hostRecord:host.kind==='member'?board.get(host.id):null,
+-      plane:new Plane(new Vector3(0,1,0),-host.topY),samples:[[x,z]],view:signature(),
+-      head:board.historyHead,revision:board.revision,controlsEnabled:controls.enabled,
+-      options:{...config,parts:board.list().map(r=>r.part),baseY:host.topY}};
+-    controls.enabled=false;
+-    try{canvas.setPointerCapture(e.pointerId);if(!canvas.hasPointerCapture(e.pointerId))return cancel();}
+-    catch{return cancel();}
+-    sound.activate(e);
+-    tell('沿顶面拖绘 · 松开建造 · Esc 取消');
+-  }
+-  function append(g,e){
+-    if(!mouseOnCanvas(e))throw Error('OUTSIDE_CANVAS');
+-    rayAt(e);
+-    const p=ray.ray.intersectPlane(g.plane,new Vector3());
+-    if(!p||Math.max(Math.abs(p.x),Math.abs(p.z))>5.00001)throw Error('OUTSIDE_PLATFORM');
+-    const last=g.samples.at(-1);
+-    if(last[0]!==p.x||last[1]!==p.z)g.samples.push([p.x,p.z]);
+-    if(g.samples.length>4096)throw Error('GESTURE_SAMPLE_LIMIT');
+-  }
+-  function finish(g){
+-    let draft,next,records;
+-    try{
+-      const plan=planGesture(g.samples,{...g.options,mode:'commit'});
+-      draft=board.previewCreateBatch(plan.specs,{expectedRevision:g.revision,expectedHead:g.head});
+-      next=bakeCreativeParts([...g.options.parts,...draft.parts],{legacyManualUv:legacyUV()});
+-      if(next.totalChildren!==plan.totalChildren||!live(g))throw Error('STALE_CANDIDATE');
+-      release();
+-      records=draft.commit();
+-    }catch(err){
+-      draft?.cancel();
+-      next?.geometry.dispose();
+-      release();
+-      tell(rejectReason(err)+' · 未提交',true);
+-      draw();
+-      return;
+-    }
+-    publish(records,next);
+-  }
+-  function sample(e){
+-    if(!enabled())return;
+-    e.stopImmediatePropagation();
+-    const g=stroke,up=e.type==='pointerup';
+-    if(!g||e.pointerId!==g.id)return;
+-    if(!e.isTrusted||!e.isPrimary||e.pointerType!==g.type||!canvas.hasPointerCapture(g.id)||!live(g)||
+-        (up?e.button!==0||e.buttons!==0:e.buttons!==1))return cancel();
+-    try{
+-      if(!up)for(const point of e.getCoalescedEvents?.()??[])append(g,point);
+-      append(g,e);
+-    }catch{return cancel('已离开工作区或路径过长，拖绘取消');}
+-    if(up)finish(g);
+-    else if(!frame)frame=requestAnimationFrame(preview);
+-  }
+-  on(window,'pointerdown',e=>{
+-    if(!stroke)return;
+-    e.preventDefault();e.stopImmediatePropagation();
+-    cancel('多点操作，拖绘取消');
+-  },true);
+-  on(canvas,'pointerdown',begin,true);
+-  on(canvas,'pointermove',sample,true);
+-  on(canvas,'pointerup',sample,true);
+-  for(const event of ['pointercancel','lostpointercapture']){
+-    on(canvas,event,e=>{if(stroke?.id===e.pointerId){e.stopImmediatePropagation();cancel();}},true);
+-  }
+-  on(window,'resize',()=>cancel(),true);
+-  on(window,'pagehide',()=>cancel());
+-  on(document,'visibilitychange',()=>{if(document.hidden)cancel();});
+-  return {cancel,read(){
+-    const g=stroke,p=g?.plan;
+-    return {active:!!g,visible:!!g&&marker.visible,samples:g?.samples.length??0,
+-      points:p?.points??[],segmentCount:p?.specs.length??0,newChildren:p?.newChildren??0,
+-      totalChildren:p?.totalChildren??0,triangles:p?.triangles??0,host:g?{...g.host}:null,
+-      code:p?.code??null,captured:!!g&&canvas.hasPointerCapture(g.id)};
+-  }};
+-}
+diff --git a/web/tw-buildings/city/render.mjs b/web/tw-buildings/city/render.mjs
+index bbd0fa11570197c9039b08401b9ac746c8c19f85..d232d1923425a5ed8ba8b80801038b812792bf4f 100644
+--- a/web/tw-buildings/city/render.mjs
++++ b/web/tw-buildings/city/render.mjs
+@@ -18,8 +18,6 @@ import { applyPresetAtomic } from './preset-tx.mjs';
+ import { CITY_PRESETS } from './light.mjs';
+ import { CITY_VS, CITY_INST_VS, CITY_FS, CANOPY_VS, CANOPY_FS, CITY_SKY_VS, CITY_SKY_FS } from './shaders.mjs';
+ 
+-const CEL_MODE_CODES = Object.freeze({ realistic: 0, cel_soft: 1, cel_crisp: 2 });
+-
+ function buildCanopyGeometry(canopies) {
+   const ico = new THREE.IcosahedronGeometry(1, 1); // lean 80-tri canopy sphere
+   const g = new THREE.InstancedBufferGeometry();
+@@ -207,7 +205,6 @@ function buildCity({ seed = 11, count = 30, on, presetKey = 'night', shadowSize
+   const S = {
+     on: { ...on },
+     preset: presetKey,
+-    celMode: 'realistic',
+     sun: null,
+     bakes: {
+       district_ms: Math.round(districtMs * 100) / 100,
+@@ -264,30 +261,12 @@ function buildCity({ seed = 11, count = 30, on, presetKey = 'night', shadowSize
+     rebakeShadow();
+   }
+ 
+-  // The same shader programs serve all three modes. A mode change is not
+-  // evidence of compilation. Only the caller with a live renderer can check it.
+-  function setCelMode(mode, redraw) {
+-    if (typeof mode !== 'string' || !Object.hasOwn(CEL_MODE_CODES, mode)) {
+-      throw new RangeError('UNKNOWN_CEL_MODE');
+-    }
+-    const previous = S.celMode;
+-    S.celMode = mode;
+-    U.uFc.value.w = CEL_MODE_CODES[mode];
+-    try {
+-      redraw?.();
+-    } catch (err) {
+-      S.celMode = previous;
+-      U.uFc.value.w = CEL_MODE_CODES[previous];
+-      throw err;
+-    }
+-  }
+-
+   function setFlags(next) {
+     S.on = { ...next };
+     const o = S.on;
+     U.uFa.value.set(+o.mat, +o.detail, +o.lod, +o.sun);
+     U.uFb.value.set(+o.shadow, +o.ao, +o.lights, +o.interior);
+-    U.uFc.value.set(+o.street, +o.props, +o.sky, CEL_MODE_CODES[S.celMode]);
++    U.uFc.value.set(+o.street, +o.props, +o.sky, 0);
+     streetMesh.visible = o.street;
+     for (const ib of instBuilt) {
+       ib.mesh.visible = ib.cat === 'props' ? o.props : o.geo;
+@@ -418,7 +397,6 @@ function buildCity({ seed = 11, count = 30, on, presetKey = 'night', shadowSize
+     blockBatches,
+     uniforms: U,
+     setPreset,
+-    setCelMode,
+     setFlags,
+     update,
+     pickMember,
+diff --git a/web/tw-buildings/city/shaders.mjs b/web/tw-buildings/city/shaders.mjs
+index cec931d68eb27aa998f2abbc568b0913d90de79f..28fdf901ad44bd4537f41d23dfa18177282d34f6 100644
+--- a/web/tw-buildings/city/shaders.mjs
++++ b/web/tw-buildings/city/shaders.mjs
+@@ -9,7 +9,7 @@ uniform float uSharedSky;
+ uniform float uFogDen,uExposure,uNight,uAmbI,uLampOn,uSignOn,uWetness,uMoon;
+ uniform vec4 uFa; // x mat, y detail, z lod, w sun
+ uniform vec4 uFb; // x shadow, y ao, z lights, w interior
+-uniform vec4 uFc; // x street, y props, z sky/fog, w 0 original, 1 soft cel, 2 crisp cel
++uniform vec4 uFc; // x street, y props, z sky/fog, w unused
+ uniform sampler2D uShadow; uniform vec3 uShU,uShV,uShMin,uShScale; uniform float uShTexel;
+ uniform highp sampler3D uAO; uniform vec3 uAOMin,uAOInv;
+ uniform sampler2D uLightField; uniform vec4 uLFRect;
+@@ -59,7 +59,7 @@ float sunShadow(vec3 wp,vec3 Ng,float ndl){
+  if(uv.x<=0.||uv.y<=0.||uv.x>=1.||uv.y>=1.)return 1.;
+  float tx=1./float(textureSize(uShadow,0).x);
+  float bias=(uShTexel*1.10+uShTexel*2.05*(1.-clamp(ndl,0.,1.)))*uShScale.z;
+- float rot=uFc.w>1.5?.73:ign(gl_FragCoord.xy)*6.2832;
++ float rot=ign(gl_FragCoord.xy)*6.2832;
+  float v=0.;
+  for(int i=0;i<6;i++){
+   vec2 o=vogel(i,6,rot)*tx*2.4;
+@@ -104,54 +104,19 @@ vec3 localLights(vec3 wp,vec3 N,vec3 V,float rough,float spec){
+   acc+=col*sp*spec*1.25;
+  }
+  return acc;}
+-// A shared paint palette for masonry, timber, foliage, glass and metal.
+-// Retain actual light visibility, reflected glints and local colour identity.
+-vec3 paintedSurface(vec3 radiance,S s,float sunT,float aov,vec3 Ng){
+- if(uFc.w<.5)return radiance;
+- float amount=(uFc.w>1.5?.86:.38)*(1.-uNight*.88);
+- float sky=clamp(Ng.y*.5+.5,0.,1.);
+- vec3 pigment=pow(max(s.alb,vec3(0.)),vec3(.82));
+- float value=dot(pigment,vec3(.25,.65,.10));
+- pigment=mix(vec3(value),pigment,1.08);
+- vec3 bounce=mix(vec3(.48,.35,.32),vec3(.55,.72,.90),sky);
+- // Soft warm ground bounce on vertical faces and a cool skylight fill.
+- bounce+=vec3(.15,.056,.006)*(1.-abs(Ng.y));
+- vec3 cream=mix(vec3(1.29,1.00,.64),uSunCol*.52,.24);
+- vec3 wash=(pigment*(bounce+cream*sunT)+vec3(.032,.041,.064)*(1.-sunT))
+-            *mix(.52,1.,aov)*mix(.54,1.,s.ao);
+- // Compress specular peaks into a broad highlight without losing metal identity.
+- vec3 glaze=min(vec3(.34),radiance*(.12+.25*s.metal));
+- return mix(radiance,wash+glaze,amount);
+-}
+ vec3 shadeUrban(S s,vec3 Ng,vec3 N,vec3 wp,vec2 uv){
+  vec3 V=normalize(uCam-wp);
+  float ndl=dot(N,uSunDir),ndg=dot(Ng,uSunDir);
+  float sh=1.;
+  if(uFa.w>.5&&uFb.x>.5&&ndg>-.1)sh=sunShadow(wp,Ng,ndg);
+- // Keep the existing irradiance path byte-for-byte in the default mode.
+- // Only the geometric normal drives cel bands. Preserve fractional shadow
+- // coverage across penumbrae, then tint the sun and indirect light separately.
+  float sunT=max(ndl,0.)*sh*uFa.w;
+- bool cel=uFc.w>.5;
+- if(cel){
+-  float width=min(.19,max(uFc.w<1.5?.115:.035,.65*fwidth(ndg)));
+-  float lo=smoothstep(.22-width,.22+width,ndg);
+-  float hi=smoothstep(.68-width,.68+width,ndg);
+-  float bands=mix(mix(0.,.54,lo),1.,hi);
+-  sunT=mix(bands,max(ndg,0.),uFc.w<1.5?.24:.06)*sh*uFa.w;
+- }
+- vec3 diffuseN=cel?Ng:N;
+  float aov=volAO(wp,Ng);
+- vec3 hemi=mix(uGndCol,uSkyCol,diffuseN.y*.5+.5)*uAmbI*(uFa.w>.5?1.:1.42);
++ vec3 hemi=mix(uGndCol,uSkyCol,N.y*.5+.5)*uAmbI*(uFa.w>.5?1.:1.42);
+  // Subtle warm-cool urban canyon bounce so dark night facades read crisply
+- vec3 canyonFill=uUrbanGlow*(.28+.32*(1.-abs(diffuseN.y)))*uNight;
+- vec3 lf=urbanLightField(wp,diffuseN);
+- vec3 loc=localLights(wp,diffuseN,V,s.rough,s.spec);
++ vec3 canyonFill=uUrbanGlow*(.28+.32*(1.-abs(N.y)))*uNight;
++ vec3 lf=urbanLightField(wp,N);
++ vec3 loc=localLights(wp,N,V,s.rough,s.spec);
+  vec3 diff=uSunCol*sunT*mix(.66,1.,aov)+(hemi+canyonFill)*aov+lf;
+- if(cel){
+-  vec3 cool=mix(vec3(.91,.98,1.10),vec3(1.),sunT);
+-  diff=uSunCol*vec3(1.08,1.02,.93)*sunT*mix(.66,1.,aov)+(hemi+canyonFill)*cool*aov+lf;
+- }
+  vec3 H=normalize(uSunDir+V);
+  float nh=max(dot(N,H),0.);
+  vec3 R=reflect(-V,N);
+@@ -191,24 +156,20 @@ vec3 shadeUrban(S s,vec3 Ng,vec3 N,vec3 wp,vec2 uv){
+   }
+   col+=uSunCol*sp*F*sunT*mix(1.15,2.25,s.metal);
+   col+=envR*F*pow(clamp(1.-s.rough,0.,1.),1.25)*aov*s.ao*mix(1.0,1.45,s.metal);
+-  return paintedSurface(col,s,sunT,aov,Ng)+s.emis;
++  return col+s.emis;
+  }
+  vec3 col=s.alb*diff*s.ao*(1.-s.metal*.82)+s.alb*loc*(1.-s.metal*.65);
+  float sp=pow(nh,mix(8.,200.,1.-s.rough))*(1.-s.rough);
+  col+=uSunCol*sp*s.spec*sunT*mix(1.,s.alb.r*2.8+.25,s.metal);
+  float fr=s.spec+(1.-s.spec)*pow(1.-max(dot(N,V),0.),5.);
+  col+=envR*fr*(1.-s.rough)*aov*mix(vec3(1.),s.alb*1.75,s.metal);
+- return paintedSurface(col,s,sunT,aov,Ng)+s.emis;}
++ return col+s.emis;}
+ vec3 finishCol(vec3 col,vec3 wp){
+  if(uFc.z>.5){
+   float d=max(0.,length(uCam-wp)-26.);
+   float f=1.-exp(-d*uFogDen*exp(-max(wp.y,0.)*.018));
+   col=mix(col,uFogCol,clamp(f,0.,.78));
+  }
+- if(uFc.w>.5&&uFc.z>.5){
+-  float mist=smoothstep(16.,90.,length(wp-uCam))*(1.-uNight)*(uFc.w>1.5?.20:.08);
+-  col=mix(col,vec3(.50,.73,.83),mist);
+- }
+  vec3 x=col*uExposure;
+  x=clamp((x*(2.51*x+.03))/(x*(2.43*x+.59)+.14),0.,1.);
+  return pow(x,vec3(1./2.2));}
+@@ -408,11 +369,6 @@ void creativeWoodMat(inout S s,vec2 uv,float fp,float seed,float finishIdx,bool
+  float warp=fbmL(vec2(u*.9+pSeed*17.,v*2.6+pSeed*7.),1.,fp,3);
+  float ringPhase=(v*24.+warp*2.8+pSeed*6.283)*6.2832;
+  float ring=pow(.5+.5*sin(ringPhase),1.6);
+- if(uFc.w>.5){
+-  float stroke=smoothstep(.43,.71,vn(vec2(u*1.5+pSeed*7.,v*9.+warp*1.65)));
+-  ring=mix(ring,stroke*.75+.08,uFc.w>1.5?.94:.60);
+-  s.alb*=mix(vec3(1.),vec3(1.35,1.12,.80),uFc.w>1.5?.90:.35);
+- }
+  float fibers=fbmL(vec2(u*3.2+pSeed*11.,v*56.+pSeed*29.),1.,fp,3);
+  // Subtle deterministic machining micro-imperfection: tight pin-knot + faint planer ripple
+  vec2 knotPos=vec2(.22+fract(pSeed*7.3)*1.15,.04+fract(pSeed*13.7)*.18);
+@@ -536,15 +492,15 @@ void creativeConcreteMat(inout S s,vec2 uv,float fp,float seed,float finishIdx,b
+  s.metal=0.;
+ }
+ 
+-void creativeMetalMat(inout S s,vec2 uv,float fp,float seed,float finishIdx,bool isSubpart,vec2 brushFootprint){
++void creativeMetalMat(inout S s,vec2 uv,float fp,float seed,float finishIdx,bool isSubpart){
+  float h1=h11(seed*59.3+2.7),h2=h11(seed*101.9+6.1);
+  vec3 lotTint=vec3(1.+(h1-.5)*.05,1.+(h2-.5)*.04,1.-(h1-.5)*.05);
+  s.alb*=lotTint;
+  int fi=int(floor(finishIdx+.5));
+  if(fi==0){
+   // Fine directional brushed architectural metal
+-  float streak=fbmL(vec2(uv.x*2.4+seed*9.,uv.y*138.+seed*17.),1.,uFc.w>.5?brushFootprint.x:fp,3);
+-  float micro=fbmL(vec2(uv.x*7.+seed*3.,uv.y*220.+seed*23.),1.,uFc.w>.5?brushFootprint.y:fp,2);
++  float streak=fbmL(vec2(uv.x*2.4+seed*9.,uv.y*138.+seed*17.),1.,fp,3);
++  float micro=fbmL(vec2(uv.x*7.+seed*3.,uv.y*220.+seed*23.),1.,fp,2);
+   s.alb*=.96+.075*streak+.03*micro;
+   s.rough=clamp(.25+.065*streak,.17,.36);
+   s.metal=.88;s.aniso=.82;s.spec=.50;
+@@ -621,9 +577,6 @@ void main(){
+  float fp=max(length(dFdx(uv)),length(dFdy(uv)));
+  S s;s.alb=vC;s.rough=.82;s.spec=.04;s.h=0.;s.ao=1.;s.emis=vec3(0.);s.metal=0.;s.aniso=0.;s.F0=vec3(-1.);
+  vec3 N=Ng;
+- // Differentiate before branching on the per-face material. Both signed
+- // screen derivatives contribute to the across-grain footprint in cycles.
+- vec2 brushFootprint=vec2(138.,220.)*length(vec2(dFdx(uv.y),dFdy(uv.y)));
+  bool isCreative=room>=.5&&sem!=3.&&sem!=15.;
+  float cCode=floor(room+.5);
+  float cFinish=floor(mod(floor(cCode/2.),16.));
+@@ -632,7 +585,7 @@ void main(){
+  if(uFa.x>.5){
+   if(sem<.5){if(isCreative)creativeConcreteMat(s,uv,fp,seed,cFinish,cSubpart,cSolidPat);else concreteMat(s,wp,uv,fp);}
+   else if(sem<1.5){if(isCreative)creativeTileMat(s,uv,fp,seed,cFinish,cSubpart,cSolidPat);else claddingMat(s,wp,uv,fp);}
+-  else if(sem<2.5){if(isCreative)creativeMetalMat(s,uv,fp,seed,cFinish,cSubpart,brushFootprint);else metalMat(s,wp,uv,fp);}
++  else if(sem<2.5){if(isCreative)creativeMetalMat(s,uv,fp,seed,cFinish,cSubpart);else metalMat(s,wp,uv,fp);}
+   else if(sem<3.5)glassMat(s,wp,uv,Ng,fp,seed,emis,room);
+   else if(sem<4.5)spandrelMat(s,wp,uv,fp);
+   else if(sem<5.5)asphaltMat(s,wp,uv,fp);
+@@ -653,22 +606,9 @@ void main(){
+   if(sem>9.5&&sem<11.5&&uFb.z>.5)s.emis=vC*uLampOn*1.6;
+   if(sem>2.5&&sem<3.5&&uFb.z>.5&&uFb.w>.5&&emis>.05)s.emis=vec3(1.,.8,.55)*emis*uLampOn;
+  }
+- if(uFc.w>.5){
+-  float amount=uFc.w>1.5?.70:.35;
+-  s.h*=1.-amount;
+-  // Keep joints and windows distinct. Soften the grain and mineral flecks.
+-  if(isCreative||sem<2.5||sem==13.)s.alb=mix(s.alb,vC,amount*.32);
+- }
+  float bf=uFa.z>.5?1.-smoothstep(.008,.045,fp):1.;
+  if(uFa.y>.5&&abs(s.h)>1e-6)N=bumpN(Ng,wp,s.h*bf);
+  vec3 col=shadeUrban(s,Ng,N,wp,uv);
+- if(uFc.w>1.5&&uFa.x>.5&&(sem==2.||sem==3.)){
+-  // One broad, view-dependent sky glint across reflective materials.
+-  vec3 r=reflect(normalize(wp-uCam),Ng);
+-  float band=r.y+.19*r.x+.04*r.z;
+-  float shine=smoothstep(.035,.066,band)*(1.-smoothstep(.14,.23,band));
+-  col+=vec3(.055,.096,.11)*(1.-uNight)*shine*(sem==3.?1.:.46);
+- }
+  gl_FragColor=vec4(finishCol(col,wp),1.);
+ }
+ `;
+@@ -758,14 +698,6 @@ void main(){
+  float sp=vn3(vW*9.)*.55+vn3(vW*20.)*.45;
+  S s;
+  s.alb=vCol*(.62+.58*sp);
+- if(uFc.w>.5){
+-  float leaf=vn3(vW*2.3)*.70+vn3(vW*5.6)*.30;
+-  float lift=dot(Ng,uSunDir)*.4+vLy*.18;
+-  float fleck=smoothstep(.67,.77,leaf+lift);
+-  vec3 moss=mix(vec3(.034,.17,.107),vec3(.17,.37,.046),fleck);
+-  moss+=vec3(.14,.11,.018)*smoothstep(.97,1.04,leaf+lift);
+-  s.alb=mix(s.alb,moss,uFc.w>1.5?.70:.30);
+- }
+  s.rough=.84;s.spec=.025;s.h=0.;s.ao=mix(.42,1.,smoothstep(-1.,.6,vLy));s.emis=vec3(0.);s.metal=0.;s.aniso=0.;s.F0=vec3(-1.);
+  vec3 col=shadeUrban(s,Ng,N,vW,vec2(0.));
+  gl_FragColor=vec4(finishCol(col,vW),1.);
+@@ -801,16 +733,6 @@ void main(){
+    c=mix(c,cc,cl*.44*smoothstep(.02,.28,t)*(1.-uNight));
+   }
+  }
+- if(uFc.w>.5&&uNight<.92){
+-  // Air perspective and two levels of sunlit cloud on the same sky dome.
+-  vec3 sky=mix(vec3(.88,1.28,1.30),vec3(.033,.34,.82),smoothstep(-.05,.24,t));
+-  vec2 q=d.xz/(max(t,0.)+.36)*3.25;
+-  float cloud=.57*vn(q)+.28*vn(q*2.3+19.)+.15*vn(q*5.4);
+-  vec3 cloudPaint=mix(vec3(.75,.96,1.10),vec3(2.2,1.95,1.48),smoothstep(.56,.66,cloud));
+-  sky=mix(sky,cloudPaint,smoothstep(.535,.561,cloud)*smoothstep(.012,.088,t));
+-  sky+=uSunCol*.66*pow(max(dot(d,uSunDir),0.),18.);
+-  c=mix(c,sky,(uFc.w>1.5?.96:.48)*(1.-uNight));
+- }
+  float vig=1.-dot(vNdc,vNdc)*.07;
+  vec3 x=c*vig*uExposure;
+  x=clamp((x*(2.51*x+.03))/(x*(2.43*x+.59)+.14),0.,1.);

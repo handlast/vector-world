@@ -1,0 +1,22 @@
+2026-12-29T10:19:42Z
+product-base=c24d267347167d932f0bc8b84139ff7ddfd53852
+base=5dd4c1943d799a302a314c49ae98295d1d745831
+tree=be877b9b22679d4e270b4ed8cc42518af0345d64
+reversed=5dd4c1943d799a302a314c49ae98295d1d745831
+ 67239 forward.patch
+ 67251 reverse.patch
+134490 total
+df6d4c1765b117ca944fbc10aaf8a37f12e89693adefc1892b2cb938c0a3bcf3  forward.patch
+f0e4e4db243a70ca1454672233c57815103f72f511aa28761ac8fccab5b6e3c1  reverse.patch
+ docs/RESEARCH_TOOL_INDEX.md                        |   1 +
+ .../vw_633_635_r5/manualCopyInstanceLedger.mjs     |  32 +++-
+ research/vw_636/manualPartTransaction.mjs          |  36 ++++-
+ tools/creative_corner/README.md                    |   8 +
+ tools/creative_corner/app.mjs                      |  97 ++++++++++--
+ tools/creative_corner/gesture.mjs                  | 172 +++++++++++++++++++++
+ tools/creative_corner/gesture.test.mjs             | 107 +++++++++++++
+ tools/creative_corner/index.html                   |  13 +-
+ tools/creative_corner/stroke_input.mjs             | 156 +++++++++++++++++++
+ web/tw-buildings/city/render.mjs                   |  24 ++-
+ web/tw-buildings/city/shaders.mjs                  | 102 ++++++++++--
+ 11 files changed, 718 insertions(+), 30 deletions(-)

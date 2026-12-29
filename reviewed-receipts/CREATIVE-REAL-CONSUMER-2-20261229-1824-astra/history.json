@@ -1,0 +1,61 @@
+[
+  {
+    "step": "L",
+    "revision": 1,
+    "depth": 1,
+    "ids": [
+      "corner/连绘 1/1",
+      "corner/连绘 1/2"
+    ]
+  },
+  {
+    "step": "unrelated wood",
+    "revision": 2,
+    "depth": 2,
+    "ids": [
+      "corner/连绘 1/1",
+      "corner/连绘 1/2",
+      "corner/extra"
+    ]
+  },
+  {
+    "step": "stale head rejected, wood untouched",
+    "revision": 2,
+    "depth": 2,
+    "ids": [
+      "corner/连绘 1/1",
+      "corner/连绘 1/2",
+      "corner/extra"
+    ]
+  },
+  {
+    "step": "ordinary undo wood",
+    "revision": 3,
+    "depth": 1,
+    "ids": [
+      "corner/连绘 1/1",
+      "corner/连绘 1/2"
+    ]
+  },
+  {
+    "step": "ordinary undo L",
+    "revision": 4,
+    "depth": 0,
+    "ids": []
+  },
+  {
+    "step": "fresh plan, same revision-based ID policy as app",
+    "revision": 5,
+    "depth": 1,
+    "ids": [
+      "corner/连绘 5/1",
+      "corner/连绘 5/2"
+    ]
+  },
+  {
+    "step": "ordinary undo next L",
+    "revision": 6,
+    "depth": 0,
+    "ids": []
+  }
+]
