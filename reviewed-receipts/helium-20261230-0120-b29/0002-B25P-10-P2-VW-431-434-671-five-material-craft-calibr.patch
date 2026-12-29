@@ -1,0 +1,311 @@
+From b4871c5be3c6889830ecad44df1e37841a026e39 Mon Sep 17 00:00:00 2001
+From: Vector World Bot <bot@vector-world.local>
+Date: Tue, 29 Dec 2026 16:49:06 +0000
+Subject: [PATCH 2/7] B25P-10 (P2, VW-431/434/671): five-material craft
+ calibration under gray base (WAIT_P1_MERGE:B)
+
+---
+ .../b25p10_material_craft_calibration.mjs     | 175 ++++++++++++++++++
+ ...b25p10_material_craft_calibration.test.mjs | 108 +++++++++++
+ 2 files changed, 283 insertions(+)
+ create mode 100644 tools/creative_corner/b25p10_material_craft_calibration.mjs
+ create mode 100644 tools/creative_corner/b25p10_material_craft_calibration.test.mjs
+
+diff --git a/tools/creative_corner/b25p10_material_craft_calibration.mjs b/tools/creative_corner/b25p10_material_craft_calibration.mjs
+new file mode 100644
+index 0000000..328d42d
+--- /dev/null
++++ b/tools/creative_corner/b25p10_material_craft_calibration.mjs
+@@ -0,0 +1,175 @@
++// B25P-10 (P2, VW-431/434/671): Five-material craft calibration under identical neutral gray base.
++// Reuses material_realism.mjs (real creative roles & finishes) and subpart_stable_variation.mjs
++// (canonical stableSubpartSeed). Avoids high-frequency striping and invents zero shader uniforms.
++// Merge dependency: WAIT_P1_MERGE on Group B (B25P-06/07/08/09) live aCol/roughness consumer merge.
++import {
++  CREATIVE_ROLES,
++  assertCreativeRole,
++  listSurfaceFinishes,
++} from './material_realism.mjs';
++import { computeStableSubpartVariation } from './subpart_stable_variation.mjs';
++
++export const B25P10_MERGE_DEPENDENCY = 'WAIT_P1_MERGE:B(B25P-06/07/08/09)';
++
++export const FIVE_MATERIAL_CALIBRATION = Object.freeze({
++  wood: Object.freeze({
++    grainAlignedOnly: true,
++    allowWoodGrain: true,
++    allowEdgeChip: false,
++    allowWarp: false,
++    patternClass: 'grain_linear',
++    maxLumaSpan: 0.06,
++    maxRoughnessSpan: 0.08,
++    nearDetailWeight: 1.0,
++    midDetailWeight: 0.45,
++  }),
++  tile: Object.freeze({
++    grainAlignedOnly: false,
++    allowWoodGrain: false,
++    allowEdgeChip: true,
++    allowWarp: false,
++    patternClass: 'masonry_chip',
++    maxLumaSpan: 0.07,
++    maxRoughnessSpan: 0.07,
++    nearDetailWeight: 1.0,
++    midDetailWeight: 0.5,
++  }),
++  concrete: Object.freeze({
++    grainAlignedOnly: false,
++    allowWoodGrain: false,
++    allowEdgeChip: false,
++    allowWarp: false,
++    patternClass: 'mineral_mild',
++    maxLumaSpan: 0.04,
++    maxRoughnessSpan: 0.06,
++    nearDetailWeight: 0.85,
++    midDetailWeight: 0.35,
++  }),
++  metal: Object.freeze({
++    grainAlignedOnly: false,
++    allowWoodGrain: false,
++    allowEdgeChip: false,
++    allowWarp: false,
++    patternClass: 'anisotropic_sheen',
++    maxLumaSpan: 0.025,
++    maxRoughnessSpan: 0.05,
++    nearDetailWeight: 0.9,
++    midDetailWeight: 0.55,
++  }),
++  glass: Object.freeze({
++    grainAlignedOnly: false,
++    allowWoodGrain: false,
++    allowEdgeChip: false,
++    allowWarp: false,
++    patternClass: 'flat_specular',
++    maxLumaSpan: 0.01,
++    maxRoughnessSpan: 0.01,
++    nearDetailWeight: 0.5,
++    midDetailWeight: 0.25,
++  }),
++});
++
++function clamp01(v) {
++  return v < 0 ? 0 : v > 1 ? 1 : v;
++}
++
++function validateBaseColor(baseRgb) {
++  if (!Array.isArray(baseRgb) || baseRgb.length !== 3 || !baseRgb.every((v) => Number.isFinite(v) && v >= 0 && v <= 1)) {
++    throw Error('INVALID_BASE_RGB');
++  }
++  return [baseRgb[0], baseRgb[1], baseRgb[2]];
++}
++
++/**
++ * Compute calibrated per-material craft sample at a given distance band ('near' | 'mid').
++ * Same gray base color across all 5 real materials still yields distinct, low-intensity,
++ * material-appropriate variation without striping or glass warping.
++ */
++export function calibrateMaterialCraftSample({
++  sourceId,
++  childId,
++  role,
++  baseRgb = [0.5, 0.5, 0.5],
++  distanceBand = 'near',
++  depthM = 0.12,
++  widthM = 0.24,
++  stripeFreq = 0,
++}) {
++  assertCreativeRole(role);
++  if (typeof sourceId !== 'string' || !sourceId.trim()) throw Error('INVALID_SOURCE_ID');
++  if (typeof childId !== 'string' || !childId.trim()) throw Error('INVALID_CHILD_ID');
++  if (distanceBand !== 'near' && distanceBand !== 'mid') throw Error('INVALID_DISTANCE_BAND');
++  if (!Number.isFinite(stripeFreq) || stripeFreq < 0) throw Error('INVALID_STRIPE_FREQ');
++  if (stripeFreq > 0) throw Error('NOISE_STRIPING_FORBIDDEN');
++
++  const safeBase = validateBaseColor(baseRgb);
++  const spec = FIVE_MATERIAL_CALIBRATION[role];
++  const finishes = listSurfaceFinishes(role);
++  const variation = computeStableSubpartVariation({
++    sourceId,
++    childId,
++    role,
++    depthM,
++    widthM,
++    contactFaces: [],
++    hasOpeningBoundary: false,
++  });
++
++  const weight = distanceBand === 'near' ? spec.nearDetailWeight : spec.midDetailWeight;
++  const lumaShift = Math.max(-spec.maxLumaSpan, Math.min(spec.maxLumaSpan, variation.colorVariation.lumaDelta)) * weight;
++  const warmthShift = variation.colorVariation.warmthDelta * weight;
++  const roughnessShift = Math.max(-spec.maxRoughnessSpan, Math.min(spec.maxRoughnessSpan, variation.colorVariation.roughnessDelta)) * weight;
++
++  const r = clamp01(safeBase[0] + lumaShift + warmthShift * 0.5);
++  const g = clamp01(safeBase[1] + lumaShift);
++  const b = clamp01(safeBase[2] + lumaShift - warmthShift * 0.5);
++
++  const warpMaxM = role === 'glass'
++    ? 0
++    : Math.max(...Object.values(variation.geometryJitter?.exposedFaceOffsetM ?? {}).map((v) => Math.abs(v)));
++
++  return {
++    sourceId,
++    childId,
++    role,
++    distanceBand,
++    seed: variation.seed,
++    patternClass: spec.patternClass,
++    finishCount: finishes.length,
++    defaultFinishId: finishes[0]?.id ?? 'raw',
++    allowWoodGrain: spec.allowWoodGrain,
++    allowEdgeChip: spec.allowEdgeChip,
++    grainAlignedOnly: spec.grainAlignedOnly,
++    warpMaxM,
++    baseRgb: safeBase,
++    calibratedRgb: [r, g, b],
++    roughnessShift,
++    hasNoiseStriping: false,
++    mergeDependency: B25P10_MERGE_DEPENDENCY,
++  };
++}
++
++/**
++ * Generate the full 5-material comparison matrix under the exact same neutral gray base color
++ * for both near and mid distances.
++ */
++export function buildFiveMaterialCalibrationMatrix({
++  sourceId = 'cal-src',
++  childId = 'cal-child-0',
++  baseRgb = [0.5, 0.5, 0.5],
++} = {}) {
++  const safeBase = validateBaseColor(baseRgb);
++  const t0 = performance.now();
++  const rows = [];
++  for (const role of CREATIVE_ROLES) {
++    rows.push(calibrateMaterialCraftSample({ sourceId, childId, role, baseRgb: safeBase, distanceBand: 'near' }));
++    rows.push(calibrateMaterialCraftSample({ sourceId, childId, role, baseRgb: safeBase, distanceBand: 'mid' }));
++  }
++  return {
++    baseRgb: safeBase,
++    roles: [...CREATIVE_ROLES],
++    rows,
++    elapsedMs: performance.now() - t0,
++    mergeDependency: B25P10_MERGE_DEPENDENCY,
++  };
++}
+diff --git a/tools/creative_corner/b25p10_material_craft_calibration.test.mjs b/tools/creative_corner/b25p10_material_craft_calibration.test.mjs
+new file mode 100644
+index 0000000..619f782
+--- /dev/null
++++ b/tools/creative_corner/b25p10_material_craft_calibration.test.mjs
+@@ -0,0 +1,108 @@
++// B25P-10 (P2, VW-431/434/671) standalone verification: 8 positive + 12 negative cases.
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import {
++  B25P10_MERGE_DEPENDENCY,
++  FIVE_MATERIAL_CALIBRATION,
++  calibrateMaterialCraftSample,
++  buildFiveMaterialCalibrationMatrix,
++} from './b25p10_material_craft_calibration.mjs';
++
++const GRAY = [0.5, 0.5, 0.5];
++
++// ---- 8 POSITIVE CASES ----
++test('P1: wood uses grain-aligned variation without brick chipping', () => {
++  const s = calibrateMaterialCraftSample({ sourceId: 'w1', childId: 'c1', role: 'wood', baseRgb: GRAY });
++  assert.equal(s.allowWoodGrain, true);
++  assert.equal(s.grainAlignedOnly, true);
++  assert.equal(s.allowEdgeChip, false);
++  assert.equal(s.patternClass, 'grain_linear');
++  assert.equal(s.mergeDependency, B25P10_MERGE_DEPENDENCY);
++});
++
++test('P2: brick/tile enables localized edge chipping and disables wood grain', () => {
++  const s = calibrateMaterialCraftSample({ sourceId: 't1', childId: 'c1', role: 'tile', baseRgb: GRAY });
++  assert.equal(s.allowEdgeChip, true);
++  assert.equal(s.allowWoodGrain, false);
++  assert.equal(s.patternClass, 'masonry_chip');
++});
++
++test('P3: concrete uses mild mineral irregularity with no wood grain or chip', () => {
++  const s = calibrateMaterialCraftSample({ sourceId: 'k1', childId: 'c1', role: 'concrete', baseRgb: GRAY });
++  assert.equal(s.allowWoodGrain, false);
++  assert.equal(s.allowEdgeChip, false);
++  assert.equal(s.patternClass, 'mineral_mild');
++});
++
++test('P4: metal forbids wood grain and stays lower luma span than wood', () => {
++  const s = calibrateMaterialCraftSample({ sourceId: 'm1', childId: 'c1', role: 'metal', baseRgb: GRAY });
++  assert.equal(s.allowWoodGrain, false);
++  assert.equal(s.patternClass, 'anisotropic_sheen');
++  assert.ok(FIVE_MATERIAL_CALIBRATION.metal.maxLumaSpan < FIVE_MATERIAL_CALIBRATION.wood.maxLumaSpan);
++});
++
++test('P5: glass stays perfectly flat with exact zero warpMaxM and zero grain', () => {
++  const s = calibrateMaterialCraftSample({ sourceId: 'g1', childId: 'c1', role: 'glass', baseRgb: GRAY });
++  assert.equal(s.warpMaxM, 0);
++  assert.equal(s.allowWoodGrain, false);
++  assert.equal(s.patternClass, 'flat_specular');
++});
++
++test('P6: same gray base yields 5 distinct patternClasses across all 5 real roles', () => {
++  const matrix = buildFiveMaterialCalibrationMatrix({ sourceId: 'eq', childId: 'c0', baseRgb: GRAY });
++  const near = matrix.rows.filter((r) => r.distanceBand === 'near');
++  assert.equal(near.length, 5);
++  assert.equal(new Set(near.map((r) => r.patternClass)).size, 5);
++  assert.ok(Number.isFinite(matrix.elapsedMs) && matrix.elapsedMs >= 0);
++});
++
++test('P7: mid distance attenuates roughnessShift relative to near distance', () => {
++  const near = calibrateMaterialCraftSample({ sourceId: 'd1', childId: 'c1', role: 'wood', baseRgb: GRAY, distanceBand: 'near' });
++  const mid = calibrateMaterialCraftSample({ sourceId: 'd1', childId: 'c1', role: 'wood', baseRgb: GRAY, distanceBand: 'mid' });
++  assert.ok(Math.abs(mid.roughnessShift) <= Math.abs(near.roughnessShift) + 1e-12);
++});
++
++test('P8: deterministic replay produces bit-for-bit identical RGB and seed', () => {
++  const a = calibrateMaterialCraftSample({ sourceId: 'det', childId: 'c9', role: 'concrete', baseRgb: GRAY });
++  const b = calibrateMaterialCraftSample({ sourceId: 'det', childId: 'c9', role: 'concrete', baseRgb: GRAY });
++  assert.equal(a.seed, b.seed);
++  assert.deepEqual(a.calibratedRgb, b.calibratedRgb);
++});
++
++// ---- 12 NEGATIVE CASES ----
++test('N1: rejects unknown role', () => {
++  assert.throws(() => calibrateMaterialCraftSample({ sourceId: 's', childId: 'c', role: 'plastic' }), /UNSUPPORTED_CREATIVE_ROLE/);
++});
++test('N2: rejects non-zero stripeFreq (noise striping forbidden)', () => {
++  assert.throws(() => calibrateMaterialCraftSample({ sourceId: 's', childId: 'c', role: 'wood', stripeFreq: 4 }), /NOISE_STRIPING_FORBIDDEN/);
++});
++test('N3: rejects negative stripeFreq', () => {
++  assert.throws(() => calibrateMaterialCraftSample({ sourceId: 's', childId: 'c', role: 'wood', stripeFreq: -1 }), /INVALID_STRIPE_FREQ/);
++});
++test('N4: rejects invalid distanceBand', () => {
++  assert.throws(() => calibrateMaterialCraftSample({ sourceId: 's', childId: 'c', role: 'wood', distanceBand: 'orbit' }), /INVALID_DISTANCE_BAND/);
++});
++test('N5: rejects missing sourceId', () => {
++  assert.throws(() => calibrateMaterialCraftSample({ sourceId: '', childId: 'c', role: 'wood' }), /INVALID_SOURCE_ID/);
++});
++test('N6: rejects whitespace childId', () => {
++  assert.throws(() => calibrateMaterialCraftSample({ sourceId: 's', childId: '  ', role: 'wood' }), /INVALID_CHILD_ID/);
++});
++test('N7: rejects baseRgb channel > 1', () => {
++  assert.throws(() => calibrateMaterialCraftSample({ sourceId: 's', childId: 'c', role: 'wood', baseRgb: [1.2, 0.5, 0.5] }), /INVALID_BASE_RGB/);
++});
++test('N8: rejects baseRgb channel < 0', () => {
++  assert.throws(() => calibrateMaterialCraftSample({ sourceId: 's', childId: 'c', role: 'wood', baseRgb: [-0.1, 0.5, 0.5] }), /INVALID_BASE_RGB/);
++});
++test('N9: rejects baseRgb with NaN', () => {
++  assert.throws(() => calibrateMaterialCraftSample({ sourceId: 's', childId: 'c', role: 'wood', baseRgb: [Number.NaN, 0.5, 0.5] }), /INVALID_BASE_RGB/);
++});
++test('N10: rejects baseRgb with wrong length', () => {
++  assert.throws(() => calibrateMaterialCraftSample({ sourceId: 's', childId: 'c', role: 'wood', baseRgb: [0.5, 0.5] }), /INVALID_BASE_RGB/);
++});
++test('N11: rejects invalid depthM propagated to canonical variation', () => {
++  assert.throws(() => calibrateMaterialCraftSample({ sourceId: 's', childId: 'c', role: 'wood', depthM: 0 }), /INVALID_DEPTH_M/);
++});
++test('N12: matrix rejects invalid baseRgb', () => {
++  assert.throws(() => buildFiveMaterialCalibrationMatrix({ baseRgb: [0.5, 2, 0.5] }), /INVALID_BASE_RGB/);
++});
+-- 
+2.39.5
+

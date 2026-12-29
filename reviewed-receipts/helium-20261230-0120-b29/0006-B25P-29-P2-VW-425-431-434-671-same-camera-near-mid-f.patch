@@ -1,0 +1,260 @@
+From a6136ad777df30aa3b7b4ff68ab7196f5621f87c Mon Sep 17 00:00:00 2001
+From: Vector World Bot <bot@vector-world.local>
+Date: Tue, 29 Dec 2026 16:49:06 +0000
+Subject: [PATCH 6/7] B25P-29 (P2, VW-425/431/434/671): same-camera
+ near/mid/far inspection rig & CPU diff gate (WAIT_WEBGL2_GPU)
+
+---
+ .../b25p29_camera_inspection_gate.mjs         | 108 +++++++++++++++
+ .../b25p29_camera_inspection_gate.test.mjs    | 124 ++++++++++++++++++
+ 2 files changed, 232 insertions(+)
+ create mode 100644 tools/creative_corner/b25p29_camera_inspection_gate.mjs
+ create mode 100644 tools/creative_corner/b25p29_camera_inspection_gate.test.mjs
+
+diff --git a/tools/creative_corner/b25p29_camera_inspection_gate.mjs b/tools/creative_corner/b25p29_camera_inspection_gate.mjs
+new file mode 100644
+index 0000000..97e09a9
+--- /dev/null
++++ b/tools/creative_corner/b25p29_camera_inspection_gate.mjs
+@@ -0,0 +1,108 @@
++// B25P-29 (P2, VW-425/431/434/671): Same-camera near/mid/far inspection rig & CPU attribute diff gate.
++// Compares craft OFF vs ON under identical camera/target/FOV/lighting rig without touching H8 shadows.
++// Never equates raw SHA diffs with visual beauty and explicitly reports WAIT_WEBGL2_GPU when WebGL2
++// hardware rendering is unavailable (never fabricates screenshots).
++// Merge dependency: WAIT_P1_MERGE on P1 final geometry/material outputs for real captures.
++import { createHash } from 'node:crypto';
++import { buildBeveledSubpartGeometry } from './subpart_bevel_geom.mjs';
++
++export const B25P29_MERGE_DEPENDENCY = 'WAIT_P1_MERGE:A+B+C+D+E';
++export const B25P29_WEBGL2_STATUS = 'WAIT_WEBGL2_GPU';
++
++export const CANONICAL_CAMERA_RIG = Object.freeze({
++  near: Object.freeze({ id: 'near', position: [0.6, 0.35, 0.9], target: [0, 0.03, 0], fovDeg: 42 }),
++  mid: Object.freeze({ id: 'mid', position: [1.8, 0.95, 2.4], target: [0, 0.03, 0], fovDeg: 42 }),
++  far: Object.freeze({ id: 'far', position: [6.0, 2.8, 8.0], target: [0, 0.03, 0], fovDeg: 42 }),
++});
++
++export const CANONICAL_LIGHTING_RIG = Object.freeze({
++  keyLightDir: Object.freeze([0.55, 0.72, 0.42]),
++  ambientStrength: 0.38,
++  shadowPipelineTouched: false,
++});
++
++function sha256Buffer(attr) {
++  if (!attr?.array) throw Error('MISSING_BUFFER_ATTRIBUTE');
++  return createHash('sha256')
++    .update(Buffer.from(attr.array.buffer, attr.array.byteOffset, attr.array.byteLength))
++    .digest('hex');
++}
++
++function validateRig(cam, light) {
++  if (!cam || !Array.isArray(cam.position) || cam.position.length !== 3 || !cam.position.every(Number.isFinite)) {
++    throw Error('INVALID_CAMERA_POSITION');
++  }
++  if (!Array.isArray(cam.target) || cam.target.length !== 3 || !cam.target.every(Number.isFinite)) {
++    throw Error('INVALID_CAMERA_TARGET');
++  }
++  if (!Number.isFinite(cam.fovDeg) || cam.fovDeg <= 10 || cam.fovDeg >= 120) {
++    throw Error('INVALID_CAMERA_FOV');
++  }
++  if (!light || light.shadowPipelineTouched === true) {
++    throw Error('SHADOW_PIPELINE_MODIFICATION_FORBIDDEN');
++  }
++  if (!Array.isArray(light.keyLightDir) || light.keyLightDir.length !== 3 || !light.keyLightDir.every(Number.isFinite)) {
++    throw Error('INVALID_LIGHT_DIR');
++  }
++}
++
++/**
++ * Evaluate CPU-level same-camera geometry/attribute diff between craft OFF and ON.
++ * Explicitly flags visualBeautyClaimed=false and webgl2Status='WAIT_WEBGL2_GPU'.
++ */
++export function runSameCameraInspectionDiff({
++  band = 'near',
++  cameraRig = CANONICAL_CAMERA_RIG[band],
++  lightingRig = CANONICAL_LIGHTING_RIG,
++  bevelM = 0.005,
++  colorRgb = [0.72, 0.45, 0.34],
++  claimVisualBeauty = false,
++} = {}) {
++  if (!Object.hasOwn(CANONICAL_CAMERA_RIG, band)) throw Error('INVALID_CAMERA_BAND');
++  if (claimVisualBeauty === true) throw Error('SHA_DIFF_NOT_VISUAL_BEAUTY');
++  validateRig(cameraRig, lightingRig);
++  if (!Number.isFinite(bevelM) || bevelM < 0) throw Error('INVALID_BEVEL_M');
++
++  const t0 = performance.now();
++  const baseSpec = { widthM: 0.24, height: 0.06, depthM: 0.12, bevelM: 0, colorRgb };
++  const onSpec = { ...baseSpec, bevelM: band === 'far' ? 0 : bevelM };
++
++  const geomOff = buildBeveledSubpartGeometry(baseSpec).geometry;
++  const geomOn = buildBeveledSubpartGeometry(onSpec).geometry;
++
++  const posHashOff = sha256Buffer(geomOff.getAttribute('position'));
++  const posHashOn = sha256Buffer(geomOn.getAttribute('position'));
++  const triOff = geomOff.getIndex() ? geomOff.getIndex().count / 3 : geomOff.getAttribute('position').count / 3;
++  const triOn = geomOn.getIndex() ? geomOn.getIndex().count / 3 : geomOn.getAttribute('position').count / 3;
++
++  geomOff.dispose();
++  geomOn.dispose();
++
++  return {
++    band,
++    cameraRig,
++    lightingRig,
++    triOff,
++    triOn,
++    posHashOff,
++    posHashOn,
++    geometryChanged: posHashOff !== posHashOn,
++    screenshotCaptured: false,
++    visualBeautyClaimed: false,
++    webgl2Status: B25P29_WEBGL2_STATUS,
++    elapsedMs: performance.now() - t0,
++    mergeDependency: B25P29_MERGE_DEPENDENCY,
++  };
++}
++
++/**
++ * Verify two inspection captures share the exact same camera and lighting rig.
++ */
++export function assertMatchingCameraAndLight(offRun, onRun) {
++  if (!offRun || !onRun) throw Error('MISSING_INSPECTION_RUN');
++  const camMatch = JSON.stringify(offRun.cameraRig) === JSON.stringify(onRun.cameraRig);
++  const lightMatch = JSON.stringify(offRun.lightingRig) === JSON.stringify(onRun.lightingRig);
++  if (!camMatch) throw Error('CAMERA_RIG_MISMATCH');
++  if (!lightMatch) throw Error('LIGHTING_RIG_MISMATCH');
++  return true;
++}
+diff --git a/tools/creative_corner/b25p29_camera_inspection_gate.test.mjs b/tools/creative_corner/b25p29_camera_inspection_gate.test.mjs
+new file mode 100644
+index 0000000..c1a990d
+--- /dev/null
++++ b/tools/creative_corner/b25p29_camera_inspection_gate.test.mjs
+@@ -0,0 +1,124 @@
++// B25P-29 (P2, VW-425/431/434/671) standalone verification: 8 positive + 12 negative cases.
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import {
++  B25P29_MERGE_DEPENDENCY,
++  B25P29_WEBGL2_STATUS,
++  CANONICAL_CAMERA_RIG,
++  CANONICAL_LIGHTING_RIG,
++  runSameCameraInspectionDiff,
++  assertMatchingCameraAndLight,
++} from './b25p29_camera_inspection_gate.mjs';
++
++// ---- 8 POSITIVE CASES ----
++test('P1: near band detects real geometry change with matching rig', () => {
++  const r = runSameCameraInspectionDiff({ band: 'near', bevelM: 0.005 });
++  assert.equal(r.geometryChanged, true);
++  assert.ok(r.triOn > r.triOff);
++  assert.equal(r.webgl2Status, B25P29_WEBGL2_STATUS);
++  assert.equal(r.mergeDependency, B25P29_MERGE_DEPENDENCY);
++});
++
++test('P2: mid band detects real geometry change with same lighting rig', () => {
++  const r = runSameCameraInspectionDiff({ band: 'mid', bevelM: 0.004 });
++  assert.equal(r.geometryChanged, true);
++  assert.equal(r.lightingRig.shadowPipelineTouched, false);
++});
++
++test('P3: far band matches base geometry identically (LOD off)', () => {
++  const r = runSameCameraInspectionDiff({ band: 'far', bevelM: 0.005 });
++  assert.equal(r.geometryChanged, false);
++  assert.equal(r.triOn, 12);
++  assert.equal(r.triOff, 12);
++});
++
++test('P4: zero bevel produces identical position SHA256', () => {
++  const r = runSameCameraInspectionDiff({ band: 'near', bevelM: 0 });
++  assert.equal(r.posHashOff, r.posHashOn);
++});
++
++test('P5: never claims visual beauty or fabricated screenshot', () => {
++  const r = runSameCameraInspectionDiff({ band: 'near', bevelM: 0.005 });
++  assert.equal(r.screenshotCaptured, false);
++  assert.equal(r.visualBeautyClaimed, false);
++});
++
++test('P6: matching camera and lighting rigs pass assertion', () => {
++  const a = runSameCameraInspectionDiff({ band: 'near', bevelM: 0 });
++  const b = runSameCameraInspectionDiff({ band: 'near', bevelM: 0.005 });
++  assert.equal(assertMatchingCameraAndLight(a, b), true);
++});
++
++test('P7: deterministic replay yields identical position SHA256', () => {
++  const a = runSameCameraInspectionDiff({ band: 'mid', bevelM: 0.005 });
++  const b = runSameCameraInspectionDiff({ band: 'mid', bevelM: 0.005 });
++  assert.equal(a.posHashOn, b.posHashOn);
++});
++
++test('P8: elapsedMs is finite non-negative number', () => {
++  const r = runSameCameraInspectionDiff({ band: 'near' });
++  assert.ok(Number.isFinite(r.elapsedMs) && r.elapsedMs >= 0);
++});
++
++// ---- 12 NEGATIVE CASES ----
++test('N1: rejects unknown camera band', () => {
++  assert.throws(() => runSameCameraInspectionDiff({ band: 'macro' }), /INVALID_CAMERA_BAND/);
++});
++test('N2: rejects claiming visual beauty from SHA diff', () => {
++  assert.throws(() => runSameCameraInspectionDiff({ band: 'near', claimVisualBeauty: true }), /SHA_DIFF_NOT_VISUAL_BEAUTY/);
++});
++test('N3: rejects touching H8 shadow pipeline', () => {
++  assert.throws(() => runSameCameraInspectionDiff({
++    band: 'near',
++    lightingRig: { ...CANONICAL_LIGHTING_RIG, shadowPipelineTouched: true },
++  }), /SHADOW_PIPELINE_MODIFICATION_FORBIDDEN/);
++});
++test('N4: rejects NaN camera position', () => {
++  assert.throws(() => runSameCameraInspectionDiff({
++    band: 'near',
++    cameraRig: { ...CANONICAL_CAMERA_RIG.near, position: [Number.NaN, 0, 1] },
++  }), /INVALID_CAMERA_POSITION/);
++});
++test('N5: rejects wrong-length camera target', () => {
++  assert.throws(() => runSameCameraInspectionDiff({
++    band: 'near',
++    cameraRig: { ...CANONICAL_CAMERA_RIG.near, target: [0, 0] },
++  }), /INVALID_CAMERA_TARGET/);
++});
++test('N6: rejects FOV <= 10', () => {
++  assert.throws(() => runSameCameraInspectionDiff({
++    band: 'near',
++    cameraRig: { ...CANONICAL_CAMERA_RIG.near, fovDeg: 5 },
++  }), /INVALID_CAMERA_FOV/);
++});
++test('N7: rejects FOV >= 120', () => {
++  assert.throws(() => runSameCameraInspectionDiff({
++    band: 'near',
++    cameraRig: { ...CANONICAL_CAMERA_RIG.near, fovDeg: 130 },
++  }), /INVALID_CAMERA_FOV/);
++});
++test('N8: rejects invalid light direction', () => {
++  assert.throws(() => runSameCameraInspectionDiff({
++    band: 'near',
++    lightingRig: { ...CANONICAL_LIGHTING_RIG, keyLightDir: [Infinity, 1, 0] },
++  }), /INVALID_LIGHT_DIR/);
++});
++test('N9: rejects negative bevelM', () => {
++  assert.throws(() => runSameCameraInspectionDiff({ band: 'near', bevelM: -0.001 }), /INVALID_BEVEL_M/);
++});
++test('N10: rejects mismatched camera rigs', () => {
++  const a = runSameCameraInspectionDiff({ band: 'near' });
++  const b = runSameCameraInspectionDiff({ band: 'mid' });
++  assert.throws(() => assertMatchingCameraAndLight(a, b), /CAMERA_RIG_MISMATCH/);
++});
++test('N11: rejects mismatched lighting rigs', () => {
++  const a = runSameCameraInspectionDiff({ band: 'near' });
++  const b = runSameCameraInspectionDiff({
++    band: 'near',
++    lightingRig: { ...CANONICAL_LIGHTING_RIG, ambientStrength: 0.9 },
++  });
++  assert.throws(() => assertMatchingCameraAndLight(a, b), /LIGHTING_RIG_MISMATCH/);
++});
++test('N12: rejects missing inspection run in matcher', () => {
++  assert.throws(() => assertMatchingCameraAndLight(null, {}), /MISSING_INSPECTION_RUN/);
++});
+-- 
+2.39.5
+

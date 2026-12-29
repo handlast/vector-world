@@ -1,0 +1,10 @@
+isolated.node.log:
+ℹ tests 288
+ℹ pass 288
+ℹ fail 0
+ℹ duration_ms 5473.200524
+merged.node.log:
+ℹ tests 1252
+ℹ pass 1252
+ℹ fail 0
+ℹ duration_ms 22409.200202

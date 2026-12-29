@@ -1,0 +1,393 @@
+From 75a48f252f6dd29c2b015b9e2401067199ea5ddd Mon Sep 17 00:00:00 2001
+From: Vector World Bot <bot@vector-world.local>
+Date: Tue, 29 Dec 2026 16:49:06 +0000
+Subject: [PATCH 1/7] B25P-05 (P2, VW-503/504): bevel LOD triangle budget
+ contract with reserve guard (WAIT_P1_MERGE:A)
+
+---
+ .../b25p05_bevel_lod_budget.mjs               | 179 +++++++++++++++++
+ .../b25p05_bevel_lod_budget.test.mjs          | 186 ++++++++++++++++++
+ 2 files changed, 365 insertions(+)
+ create mode 100644 tools/creative_corner/b25p05_bevel_lod_budget.mjs
+ create mode 100644 tools/creative_corner/b25p05_bevel_lod_budget.test.mjs
+
+diff --git a/tools/creative_corner/b25p05_bevel_lod_budget.mjs b/tools/creative_corner/b25p05_bevel_lod_budget.mjs
+new file mode 100644
+index 0000000..414ed40
+--- /dev/null
++++ b/tools/creative_corner/b25p05_bevel_lod_budget.mjs
+@@ -0,0 +1,179 @@
++// B25P-05 (P2, VW-503/504): Real triangle-budget LOD contract for beveled subparts.
++// Strictly reuses buildBeveledSubpartGeometry from subpart_bevel_geom.mjs.
++// Near distance uses finite bevel; far distance or budget exhaustion falls back to exact 12-tri
++// base geometry while preserving sourceId, pickId, and anchor byte-for-byte.
++// Merge dependency: WAIT_P1_MERGE on Group A (B25P-02/03/04) final bounds/rotation/metadata integration.
++import { buildBeveledSubpartGeometry } from './subpart_bevel_geom.mjs';
++
++export const B25P05_BASE_TRIS = 12;
++export const B25P05_DEFAULT_NEAR_MAX_DIST_M = 8;
++export const B25P05_DEFAULT_BUDGET_MAX_TRIS = 2000;
++export const B25P05_MERGE_DEPENDENCY = 'WAIT_P1_MERGE:A(B25P-02/03/04)';
++
++function countGeometryTriangles(geometry) {
++  if (!geometry || typeof geometry.getAttribute !== 'function') {
++    throw Error('INVALID_GEOMETRY_OBJECT');
++  }
++  const idx = typeof geometry.getIndex === 'function' ? geometry.getIndex() : null;
++  if (idx && typeof idx.count === 'number') return idx.count / 3;
++  const pos = geometry.getAttribute('position');
++  if (!pos || typeof pos.count !== 'number') throw Error('MISSING_POSITION_ATTRIBUTE');
++  return pos.count / 3;
++}
++
++function validateAnchor(anchor) {
++  if (anchor === undefined) return [0, 0, 0];
++  if (!Array.isArray(anchor) || anchor.length !== 3 || !anchor.every(Number.isFinite)) {
++    throw Error('INVALID_ANCHOR');
++  }
++  return [anchor[0], anchor[1], anchor[2]];
++}
++
++/**
++ * Resolve LOD geometry and real triangle cost for a single subpart.
++ * Never mutates sourceId, pickId, or anchor on distance/budget downgrade.
++ */
++export function resolveBevelLodSubpart(input) {
++  if (!input || typeof input !== 'object' || Array.isArray(input)) {
++    throw Error('INVALID_LOD_INPUT');
++  }
++  const {
++    sourceId,
++    pickId,
++    anchor,
++    spec,
++    distanceM,
++    nearMaxDistM = B25P05_DEFAULT_NEAR_MAX_DIST_M,
++    budgetMaxTris = B25P05_DEFAULT_BUDGET_MAX_TRIS,
++    usedTris = 0,
++  } = input;
++
++  if (typeof sourceId !== 'string' || !sourceId.trim()) throw Error('INVALID_SOURCE_ID');
++  if (typeof pickId !== 'string' || !pickId.trim()) throw Error('INVALID_PICK_ID');
++  if (!Number.isFinite(distanceM) || distanceM < 0) throw Error('INVALID_DISTANCE_M');
++  if (!Number.isFinite(nearMaxDistM) || nearMaxDistM < 0) throw Error('INVALID_NEAR_MAX_DIST_M');
++  if (!Number.isInteger(budgetMaxTris) || budgetMaxTris < B25P05_BASE_TRIS) {
++    throw Error('INVALID_BUDGET_MAX_TRIS');
++  }
++  if (!Number.isInteger(usedTris) || usedTris < 0) throw Error('INVALID_USED_TRIS');
++  if (!spec || typeof spec !== 'object' || Array.isArray(spec)) throw Error('INVALID_SUBPART_SPEC');
++
++  const safeAnchor = validateAnchor(anchor);
++  const requestedBevelM = spec.bevelM ?? 0;
++  if (!Number.isFinite(requestedBevelM) || requestedBevelM < 0) {
++    throw Error('INVALID_BEVEL_M');
++  }
++
++  const baseSpec = { ...spec, bevelM: 0 };
++  const isNear = distanceM <= nearMaxDistM;
++
++  if (!isNear || requestedBevelM === 0) {
++    const geom = buildBeveledSubpartGeometry(baseSpec).geometry;
++    const triCount = countGeometryTriangles(geom);
++    return {
++      sourceId,
++      pickId,
++      anchor: safeAnchor,
++      lodTier: isNear ? 'base_zero_bevel' : 'far_base',
++      downgradedByBudget: false,
++      requestedBevelM,
++      appliedBevelM: 0,
++      triCount,
++      extraTris: 0,
++      geometry: geom,
++      mergeDependency: B25P05_MERGE_DEPENDENCY,
++    };
++  }
++
++  const beveledGeom = buildBeveledSubpartGeometry(spec).geometry;
++  const beveledTris = countGeometryTriangles(beveledGeom);
++  if (usedTris + beveledTris > budgetMaxTris) {
++    if (typeof beveledGeom.dispose === 'function') beveledGeom.dispose();
++    const fallbackGeom = buildBeveledSubpartGeometry(baseSpec).geometry;
++    const fallbackTris = countGeometryTriangles(fallbackGeom);
++    return {
++      sourceId,
++      pickId,
++      anchor: safeAnchor,
++      lodTier: 'far_base_budget_downgrade',
++      downgradedByBudget: true,
++      requestedBevelM,
++      appliedBevelM: 0,
++      triCount: fallbackTris,
++      extraTris: 0,
++      geometry: fallbackGeom,
++      mergeDependency: B25P05_MERGE_DEPENDENCY,
++    };
++  }
++
++  return {
++    sourceId,
++    pickId,
++    anchor: safeAnchor,
++    lodTier: 'near_bevel',
++    downgradedByBudget: false,
++    requestedBevelM,
++    appliedBevelM: requestedBevelM,
++    triCount: beveledTris,
++    extraTris: beveledTris - B25P05_BASE_TRIS,
++    geometry: beveledGeom,
++    mergeDependency: B25P05_MERGE_DEPENDENCY,
++  };
++}
++
++/**
++ * Evaluate a batch of subparts against a shared real triangle budget.
++ * Returns exact per-item LOD assignments plus aggregate real triangle counts and elapsedMs.
++ */
++export function evaluateBevelLodBatch(items, options = {}) {
++  if (!Array.isArray(items) || items.length === 0) throw Error('ITEMS_ARRAY_REQUIRED');
++  const {
++    nearMaxDistM = B25P05_DEFAULT_NEAR_MAX_DIST_M,
++    budgetMaxTris = B25P05_DEFAULT_BUDGET_MAX_TRIS,
++  } = options;
++  if (!Number.isFinite(nearMaxDistM) || nearMaxDistM < 0) throw Error('INVALID_NEAR_MAX_DIST_M');
++  if (!Number.isInteger(budgetMaxTris) || budgetMaxTris < B25P05_BASE_TRIS) {
++    throw Error('INVALID_BUDGET_MAX_TRIS');
++  }
++
++  const t0 = performance.now();
++  const seenSources = new Set();
++  let usedTris = 0;
++  let nearBevelCount = 0;
++  let farBaseCount = 0;
++  let budgetDowngradeCount = 0;
++  const entries = [];
++
++  for (let i = 0; i < items.length; i++) {
++    const item = items[i];
++    const reservedForRemaining = (items.length - 1 - i) * B25P05_BASE_TRIS;
++    if (!item || typeof item !== 'object') throw Error('INVALID_LOD_INPUT');
++    if (seenSources.has(item.sourceId)) throw Error(`DUPLICATE_SOURCE_ID:${item.sourceId}`);
++    const entry = resolveBevelLodSubpart({
++      ...item,
++      nearMaxDistM,
++      budgetMaxTris: budgetMaxTris - reservedForRemaining,
++      usedTris,
++    });
++    seenSources.add(entry.sourceId);
++    usedTris += entry.triCount;
++    if (entry.lodTier === 'near_bevel') nearBevelCount++;
++    else if (entry.downgradedByBudget) budgetDowngradeCount++;
++    else farBaseCount++;
++    entries.push(entry);
++  }
++
++  return {
++    entries,
++    totalTris: usedTris,
++    baseEquivalentTris: items.length * B25P05_BASE_TRIS,
++    extraTris: usedTris - items.length * B25P05_BASE_TRIS,
++    budgetMaxTris,
++    withinBudget: usedTris <= budgetMaxTris,
++    nearBevelCount,
++    farBaseCount,
++    budgetDowngradeCount,
++    elapsedMs: performance.now() - t0,
++    mergeDependency: B25P05_MERGE_DEPENDENCY,
++  };
++}
+diff --git a/tools/creative_corner/b25p05_bevel_lod_budget.test.mjs b/tools/creative_corner/b25p05_bevel_lod_budget.test.mjs
+new file mode 100644
+index 0000000..dd42281
+--- /dev/null
++++ b/tools/creative_corner/b25p05_bevel_lod_budget.test.mjs
+@@ -0,0 +1,186 @@
++// B25P-05 (P2, VW-503/504) standalone verification: 8 positive + 12 negative cases.
++// Run with: node --loader ./tools/vw138_three_loader.mjs --test tools/creative_corner/b25p05_bevel_lod_budget.test.mjs
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import {
++  B25P05_BASE_TRIS,
++  B25P05_MERGE_DEPENDENCY,
++  resolveBevelLodSubpart,
++  evaluateBevelLodBatch,
++} from './b25p05_bevel_lod_budget.mjs';
++
++const brickSpec = (bevelM = 0.005) => ({
++  widthM: 0.24,
++  height: 0.06,
++  depthM: 0.12,
++  bevelM,
++  lockedFaces: [],
++  colorRgb: [0.72, 0.45, 0.34],
++});
++
++// ---- 8 POSITIVE CASES ----
++test('P1: near distance applies finite bevel with real triCount > 12', () => {
++  const res = resolveBevelLodSubpart({
++    sourceId: 'src-brick-1',
++    pickId: 'pick-1',
++    anchor: [1, 2, 3],
++    spec: brickSpec(0.005),
++    distanceM: 2.5,
++  });
++  assert.equal(res.lodTier, 'near_bevel');
++  assert.equal(res.appliedBevelM, 0.005);
++  assert.ok(res.triCount > B25P05_BASE_TRIS);
++  assert.equal(res.extraTris, res.triCount - B25P05_BASE_TRIS);
++  assert.equal(res.mergeDependency, B25P05_MERGE_DEPENDENCY);
++  res.geometry.dispose();
++});
++
++test('P2: far distance falls back to exact 12-tri geometry preserving sourceId, pickId, anchor', () => {
++  const res = resolveBevelLodSubpart({
++    sourceId: 'src-brick-far',
++    pickId: 'pick-far-9',
++    anchor: [4.5, 0, -2.25],
++    spec: brickSpec(0.005),
++    distanceM: 12,
++    nearMaxDistM: 8,
++  });
++  assert.equal(res.lodTier, 'far_base');
++  assert.equal(res.triCount, 12);
++  assert.equal(res.extraTris, 0);
++  assert.equal(res.sourceId, 'src-brick-far');
++  assert.equal(res.pickId, 'pick-far-9');
++  assert.deepEqual(res.anchor, [4.5, 0, -2.25]);
++  res.geometry.dispose();
++});
++
++test('P3: boundary distance equal to nearMaxDistM stays near_bevel', () => {
++  const res = resolveBevelLodSubpart({
++    sourceId: 'src-boundary',
++    pickId: 'pick-b',
++    spec: brickSpec(0.004),
++    distanceM: 8,
++    nearMaxDistM: 8,
++  });
++  assert.equal(res.lodTier, 'near_bevel');
++  assert.ok(res.triCount > 12);
++  res.geometry.dispose();
++});
++
++test('P4: zero bevel at near distance uses exact 12 tris without downgrade flag', () => {
++  const res = resolveBevelLodSubpart({
++    sourceId: 'src-zero',
++    pickId: 'pick-z',
++    spec: brickSpec(0),
++    distanceM: 1,
++  });
++  assert.equal(res.lodTier, 'base_zero_bevel');
++  assert.equal(res.downgradedByBudget, false);
++  assert.equal(res.triCount, 12);
++  res.geometry.dispose();
++});
++
++test('P5: budget exhaustion downgrades honestly to 12 tris without losing sourceId/pickId', () => {
++  const res = resolveBevelLodSubpart({
++    sourceId: 'src-cap',
++    pickId: 'pick-cap',
++    anchor: [0, 1, 0],
++    spec: brickSpec(0.005),
++    distanceM: 1,
++    budgetMaxTris: 20,
++    usedTris: 0,
++  });
++  assert.equal(res.lodTier, 'far_base_budget_downgrade');
++  assert.equal(res.downgradedByBudget, true);
++  assert.equal(res.triCount, 12);
++  assert.equal(res.sourceId, 'src-cap');
++  assert.equal(res.pickId, 'pick-cap');
++  res.geometry.dispose();
++});
++
++test('P6: locked-face bevel counts real vertex/index triangles cleanly', () => {
++  const res = resolveBevelLodSubpart({
++    sourceId: 'src-lock',
++    pickId: 'pick-lock',
++    spec: { ...brickSpec(0.005), lockedFaces: ['-x', '+x', '-z', '+z'] },
++    distanceM: 1,
++  });
++  assert.equal(res.triCount, 12);
++  res.geometry.dispose();
++});
++
++test('P7: batch evaluation aggregates exact real triangle budget and elapsedMs', () => {
++  const batch = evaluateBevelLodBatch(
++    [
++      { sourceId: 'b1', pickId: 'p1', spec: brickSpec(0.005), distanceM: 2 },
++      { sourceId: 'b2', pickId: 'p2', spec: brickSpec(0.005), distanceM: 3 },
++      { sourceId: 'b3', pickId: 'p3', spec: brickSpec(0.005), distanceM: 20 },
++    ],
++    { nearMaxDistM: 8, budgetMaxTris: 200 },
++  );
++  assert.equal(batch.nearBevelCount, 2);
++  assert.equal(batch.farBaseCount, 1);
++  assert.equal(batch.budgetDowngradeCount, 0);
++  assert.equal(batch.totalTris, batch.entries.reduce((s, e) => s + e.triCount, 0));
++  assert.equal(batch.baseEquivalentTris, 36);
++  assert.equal(batch.withinBudget, true);
++  assert.ok(Number.isFinite(batch.elapsedMs) && batch.elapsedMs >= 0);
++  batch.entries.forEach((e) => e.geometry.dispose());
++});
++
++test('P8: tight batch budget preserves first items beveled and downgrades remainder cleanly', () => {
++  const single = resolveBevelLodSubpart({ sourceId: 'probe', pickId: 'pk', spec: brickSpec(0.005), distanceM: 1 });
++  const oneBevTris = single.triCount;
++  single.geometry.dispose();
++  const batch = evaluateBevelLodBatch(
++    [
++      { sourceId: 't1', pickId: 'p1', spec: brickSpec(0.005), distanceM: 1 },
++      { sourceId: 't2', pickId: 'p2', spec: brickSpec(0.005), distanceM: 1 },
++    ],
++    { nearMaxDistM: 8, budgetMaxTris: oneBevTris + 12 },
++  );
++  assert.equal(batch.nearBevelCount, 1);
++  assert.equal(batch.budgetDowngradeCount, 1);
++  assert.equal(batch.totalTris, oneBevTris + 12);
++  batch.entries.forEach((e) => e.geometry.dispose());
++});
++
++// ---- 12 NEGATIVE CASES ----
++test('N1: rejects missing sourceId', () => {
++  assert.throws(() => resolveBevelLodSubpart({ sourceId: '', pickId: 'p', spec: brickSpec(), distanceM: 1 }), /INVALID_SOURCE_ID/);
++});
++test('N2: rejects missing pickId', () => {
++  assert.throws(() => resolveBevelLodSubpart({ sourceId: 's', pickId: '  ', spec: brickSpec(), distanceM: 1 }), /INVALID_PICK_ID/);
++});
++test('N3: rejects negative distanceM', () => {
++  assert.throws(() => resolveBevelLodSubpart({ sourceId: 's', pickId: 'p', spec: brickSpec(), distanceM: -0.1 }), /INVALID_DISTANCE_M/);
++});
++test('N4: rejects NaN distanceM', () => {
++  assert.throws(() => resolveBevelLodSubpart({ sourceId: 's', pickId: 'p', spec: brickSpec(), distanceM: Number.NaN }), /INVALID_DISTANCE_M/);
++});
++test('N5: rejects Infinity distanceM', () => {
++  assert.throws(() => resolveBevelLodSubpart({ sourceId: 's', pickId: 'p', spec: brickSpec(), distanceM: Infinity }), /INVALID_DISTANCE_M/);
++});
++test('N6: rejects negative nearMaxDistM', () => {
++  assert.throws(() => resolveBevelLodSubpart({ sourceId: 's', pickId: 'p', spec: brickSpec(), distanceM: 1, nearMaxDistM: -1 }), /INVALID_NEAR_MAX_DIST_M/);
++});
++test('N7: rejects budgetMaxTris below 12 base tris', () => {
++  assert.throws(() => resolveBevelLodSubpart({ sourceId: 's', pickId: 'p', spec: brickSpec(), distanceM: 1, budgetMaxTris: 11 }), /INVALID_BUDGET_MAX_TRIS/);
++});
++test('N8: rejects negative usedTris', () => {
++  assert.throws(() => resolveBevelLodSubpart({ sourceId: 's', pickId: 'p', spec: brickSpec(), distanceM: 1, usedTris: -1 }), /INVALID_USED_TRIS/);
++});
++test('N9: rejects invalid anchor length or NaN', () => {
++  assert.throws(() => resolveBevelLodSubpart({ sourceId: 's', pickId: 'p', anchor: [0, Number.NaN, 0], spec: brickSpec(), distanceM: 1 }), /INVALID_ANCHOR/);
++});
++test('N10: rejects negative bevelM', () => {
++  assert.throws(() => resolveBevelLodSubpart({ sourceId: 's', pickId: 'p', spec: brickSpec(-0.002), distanceM: 1 }), /INVALID_BEVEL_M/);
++});
++test('N11: rejects empty batch array', () => {
++  assert.throws(() => evaluateBevelLodBatch([]), /ITEMS_ARRAY_REQUIRED/);
++});
++test('N12: rejects duplicate sourceId in batch', () => {
++  assert.throws(() => evaluateBevelLodBatch([
++    { sourceId: 'dup', pickId: 'p1', spec: brickSpec(), distanceM: 1 },
++    { sourceId: 'dup', pickId: 'p2', spec: brickSpec(), distanceM: 2 },
++  ]), /DUPLICATE_SOURCE_ID/);
++});
+-- 
+2.39.5
+

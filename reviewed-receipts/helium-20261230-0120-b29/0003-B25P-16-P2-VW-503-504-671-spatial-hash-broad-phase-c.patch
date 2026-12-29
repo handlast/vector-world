@@ -1,0 +1,414 @@
+From 459fbd72ad2c7e783f02b8150dc04207a17f35bd Mon Sep 17 00:00:00 2001
+From: Vector World Bot <bot@vector-world.local>
+Date: Tue, 29 Dec 2026 16:49:06 +0000
+Subject: [PATCH 3/7] B25P-16 (P2, VW-503/504/671): spatial hash broad-phase
+ contact localization for 1024 subparts (WAIT_P1_MERGE:C)
+
+---
+ .../b25p16_spatial_contact_broadphase.mjs     | 235 ++++++++++++++++++
+ ...b25p16_spatial_contact_broadphase.test.mjs | 151 +++++++++++
+ 2 files changed, 386 insertions(+)
+ create mode 100644 tools/creative_corner/b25p16_spatial_contact_broadphase.mjs
+ create mode 100644 tools/creative_corner/b25p16_spatial_contact_broadphase.test.mjs
+
+diff --git a/tools/creative_corner/b25p16_spatial_contact_broadphase.mjs b/tools/creative_corner/b25p16_spatial_contact_broadphase.mjs
+new file mode 100644
+index 0000000..c183f8a
+--- /dev/null
++++ b/tools/creative_corner/b25p16_spatial_contact_broadphase.mjs
+@@ -0,0 +1,235 @@
++// B25P-16 (P2, VW-503/504/671): Spatial hash broad-phase + exact narrow-phase contact localization.
++// Reuses classifyOrientedSubpartContacts from subpart_contact_integrity.mjs.
++// Guarantees 100% pair/face equivalence vs brute-force narrow-phase while localizing cost
++// to adjacent cells for 1024-subpart grids and single-item edits.
++// Merge dependency: WAIT_P1_MERGE on Group C (B25P-13/14/15) T-join/tilt/opening edge cases.
++import { classifyOrientedSubpartContacts } from './subpart_contact_integrity.mjs';
++
++export const B25P16_MERGE_DEPENDENCY = 'WAIT_P1_MERGE:C(B25P-13/14/15)';
++
++function worldAabbHalfExtents(item) {
++  const [hx, hy, hz] = item.halfExtents;
++  const yaw = item.yawRad ?? 0;
++  const c = Math.abs(Math.cos(yaw));
++  const s = Math.abs(Math.sin(yaw));
++  return [c * hx + s * hz, hy, s * hx + c * hz];
++}
++
++function validateItems(items) {
++  if (!Array.isArray(items) || items.length === 0) throw Error('ITEMS_ARRAY_REQUIRED');
++  const seen = new Set();
++  for (let i = 0; i < items.length; i++) {
++    const it = items[i];
++    if (!it || typeof it !== 'object' || typeof it.id !== 'string' || !it.id.trim()) {
++      throw Error(`INVALID_SUBPART_ID:${i}`);
++    }
++    if (seen.has(it.id)) throw Error(`DUPLICATE_SUBPART_ID:${it.id}`);
++    seen.add(it.id);
++    if (!Array.isArray(it.center) || it.center.length !== 3 || !it.center.every(Number.isFinite)) {
++      throw Error(`INVALID_CENTER:${it.id}`);
++    }
++    if (!Array.isArray(it.halfExtents) || it.halfExtents.length !== 3 || !it.halfExtents.every((v) => Number.isFinite(v) && v > 0)) {
++      throw Error(`INVALID_HALF_EXTENTS:${it.id}`);
++    }
++    if (it.yawRad !== undefined && !Number.isFinite(it.yawRad)) {
++      throw Error(`INVALID_YAW_RAD:${it.id}`);
++    }
++  }
++}
++
++function pairKey(a, b) {
++  return a < b ? `${a}|${b}` : `${b}|${a}`;
++}
++
++/**
++ * Compute oriented subpart contacts using uniform spatial grid broad-phase
++ * followed by exact narrow-phase verification via classifyOrientedSubpartContacts.
++ */
++export function classifyContactsSpatialBroadphase(items, options = {}) {
++  validateItems(items);
++  const {
++    cellSizeM = 0.5,
++    toleranceM = 1e-4,
++    angleTolRad = 1e-3,
++  } = options;
++  if (!Number.isFinite(cellSizeM) || cellSizeM <= 0 || cellSizeM > 20) {
++    throw Error('INVALID_CELL_SIZE_M');
++  }
++  if (!Number.isFinite(toleranceM) || toleranceM < 0 || toleranceM > 0.05) {
++    throw Error('INVALID_TOLERANCE_M');
++  }
++  if (!Number.isFinite(angleTolRad) || angleTolRad < 0 || angleTolRad > Math.PI / 18) {
++    throw Error('INVALID_ANGLE_TOL_RAD');
++  }
++
++  const t0 = performance.now();
++  const buckets = new Map();
++  const pad = toleranceM + 1e-6;
++  const aabbs = items.map((it) => {
++    const [wx, wy, wz] = worldAabbHalfExtents(it);
++    return {
++      minX: it.center[0] - wx - pad,
++      maxX: it.center[0] + wx + pad,
++      minY: it.center[1] - wy - pad,
++      maxY: it.center[1] + wy + pad,
++      minZ: it.center[2] - wz - pad,
++      maxZ: it.center[2] + wz + pad,
++    };
++  });
++
++  for (let i = 0; i < items.length; i++) {
++    const b = aabbs[i];
++    const x0 = Math.floor(b.minX / cellSizeM);
++    const x1 = Math.floor(b.maxX / cellSizeM);
++    const y0 = Math.floor(b.minY / cellSizeM);
++    const y1 = Math.floor(b.maxY / cellSizeM);
++    const z0 = Math.floor(b.minZ / cellSizeM);
++    const z1 = Math.floor(b.maxZ / cellSizeM);
++    for (let x = x0; x <= x1; x++) {
++      for (let y = y0; y <= y1; y++) {
++        for (let z = z0; z <= z1; z++) {
++          const key = `${x},${y},${z}`;
++          let arr = buckets.get(key);
++          if (!arr) {
++            arr = [];
++            buckets.set(key, arr);
++          }
++          arr.push(i);
++        }
++      }
++    }
++  }
++
++  const candidatePairs = new Set();
++  const matingById = new Map(items.map((it) => [it.id, new Set()]));
++  const contactPairKeys = new Set();
++  const pairDetails = [];
++
++  for (const list of buckets.values()) {
++    if (list.length < 2) continue;
++    for (let p = 0; p < list.length; p++) {
++      const i = list[p];
++      const bi = aabbs[i];
++      for (let q = p + 1; q < list.length; q++) {
++        const j = list[q];
++        const a = i < j ? i : j;
++        const b = i < j ? j : i;
++        const ck = `${a}:${b}`;
++        if (candidatePairs.has(ck)) continue;
++        const bj = aabbs[j];
++        if (
++          bi.maxX < bj.minX || bj.maxX < bi.minX ||
++          bi.maxY < bj.minY || bj.maxY < bi.minY ||
++          bi.maxZ < bj.minZ || bj.maxZ < bi.minZ
++        ) {
++          continue;
++        }
++        candidatePairs.add(ck);
++        const narrow = classifyOrientedSubpartContacts([items[a], items[b]], { toleranceM, angleTolRad });
++        if (narrow[0].matingFaces.length > 0 || narrow[1].matingFaces.length > 0) {
++          for (const f of narrow[0].matingFaces) matingById.get(items[a].id).add(f);
++          for (const f of narrow[1].matingFaces) matingById.get(items[b].id).add(f);
++          const pk = pairKey(items[a].id, items[b].id);
++          contactPairKeys.add(pk);
++          pairDetails.push({ a: items[a].id, b: items[b].id, facesA: [...narrow[0].matingFaces].sort(), facesB: [...narrow[1].matingFaces].sort() });
++        }
++      }
++    }
++  }
++
++  const totalBrutePairs = (items.length * (items.length - 1)) / 2;
++  return {
++    itemCount: items.length,
++    cellCount: buckets.size,
++    totalBrutePairs,
++    candidatePairCount: candidatePairs.size,
++    prunedRatio: totalBrutePairs > 0 ? 1 - candidatePairs.size / totalBrutePairs : 0,
++    contactPairKeys: [...contactPairKeys].sort(),
++    matingById,
++    pairDetails,
++    elapsedMs: performance.now() - t0,
++    mergeDependency: B25P16_MERGE_DEPENDENCY,
++  };
++}
++
++/**
++ * Compare spatial broad-phase output against full brute-force narrow-phase output.
++ */
++export function compareBroadphaseToBruteForce(items, options = {}) {
++  const sp = classifyContactsSpatialBroadphase(items, options);
++  const t0 = performance.now();
++  const bf = classifyOrientedSubpartContacts(items, {
++    toleranceM: options.toleranceM ?? 1e-4,
++    angleTolRad: options.angleTolRad ?? 1e-3,
++  });
++  const bfElapsedMs = performance.now() - t0;
++
++  const bfPairs = new Set();
++  const bfFaces = new Map();
++  for (const r of bf) {
++    bfFaces.set(r.id, [...r.matingFaces].sort().join(','));
++    for (const cp of r.contactPairs) {
++      const nid = cp.neighborId ?? cp.otherId;
++      if (nid) bfPairs.add(pairKey(r.id, nid));
++    }
++  }
++
++  const spPairs = new Set(sp.contactPairKeys);
++  let missingPairs = 0;
++  let extraPairs = 0;
++  for (const k of bfPairs) if (!spPairs.has(k)) missingPairs++;
++  for (const k of spPairs) if (!bfPairs.has(k)) extraPairs++;
++
++  let faceMismatches = 0;
++  for (const [id, bfStr] of bfFaces.entries()) {
++    const spStr = [...(sp.matingById.get(id) ?? [])].sort().join(',');
++    if (bfStr !== spStr) faceMismatches++;
++  }
++
++  return {
++    exactMatch: missingPairs === 0 && extraPairs === 0 && faceMismatches === 0,
++    missingPairs,
++    extraPairs,
++    faceMismatches,
++    broadphaseElapsedMs: sp.elapsedMs,
++    bruteForceElapsedMs: bfElapsedMs,
++    candidatePairCount: sp.candidatePairCount,
++    totalBrutePairs: sp.totalBrutePairs,
++    prunedRatio: sp.prunedRatio,
++  };
++}
++
++/**
++ * Measure local-edit isolation: mutating a single subpart must leave unrelated
++ * contact pairs untouched.
++ */
++export function verifyLocalEditContactIsolation(items, targetId, patchFn, options = {}) {
++  validateItems(items);
++  const idx = items.findIndex((it) => it.id === targetId);
++  if (idx < 0) throw Error(`TARGET_NOT_FOUND:${targetId}`);
++  if (typeof patchFn !== 'function') throw Error('INVALID_PATCH_FN');
++
++  const before = classifyContactsSpatialBroadphase(items, options);
++  const afterItems = items.map((it, i) => (i === idx ? patchFn({ ...it }) : it));
++  const after = classifyContactsSpatialBroadphase(afterItems, options);
++
++  const filterUnrelated = (keys) => keys.filter((k) => {
++    const [a, b] = k.split('|');
++    return a !== targetId && b !== targetId;
++  });
++  const beforeUnrelated = filterUnrelated(before.contactPairKeys);
++  const afterUnrelated = filterUnrelated(after.contactPairKeys);
++  const unrelatedUnchanged =
++    beforeUnrelated.length === afterUnrelated.length &&
++    beforeUnrelated.every((k, i) => k === afterUnrelated[i]);
++
++  return {
++    targetId,
++    unrelatedPairCount: beforeUnrelated.length,
++    unrelatedUnchanged,
++    beforeElapsedMs: before.elapsedMs,
++    afterElapsedMs: after.elapsedMs,
++    beforePairCount: before.contactPairKeys.length,
++    afterPairCount: after.contactPairKeys.length,
++  };
++}
+diff --git a/tools/creative_corner/b25p16_spatial_contact_broadphase.test.mjs b/tools/creative_corner/b25p16_spatial_contact_broadphase.test.mjs
+new file mode 100644
+index 0000000..89bf13d
+--- /dev/null
++++ b/tools/creative_corner/b25p16_spatial_contact_broadphase.test.mjs
+@@ -0,0 +1,151 @@
++// B25P-16 (P2, VW-503/504/671) standalone verification: 8 positive + 12 negative cases.
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import {
++  B25P16_MERGE_DEPENDENCY,
++  classifyContactsSpatialBroadphase,
++  compareBroadphaseToBruteForce,
++  verifyLocalEditContactIsolation,
++} from './b25p16_spatial_contact_broadphase.mjs';
++
++function makeBrickGrid(nx, ny, nz, dx = 0.24, dy = 0.06, dz = 0.12) {
++  const items = [];
++  for (let x = 0; x < nx; x++) {
++    for (let y = 0; y < ny; y++) {
++      for (let z = 0; z < nz; z++) {
++        items.push({
++          id: `b_${x}_${y}_${z}`,
++          center: [x * dx, dy / 2 + y * dy, z * dz],
++          halfExtents: [dx / 2, dy / 2, dz / 2],
++          yawRad: 0,
++        });
++      }
++    }
++  }
++  return items;
++}
++
++// ---- 8 POSITIVE CASES ----
++test('P1: two touching bricks match brute-force exactly', () => {
++  const items = makeBrickGrid(2, 1, 1);
++  const cmp = compareBroadphaseToBruteForce(items, { cellSizeM: 0.5 });
++  assert.equal(cmp.exactMatch, true);
++  assert.equal(cmp.missingPairs, 0);
++  assert.equal(cmp.extraPairs, 0);
++  assert.equal(cmp.faceMismatches, 0);
++});
++
++test('P2: orthogonal yaw=PI/2 corner touch matches brute-force exactly', () => {
++  const items = [
++    { id: 'a', center: [0, 0.03, 0], halfExtents: [0.12, 0.03, 0.06], yawRad: 0 },
++    { id: 'b', center: [0.18, 0.03, 0], halfExtents: [0.12, 0.03, 0.06], yawRad: Math.PI / 2 },
++  ];
++  const cmp = compareBroadphaseToBruteForce(items, { cellSizeM: 0.4 });
++  assert.equal(cmp.exactMatch, true);
++});
++
++test('P3: intentional 5mm gap produces zero contacts', () => {
++  const items = [
++    { id: 'g1', center: [0, 0.03, 0], halfExtents: [0.12, 0.03, 0.06], yawRad: 0 },
++    { id: 'g2', center: [0.245, 0.03, 0], halfExtents: [0.12, 0.03, 0.06], yawRad: 0 },
++  ];
++  const res = classifyContactsSpatialBroadphase(items, { cellSizeM: 0.5, toleranceM: 1e-4 });
++  assert.equal(res.contactPairKeys.length, 0);
++  assert.equal(res.mergeDependency, B25P16_MERGE_DEPENDENCY);
++});
++
++test('P4: 4x4x2 cluster matches brute-force with zero face mismatches', () => {
++  const items = makeBrickGrid(4, 4, 2);
++  const cmp = compareBroadphaseToBruteForce(items, { cellSizeM: 0.5 });
++  assert.equal(cmp.exactMatch, true);
++  assert.ok(cmp.prunedRatio > 0.5);
++});
++
++test('P5: 1024-subpart grid (16x8x8) prunes >95% pairs with finite ms timing', () => {
++  const items = makeBrickGrid(16, 8, 8);
++  assert.equal(items.length, 1024);
++  const res = classifyContactsSpatialBroadphase(items, { cellSizeM: 0.5 });
++  assert.equal(res.itemCount, 1024);
++  assert.ok(res.prunedRatio > 0.95);
++  assert.ok(res.contactPairKeys.length > 0);
++  assert.ok(Number.isFinite(res.elapsedMs) && res.elapsedMs >= 0);
++});
++
++test('P6: moving 1 brick in a 1024-subpart grid preserves all unrelated contact pairs', () => {
++  const items = makeBrickGrid(16, 8, 8);
++  const iso = verifyLocalEditContactIsolation(
++    items,
++    'b_5_3_2',
++    (it) => ({ ...it, center: [it.center[0] + 10, it.center[1], it.center[2]] }),
++    { cellSizeM: 0.5 },
++  );
++  assert.equal(iso.unrelatedUnchanged, true);
++  assert.ok(iso.unrelatedPairCount > 100);
++});
++
++test('P7: separated multi-cell islands produce zero candidate pairs', () => {
++  const items = [
++    { id: 'i1', center: [0, 0.03, 0], halfExtents: [0.12, 0.03, 0.06], yawRad: 0 },
++    { id: 'i2', center: [5, 0.03, 5], halfExtents: [0.12, 0.03, 0.06], yawRad: 0 },
++    { id: 'i3', center: [-5, 0.03, 2], halfExtents: [0.12, 0.03, 0.06], yawRad: 0 },
++  ];
++  const res = classifyContactsSpatialBroadphase(items, { cellSizeM: 0.5 });
++  assert.equal(res.candidatePairCount, 0);
++  assert.equal(res.prunedRatio, 1);
++});
++
++test('P8: cellSizeM variation produces identical contact pair set', () => {
++  const items = makeBrickGrid(3, 2, 2);
++  const a = classifyContactsSpatialBroadphase(items, { cellSizeM: 0.25 });
++  const b = classifyContactsSpatialBroadphase(items, { cellSizeM: 1.5 });
++  assert.deepEqual(a.contactPairKeys, b.contactPairKeys);
++});
++
++// ---- 12 NEGATIVE CASES ----
++const okTwo = () => makeBrickGrid(2, 1, 1);
++test('N1: rejects empty items array', () => {
++  assert.throws(() => classifyContactsSpatialBroadphase([]), /ITEMS_ARRAY_REQUIRED/);
++});
++test('N2: rejects non-array items', () => {
++  assert.throws(() => classifyContactsSpatialBroadphase(null), /ITEMS_ARRAY_REQUIRED/);
++});
++test('N3: rejects duplicate subpart ID', () => {
++  const items = okTwo();
++  items[1].id = items[0].id;
++  assert.throws(() => classifyContactsSpatialBroadphase(items), /DUPLICATE_SUBPART_ID/);
++});
++test('N4: rejects empty subpart ID', () => {
++  const items = okTwo();
++  items[0].id = '  ';
++  assert.throws(() => classifyContactsSpatialBroadphase(items), /INVALID_SUBPART_ID/);
++});
++test('N5: rejects NaN center coordinate', () => {
++  const items = okTwo();
++  items[0].center = [Number.NaN, 0, 0];
++  assert.throws(() => classifyContactsSpatialBroadphase(items), /INVALID_CENTER/);
++});
++test('N6: rejects zero halfExtent', () => {
++  const items = okTwo();
++  items[0].halfExtents = [0, 0.03, 0.06];
++  assert.throws(() => classifyContactsSpatialBroadphase(items), /INVALID_HALF_EXTENTS/);
++});
++test('N7: rejects non-finite yawRad', () => {
++  const items = okTwo();
++  items[0].yawRad = Infinity;
++  assert.throws(() => classifyContactsSpatialBroadphase(items), /INVALID_YAW_RAD/);
++});
++test('N8: rejects non-positive cellSizeM', () => {
++  assert.throws(() => classifyContactsSpatialBroadphase(okTwo(), { cellSizeM: 0 }), /INVALID_CELL_SIZE_M/);
++});
++test('N9: rejects negative toleranceM', () => {
++  assert.throws(() => classifyContactsSpatialBroadphase(okTwo(), { toleranceM: -0.01 }), /INVALID_TOLERANCE_M/);
++});
++test('N10: rejects toleranceM exceeding 0.05m', () => {
++  assert.throws(() => classifyContactsSpatialBroadphase(okTwo(), { toleranceM: 0.2 }), /INVALID_TOLERANCE_M/);
++});
++test('N11: rejects angleTolRad exceeding PI/18', () => {
++  assert.throws(() => classifyContactsSpatialBroadphase(okTwo(), { angleTolRad: 0.5 }), /INVALID_ANGLE_TOL_RAD/);
++});
++test('N12: rejects local-edit isolation with unknown targetId', () => {
++  assert.throws(() => verifyLocalEditContactIsolation(okTwo(), 'missing', (x) => x), /TARGET_NOT_FOUND/);
++});
+-- 
+2.39.5
+

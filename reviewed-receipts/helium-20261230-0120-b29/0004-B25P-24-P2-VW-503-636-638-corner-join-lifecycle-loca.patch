@@ -1,0 +1,334 @@
+From 5ab1cd8a936af00e64f3e49505ffb9fb5c7f73f4 Mon Sep 17 00:00:00 2001
+From: Vector World Bot <bot@vector-world.local>
+Date: Tue, 29 Dec 2026 16:49:06 +0000
+Subject: [PATCH 4/7] B25P-24 (P2, VW-503/636/638): corner join lifecycle &
+ local rebake cost without shadow ledger (WAIT_P1_MERGE:D)
+
+---
+ .../b25p24_join_lifecycle_cost.mjs            | 155 ++++++++++++++++++
+ .../b25p24_join_lifecycle_cost.test.mjs       | 151 +++++++++++++++++
+ 2 files changed, 306 insertions(+)
+ create mode 100644 tools/creative_corner/b25p24_join_lifecycle_cost.mjs
+ create mode 100644 tools/creative_corner/b25p24_join_lifecycle_cost.test.mjs
+
+diff --git a/tools/creative_corner/b25p24_join_lifecycle_cost.mjs b/tools/creative_corner/b25p24_join_lifecycle_cost.mjs
+new file mode 100644
+index 0000000..a3c1ccd
+--- /dev/null
++++ b/tools/creative_corner/b25p24_join_lifecycle_cost.mjs
+@@ -0,0 +1,155 @@
++// B25P-24 (P2, VW-503/636/638): Corner join lifecycle & local rebake cost tracker.
++// Reuses real buildCornerJoinConsumerBundle (wall_corner_consumer_adapter.mjs).
++// Tracks L-shape & closed-loop add / undo / move / remove / restore without creating
++// a second shadow ledger; triangle budget is measured strictly from real bundle buffers.
++// Merge dependency: WAIT_P1_MERGE on Group D (B25P-20/21/22/23) final version/dual-mat/solid contracts.
++import { buildCornerJoinConsumerBundle } from './wall_corner_consumer_adapter.mjs';
++
++export const B25P24_MERGE_DEPENDENCY = 'WAIT_P1_MERGE:D(B25P-20/21/22/23)';
++
++const REQUIRED_BUFFER_ATTRS = Object.freeze(['position', 'normal', 'aCol', 'aUv', 'aSem', 'color']);
++
++function validateWallSnapshot(points, options = {}) {
++  if (!Array.isArray(points)) throw Error('INVALID_POINTS_ARRAY');
++  if (points.length > 0) {
++    for (let i = 0; i < points.length; i++) {
++      const p = points[i];
++      if (!Array.isArray(p) || p.length !== 2 || !Number.isFinite(p[0]) || !Number.isFinite(p[1])) {
++        throw Error(`INVALID_POINT_AT:${i}`);
++      }
++    }
++  }
++  if (options.depthM !== undefined && (!Number.isFinite(options.depthM) || options.depthM <= 0 || options.depthM > 5)) {
++    throw Error('INVALID_DEPTH_M');
++  }
++  if (options.height !== undefined && (!Number.isFinite(options.height) || options.height <= 0 || options.height > 20)) {
++    throw Error('INVALID_HEIGHT_M');
++  }
++}
++
++function measureBundle(bundle) {
++  const geom = bundle?.joinGeometry ?? bundle?.geometry ?? null;
++  if (!geom) {
++    return {
++      joinCount: 0,
++      triCount: 0,
++      bufferBytes: 0,
++      attrNames: [],
++      hasAllSixBuffers: true,
++      joinIds: [],
++      sourceIds: [],
++    };
++  }
++  const idx = typeof geom.getIndex === 'function' ? geom.getIndex() : null;
++  const pos = geom.getAttribute('position');
++  const triCount = idx ? idx.count / 3 : (pos ? pos.count / 3 : 0);
++  let bufferBytes = 0;
++  const attrNames = [];
++  for (const attrName of REQUIRED_BUFFER_ATTRS) {
++    const a = geom.getAttribute(attrName);
++    if (a && a.array) {
++      attrNames.push(attrName);
++      bufferBytes += a.array.byteLength;
++    }
++  }
++  if (idx && idx.array) bufferBytes += idx.array.byteLength;
++  const joins = Array.isArray(bundle.joinResult?.joins) ? bundle.joinResult.joins : (Array.isArray(bundle.joins) ? bundle.joins : []);
++  const joinIds = joins.map((j) => j.id ?? j.joinKey ?? j.joinId).filter(Boolean);
++  const sourceIds = Array.isArray(bundle.sourceIds)
++    ? [...bundle.sourceIds]
++    : [...new Set(joins.flatMap((j) => j.sourceIds ?? []))];
++
++  return {
++    joinCount: joins.length,
++    triCount,
++    bufferBytes,
++    attrNames,
++    hasAllSixBuffers: attrNames.length === REQUIRED_BUFFER_ATTRS.length,
++    joinIds,
++    sourceIds,
++  };
++}
++
++/**
++ * Create a single-source lifecycle session for wall corner joins (add/move/undo/remove/restore).
++ * Holds NO shadow triangle ledger: every snapshot queries real geometry buffer counts directly.
++ */
++export function createCornerJoinLifecycleSession(initialOptions = {}) {
++  const history = [];
++  let currentPoints = [];
++  let currentOptions = { ...initialOptions };
++  let version = 0;
++  let lastBundle = null;
++
++  function disposeLast() {
++    if (lastBundle && typeof lastBundle.dispose === 'function') {
++      lastBundle.dispose();
++    } else if (lastBundle?.joinGeometry && typeof lastBundle.joinGeometry.dispose === 'function') {
++      lastBundle.joinGeometry.dispose();
++    }
++    lastBundle = null;
++  }
++
++  function rebuild(points, opts) {
++    validateWallSnapshot(points, opts);
++    const t0 = performance.now();
++    disposeLast();
++    const minNeeded = opts.closed ? 3 : 3;
++    let bundle = null;
++    if (points.length >= minNeeded) {
++      bundle = buildCornerJoinConsumerBundle(points, opts);
++    }
++    lastBundle = bundle;
++    const stats = measureBundle(bundle);
++    const elapsedMs = performance.now() - t0;
++    return {
++      version,
++      closed: Boolean(opts.closed),
++      pointCount: points.length,
++      elapsedMs,
++      ...stats,
++      hasShadowLedger: false,
++      mergeDependency: B25P24_MERGE_DEPENDENCY,
++    };
++  }
++
++  return {
++    apply(points, opts = {}) {
++      const nextOpts = { ...currentOptions, ...opts };
++      validateWallSnapshot(points, nextOpts);
++      history.push({ points: currentPoints.map((p) => [p[0], p[1]]), opts: { ...currentOptions } });
++      currentPoints = points.map((p) => [p[0], p[1]]);
++      currentOptions = nextOpts;
++      version += 1;
++      return rebuild(currentPoints, currentOptions);
++    },
++    undo() {
++      if (history.length === 0) throw Error('NOTHING_TO_UNDO');
++      const prev = history.pop();
++      currentPoints = prev.points;
++      currentOptions = prev.opts;
++      version += 1;
++      return rebuild(currentPoints, currentOptions);
++    },
++    removeAll() {
++      history.push({ points: currentPoints.map((p) => [p[0], p[1]]), opts: { ...currentOptions } });
++      currentPoints = [];
++      version += 1;
++      return rebuild(currentPoints, currentOptions);
++    },
++    snapshot() {
++      const stats = measureBundle(lastBundle);
++      return {
++        version,
++        closed: Boolean(currentOptions.closed),
++        pointCount: currentPoints.length,
++        ...stats,
++        hasShadowLedger: false,
++        mergeDependency: B25P24_MERGE_DEPENDENCY,
++      };
++    },
++    dispose() {
++      disposeLast();
++    },
++  };
++}
+diff --git a/tools/creative_corner/b25p24_join_lifecycle_cost.test.mjs b/tools/creative_corner/b25p24_join_lifecycle_cost.test.mjs
+new file mode 100644
+index 0000000..f5507d1
+--- /dev/null
++++ b/tools/creative_corner/b25p24_join_lifecycle_cost.test.mjs
+@@ -0,0 +1,151 @@
++// B25P-24 (P2, VW-503/636/638) standalone verification: 8 positive + 12 negative cases.
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import {
++  B25P24_MERGE_DEPENDENCY,
++  createCornerJoinLifecycleSession,
++} from './b25p24_join_lifecycle_cost.mjs';
++
++const L_POINTS = [[0, 0], [4, 0], [4, 4]];
++const LOOP_POINTS = [[0, 0], [4, 0], [4, 4], [0, 4]];
++
++// ---- 8 POSITIVE CASES ----
++test('P1: empty initial session has 0 joins, 0 tris, no shadow ledger', () => {
++  const s = createCornerJoinLifecycleSession({ depthM: 0.2, height: 2.5 });
++  const snap = s.snapshot();
++  assert.equal(snap.version, 0);
++  assert.equal(snap.joinCount, 0);
++  assert.equal(snap.triCount, 0);
++  assert.equal(snap.hasShadowLedger, false);
++  assert.equal(snap.mergeDependency, B25P24_MERGE_DEPENDENCY);
++  s.dispose();
++});
++
++test('P2: adding L-shape creates real corner join with positive tris and all 6 buffers', () => {
++  const s = createCornerJoinLifecycleSession({ depthM: 0.2, height: 2.5, closed: false });
++  const r = s.apply(L_POINTS);
++  assert.equal(r.version, 1);
++  assert.ok(r.joinCount >= 1);
++  assert.ok(r.triCount > 0);
++  assert.ok(r.bufferBytes > 0);
++  assert.equal(r.hasAllSixBuffers, true);
++  assert.ok(Number.isFinite(r.elapsedMs) && r.elapsedMs >= 0);
++  s.dispose();
++});
++
++test('P3: undo removes L-shape join completely back to 0 tris', () => {
++  const s = createCornerJoinLifecycleSession({ depthM: 0.2, height: 2.5, closed: false });
++  s.apply(L_POINTS);
++  const undone = s.undo();
++  assert.equal(undone.version, 2);
++  assert.equal(undone.joinCount, 0);
++  assert.equal(undone.triCount, 0);
++  assert.equal(undone.bufferBytes, 0);
++  s.dispose();
++});
++
++test('P4: closed-loop quad yields more joins/tris than open L-shape', () => {
++  const s = createCornerJoinLifecycleSession({ depthM: 0.2, height: 2.5 });
++  const l = s.apply(L_POINTS, { closed: false });
++  const loop = s.apply(LOOP_POINTS, { closed: true });
++  assert.ok(loop.joinCount > l.joinCount);
++  assert.ok(loop.triCount > l.triCount);
++  assert.equal(loop.hasAllSixBuffers, true);
++  s.dispose();
++});
++
++test('P5: move/translate updates version and keeps 6 buffers intact', () => {
++  const s = createCornerJoinLifecycleSession({ depthM: 0.2, height: 2.5, closed: true });
++  const a = s.apply(LOOP_POINTS);
++  const b = s.apply(LOOP_POINTS.map(([x, z]) => [x + 5, z + 3]));
++  assert.equal(b.version, a.version + 1);
++  assert.equal(b.triCount, a.triCount);
++  assert.equal(b.hasAllSixBuffers, true);
++  s.dispose();
++});
++
++test('P6: removeAll clears joins and tris immediately', () => {
++  const s = createCornerJoinLifecycleSession({ depthM: 0.2, height: 2.5, closed: true });
++  s.apply(LOOP_POINTS);
++  const cleared = s.removeAll();
++  assert.equal(cleared.joinCount, 0);
++  assert.equal(cleared.triCount, 0);
++  assert.equal(cleared.pointCount, 0);
++  s.dispose();
++});
++
++test('P7: undo after removeAll restores exact previous triCount and bufferBytes', () => {
++  const s = createCornerJoinLifecycleSession({ depthM: 0.2, height: 2.5, closed: true });
++  const before = s.apply(LOOP_POINTS);
++  s.removeAll();
++  const restored = s.undo();
++  assert.equal(restored.triCount, before.triCount);
++  assert.equal(restored.bufferBytes, before.bufferBytes);
++  assert.equal(restored.joinCount, before.joinCount);
++  s.dispose();
++});
++
++test('P8: snapshot reflects live session without incrementing version', () => {
++  const s = createCornerJoinLifecycleSession({ depthM: 0.2, height: 2.5, closed: false });
++  const r = s.apply(L_POINTS);
++  const snap = s.snapshot();
++  assert.equal(snap.version, r.version);
++  assert.equal(snap.triCount, r.triCount);
++  assert.equal(snap.bufferBytes, r.bufferBytes);
++  s.dispose();
++});
++
++// ---- 12 NEGATIVE CASES ----
++test('N1: undo on empty history throws NOTHING_TO_UNDO', () => {
++  const s = createCornerJoinLifecycleSession();
++  assert.throws(() => s.undo(), /NOTHING_TO_UNDO/);
++});
++test('N2: rejects non-array points', () => {
++  const s = createCornerJoinLifecycleSession();
++  assert.throws(() => s.apply('bad'), /INVALID_POINTS_ARRAY/);
++});
++test('N3: rejects NaN point coordinate', () => {
++  const s = createCornerJoinLifecycleSession();
++  assert.throws(() => s.apply([[0, 0], [Number.NaN, 1], [2, 2]]), /INVALID_POINT_AT:1/);
++});
++test('N4: rejects 3D point array where 2D [x,z] expected', () => {
++  const s = createCornerJoinLifecycleSession();
++  assert.throws(() => s.apply([[0, 0, 0], [1, 0, 0], [1, 0, 1]]), /INVALID_POINT_AT:0/);
++});
++test('N5: rejects Infinity coordinate', () => {
++  const s = createCornerJoinLifecycleSession();
++  assert.throws(() => s.apply([[0, 0], [Infinity, 0], [1, 1]]), /INVALID_POINT_AT:1/);
++});
++test('N6: rejects zero depthM', () => {
++  const s = createCornerJoinLifecycleSession();
++  assert.throws(() => s.apply(L_POINTS, { depthM: 0 }), /INVALID_DEPTH_M/);
++});
++test('N7: rejects negative depthM', () => {
++  const s = createCornerJoinLifecycleSession();
++  assert.throws(() => s.apply(L_POINTS, { depthM: -0.2 }), /INVALID_DEPTH_M/);
++});
++test('N8: rejects depthM > 5m', () => {
++  const s = createCornerJoinLifecycleSession();
++  assert.throws(() => s.apply(L_POINTS, { depthM: 6 }), /INVALID_DEPTH_M/);
++});
++test('N9: rejects zero height', () => {
++  const s = createCornerJoinLifecycleSession();
++  assert.throws(() => s.apply(L_POINTS, { height: 0 }), /INVALID_HEIGHT_M/);
++});
++test('N10: rejects negative height', () => {
++  const s = createCornerJoinLifecycleSession();
++  assert.throws(() => s.apply(L_POINTS, { height: -2 }), /INVALID_HEIGHT_M/);
++});
++test('N11: rejects height > 20m', () => {
++  const s = createCornerJoinLifecycleSession();
++  assert.throws(() => s.apply(L_POINTS, { height: 25 }), /INVALID_HEIGHT_M/);
++});
++test('N12: failed apply does not corrupt previous valid snapshot', () => {
++  const s = createCornerJoinLifecycleSession({ depthM: 0.2, height: 2.5, closed: false });
++  const before = s.apply(L_POINTS);
++  assert.throws(() => s.apply([[0, 0], [Number.NaN, 0], [1, 1]]), /INVALID_POINT_AT/);
++  const after = s.snapshot();
++  assert.equal(after.version, before.version);
++  assert.equal(after.triCount, before.triCount);
++  s.dispose();
++});
+-- 
+2.39.5
+

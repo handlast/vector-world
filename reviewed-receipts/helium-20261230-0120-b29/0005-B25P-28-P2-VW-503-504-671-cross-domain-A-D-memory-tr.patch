@@ -1,0 +1,273 @@
+From ffb353f37739d580bea7784668be86758bca8bf4 Mon Sep 17 00:00:00 2001
+From: Vector World Bot <bot@vector-world.local>
+Date: Tue, 29 Dec 2026 16:49:06 +0000
+Subject: [PATCH 5/7] B25P-28 (P2, VW-503/504/671): cross-domain A-D
+ memory/triangle/rebake budget A-B-A ablation (WAIT_P1_MERGE)
+
+---
+ .../b25p28_budget_ablation.mjs                | 135 ++++++++++++++++++
+ .../b25p28_budget_ablation.test.mjs           | 110 ++++++++++++++
+ 2 files changed, 245 insertions(+)
+ create mode 100644 tools/creative_corner/b25p28_budget_ablation.mjs
+ create mode 100644 tools/creative_corner/b25p28_budget_ablation.test.mjs
+
+diff --git a/tools/creative_corner/b25p28_budget_ablation.mjs b/tools/creative_corner/b25p28_budget_ablation.mjs
+new file mode 100644
+index 0000000..f3d9d89
+--- /dev/null
++++ b/tools/creative_corner/b25p28_budget_ablation.mjs
+@@ -0,0 +1,135 @@
++// B25P-28 (P2, VW-503/504/671): Cross-module A-D memory, triangle, and rebake cost ablation.
++// Executes real A (B25P-05), B (B25P-10), C (B25P-16), and D (B25P-24) pipelines in OFF -> ON -> OFF
++// sequence, verifying exact A-B-A restoration and honest budget downgrade without dropping source IDs.
++// Merge dependency: WAIT_P1_MERGE on P1 Groups A-D final merged numbers.
++import { evaluateBevelLodBatch } from './b25p05_bevel_lod_budget.mjs';
++import { buildFiveMaterialCalibrationMatrix } from './b25p10_material_craft_calibration.mjs';
++import { classifyContactsSpatialBroadphase } from './b25p16_spatial_contact_broadphase.mjs';
++import { createCornerJoinLifecycleSession } from './b25p24_join_lifecycle_cost.mjs';
++
++export const B25P28_MERGE_DEPENDENCY = 'WAIT_P1_MERGE:A+B+C+D(B25P-02..23)';
++
++function sumGeometryBytes(entries) {
++  let bytes = 0;
++  for (const e of entries) {
++    const geom = e.geometry;
++    if (!geom) continue;
++    for (const name of ['position', 'normal', 'aCol', 'aUv', 'aSem', 'color']) {
++      const a = geom.getAttribute(name);
++      if (a?.array) bytes += a.array.byteLength;
++    }
++    const idx = typeof geom.getIndex === 'function' ? geom.getIndex() : null;
++    if (idx?.array) bytes += idx.array.byteLength;
++  }
++  return bytes;
++}
++
++/**
++ * Run a single A-D measurement pass for either craftEnabled=false (OFF) or true (ON).
++ */
++export function runCrossDomainBudgetPass({
++  craftEnabled,
++  brickCount = 16,
++  nearMaxDistM = 8,
++  budgetMaxTris = 2000,
++  wallPoints = [[0, 0], [4, 0], [4, 4], [0, 4]],
++  wallClosed = true,
++} = {}) {
++  if (typeof craftEnabled !== 'boolean') throw Error('INVALID_CRAFT_ENABLED');
++  if (!Number.isInteger(brickCount) || brickCount < 2 || brickCount > 1024) throw Error('INVALID_BRICK_COUNT');
++  if (!Number.isFinite(nearMaxDistM) || nearMaxDistM < 0) throw Error('INVALID_NEAR_MAX_DIST_M');
++  if (!Number.isInteger(budgetMaxTris) || budgetMaxTris < brickCount * 12) throw Error('INVALID_BUDGET_MAX_TRIS');
++  if (!Array.isArray(wallPoints) || wallPoints.length < 3) throw Error('INVALID_WALL_POINTS');
++
++  const t0 = performance.now();
++  const lodItems = [];
++  const contactItems = [];
++  for (let i = 0; i < brickCount; i++) {
++    const x = i * 0.24;
++    lodItems.push({
++      sourceId: `src_${i}`,
++      pickId: `pick_${i}`,
++      anchor: [x, 0.03, 0],
++      distanceM: 2.0,
++      spec: {
++        widthM: 0.24,
++        height: 0.06,
++        depthM: 0.12,
++        bevelM: craftEnabled ? 0.005 : 0,
++        lockedFaces: [],
++      },
++    });
++    contactItems.push({
++      id: `src_${i}`,
++      center: [x, 0.03, 0],
++      halfExtents: [0.12, 0.03, 0.06],
++      yawRad: 0,
++    });
++  }
++
++  const lod = evaluateBevelLodBatch(lodItems, { nearMaxDistM, budgetMaxTris });
++  const lodBytes = sumGeometryBytes(lod.entries);
++  const sourceIds = lod.entries.map((e) => e.sourceId);
++  lod.entries.forEach((e) => e.geometry.dispose());
++
++  const contacts = classifyContactsSpatialBroadphase(contactItems, { cellSizeM: 0.5 });
++  const materialMatrix = craftEnabled
++    ? buildFiveMaterialCalibrationMatrix({ sourceId: 'ab28', childId: 'c0' })
++    : { rows: [], elapsedMs: 0 };
++
++  const session = createCornerJoinLifecycleSession({ depthM: 0.2, height: 2.5, closed: wallClosed });
++  const joinSnap = craftEnabled ? session.apply(wallPoints) : session.snapshot();
++  session.dispose();
++
++  const totalTris = lod.totalTris + joinSnap.triCount;
++  const totalBytes = lodBytes + joinSnap.bufferBytes;
++  const elapsedMs = performance.now() - t0;
++
++  return {
++    craftEnabled,
++    sourceIds,
++    sourceCount: sourceIds.length,
++    lodTris: lod.totalTris,
++    lodBytes,
++    budgetDowngradeCount: lod.budgetDowngradeCount,
++    contactPairCount: contacts.contactPairKeys.length,
++    materialRowCount: materialMatrix.rows.length,
++    joinTris: joinSnap.triCount,
++    joinBytes: joinSnap.bufferBytes,
++    totalTris,
++    totalBytes,
++    elapsedMs,
++    mergeDependency: B25P28_MERGE_DEPENDENCY,
++  };
++}
++
++/**
++ * Execute OFF -> ON -> OFF (A-B-A) ablation and verify exact restoration of tris,
++ * bytes, contact pairs, and source IDs.
++ */
++export function runBudgetAblationABA(options = {}) {
++  const offA = runCrossDomainBudgetPass({ ...options, craftEnabled: false });
++  const onB = runCrossDomainBudgetPass({ ...options, craftEnabled: true });
++  const offA2 = runCrossDomainBudgetPass({ ...options, craftEnabled: false });
++
++  const exactSourcePreserved =
++    offA.sourceIds.join(',') === onB.sourceIds.join(',') &&
++    offA.sourceIds.join(',') === offA2.sourceIds.join(',');
++  const exactRestoreABA =
++    offA.totalTris === offA2.totalTris &&
++    offA.totalBytes === offA2.totalBytes &&
++    offA.contactPairCount === offA2.contactPairCount &&
++    offA.joinTris === offA2.joinTris &&
++    offA.materialRowCount === offA2.materialRowCount;
++
++  return {
++    offA,
++    onB,
++    offA2,
++    deltaTris: onB.totalTris - offA.totalTris,
++    deltaBytes: onB.totalBytes - offA.totalBytes,
++    exactSourcePreserved,
++    exactRestoreABA,
++    mergeDependency: B25P28_MERGE_DEPENDENCY,
++  };
++}
+diff --git a/tools/creative_corner/b25p28_budget_ablation.test.mjs b/tools/creative_corner/b25p28_budget_ablation.test.mjs
+new file mode 100644
+index 0000000..1804c53
+--- /dev/null
++++ b/tools/creative_corner/b25p28_budget_ablation.test.mjs
+@@ -0,0 +1,110 @@
++// B25P-28 (P2, VW-503/504/671) standalone verification: 8 positive + 12 negative cases.
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import {
++  B25P28_MERGE_DEPENDENCY,
++  runCrossDomainBudgetPass,
++  runBudgetAblationABA,
++} from './b25p28_budget_ablation.mjs';
++
++// ---- 8 POSITIVE CASES ----
++test('P1: OFF pass uses exact 12 tris per brick and 0 join tris', () => {
++  const off = runCrossDomainBudgetPass({ craftEnabled: false, brickCount: 8 });
++  assert.equal(off.lodTris, 8 * 12);
++  assert.equal(off.joinTris, 0);
++  assert.equal(off.materialRowCount, 0);
++  assert.equal(off.mergeDependency, B25P28_MERGE_DEPENDENCY);
++});
++
++test('P2: ON pass increases real triCount and bufferBytes over OFF', () => {
++  const aba = runBudgetAblationABA({ brickCount: 8, budgetMaxTris: 2000 });
++  assert.ok(aba.deltaTris > 0);
++  assert.ok(aba.deltaBytes > 0);
++  assert.equal(aba.onB.materialRowCount, 10);
++});
++
++test('P3: A-B-A ablation restores exact tris, bytes, and contact count', () => {
++  const aba = runBudgetAblationABA({ brickCount: 12, budgetMaxTris: 2000 });
++  assert.equal(aba.exactRestoreABA, true);
++  assert.equal(aba.offA.totalTris, aba.offA2.totalTris);
++  assert.equal(aba.offA.totalBytes, aba.offA2.totalBytes);
++});
++
++test('P4: sourceIds are preserved identically across OFF -> ON -> OFF', () => {
++  const aba = runBudgetAblationABA({ brickCount: 10, budgetMaxTris: 2000 });
++  assert.equal(aba.exactSourcePreserved, true);
++  assert.equal(aba.onB.sourceCount, 10);
++});
++
++test('P5: tight budget triggers honest downgrade instead of deleting sourceIds', () => {
++  const on = runCrossDomainBudgetPass({ craftEnabled: true, brickCount: 10, budgetMaxTris: 120 });
++  assert.ok(on.budgetDowngradeCount > 0);
++  assert.equal(on.sourceCount, 10);
++  assert.equal(on.lodTris, 120);
++});
++
++test('P6: contactPairCount matches adjacent brick chain (N - 1)', () => {
++  const res = runCrossDomainBudgetPass({ craftEnabled: true, brickCount: 6, budgetMaxTris: 2000 });
++  assert.equal(res.contactPairCount, 5);
++});
++
++test('P7: elapsedMs timings are finite non-negative numbers (no FPS)', () => {
++  const aba = runBudgetAblationABA({ brickCount: 8 });
++  assert.ok(Number.isFinite(aba.offA.elapsedMs) && aba.offA.elapsedMs >= 0);
++  assert.ok(Number.isFinite(aba.onB.elapsedMs) && aba.onB.elapsedMs >= 0);
++  assert.ok(Number.isFinite(aba.offA2.elapsedMs) && aba.offA2.elapsedMs >= 0);
++});
++
++test('P8: open L-shape wall join produces fewer joinTris than closed loop', () => {
++  const lRes = runCrossDomainBudgetPass({
++    craftEnabled: true,
++    brickCount: 4,
++    wallPoints: [[0, 0], [4, 0], [4, 4]],
++    wallClosed: false,
++  });
++  const loopRes = runCrossDomainBudgetPass({
++    craftEnabled: true,
++    brickCount: 4,
++    wallPoints: [[0, 0], [4, 0], [4, 4], [0, 4]],
++    wallClosed: true,
++  });
++  assert.ok(loopRes.joinTris > lRes.joinTris);
++});
++
++// ---- 12 NEGATIVE CASES ----
++test('N1: rejects non-boolean craftEnabled', () => {
++  assert.throws(() => runCrossDomainBudgetPass({ craftEnabled: 'yes' }), /INVALID_CRAFT_ENABLED/);
++});
++test('N2: rejects missing craftEnabled', () => {
++  assert.throws(() => runCrossDomainBudgetPass({}), /INVALID_CRAFT_ENABLED/);
++});
++test('N3: rejects brickCount < 2', () => {
++  assert.throws(() => runCrossDomainBudgetPass({ craftEnabled: false, brickCount: 1 }), /INVALID_BRICK_COUNT/);
++});
++test('N4: rejects brickCount > 1024', () => {
++  assert.throws(() => runCrossDomainBudgetPass({ craftEnabled: false, brickCount: 2000 }), /INVALID_BRICK_COUNT/);
++});
++test('N5: rejects non-integer brickCount', () => {
++  assert.throws(() => runCrossDomainBudgetPass({ craftEnabled: false, brickCount: 3.5 }), /INVALID_BRICK_COUNT/);
++});
++test('N6: rejects negative nearMaxDistM', () => {
++  assert.throws(() => runCrossDomainBudgetPass({ craftEnabled: false, nearMaxDistM: -2 }), /INVALID_NEAR_MAX_DIST_M/);
++});
++test('N7: rejects NaN nearMaxDistM', () => {
++  assert.throws(() => runCrossDomainBudgetPass({ craftEnabled: false, nearMaxDistM: Number.NaN }), /INVALID_NEAR_MAX_DIST_M/);
++});
++test('N8: rejects budgetMaxTris below base brick tris', () => {
++  assert.throws(() => runCrossDomainBudgetPass({ craftEnabled: false, brickCount: 10, budgetMaxTris: 100 }), /INVALID_BUDGET_MAX_TRIS/);
++});
++test('N9: rejects non-integer budgetMaxTris', () => {
++  assert.throws(() => runCrossDomainBudgetPass({ craftEnabled: false, brickCount: 4, budgetMaxTris: 50.5 }), /INVALID_BUDGET_MAX_TRIS/);
++});
++test('N10: rejects wallPoints with fewer than 3 vertices', () => {
++  assert.throws(() => runCrossDomainBudgetPass({ craftEnabled: true, wallPoints: [[0, 0], [1, 0]] }), /INVALID_WALL_POINTS/);
++});
++test('N11: rejects non-array wallPoints', () => {
++  assert.throws(() => runCrossDomainBudgetPass({ craftEnabled: true, wallPoints: null }), /INVALID_WALL_POINTS/);
++});
++test('N12: ablation propagates invalid brickCount cleanly', () => {
++  assert.throws(() => runBudgetAblationABA({ brickCount: 0 }), /INVALID_BRICK_COUNT/);
++});
+-- 
+2.39.5
+

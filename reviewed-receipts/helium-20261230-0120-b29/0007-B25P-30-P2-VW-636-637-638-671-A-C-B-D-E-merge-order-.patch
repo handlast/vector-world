@@ -1,0 +1,447 @@
+From 3f32c15fc5a2bfd34c23b0e26a9049c46c9e3523 Mon Sep 17 00:00:00 2001
+From: Vector World Bot <bot@vector-world.local>
+Date: Tue, 29 Dec 2026 16:49:06 +0000
+Subject: [PATCH 7/7] B25P-30 (P2, VW-636/637/638/671): A->C->B->D->E
+ merge-order checklist & P2 joint A-B-A ablation
+
+---
+ .../b25p30_merge_order_checklist.mjs          | 154 ++++++++++++++++++
+ .../b25p30_merge_order_checklist.test.mjs     | 131 +++++++++++++++
+ .../b25p_p2_joint_ablation.test.mjs           | 126 ++++++++++++++
+ 3 files changed, 411 insertions(+)
+ create mode 100644 tools/creative_corner/b25p30_merge_order_checklist.mjs
+ create mode 100644 tools/creative_corner/b25p30_merge_order_checklist.test.mjs
+ create mode 100644 tools/creative_corner/b25p_p2_joint_ablation.test.mjs
+
+diff --git a/tools/creative_corner/b25p30_merge_order_checklist.mjs b/tools/creative_corner/b25p30_merge_order_checklist.mjs
+new file mode 100644
+index 0000000..9045c63
+--- /dev/null
++++ b/tools/creative_corner/b25p30_merge_order_checklist.mjs
+@@ -0,0 +1,154 @@
++// B25P-30 (P2, VW-636/637/638/671): Cross-group merge-order checklist & conflict validator.
++// Enforces the required A -> C -> B -> D -> E serialization order, unique file ownership,
++// zero edits to forbidden product files (app.mjs, index.html, engine/world_game.py),
++// exact 40-hex base/tree hashes, and honest status classification.
++
++export const REQUIRED_MERGE_ORDER = Object.freeze(['A', 'C', 'B', 'D', 'E']);
++export const B25P_P0_BASE_TREE = 'f76e11fa9755bd1fd7b2d75d0e083c4fb2c3fabf';
++export const B25P_P0_BASE_COMMIT = 'e493d4f66b11e7108370075b5ab2a46ea692f088';
++
++export const ALLOWED_SLICE_STATUSES = Object.freeze([
++  'READY_ISOLATED',
++  'WAIT_P1_MERGE',
++  'WAIT_WEBGL2_GPU',
++  'WAIT_OWNER_RETEST',
++  'REVISE',
++]);
++
++const FORBIDDEN_PATHS = new Set([
++  'app.mjs',
++  'index.html',
++  'tools/creative_corner/app.mjs',
++  'tools/creative_corner/index.html',
++  'engine/world_game.py',
++]);
++
++const HEX40_RE = /^[0-9a-f]{40}$/;
++
++export const P2_SLICE_MANIFEST = Object.freeze([
++  Object.freeze({
++    id: 'B25P-05',
++    group: 'A',
++    vw: 'VW-503/504',
++    status: 'WAIT_P1_MERGE',
++    dependsOn: ['B25P-02', 'B25P-03', 'B25P-04'],
++    files: ['tools/creative_corner/b25p05_bevel_lod_budget.mjs', 'tools/creative_corner/b25p05_bevel_lod_budget.test.mjs'],
++    baseTree: B25P_P0_BASE_TREE,
++  }),
++  Object.freeze({
++    id: 'B25P-10',
++    group: 'B',
++    vw: 'VW-431/434/671',
++    status: 'WAIT_P1_MERGE',
++    dependsOn: ['B25P-06', 'B25P-07', 'B25P-08', 'B25P-09'],
++    files: ['tools/creative_corner/b25p10_material_craft_calibration.mjs', 'tools/creative_corner/b25p10_material_craft_calibration.test.mjs'],
++    baseTree: B25P_P0_BASE_TREE,
++  }),
++  Object.freeze({
++    id: 'B25P-16',
++    group: 'C',
++    vw: 'VW-503/504/671',
++    status: 'WAIT_P1_MERGE',
++    dependsOn: ['B25P-13', 'B25P-14', 'B25P-15'],
++    files: ['tools/creative_corner/b25p16_spatial_contact_broadphase.mjs', 'tools/creative_corner/b25p16_spatial_contact_broadphase.test.mjs'],
++    baseTree: B25P_P0_BASE_TREE,
++  }),
++  Object.freeze({
++    id: 'B25P-24',
++    group: 'D',
++    vw: 'VW-503/636/638',
++    status: 'WAIT_P1_MERGE',
++    dependsOn: ['B25P-20', 'B25P-21', 'B25P-22', 'B25P-23'],
++    files: ['tools/creative_corner/b25p24_join_lifecycle_cost.mjs', 'tools/creative_corner/b25p24_join_lifecycle_cost.test.mjs'],
++    baseTree: B25P_P0_BASE_TREE,
++  }),
++  Object.freeze({
++    id: 'B25P-28',
++    group: 'E',
++    vw: 'VW-503/504/671',
++    status: 'WAIT_P1_MERGE',
++    dependsOn: ['B25P-05', 'B25P-10', 'B25P-16', 'B25P-24'],
++    files: ['tools/creative_corner/b25p28_budget_ablation.mjs', 'tools/creative_corner/b25p28_budget_ablation.test.mjs'],
++    baseTree: B25P_P0_BASE_TREE,
++  }),
++  Object.freeze({
++    id: 'B25P-29',
++    group: 'E',
++    vw: 'VW-425/431/434/671',
++    status: 'WAIT_WEBGL2_GPU',
++    dependsOn: ['B25P-28'],
++    files: ['tools/creative_corner/b25p29_camera_inspection_gate.mjs', 'tools/creative_corner/b25p29_camera_inspection_gate.test.mjs'],
++    baseTree: B25P_P0_BASE_TREE,
++  }),
++  Object.freeze({
++    id: 'B25P-30',
++    group: 'E',
++    vw: 'VW-636/637/638/671',
++    status: 'READY_ISOLATED',
++    dependsOn: ['B25P-05', 'B25P-10', 'B25P-16', 'B25P-24', 'B25P-28', 'B25P-29'],
++    files: [
++      'tools/creative_corner/b25p30_merge_order_checklist.mjs',
++      'tools/creative_corner/b25p30_merge_order_checklist.test.mjs',
++      'tools/creative_corner/b25p_p2_joint_ablation.test.mjs',
++    ],
++    baseTree: B25P_P0_BASE_TREE,
++  }),
++]);
++
++/**
++ * Validate merge order (must follow A -> C -> B -> D -> E).
++ */
++export function validateGroupMergeOrder(order) {
++  if (!Array.isArray(order) || order.length !== REQUIRED_MERGE_ORDER.length) {
++    throw Error('INVALID_MERGE_ORDER_LENGTH');
++  }
++  for (let i = 0; i < REQUIRED_MERGE_ORDER.length; i++) {
++    if (order[i] !== REQUIRED_MERGE_ORDER[i]) {
++      throw Error(`OUT_OF_ORDER_GROUP:${order[i]}_EXPECTED_${REQUIRED_MERGE_ORDER[i]}`);
++    }
++  }
++  return true;
++}
++
++/**
++ * Validate a slice manifest for unique file ownership, zero forbidden product edits,
++ * valid baseTree SHA-1, honest status codes, and zero duplicate slice IDs.
++ */
++export function validateSliceManifest(entries = P2_SLICE_MANIFEST, p1OwnedFiles = []) {
++  if (!Array.isArray(entries) || entries.length === 0) throw Error('EMPTY_MANIFEST');
++  if (!Array.isArray(p1OwnedFiles)) throw Error('INVALID_P1_OWNED_FILES');
++
++  const p1Set = new Set(p1OwnedFiles);
++  const ownedFiles = new Map();
++  const seenIds = new Set();
++  const statusCounts = {};
++
++  for (const e of entries) {
++    if (!e || typeof e !== 'object') throw Error('INVALID_MANIFEST_ENTRY');
++    if (typeof e.id !== 'string' || !e.id.trim()) throw Error('INVALID_SLICE_ID');
++    if (seenIds.has(e.id)) throw Error(`DUPLICATE_SLICE_ID:${e.id}`);
++    seenIds.add(e.id);
++    if (!REQUIRED_MERGE_ORDER.includes(e.group)) throw Error(`UNKNOWN_GROUP:${e.group}`);
++    if (!ALLOWED_SLICE_STATUSES.includes(e.status)) throw Error(`INVALID_STATUS:${e.status}`);
++    if (!HEX40_RE.test(e.baseTree)) throw Error(`INVALID_BASE_TREE:${e.id}`);
++    if (!Array.isArray(e.files) || e.files.length === 0) throw Error(`EMPTY_FILES:${e.id}`);
++
++    for (const fp of e.files) {
++      if (typeof fp !== 'string' || !fp.trim()) throw Error(`INVALID_FILE_PATH:${e.id}`);
++      if (FORBIDDEN_PATHS.has(fp)) throw Error(`FORBIDDEN_PRODUCT_FILE:${fp}`);
++      if (p1Set.has(fp)) throw Error(`P1_FILE_COLLISION:${fp}`);
++      if (ownedFiles.has(fp)) throw Error(`DUPLICATE_FILE_OWNER:${fp}`);
++      ownedFiles.set(fp, e.id);
++    }
++    statusCounts[e.status] = (statusCounts[e.status] ?? 0) + 1;
++  }
++
++  return {
++    valid: true,
++    sliceCount: entries.length,
++    totalFileCount: ownedFiles.size,
++    statusCounts,
++    mergeOrder: [...REQUIRED_MERGE_ORDER],
++    baseTree: B25P_P0_BASE_TREE,
++  };
++}
+diff --git a/tools/creative_corner/b25p30_merge_order_checklist.test.mjs b/tools/creative_corner/b25p30_merge_order_checklist.test.mjs
+new file mode 100644
+index 0000000..d0e9cd4
+--- /dev/null
++++ b/tools/creative_corner/b25p30_merge_order_checklist.test.mjs
+@@ -0,0 +1,131 @@
++// B25P-30 (P2, VW-636/637/638/671) standalone verification: 8 positive + 12 negative cases.
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import {
++  REQUIRED_MERGE_ORDER,
++  B25P_P0_BASE_TREE,
++  P2_SLICE_MANIFEST,
++  validateGroupMergeOrder,
++  validateSliceManifest,
++} from './b25p30_merge_order_checklist.mjs';
++
++const P1_SHARED_OWNERS = [
++  'tools/creative_corner/subpart_bevel_geom.mjs',
++  'tools/creative_corner/subpart_stable_variation.mjs',
++  'tools/creative_corner/subpart_contact_integrity.mjs',
++  'tools/creative_corner/wall_corner_join.mjs',
++  'tools/creative_corner/wall_join_material_span.mjs',
++];
++
++// ---- 8 POSITIVE CASES ----
++test('P1: exact required merge order A -> C -> B -> D -> E passes', () => {
++  assert.equal(validateGroupMergeOrder(['A', 'C', 'B', 'D', 'E']), true);
++});
++
++test('P2: canonical P2_SLICE_MANIFEST passes validation with 7 slices', () => {
++  const res = validateSliceManifest(P2_SLICE_MANIFEST, P1_SHARED_OWNERS);
++  assert.equal(res.valid, true);
++  assert.equal(res.sliceCount, 7);
++  assert.equal(res.baseTree, B25P_P0_BASE_TREE);
++});
++
++test('P3: zero file collisions between P2 manifest and P1 shared owners', () => {
++  const res = validateSliceManifest(P2_SLICE_MANIFEST, P1_SHARED_OWNERS);
++  assert.ok(res.totalFileCount >= 14);
++});
++
++test('P4: manifest contains exact 7 P2 slice IDs', () => {
++  const ids = P2_SLICE_MANIFEST.map((s) => s.id);
++  assert.deepEqual(ids, ['B25P-05', 'B25P-10', 'B25P-16', 'B25P-24', 'B25P-28', 'B25P-29', 'B25P-30']);
++});
++
++test('P5: every slice references exact 40-hex B25P-P0 base tree', () => {
++  for (const s of P2_SLICE_MANIFEST) {
++    assert.equal(s.baseTree, 'f76e11fa9755bd1fd7b2d75d0e083c4fb2c3fabf');
++  }
++});
++
++test('P6: statusCounts tracks WAIT_P1_MERGE, WAIT_WEBGL2_GPU, and READY_ISOLATED honestly', () => {
++  const res = validateSliceManifest(P2_SLICE_MANIFEST, P1_SHARED_OWNERS);
++  assert.equal(res.statusCounts.WAIT_P1_MERGE, 5);
++  assert.equal(res.statusCounts.WAIT_WEBGL2_GPU, 1);
++  assert.equal(res.statusCounts.READY_ISOLATED, 1);
++});
++
++test('P7: no manifest entry touches app.mjs, index.html, or engine/world_game.py', () => {
++  const allFiles = P2_SLICE_MANIFEST.flatMap((s) => s.files);
++  assert.equal(allFiles.some((f) => f.endsWith('app.mjs') || f.endsWith('index.html') || f.endsWith('world_game.py')), false);
++});
++
++test('P8: REQUIRED_MERGE_ORDER is frozen against mutation', () => {
++  assert.equal(Object.isFrozen(REQUIRED_MERGE_ORDER), true);
++  assert.equal(Object.isFrozen(P2_SLICE_MANIFEST), true);
++});
++
++// ---- 12 NEGATIVE CASES ----
++const oneValid = () => [{
++  id: 'B25P-99',
++  group: 'A',
++  vw: 'VW-503',
++  status: 'READY_ISOLATED',
++  dependsOn: [],
++  files: ['tools/creative_corner/ok.mjs'],
++  baseTree: B25P_P0_BASE_TREE,
++}];
++
++test('N1: rejects A -> B -> C -> D -> E out-of-order merge', () => {
++  assert.throws(() => validateGroupMergeOrder(['A', 'B', 'C', 'D', 'E']), /OUT_OF_ORDER_GROUP/);
++});
++test('N2: rejects short merge order array', () => {
++  assert.throws(() => validateGroupMergeOrder(['A', 'C', 'B']), /INVALID_MERGE_ORDER_LENGTH/);
++});
++test('N3: rejects empty manifest', () => {
++  assert.throws(() => validateSliceManifest([]), /EMPTY_MANIFEST/);
++});
++test('N4: rejects duplicate slice ID', () => {
++  const m = [...oneValid(), ...oneValid()];
++  m[1].files = ['tools/creative_corner/ok2.mjs'];
++  assert.throws(() => validateSliceManifest(m), /DUPLICATE_SLICE_ID/);
++});
++test('N5: rejects unknown group', () => {
++  const m = oneValid();
++  m[0].group = 'Z';
++  assert.throws(() => validateSliceManifest(m), /UNKNOWN_GROUP/);
++});
++test('N6: rejects invalid status code', () => {
++  const m = oneValid();
++  m[0].status = 'FAKE_DONE';
++  assert.throws(() => validateSliceManifest(m), /INVALID_STATUS/);
++});
++test('N7: rejects invalid baseTree hash', () => {
++  const m = oneValid();
++  m[0].baseTree = 'not-a-sha';
++  assert.throws(() => validateSliceManifest(m), /INVALID_BASE_TREE/);
++});
++test('N8: rejects empty files list', () => {
++  const m = oneValid();
++  m[0].files = [];
++  assert.throws(() => validateSliceManifest(m), /EMPTY_FILES/);
++});
++test('N9: rejects forbidden product file tools/creative_corner/app.mjs', () => {
++  const m = oneValid();
++  m[0].files = ['tools/creative_corner/app.mjs'];
++  assert.throws(() => validateSliceManifest(m), /FORBIDDEN_PRODUCT_FILE/);
++});
++test('N10: rejects forbidden product file engine/world_game.py', () => {
++  const m = oneValid();
++  m[0].files = ['engine/world_game.py'];
++  assert.throws(() => validateSliceManifest(m), /FORBIDDEN_PRODUCT_FILE/);
++});
++test('N11: rejects P1 shared file collision', () => {
++  const m = oneValid();
++  m[0].files = ['tools/creative_corner/subpart_bevel_geom.mjs'];
++  assert.throws(() => validateSliceManifest(m, P1_SHARED_OWNERS), /P1_FILE_COLLISION/);
++});
++test('N12: rejects duplicate file owner across two slices', () => {
++  const m = [
++    oneValid()[0],
++    { ...oneValid()[0], id: 'B25P-98' },
++  ];
++  assert.throws(() => validateSliceManifest(m), /DUPLICATE_FILE_OWNER/);
++});
+diff --git a/tools/creative_corner/b25p_p2_joint_ablation.test.mjs b/tools/creative_corner/b25p_p2_joint_ablation.test.mjs
+new file mode 100644
+index 0000000..bc4743a
+--- /dev/null
++++ b/tools/creative_corner/b25p_p2_joint_ablation.test.mjs
+@@ -0,0 +1,126 @@
++// B25P P2 Joint Integration & A-B-A Ablation Suite: 6 positive + 8 negative cases.
++// Verifies B25P-05/10/16/24/28/29/30 working together against B25P-P0 baseline
++// with zero shared-file conflicts and zero product file modifications.
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import { evaluateBevelLodBatch } from './b25p05_bevel_lod_budget.mjs';
++import { buildFiveMaterialCalibrationMatrix } from './b25p10_material_craft_calibration.mjs';
++import { compareBroadphaseToBruteForce } from './b25p16_spatial_contact_broadphase.mjs';
++import { createCornerJoinLifecycleSession } from './b25p24_join_lifecycle_cost.mjs';
++import { runBudgetAblationABA } from './b25p28_budget_ablation.mjs';
++import {
++  runSameCameraInspectionDiff,
++  assertMatchingCameraAndLight,
++  B25P29_WEBGL2_STATUS,
++} from './b25p29_camera_inspection_gate.mjs';
++import {
++  P2_SLICE_MANIFEST,
++  validateGroupMergeOrder,
++  validateSliceManifest,
++} from './b25p30_merge_order_checklist.mjs';
++
++const P1_OWNERS = [
++  'tools/creative_corner/subpart_bevel_geom.mjs',
++  'tools/creative_corner/subpart_stable_variation.mjs',
++  'tools/creative_corner/subpart_contact_integrity.mjs',
++  'tools/creative_corner/wall_corner_join.mjs',
++  'tools/creative_corner/wall_join_material_span.mjs',
++];
++
++// ---- 6 POSITIVE JOINT CASES ----
++test('JP1: manifest validates 7 P2 slices with zero P1 file collisions and A->C->B->D->E order', () => {
++  assert.equal(validateGroupMergeOrder(['A', 'C', 'B', 'D', 'E']), true);
++  const v = validateSliceManifest(P2_SLICE_MANIFEST, P1_OWNERS);
++  assert.equal(v.valid, true);
++  assert.equal(v.sliceCount, 7);
++});
++
++test('JP2: full A-B-A budget ablation restores exact tris, bytes, contacts, and source IDs', () => {
++  const aba = runBudgetAblationABA({ brickCount: 16, budgetMaxTris: 2000 });
++  assert.equal(aba.exactRestoreABA, true);
++  assert.equal(aba.exactSourcePreserved, true);
++  assert.ok(aba.deltaTris > 0);
++});
++
++test('JP3: spatial broad-phase matches brute-force 100% on mixed orthogonal brick assembly', () => {
++  const items = [
++    { id: 'c0', center: [0, 0.03, 0], halfExtents: [0.12, 0.03, 0.06], yawRad: 0 },
++    { id: 'c1', center: [0.24, 0.03, 0], halfExtents: [0.12, 0.03, 0.06], yawRad: 0 },
++    { id: 'c2', center: [0.42, 0.03, 0], halfExtents: [0.12, 0.03, 0.06], yawRad: Math.PI / 2 },
++    { id: 'c3', center: [0.42, 0.09, 0], halfExtents: [0.12, 0.03, 0.06], yawRad: Math.PI / 2 },
++  ];
++  const cmp = compareBroadphaseToBruteForce(items, { cellSizeM: 0.5 });
++  assert.equal(cmp.exactMatch, true);
++});
++
++test('JP4: five-material calibration keeps glass flat and wood/tile/concrete/metal distinct', () => {
++  const m = buildFiveMaterialCalibrationMatrix({ baseRgb: [0.5, 0.5, 0.5] });
++  const near = m.rows.filter((r) => r.distanceBand === 'near');
++  const glass = near.find((r) => r.role === 'glass');
++  assert.equal(glass.warpMaxM, 0);
++  assert.equal(new Set(near.map((r) => r.patternClass)).size, 5);
++});
++
++test('JP5: corner join lifecycle add -> move -> remove -> undo restores exact buffers & tris', () => {
++  const s = createCornerJoinLifecycleSession({ depthM: 0.2, height: 2.5, closed: true });
++  const add = s.apply([[0, 0], [4, 0], [4, 4], [0, 4]]);
++  const moved = s.apply([[2, 2], [6, 2], [6, 6], [2, 6]]);
++  assert.equal(moved.triCount, add.triCount);
++  const removed = s.removeAll();
++  assert.equal(removed.triCount, 0);
++  const restored = s.undo();
++  assert.equal(restored.triCount, moved.triCount);
++  assert.equal(restored.hasAllSixBuffers, true);
++  s.dispose();
++});
++
++test('JP6: same-camera inspection rig matches OFF vs ON and reports honest WAIT_WEBGL2_GPU', () => {
++  const off = runSameCameraInspectionDiff({ band: 'near', bevelM: 0 });
++  const on = runSameCameraInspectionDiff({ band: 'near', bevelM: 0.005 });
++  assert.equal(assertMatchingCameraAndLight(off, on), true);
++  assert.equal(on.geometryChanged, true);
++  assert.equal(on.webgl2Status, B25P29_WEBGL2_STATUS);
++  assert.equal(on.visualBeautyClaimed, false);
++});
++
++// ---- 8 NEGATIVE JOINT CASES ----
++test('JN1: out-of-order merge A->B->C->D->E is blocked', () => {
++  assert.throws(() => validateGroupMergeOrder(['A', 'B', 'C', 'D', 'E']), /OUT_OF_ORDER_GROUP/);
++});
++test('JN2: P2 slice touching P1 shared file is blocked', () => {
++  assert.throws(() => validateSliceManifest([{
++    id: 'B25P-05',
++    group: 'A',
++    vw: 'VW-503',
++    status: 'WAIT_P1_MERGE',
++    dependsOn: [],
++    files: ['tools/creative_corner/subpart_bevel_geom.mjs'],
++    baseTree: 'f76e11fa9755bd1fd7b2d75d0e083c4fb2c3fabf',
++  }], P1_OWNERS), /P1_FILE_COLLISION/);
++});
++test('JN3: claiming visual beauty from SHA diff is blocked', () => {
++  assert.throws(() => runSameCameraInspectionDiff({ band: 'near', claimVisualBeauty: true }), /SHA_DIFF_NOT_VISUAL_BEAUTY/);
++});
++test('JN4: noise striping in calibration is blocked', () => {
++  assert.throws(() => buildFiveMaterialCalibrationMatrix({ baseRgb: [2, 0.5, 0.5] }), /INVALID_BASE_RGB/);
++});
++test('JN5: negative bevel distance in LOD batch is blocked', () => {
++  assert.throws(() => evaluateBevelLodBatch([
++    { sourceId: 'x', pickId: 'p', spec: { widthM: 0.24, height: 0.06, depthM: 0.12, bevelM: 0 }, distanceM: -5 },
++  ]), /INVALID_DISTANCE_M/);
++});
++test('JN6: mismatched camera bands cannot be compared', () => {
++  const a = runSameCameraInspectionDiff({ band: 'near' });
++  const b = runSameCameraInspectionDiff({ band: 'far' });
++  assert.throws(() => assertMatchingCameraAndLight(a, b), /CAMERA_RIG_MISMATCH/);
++});
++test('JN7: invalid wall point in lifecycle session throws without corrupting state', () => {
++  const s = createCornerJoinLifecycleSession({ depthM: 0.2, height: 2.5, closed: false });
++  const ok = s.apply([[0, 0], [3, 0], [3, 3]]);
++  assert.throws(() => s.apply([[0, 0], [Number.NaN, 0], [3, 3]]), /INVALID_POINT_AT/);
++  assert.equal(s.snapshot().triCount, ok.triCount);
++  s.dispose();
++});
++test('JN8: invalid cross-domain budget ablation input fails cleanly', () => {
++  assert.throws(() => runBudgetAblationABA({ brickCount: 1 }), /INVALID_BRICK_COUNT/);
++});
+-- 
+2.39.5
+

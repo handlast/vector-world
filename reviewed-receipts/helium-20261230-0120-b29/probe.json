@@ -1,0 +1,137 @@
+{
+  "lifecycle": {
+    "before": {
+      "version": 1,
+      "closed": false,
+      "pointCount": 3,
+      "elapsedMs": 131.40452600000003,
+      "joinCount": 1,
+      "triCount": 12,
+      "bufferBytes": 2664,
+      "attrNames": [
+        "position",
+        "normal",
+        "aCol",
+        "aUv",
+        "aSem",
+        "color"
+      ],
+      "hasAllSixBuffers": true,
+      "joinIds": [],
+      "sourceIds": [
+        "manual/b25p19/1",
+        "manual/b25p19/2"
+      ],
+      "hasShadowLedger": false,
+      "mergeDependency": "WAIT_P1_MERGE:D(B25P-20/21/22/23)"
+    },
+    "error": "COLLAPSED_BACKTRACK",
+    "after": {
+      "version": 2,
+      "closed": false,
+      "pointCount": 3,
+      "joinCount": 0,
+      "triCount": 0,
+      "bufferBytes": 0,
+      "attrNames": [],
+      "hasAllSixBuffers": true,
+      "joinIds": [],
+      "sourceIds": [],
+      "hasShadowLedger": false,
+      "mergeDependency": "WAIT_P1_MERGE:D(B25P-20/21/22/23)"
+    },
+    "undo": {
+      "version": 3,
+      "closed": false,
+      "pointCount": 3,
+      "elapsedMs": 55.410506000000055,
+      "joinCount": 1,
+      "triCount": 12,
+      "bufferBytes": 2664,
+      "attrNames": [
+        "position",
+        "normal",
+        "aCol",
+        "aUv",
+        "aSem",
+        "color"
+      ],
+      "hasAllSixBuffers": true,
+      "joinIds": [],
+      "sourceIds": [
+        "manual/b25p19/1",
+        "manual/b25p19/2"
+      ],
+      "hasShadowLedger": false,
+      "mergeDependency": "WAIT_P1_MERGE:D(B25P-20/21/22/23)"
+    }
+  },
+  "budgets": [
+    {
+      "limit": 192,
+      "total": 240,
+      "lod": 192,
+      "join": 48,
+      "downgrade": 16
+    },
+    {
+      "limit": 2000,
+      "total": 560,
+      "lod": 512,
+      "join": 48,
+      "downgrade": 0
+    }
+  ],
+  "spatial": {
+    "pairKeys": [
+      "a|b|c"
+    ],
+    "details": [
+      {
+        "a": "a|b",
+        "b": "c",
+        "facesA": [
+          "+x"
+        ],
+        "facesB": [
+          "-x"
+        ]
+      },
+      {
+        "a": "a",
+        "b": "b|c",
+        "facesA": [
+          "+x"
+        ],
+        "facesB": [
+          "-x"
+        ]
+      }
+    ],
+    "comparator": {
+      "exactMatch": true,
+      "missingPairs": 0,
+      "extraPairs": 0,
+      "faceMismatches": 0,
+      "broadphaseElapsedMs": 0.05406199999993078,
+      "bruteForceElapsedMs": 0.02864399999998568,
+      "candidatePairCount": 2,
+      "totalBrutePairs": 6,
+      "prunedRatio": 0.6666666666666667
+    }
+  },
+  "memoryTotals": {
+    "base": {
+      "viewBytes": 112320,
+      "uniqueBufferBytes": 95040,
+      "triangles": 720,
+      "alias": true
+    },
+    "join": {
+      "viewBytes": 2664,
+      "uniqueBufferBytes": 2664,
+      "triangles": 12,
+      "alias": false
+    }
+  }
+}

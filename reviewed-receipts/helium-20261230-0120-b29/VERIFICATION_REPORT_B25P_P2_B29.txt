@@ -1,0 +1,76 @@
+Vector World Batch 29 — B25P P2 Parallel Prerequisite Slices (Isolated Delivery)
+Date: 2026-12-29
+Task brief: handlast/agent-briefs main @ 69d8ff1 (batches/helium-b25-prerequisite-parallel-30-20261230-0016.md)
+Baseline (Batch 27 / B25P-P0):
+  BASE_COMMIT: e493d4f66b11e7108370075b5ab2a46ea692f088
+  BASE_TREE:   f76e11fa9755bd1fd7b2d75d0e083c4fb2c3fabf
+Candidate (7 standalone additive patches, zero edits to existing/shared files):
+  SRC_HEAD:    3f32c15fc5a2bfd34c23b0e26a9049c46c9e3523
+  REPLAY_TREE: 753940eb2802078b140d8a86511a563a75ad15e6
+  TREE_MATCH:  OK
+  ROLLBACK_TREE: f76e11fa9755bd1fd7b2d75d0e083c4fb2c3fabf
+  ROUNDTRIP_INDEX_MATCH: OK
+
+Concurrency & Anti-Conflict Guardrail:
+- All 7 patches ONLY add new isolated files (tools/creative_corner/b25p*.mjs and *.test.mjs).
+- Zero edits to shared P1 files (subpart_bevel_geom.mjs, subpart_stable_variation.mjs, subpart_contact_integrity.mjs, wall_corner_join.mjs, wall_join_material_span.mjs).
+- Zero edits to product main, app.mjs, index.html, or engine/world_game.py.
+- Zero git push, zero remote branch/PR creation.
+- Required downstream merge order: A -> C -> B -> D -> E.
+
+Patches (7 standalone .patch files, total 98287 bytes):
+0001-B25P-05-P2-VW-503-504-bevel-LOD-triangle-budget-cont.patch
+  SHA256: c32d61e4505b81e5ef61c35114c076c8452592871f1d2993627764786654e2f1
+0002-B25P-10-P2-VW-431-434-671-five-material-craft-calibr.patch
+  SHA256: 0318f1d4977f5eccc653c3a12e60f224e28049f1ac108bf084c3a75c17c1d1ef
+0003-B25P-16-P2-VW-503-504-671-spatial-hash-broad-phase-c.patch
+  SHA256: 857ac08951b5fcab398d0d152e43d7c8a9c0f688e8839256a342995b567efe85
+0004-B25P-24-P2-VW-503-636-638-corner-join-lifecycle-loca.patch
+  SHA256: d0c0849b882df812bf207ab927b3b02ac761495f1904fb5bb40c9525e6b399fc
+0005-B25P-28-P2-VW-503-504-671-cross-domain-A-D-memory-tr.patch
+  SHA256: 93ac821c3a03f5c8be4f139328311d8e8bf12d111aacd5a979fef2b13b9f16de
+0006-B25P-29-P2-VW-425-431-434-671-same-camera-near-mid-f.patch
+  SHA256: 577f0fd22264b5985c4ebe713fa9ddcee97f28e551d272fef7e62767526e95da
+0007-B25P-30-P2-VW-636-637-638-671-A-C-B-D-E-merge-order-.patch
+  SHA256: 408a177139197f9d41e4ddfaf1b808629e0c523a2874956b0b1462d371d14969
+
+6-Step Verification Gate (vector-world-proof) Summary:
+- Runtime: Node v18.20.4 + --loader ./tools/vw138_three_loader.mjs (vendored Three.js r180)
+- New P2 suites (8 files): 154/154 PASS in 4300.580526 ms
+  * B25P-05 (VW-503/504):     8 pos + 12 neg PASS — Status: WAIT_P1_MERGE:A(B25P-02/03/04)
+  * B25P-10 (VW-431/434/671): 8 pos + 12 neg PASS — Status: WAIT_P1_MERGE:B(B25P-06/07/08/09)
+  * B25P-16 (VW-503/504/671): 8 pos + 12 neg PASS — Status: WAIT_P1_MERGE:C(B25P-13/14/15)
+  * B25P-24 (VW-503/636/638): 8 pos + 12 neg PASS — Status: WAIT_P1_MERGE:D(B25P-20/21/22/23)
+  * B25P-28 (VW-503/504/671): 8 pos + 12 neg PASS — Status: WAIT_P1_MERGE:A+B+C+D
+  * B25P-29 (VW-425/431/434/671): 8 pos + 12 neg PASS — Status: WAIT_WEBGL2_GPU
+  * B25P-30 (VW-636/637/638/671): 8 pos + 12 neg PASS — Status: READY_ISOLATED
+  * P2 Joint Ablation:        6 pos +  8 neg PASS — Status: PASS (isolated)
+- Clean-replay regression (P0 + P2, 13 suites): 288/288 PASS in 6284.02773 ms
+- Real root-cause bug caught & fixed during self-verification:
+  * evaluateBevelLodBatch originally allowed brick 0 to consume bevel triangles without reserving 12 base tris per remaining item (180 != 120 on tight budget). Fixed by reserving (items.length - 1 - i) * 12 tris.
+
+Measured Real Evidence (all timings in ms):
+- B25P-28 A-B-A Ablation (16 bricks + closed quad wall join, budgetMaxTris=2000):
+  * OFF (A):  192 tris, 28800 bytes, 8.147 ms
+  * ON  (B):  560 tris, 71328 bytes, 151.996 ms  (delta: +368 tris, +42528 bytes)
+  * OFF (A2): 192 tris, 28800 bytes (exactRestoreABA=true, exactSourcePreserved=true)
+- B25P-16 1024-Subpart Spatial Broad-Phase (16x8x8 brick grid, cellSizeM=0.5):
+  * Brute-force pairs: 523776
+  * Spatial candidates: 10620 (97.97% pruned)
+  * Verified exact contacts: 2752
+  * Elapsed: 103.834 ms
+- B25P-29 Same-Camera Near-Band Inspection (bevelM=0.005, shadowPipelineTouched=false):
+  * Triangles: 12 -> 32 (geometryChanged=true)
+  * Position SHA256 prefix: 57ecf7349187dd0d -> 5148981b2759569c
+  * screenshotCaptured=false, visualBeautyClaimed=false, webgl2Status=WAIT_WEBGL2_GPU
+
+Unverified / Honest WAIT Boundaries:
+- WAIT_P1_MERGE: B25P-05/10/16/24/28 await concurrent P1 A-E patches before final merged integration numbers and Astra handoff.
+- WAIT_WEBGL2_GPU: Real WebGL2 GPU screenshots and human visual review for B25P-29 (never fabricated from CPU SHA diffs).
+- WAIT_OWNER_RETEST: app.mjs / index.html / bakeSector integration (deferred to Astra after Sol review), real mouse/trackpad & physical mobile touch.
+- Pre-existing 10 Node 22+ registerHooks test files untouched under Node 18.20.4.
+
+Astra Minimal Integration Order:
+1. Merge P1 Groups in exact order: A -> C -> B -> D -> E.
+2. Apply B25P-P2 standalone patches (0001..0007) — zero shared-file conflicts.
+3. Re-run combined P0+P1+P2 suites and capture real WebGL2 same-camera shots for B25P-29.
