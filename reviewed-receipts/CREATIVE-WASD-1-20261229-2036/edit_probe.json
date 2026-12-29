@@ -1,0 +1,1976 @@
+{
+  "errors": [],
+  "external": [],
+  "url": "file:///tmp/vw-wasd-20261229-2027/out/Vector-World-Corner.html",
+  "browser": "158.0.8127.0",
+  "start": "2026-12-29T12:35:36.708982+00:00",
+  "initial": {
+    "rev": 7,
+    "n": 7,
+    "head": null,
+    "rows": [
+      [
+        "corner/背板",
+        1,
+        {
+          "yawRad": 0,
+          "widthM": 3.2,
+          "depthM": 0.16,
+          "height": 2.45,
+          "baseY": 0.18,
+          "origin": [
+            0,
+            -0.95
+          ]
+        },
+        "metal"
+      ],
+      [
+        "corner/左柱",
+        2,
+        {
+          "yawRad": 0,
+          "widthM": 0.18,
+          "depthM": 0.18,
+          "height": 2.45,
+          "baseY": 0.18,
+          "origin": [
+            -1.51,
+            0.68
+          ]
+        },
+        "wood"
+      ],
+      [
+        "corner/右柱",
+        3,
+        {
+          "yawRad": 0,
+          "widthM": 0.18,
+          "depthM": 0.18,
+          "height": 2.45,
+          "baseY": 0.18,
+          "origin": [
+            1.51,
+            0.68
+          ]
+        },
+        "wood"
+      ],
+      [
+        "corner/顶棚",
+        4,
+        {
+          "yawRad": 0,
+          "widthM": 3.84,
+          "depthM": 2.42,
+          "height": 0.16000000000000014,
+          "baseY": 2.6300000000000003,
+          "origin": [
+            0,
+            -0.1
+          ]
+        },
+        "concrete"
+      ],
+      [
+        "corner/檐板",
+        5,
+        {
+          "yawRad": 0,
+          "widthM": 3.84,
+          "depthM": 0.12,
+          "height": 0.27,
+          "baseY": 2.41,
+          "origin": [
+            0,
+            1.07
+          ]
+        },
+        "tile"
+      ],
+      [
+        "corner/台面",
+        6,
+        {
+          "yawRad": 0,
+          "widthM": 3.46,
+          "depthM": 0.84,
+          "height": 0.11999999999999988,
+          "baseY": 1.11,
+          "origin": [
+            0,
+            0.56
+          ]
+        },
+        "wood"
+      ],
+      [
+        "corner/柜台",
+        7,
+        {
+          "yawRad": 0,
+          "widthM": 2.84,
+          "depthM": 0.52,
+          "height": 0.9300000000000002,
+          "baseY": 0.18,
+          "origin": [
+            0,
+            0.56
+          ]
+        },
+        "wood"
+      ]
+    ],
+    "visible": false,
+    "ghostBuffers": null,
+    "realBuffers": [
+      "f24924e1",
+      "e9487285",
+      "5a0c31e5",
+      "6992d41d",
+      "3c6671d5",
+      "658a7445"
+    ],
+    "ghostTris": null,
+    "gesture": {
+      "active": false,
+      "visible": false,
+      "samples": 0,
+      "points": [],
+      "segmentCount": 0,
+      "newChildren": 0,
+      "totalChildren": 0,
+      "triangles": 0,
+      "host": null,
+      "code": null,
+      "captured": false
+    },
+    "active": "false",
+    "selected": "corner/柜台",
+    "status": "WASD 移动视角 · 选择构件开始建造 · 点选已有构件可调整。",
+    "camera": [
+      6.516323877973297,
+      4.884103701177418,
+      8.082747887101492,
+      -0.15800511391095953,
+      0.32808040591613924,
+      0.055759911899467066,
+      0.9296711587743538
+    ],
+    "metrics": {
+      "legacyManualUv": false,
+      "programs": 7,
+      "drawCalls": 19,
+      "triangles": 50349,
+      "geometries": 19,
+      "textures": 4,
+      "manualVertexBytes": 10080,
+      "manualIndexBytes": 1008,
+      "glassPaneCount": 0,
+      "glassTriangleCount": 0,
+      "glassVertexBytes": 0,
+      "glassIndexBytes": 0,
+      "glassMaterialCount": 1,
+      "glassIntersections": {
+        "supported": true,
+        "status": "SUPPORTED_NON_INTERSECTING",
+        "intersectingPairs": []
+      },
+      "totalChildren": 7
+    },
+    "gl": 0,
+    "gpu": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+    "webgl2": true
+  },
+  "draw_start": {
+    "rev": 7,
+    "n": 7,
+    "head": null,
+    "rows": [
+      [
+        "corner/背板",
+        1,
+        {
+          "yawRad": 0,
+          "widthM": 3.2,
+          "depthM": 0.16,
+          "height": 2.45,
+          "baseY": 0.18,
+          "origin": [
+            0,
+            -0.95
+          ]
+        },
+        "metal"
+      ],
+      [
+        "corner/左柱",
+        2,
+        {
+          "yawRad": 0,
+          "widthM": 0.18,
+          "depthM": 0.18,
+          "height": 2.45,
+          "baseY": 0.18,
+          "origin": [
+            -1.51,
+            0.68
+          ]
+        },
+        "wood"
+      ],
+      [
+        "corner/右柱",
+        3,
+        {
+          "yawRad": 0,
+          "widthM": 0.18,
+          "depthM": 0.18,
+          "height": 2.45,
+          "baseY": 0.18,
+          "origin": [
+            1.51,
+            0.68
+          ]
+        },
+        "wood"
+      ],
+      [
+        "corner/顶棚",
+        4,
+        {
+          "yawRad": 0,
+          "widthM": 3.84,
+          "depthM": 2.42,
+          "height": 0.16000000000000014,
+          "baseY": 2.6300000000000003,
+          "origin": [
+            0,
+            -0.1
+          ]
+        },
+        "concrete"
+      ],
+      [
+        "corner/檐板",
+        5,
+        {
+          "yawRad": 0,
+          "widthM": 3.84,
+          "depthM": 0.12,
+          "height": 0.27,
+          "baseY": 2.41,
+          "origin": [
+            0,
+            1.07
+          ]
+        },
+        "tile"
+      ],
+      [
+        "corner/台面",
+        6,
+        {
+          "yawRad": 0,
+          "widthM": 3.46,
+          "depthM": 0.84,
+          "height": 0.11999999999999988,
+          "baseY": 1.11,
+          "origin": [
+            0,
+            0.56
+          ]
+        },
+        "wood"
+      ],
+      [
+        "corner/柜台",
+        7,
+        {
+          "yawRad": 0,
+          "widthM": 2.84,
+          "depthM": 0.52,
+          "height": 0.9300000000000002,
+          "baseY": 0.18,
+          "origin": [
+            0,
+            0.56
+          ]
+        },
+        "wood"
+      ]
+    ],
+    "visible": false,
+    "ghostBuffers": null,
+    "realBuffers": [
+      "f24924e1",
+      "e9487285",
+      "5a0c31e5",
+      "6992d41d",
+      "3c6671d5",
+      "658a7445"
+    ],
+    "ghostTris": null,
+    "gesture": {
+      "active": false,
+      "visible": false,
+      "samples": 0,
+      "points": [],
+      "segmentCount": 0,
+      "newChildren": 0,
+      "totalChildren": 0,
+      "triangles": 0,
+      "host": null,
+      "code": null,
+      "captured": false
+    },
+    "active": "true",
+    "selected": "corner/柜台",
+    "status": "按住拖出墙线 · 选原木画竖栏 · 松开建造 · Esc 取消",
+    "camera": [
+      6.516323877973297,
+      4.884103701177418,
+      8.082747887101492,
+      -0.15800511391095953,
+      0.32808040591613924,
+      0.055759911899467066,
+      0.9296711587743538
+    ],
+    "metrics": {
+      "legacyManualUv": false,
+      "programs": 7,
+      "drawCalls": 18,
+      "triangles": 50349,
+      "geometries": 19,
+      "textures": 4,
+      "manualVertexBytes": 10080,
+      "manualIndexBytes": 1008,
+      "glassPaneCount": 0,
+      "glassTriangleCount": 0,
+      "glassVertexBytes": 0,
+      "glassIndexBytes": 0,
+      "glassMaterialCount": 1,
+      "glassIntersections": {
+        "supported": true,
+        "status": "SUPPORTED_NON_INTERSECTING",
+        "intersectingPairs": []
+      },
+      "totalChildren": 7
+    },
+    "gl": 0,
+    "gpu": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+    "webgl2": true,
+    "target": [
+      0,
+      1.25,
+      0
+    ],
+    "geoId": "4130b93d-f781-4e71-b73a-ab1434f0cea0"
+  },
+  "points": [
+    {
+      "world": [
+        -1.513564699741075,
+        0.18,
+        4.495733744306674
+      ],
+      "screen": [
+        273.3292421901715,
+        569.8025948075175
+      ],
+      "hit": "platform",
+      "target": "CANVAS"
+    },
+    {
+      "world": [
+        0.04345161817438486,
+        0.18,
+        3.240464774824442
+      ],
+      "screen": [
+        456.66462109508575,
+        569.8025948075175
+      ],
+      "hit": "platform",
+      "target": "CANVAS"
+    },
+    {
+      "world": [
+        1.6004679360898448,
+        0.18,
+        1.9851958053422112
+      ],
+      "screen": [
+        640.0000000000001,
+        569.8025948075176
+      ],
+      "hit": "platform",
+      "target": "CANVAS"
+    },
+    {
+      "world": [
+        3.1574842540053045,
+        0.18,
+        0.7299268358599799
+      ],
+      "screen": [
+        823.3353789049145,
+        569.8025948075176
+      ],
+      "hit": "platform",
+      "target": "CANVAS"
+    },
+    {
+      "world": [
+        4.714500571920765,
+        0.18,
+        -0.5253421336222515
+      ],
+      "screen": [
+        1006.6707578098288,
+        569.8025948075176
+      ],
+      "hit": "platform",
+      "target": "CANVAS"
+    }
+  ],
+  "ghost": {
+    "rev": 7,
+    "n": 7,
+    "head": null,
+    "rows": [
+      [
+        "corner/背板",
+        1,
+        {
+          "yawRad": 0,
+          "widthM": 3.2,
+          "depthM": 0.16,
+          "height": 2.45,
+          "baseY": 0.18,
+          "origin": [
+            0,
+            -0.95
+          ]
+        },
+        "metal"
+      ],
+      [
+        "corner/左柱",
+        2,
+        {
+          "yawRad": 0,
+          "widthM": 0.18,
+          "depthM": 0.18,
+          "height": 2.45,
+          "baseY": 0.18,
+          "origin": [
+            -1.51,
+            0.68
+          ]
+        },
+        "wood"
+      ],
+      [
+        "corner/右柱",
+        3,
+        {
+          "yawRad": 0,
+          "widthM": 0.18,
+          "depthM": 0.18,
+          "height": 2.45,
+          "baseY": 0.18,
+          "origin": [
+            1.51,
+            0.68
+          ]
+        },
+        "wood"
+      ],
+      [
+        "corner/顶棚",
+        4,
+        {
+          "yawRad": 0,
+          "widthM": 3.84,
+          "depthM": 2.42,
+          "height": 0.16000000000000014,
+          "baseY": 2.6300000000000003,
+          "origin": [
+            0,
+            -0.1
+          ]
+        },
+        "concrete"
+      ],
+      [
+        "corner/檐板",
+        5,
+        {
+          "yawRad": 0,
+          "widthM": 3.84,
+          "depthM": 0.12,
+          "height": 0.27,
+          "baseY": 2.41,
+          "origin": [
+            0,
+            1.07
+          ]
+        },
+        "tile"
+      ],
+      [
+        "corner/台面",
+        6,
+        {
+          "yawRad": 0,
+          "widthM": 3.46,
+          "depthM": 0.84,
+          "height": 0.11999999999999988,
+          "baseY": 1.11,
+          "origin": [
+            0,
+            0.56
+          ]
+        },
+        "wood"
+      ],
+      [
+        "corner/柜台",
+        7,
+        {
+          "yawRad": 0,
+          "widthM": 2.84,
+          "depthM": 0.52,
+          "height": 0.9300000000000002,
+          "baseY": 0.18,
+          "origin": [
+            0,
+            0.56
+          ]
+        },
+        "wood"
+      ]
+    ],
+    "visible": true,
+    "ghostBuffers": [
+      "26af02d1",
+      "1490bc5",
+      "48ba6045",
+      "a912e959",
+      "da735765",
+      "578a2dc5"
+    ],
+    "realBuffers": [
+      "f24924e1",
+      "e9487285",
+      "5a0c31e5",
+      "6992d41d",
+      "3c6671d5",
+      "658a7445"
+    ],
+    "ghostTris": 2100,
+    "gesture": {
+      "active": true,
+      "visible": true,
+      "samples": 5,
+      "points": [
+        [
+          -1.513564,
+          4.495734
+        ],
+        [
+          4.714500999999999,
+          -0.525342
+        ]
+      ],
+      "segmentCount": 1,
+      "newChildren": 175,
+      "totalChildren": 182,
+      "triangles": 2100,
+      "host": {
+        "kind": "platform",
+        "id": "platform",
+        "topY": 0.18
+      },
+      "code": null,
+      "captured": true
+    },
+    "active": "true",
+    "selected": "corner/柜台",
+    "status": "1 段 · 175 子件 · 松开建造",
+    "camera": [
+      6.516323877973297,
+      4.884103701177418,
+      8.082747887101492,
+      -0.15800511391095953,
+      0.32808040591613924,
+      0.055759911899467066,
+      0.9296711587743538
+    ],
+    "metrics": {
+      "legacyManualUv": false,
+      "programs": 8,
+      "drawCalls": 19,
+      "triangles": 52449,
+      "geometries": 20,
+      "textures": 4,
+      "manualVertexBytes": 10080,
+      "manualIndexBytes": 1008,
+      "glassPaneCount": 0,
+      "glassTriangleCount": 0,
+      "glassVertexBytes": 0,
+      "glassIndexBytes": 0,
+      "glassMaterialCount": 1,
+      "glassIntersections": {
+        "supported": true,
+        "status": "SUPPORTED_NON_INTERSECTING",
+        "intersectingPairs": []
+      },
+      "totalChildren": 7
+    },
+    "gl": 0,
+    "gpu": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+    "webgl2": true,
+    "target": [
+      0,
+      1.25,
+      0
+    ],
+    "geoId": "4130b93d-f781-4e71-b73a-ab1434f0cea0"
+  },
+  "key_during_stroke": {
+    "rev": 7,
+    "n": 7,
+    "head": null,
+    "rows": [
+      [
+        "corner/背板",
+        1,
+        {
+          "yawRad": 0,
+          "widthM": 3.2,
+          "depthM": 0.16,
+          "height": 2.45,
+          "baseY": 0.18,
+          "origin": [
+            0,
+            -0.95
+          ]
+        },
+        "metal"
+      ],
+      [
+        "corner/左柱",
+        2,
+        {
+          "yawRad": 0,
+          "widthM": 0.18,
+          "depthM": 0.18,
+          "height": 2.45,
+          "baseY": 0.18,
+          "origin": [
+            -1.51,
+            0.68
+          ]
+        },
+        "wood"
+      ],
+      [
+        "corner/右柱",
+        3,
+        {
+          "yawRad": 0,
+          "widthM": 0.18,
+          "depthM": 0.18,
+          "height": 2.45,
+          "baseY": 0.18,
+          "origin": [
+            1.51,
+            0.68
+          ]
+        },
+        "wood"
+      ],
+      [
+        "corner/顶棚",
+        4,
+        {
+          "yawRad": 0,
+          "widthM": 3.84,
+          "depthM": 2.42,
+          "height": 0.16000000000000014,
+          "baseY": 2.6300000000000003,
+          "origin": [
+            0,
+            -0.1
+          ]
+        },
+        "concrete"
+      ],
+      [
+        "corner/檐板",
+        5,
+        {
+          "yawRad": 0,
+          "widthM": 3.84,
+          "depthM": 0.12,
+          "height": 0.27,
+          "baseY": 2.41,
+          "origin": [
+            0,
+            1.07
+          ]
+        },
+        "tile"
+      ],
+      [
+        "corner/台面",
+        6,
+        {
+          "yawRad": 0,
+          "widthM": 3.46,
+          "depthM": 0.84,
+          "height": 0.11999999999999988,
+          "baseY": 1.11,
+          "origin": [
+            0,
+            0.56
+          ]
+        },
+        "wood"
+      ],
+      [
+        "corner/柜台",
+        7,
+        {
+          "yawRad": 0,
+          "widthM": 2.84,
+          "depthM": 0.52,
+          "height": 0.9300000000000002,
+          "baseY": 0.18,
+          "origin": [
+            0,
+            0.56
+          ]
+        },
+        "wood"
+      ]
+    ],
+    "visible": true,
+    "ghostBuffers": [
+      "26af02d1",
+      "1490bc5",
+      "48ba6045",
+      "a912e959",
+      "da735765",
+      "578a2dc5"
+    ],
+    "realBuffers": [
+      "f24924e1",
+      "e9487285",
+      "5a0c31e5",
+      "6992d41d",
+      "3c6671d5",
+      "658a7445"
+    ],
+    "ghostTris": 2100,
+    "gesture": {
+      "active": true,
+      "visible": true,
+      "samples": 5,
+      "points": [
+        [
+          -1.513564,
+          4.495734
+        ],
+        [
+          4.714500999999999,
+          -0.525342
+        ]
+      ],
+      "segmentCount": 1,
+      "newChildren": 175,
+      "totalChildren": 182,
+      "triangles": 2100,
+      "host": {
+        "kind": "platform",
+        "id": "platform",
+        "topY": 0.18
+      },
+      "code": null,
+      "captured": true
+    },
+    "active": "true",
+    "selected": "corner/柜台",
+    "status": "1 段 · 175 子件 · 松开建造",
+    "camera": [
+      6.516323877973297,
+      4.884103701177418,
+      8.082747887101492,
+      -0.15800511391095953,
+      0.32808040591613924,
+      0.055759911899467066,
+      0.9296711587743538
+    ],
+    "metrics": {
+      "legacyManualUv": false,
+      "programs": 8,
+      "drawCalls": 19,
+      "triangles": 52449,
+      "geometries": 20,
+      "textures": 4,
+      "manualVertexBytes": 10080,
+      "manualIndexBytes": 1008,
+      "glassPaneCount": 0,
+      "glassTriangleCount": 0,
+      "glassVertexBytes": 0,
+      "glassIndexBytes": 0,
+      "glassMaterialCount": 1,
+      "glassIntersections": {
+        "supported": true,
+        "status": "SUPPORTED_NON_INTERSECTING",
+        "intersectingPairs": []
+      },
+      "totalChildren": 7
+    },
+    "gl": 0,
+    "gpu": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+    "webgl2": true,
+    "target": [
+      0,
+      1.25,
+      0
+    ],
+    "geoId": "4130b93d-f781-4e71-b73a-ab1434f0cea0"
+  },
+  "draw_commit": {
+    "rev": 8,
+    "n": 8,
+    "head": null,
+    "rows": [
+      [
+        "corner/背板",
+        1,
+        {
+          "yawRad": 0,
+          "widthM": 3.2,
+          "depthM": 0.16,
+          "height": 2.45,
+          "baseY": 0.18,
+          "origin": [
+            0,
+            -0.95
+          ]
+        },
+        "metal"
+      ],
+      [
+        "corner/左柱",
+        2,
+        {
+          "yawRad": 0,
+          "widthM": 0.18,
+          "depthM": 0.18,
+          "height": 2.45,
+          "baseY": 0.18,
+          "origin": [
+            -1.51,
+            0.68
+          ]
+        },
+        "wood"
+      ],
+      [
+        "corner/右柱",
+        3,
+        {
+          "yawRad": 0,
+          "widthM": 0.18,
+          "depthM": 0.18,
+          "height": 2.45,
+          "baseY": 0.18,
+          "origin": [
+            1.51,
+            0.68
+          ]
+        },
+        "wood"
+      ],
+      [
+        "corner/顶棚",
+        4,
+        {
+          "yawRad": 0,
+          "widthM": 3.84,
+          "depthM": 2.42,
+          "height": 0.16000000000000014,
+          "baseY": 2.6300000000000003,
+          "origin": [
+            0,
+            -0.1
+          ]
+        },
+        "concrete"
+      ],
+      [
+        "corner/檐板",
+        5,
+        {
+          "yawRad": 0,
+          "widthM": 3.84,
+          "depthM": 0.12,
+          "height": 0.27,
+          "baseY": 2.41,
+          "origin": [
+            0,
+            1.07
+          ]
+        },
+        "tile"
+      ],
+      [
+        "corner/台面",
+        6,
+        {
+          "yawRad": 0,
+          "widthM": 3.46,
+          "depthM": 0.84,
+          "height": 0.11999999999999988,
+          "baseY": 1.11,
+          "origin": [
+            0,
+            0.56
+          ]
+        },
+        "wood"
+      ],
+      [
+        "corner/柜台",
+        7,
+        {
+          "yawRad": 0,
+          "widthM": 2.84,
+          "depthM": 0.52,
+          "height": 0.9300000000000002,
+          "baseY": 0.18,
+          "origin": [
+            0,
+            0.56
+          ]
+        },
+        "wood"
+      ],
+      [
+        "corner/连绘 8/1",
+        8,
+        {
+          "yawRad": 0.6785109858298465,
+          "widthM": 7.99999986512506,
+          "depthM": 0.12,
+          "height": 2.4,
+          "baseY": 0.18,
+          "origin": [
+            1.6004684999999998,
+            1.9851959999999997
+          ],
+          "construction": "runningBond"
+        },
+        "tile"
+      ]
+    ],
+    "visible": false,
+    "ghostBuffers": null,
+    "realBuffers": [
+      "8045157d",
+      "4d442185",
+      "e41df665",
+      "3572a771",
+      "4af18a75",
+      "182456d5"
+    ],
+    "ghostTris": null,
+    "gesture": {
+      "active": false,
+      "visible": false,
+      "samples": 0,
+      "points": [],
+      "segmentCount": 0,
+      "newChildren": 0,
+      "totalChildren": 0,
+      "triangles": 0,
+      "host": null,
+      "code": null,
+      "captured": false
+    },
+    "active": "false",
+    "selected": "corner/连绘 8/1",
+    "status": "已建造 1 段 · 一次撤销整笔",
+    "camera": [
+      6.516323877973297,
+      4.884103701177418,
+      8.082747887101492,
+      -0.15800511391095953,
+      0.32808040591613924,
+      0.055759911899467066,
+      0.9296711587743538
+    ],
+    "metrics": {
+      "legacyManualUv": false,
+      "programs": 8,
+      "drawCalls": 19,
+      "triangles": 52449,
+      "geometries": 19,
+      "textures": 4,
+      "manualVertexBytes": 262080,
+      "manualIndexBytes": 26208,
+      "glassPaneCount": 0,
+      "glassTriangleCount": 0,
+      "glassVertexBytes": 0,
+      "glassIndexBytes": 0,
+      "glassMaterialCount": 1,
+      "glassIntersections": {
+        "supported": true,
+        "status": "SUPPORTED_NON_INTERSECTING",
+        "intersectingPairs": []
+      },
+      "totalChildren": 182
+    },
+    "gl": 0,
+    "gpu": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+    "webgl2": true,
+    "target": [
+      0,
+      1.25,
+      0
+    ],
+    "geoId": "397de4cb-cadd-4bd9-b155-93ac355c9b7c"
+  },
+  "draw_undo": {
+    "rev": 9,
+    "n": 7,
+    "head": null,
+    "rows": [
+      [
+        "corner/背板",
+        1,
+        {
+          "yawRad": 0,
+          "widthM": 3.2,
+          "depthM": 0.16,
+          "height": 2.45,
+          "baseY": 0.18,
+          "origin": [
+            0,
+            -0.95
+          ]
+        },
+        "metal"
+      ],
+      [
+        "corner/左柱",
+        2,
+        {
+          "yawRad": 0,
+          "widthM": 0.18,
+          "depthM": 0.18,
+          "height": 2.45,
+          "baseY": 0.18,
+          "origin": [
+            -1.51,
+            0.68
+          ]
+        },
+        "wood"
+      ],
+      [
+        "corner/右柱",
+        3,
+        {
+          "yawRad": 0,
+          "widthM": 0.18,
+          "depthM": 0.18,
+          "height": 2.45,
+          "baseY": 0.18,
+          "origin": [
+            1.51,
+            0.68
+          ]
+        },
+        "wood"
+      ],
+      [
+        "corner/顶棚",
+        4,
+        {
+          "yawRad": 0,
+          "widthM": 3.84,
+          "depthM": 2.42,
+          "height": 0.16000000000000014,
+          "baseY": 2.6300000000000003,
+          "origin": [
+            0,
+            -0.1
+          ]
+        },
+        "concrete"
+      ],
+      [
+        "corner/檐板",
+        5,
+        {
+          "yawRad": 0,
+          "widthM": 3.84,
+          "depthM": 0.12,
+          "height": 0.27,
+          "baseY": 2.41,
+          "origin": [
+            0,
+            1.07
+          ]
+        },
+        "tile"
+      ],
+      [
+        "corner/台面",
+        6,
+        {
+          "yawRad": 0,
+          "widthM": 3.46,
+          "depthM": 0.84,
+          "height": 0.11999999999999988,
+          "baseY": 1.11,
+          "origin": [
+            0,
+            0.56
+          ]
+        },
+        "wood"
+      ],
+      [
+        "corner/柜台",
+        7,
+        {
+          "yawRad": 0,
+          "widthM": 2.84,
+          "depthM": 0.52,
+          "height": 0.9300000000000002,
+          "baseY": 0.18,
+          "origin": [
+            0,
+            0.56
+          ]
+        },
+        "wood"
+      ]
+    ],
+    "visible": false,
+    "ghostBuffers": null,
+    "realBuffers": [
+      "f24924e1",
+      "e9487285",
+      "5a0c31e5",
+      "6992d41d",
+      "3c6671d5",
+      "658a7445"
+    ],
+    "ghostTris": null,
+    "gesture": {
+      "active": false,
+      "visible": false,
+      "samples": 0,
+      "points": [],
+      "segmentCount": 0,
+      "newChildren": 0,
+      "totalChildren": 0,
+      "triangles": 0,
+      "host": null,
+      "code": null,
+      "captured": false
+    },
+    "active": "false",
+    "selected": "corner/柜台",
+    "status": "已撤销上一步",
+    "camera": [
+      6.516323877973297,
+      4.884103701177418,
+      8.082747887101492,
+      -0.15800511391095953,
+      0.32808040591613924,
+      0.055759911899467066,
+      0.9296711587743538
+    ],
+    "metrics": {
+      "legacyManualUv": false,
+      "programs": 8,
+      "drawCalls": 19,
+      "triangles": 50349,
+      "geometries": 19,
+      "textures": 4,
+      "manualVertexBytes": 10080,
+      "manualIndexBytes": 1008,
+      "glassPaneCount": 0,
+      "glassTriangleCount": 0,
+      "glassVertexBytes": 0,
+      "glassIndexBytes": 0,
+      "glassMaterialCount": 1,
+      "glassIntersections": {
+        "supported": true,
+        "status": "SUPPORTED_NON_INTERSECTING",
+        "intersectingPairs": []
+      },
+      "totalChildren": 7
+    },
+    "gl": 0,
+    "gpu": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+    "webgl2": true,
+    "target": [
+      0,
+      1.25,
+      0
+    ],
+    "geoId": "42ee55ba-0786-4416-815c-4526120c311b"
+  },
+  "mouse_rotation": {
+    "rev": 9,
+    "n": 7,
+    "head": null,
+    "rows": [
+      [
+        "corner/背板",
+        1,
+        {
+          "yawRad": 0,
+          "widthM": 3.2,
+          "depthM": 0.16,
+          "height": 2.45,
+          "baseY": 0.18,
+          "origin": [
+            0,
+            -0.95
+          ]
+        },
+        "metal"
+      ],
+      [
+        "corner/左柱",
+        2,
+        {
+          "yawRad": 0,
+          "widthM": 0.18,
+          "depthM": 0.18,
+          "height": 2.45,
+          "baseY": 0.18,
+          "origin": [
+            -1.51,
+            0.68
+          ]
+        },
+        "wood"
+      ],
+      [
+        "corner/右柱",
+        3,
+        {
+          "yawRad": 0,
+          "widthM": 0.18,
+          "depthM": 0.18,
+          "height": 2.45,
+          "baseY": 0.18,
+          "origin": [
+            1.51,
+            0.68
+          ]
+        },
+        "wood"
+      ],
+      [
+        "corner/顶棚",
+        4,
+        {
+          "yawRad": 0,
+          "widthM": 3.84,
+          "depthM": 2.42,
+          "height": 0.16000000000000014,
+          "baseY": 2.6300000000000003,
+          "origin": [
+            0,
+            -0.1
+          ]
+        },
+        "concrete"
+      ],
+      [
+        "corner/檐板",
+        5,
+        {
+          "yawRad": 0,
+          "widthM": 3.84,
+          "depthM": 0.12,
+          "height": 0.27,
+          "baseY": 2.41,
+          "origin": [
+            0,
+            1.07
+          ]
+        },
+        "tile"
+      ],
+      [
+        "corner/台面",
+        6,
+        {
+          "yawRad": 0,
+          "widthM": 3.46,
+          "depthM": 0.84,
+          "height": 0.11999999999999988,
+          "baseY": 1.11,
+          "origin": [
+            0,
+            0.56
+          ]
+        },
+        "wood"
+      ],
+      [
+        "corner/柜台",
+        7,
+        {
+          "yawRad": 0,
+          "widthM": 2.84,
+          "depthM": 0.52,
+          "height": 0.9300000000000002,
+          "baseY": 0.18,
+          "origin": [
+            0,
+            0.56
+          ]
+        },
+        "wood"
+      ]
+    ],
+    "visible": false,
+    "ghostBuffers": null,
+    "realBuffers": [
+      "f24924e1",
+      "e9487285",
+      "5a0c31e5",
+      "6992d41d",
+      "3c6671d5",
+      "658a7445"
+    ],
+    "ghostTris": null,
+    "gesture": {
+      "active": false,
+      "visible": false,
+      "samples": 0,
+      "points": [],
+      "segmentCount": 0,
+      "newChildren": 0,
+      "totalChildren": 0,
+      "triangles": 0,
+      "host": null,
+      "code": null,
+      "captured": false
+    },
+    "active": "false",
+    "selected": "corner/柜台",
+    "status": "已撤销上一步",
+    "camera": [
+      1.8009204896111486,
+      7.91456206727433,
+      8.563895015794325,
+      -0.3179999287156563,
+      0.09802086550045928,
+      0.03307474645766219,
+      0.9424298469436012
+    ],
+    "metrics": {
+      "legacyManualUv": false,
+      "programs": 8,
+      "drawCalls": 18,
+      "triangles": 46341,
+      "geometries": 19,
+      "textures": 4,
+      "manualVertexBytes": 10080,
+      "manualIndexBytes": 1008,
+      "glassPaneCount": 0,
+      "glassTriangleCount": 0,
+      "glassVertexBytes": 0,
+      "glassIndexBytes": 0,
+      "glassMaterialCount": 1,
+      "glassIntersections": {
+        "supported": true,
+        "status": "SUPPORTED_NON_INTERSECTING",
+        "intersectingPairs": []
+      },
+      "totalChildren": 7
+    },
+    "gl": 0,
+    "gpu": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+    "webgl2": true,
+    "target": [
+      0,
+      1.25,
+      0
+    ],
+    "geoId": "42ee55ba-0786-4416-815c-4526120c311b"
+  },
+  "mouse_wheel": {
+    "rev": 9,
+    "n": 7,
+    "head": null,
+    "rows": [
+      [
+        "corner/背板",
+        1,
+        {
+          "yawRad": 0,
+          "widthM": 3.2,
+          "depthM": 0.16,
+          "height": 2.45,
+          "baseY": 0.18,
+          "origin": [
+            0,
+            -0.95
+          ]
+        },
+        "metal"
+      ],
+      [
+        "corner/左柱",
+        2,
+        {
+          "yawRad": 0,
+          "widthM": 0.18,
+          "depthM": 0.18,
+          "height": 2.45,
+          "baseY": 0.18,
+          "origin": [
+            -1.51,
+            0.68
+          ]
+        },
+        "wood"
+      ],
+      [
+        "corner/右柱",
+        3,
+        {
+          "yawRad": 0,
+          "widthM": 0.18,
+          "depthM": 0.18,
+          "height": 2.45,
+          "baseY": 0.18,
+          "origin": [
+            1.51,
+            0.68
+          ]
+        },
+        "wood"
+      ],
+      [
+        "corner/顶棚",
+        4,
+        {
+          "yawRad": 0,
+          "widthM": 3.84,
+          "depthM": 2.42,
+          "height": 0.16000000000000014,
+          "baseY": 2.6300000000000003,
+          "origin": [
+            0,
+            -0.1
+          ]
+        },
+        "concrete"
+      ],
+      [
+        "corner/檐板",
+        5,
+        {
+          "yawRad": 0,
+          "widthM": 3.84,
+          "depthM": 0.12,
+          "height": 0.27,
+          "baseY": 2.41,
+          "origin": [
+            0,
+            1.07
+          ]
+        },
+        "tile"
+      ],
+      [
+        "corner/台面",
+        6,
+        {
+          "yawRad": 0,
+          "widthM": 3.46,
+          "depthM": 0.84,
+          "height": 0.11999999999999988,
+          "baseY": 1.11,
+          "origin": [
+            0,
+            0.56
+          ]
+        },
+        "wood"
+      ],
+      [
+        "corner/柜台",
+        7,
+        {
+          "yawRad": 0,
+          "widthM": 2.84,
+          "depthM": 0.52,
+          "height": 0.9300000000000002,
+          "baseY": 0.18,
+          "origin": [
+            0,
+            0.56
+          ]
+        },
+        "wood"
+      ]
+    ],
+    "visible": false,
+    "ghostBuffers": null,
+    "realBuffers": [
+      "f24924e1",
+      "e9487285",
+      "5a0c31e5",
+      "6992d41d",
+      "3c6671d5",
+      "658a7445"
+    ],
+    "ghostTris": null,
+    "gesture": {
+      "active": false,
+      "visible": false,
+      "samples": 0,
+      "points": [],
+      "segmentCount": 0,
+      "newChildren": 0,
+      "totalChildren": 0,
+      "triangles": 0,
+      "host": null,
+      "code": null,
+      "captured": false
+    },
+    "active": "false",
+    "selected": "corner/柜台",
+    "status": "已撤销上一步",
+    "camera": [
+      1.8009204896111488,
+      7.914562067274328,
+      8.563895015794325,
+      -0.3179999287156563,
+      0.09802086550045931,
+      0.033074746457662195,
+      0.9424298469436014
+    ],
+    "metrics": {
+      "legacyManualUv": false,
+      "programs": 8,
+      "drawCalls": 18,
+      "triangles": 46341,
+      "geometries": 19,
+      "textures": 4,
+      "manualVertexBytes": 10080,
+      "manualIndexBytes": 1008,
+      "glassPaneCount": 0,
+      "glassTriangleCount": 0,
+      "glassVertexBytes": 0,
+      "glassIndexBytes": 0,
+      "glassMaterialCount": 1,
+      "glassIntersections": {
+        "supported": true,
+        "status": "SUPPORTED_NON_INTERSECTING",
+        "intersectingPairs": []
+      },
+      "totalChildren": 7
+    },
+    "gl": 0,
+    "gpu": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+    "webgl2": true,
+    "target": [
+      0,
+      1.25,
+      0
+    ],
+    "geoId": "42ee55ba-0786-4416-815c-4526120c311b"
+  },
+  "blur_stop": {
+    "rev": 9,
+    "n": 7,
+    "head": null,
+    "rows": [
+      [
+        "corner/背板",
+        1,
+        {
+          "yawRad": 0,
+          "widthM": 3.2,
+          "depthM": 0.16,
+          "height": 2.45,
+          "baseY": 0.18,
+          "origin": [
+            0,
+            -0.95
+          ]
+        },
+        "metal"
+      ],
+      [
+        "corner/左柱",
+        2,
+        {
+          "yawRad": 0,
+          "widthM": 0.18,
+          "depthM": 0.18,
+          "height": 2.45,
+          "baseY": 0.18,
+          "origin": [
+            -1.51,
+            0.68
+          ]
+        },
+        "wood"
+      ],
+      [
+        "corner/右柱",
+        3,
+        {
+          "yawRad": 0,
+          "widthM": 0.18,
+          "depthM": 0.18,
+          "height": 2.45,
+          "baseY": 0.18,
+          "origin": [
+            1.51,
+            0.68
+          ]
+        },
+        "wood"
+      ],
+      [
+        "corner/顶棚",
+        4,
+        {
+          "yawRad": 0,
+          "widthM": 3.84,
+          "depthM": 2.42,
+          "height": 0.16000000000000014,
+          "baseY": 2.6300000000000003,
+          "origin": [
+            0,
+            -0.1
+          ]
+        },
+        "concrete"
+      ],
+      [
+        "corner/檐板",
+        5,
+        {
+          "yawRad": 0,
+          "widthM": 3.84,
+          "depthM": 0.12,
+          "height": 0.27,
+          "baseY": 2.41,
+          "origin": [
+            0,
+            1.07
+          ]
+        },
+        "tile"
+      ],
+      [
+        "corner/台面",
+        6,
+        {
+          "yawRad": 0,
+          "widthM": 3.46,
+          "depthM": 0.84,
+          "height": 0.11999999999999988,
+          "baseY": 1.11,
+          "origin": [
+            0,
+            0.56
+          ]
+        },
+        "wood"
+      ],
+      [
+        "corner/柜台",
+        7,
+        {
+          "yawRad": 0,
+          "widthM": 2.84,
+          "depthM": 0.52,
+          "height": 0.9300000000000002,
+          "baseY": 0.18,
+          "origin": [
+            0,
+            0.56
+          ]
+        },
+        "wood"
+      ]
+    ],
+    "visible": false,
+    "ghostBuffers": null,
+    "realBuffers": [
+      "f24924e1",
+      "e9487285",
+      "5a0c31e5",
+      "6992d41d",
+      "3c6671d5",
+      "658a7445"
+    ],
+    "ghostTris": null,
+    "gesture": {
+      "active": false,
+      "visible": false,
+      "samples": 0,
+      "points": [],
+      "segmentCount": 0,
+      "newChildren": 0,
+      "totalChildren": 0,
+      "triangles": 0,
+      "host": null,
+      "code": null,
+      "captured": false
+    },
+    "active": "false",
+    "selected": "corner/柜台",
+    "status": "",
+    "camera": [
+      1.6775281385121348,
+      7.914562067274328,
+      7.977128888883215,
+      -0.3179999287156563,
+      0.09802086550045934,
+      0.0330747464576622,
+      0.9424298469436014
+    ],
+    "metrics": {
+      "legacyManualUv": false,
+      "programs": 8,
+      "drawCalls": 18,
+      "triangles": 46341,
+      "geometries": 19,
+      "textures": 4,
+      "manualVertexBytes": 10080,
+      "manualIndexBytes": 1008,
+      "glassPaneCount": 0,
+      "glassTriangleCount": 0,
+      "glassVertexBytes": 0,
+      "glassIndexBytes": 0,
+      "glassMaterialCount": 1,
+      "glassIntersections": {
+        "supported": true,
+        "status": "SUPPORTED_NON_INTERSECTING",
+        "intersectingPairs": []
+      },
+      "totalChildren": 7
+    },
+    "gl": 0,
+    "gpu": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+    "webgl2": true,
+    "target": [
+      -0.12339235109901449,
+      1.25,
+      -0.5867661269111097
+    ],
+    "geoId": "42ee55ba-0786-4416-815c-4526120c311b"
+  },
+  "blur_stationary": {
+    "rev": 9,
+    "n": 7,
+    "head": null,
+    "rows": [
+      [
+        "corner/背板",
+        1,
+        {
+          "yawRad": 0,
+          "widthM": 3.2,
+          "depthM": 0.16,
+          "height": 2.45,
+          "baseY": 0.18,
+          "origin": [
+            0,
+            -0.95
+          ]
+        },
+        "metal"
+      ],
+      [
+        "corner/左柱",
+        2,
+        {
+          "yawRad": 0,
+          "widthM": 0.18,
+          "depthM": 0.18,
+          "height": 2.45,
+          "baseY": 0.18,
+          "origin": [
+            -1.51,
+            0.68
+          ]
+        },
+        "wood"
+      ],
+      [
+        "corner/右柱",
+        3,
+        {
+          "yawRad": 0,
+          "widthM": 0.18,
+          "depthM": 0.18,
+          "height": 2.45,
+          "baseY": 0.18,
+          "origin": [
+            1.51,
+            0.68
+          ]
+        },
+        "wood"
+      ],
+      [
+        "corner/顶棚",
+        4,
+        {
+          "yawRad": 0,
+          "widthM": 3.84,
+          "depthM": 2.42,
+          "height": 0.16000000000000014,
+          "baseY": 2.6300000000000003,
+          "origin": [
+            0,
+            -0.1
+          ]
+        },
+        "concrete"
+      ],
+      [
+        "corner/檐板",
+        5,
+        {
+          "yawRad": 0,
+          "widthM": 3.84,
+          "depthM": 0.12,
+          "height": 0.27,
+          "baseY": 2.41,
+          "origin": [
+            0,
+            1.07
+          ]
+        },
+        "tile"
+      ],
+      [
+        "corner/台面",
+        6,
+        {
+          "yawRad": 0,
+          "widthM": 3.46,
+          "depthM": 0.84,
+          "height": 0.11999999999999988,
+          "baseY": 1.11,
+          "origin": [
+            0,
+            0.56
+          ]
+        },
+        "wood"
+      ],
+      [
+        "corner/柜台",
+        7,
+        {
+          "yawRad": 0,
+          "widthM": 2.84,
+          "depthM": 0.52,
+          "height": 0.9300000000000002,
+          "baseY": 0.18,
+          "origin": [
+            0,
+            0.56
+          ]
+        },
+        "wood"
+      ]
+    ],
+    "visible": false,
+    "ghostBuffers": null,
+    "realBuffers": [
+      "f24924e1",
+      "e9487285",
+      "5a0c31e5",
+      "6992d41d",
+      "3c6671d5",
+      "658a7445"
+    ],
+    "ghostTris": null,
+    "gesture": {
+      "active": false,
+      "visible": false,
+      "samples": 0,
+      "points": [],
+      "segmentCount": 0,
+      "newChildren": 0,
+      "totalChildren": 0,
+      "triangles": 0,
+      "host": null,
+      "code": null,
+      "captured": false
+    },
+    "active": "false",
+    "selected": "corner/柜台",
+    "status": "",
+    "camera": [
+      1.6775281385121348,
+      7.914562067274328,
+      7.977128888883215,
+      -0.3179999287156563,
+      0.09802086550045934,
+      0.0330747464576622,
+      0.9424298469436014
+    ],
+    "metrics": {
+      "legacyManualUv": false,
+      "programs": 8,
+      "drawCalls": 18,
+      "triangles": 46341,
+      "geometries": 19,
+      "textures": 4,
+      "manualVertexBytes": 10080,
+      "manualIndexBytes": 1008,
+      "glassPaneCount": 0,
+      "glassTriangleCount": 0,
+      "glassVertexBytes": 0,
+      "glassIndexBytes": 0,
+      "glassMaterialCount": 1,
+      "glassIntersections": {
+        "supported": true,
+        "status": "SUPPORTED_NON_INTERSECTING",
+        "intersectingPairs": []
+      },
+      "totalChildren": 7
+    },
+    "gl": 0,
+    "gpu": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+    "webgl2": true,
+    "target": [
+      -0.12339235109901449,
+      1.25,
+      -0.5867661269111097
+    ],
+    "geoId": "42ee55ba-0786-4416-815c-4526120c311b"
+  },
+  "complete": true
+}

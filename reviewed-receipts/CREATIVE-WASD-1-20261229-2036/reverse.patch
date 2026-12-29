@@ -1,0 +1,205 @@
+diff --git a/tools/creative_corner/app.mjs b/tools/creative_corner/app.mjs
+index 5ed84b6..d43637a 100644
+--- a/tools/creative_corner/app.mjs
++++ b/tools/creative_corner/app.mjs
+@@ -1,5 +1,4 @@
+ import * as T from 'three';
+-import {bindCameraKeyboard} from './camera_keyboard.mjs';
+ import {bindStrokeInput} from './stroke_input.mjs';
+ import {bindSelectedMove} from './selected_move.mjs';
+ import {clampControlsSlot,emptyBoardUiState,canRemoveSelected,removeSelectedPart,resolveSelectionAfterUndo,shouldIgnoreDeleteKey} from './edit_actions.mjs';
+@@ -1354,12 +1353,6 @@ on(window,'keydown',e=>{
+ on(window,'blur',()=>{cancel(); tell(''); draw();});
+ function viewChanged(){if(placing&&!cameraMode){refreshPlacement();}draw();}
+ controls.addEventListener('change',viewChanged);
+-const cameraKeyboard=bindCameraKeyboard({on,win:window,doc:document,camera,controls,
+-  canNavigate:()=>!closed&&!pointer&&!resizing&&!rotationOpen&&!selectedGesture&&
+-    !directRotation&&!directSize&&!sizePanelState&&touchId===null&&!move.enabled&&
+-    !stroke.read().active&&!adoptedSuggestion&&!$('menu').open&&!$('advanced').open
+-});
+-export function getCameraTarget(){return controls.target.toArray();}
+ // Window resize precedes the expensive WebGL resize/render in some mobile
+ // browsers; update screen layout immediately so no stale offscreen target.
+ on(window,'resize',()=>{selectedLayout=null;updateHandles();});
+@@ -1367,7 +1360,6 @@ const observer=new ResizeObserver(size);
+ observer.observe(canvas);
+ export function close() {
+   if (closed) return;
+-  cameraKeyboard.close();
+   stroke.cancel();
+   move.close();
+   stopDirectSize(false);closeSizePanel(false);stopDirectRotation(false);closeRotation(false);finishAppearance();
+@@ -1396,5 +1388,5 @@ cancel();
+ size();
+ view();
+ refresh();
+-tell('WASD 移动视角 · 选择构件开始建造 · 点选已有构件可调整。');
++tell('选择下方构件类型开始建造；点选已有构件可拖动手柄调整。');
+ setTimeout(()=>{if(status.dataset.level==='info'&&!placing&&!resizing)tell('');},6500);
+diff --git a/tools/creative_corner/camera_keyboard.mjs b/tools/creative_corner/camera_keyboard.mjs
+deleted file mode 100644
+index 43f756f..0000000
+--- a/tools/creative_corner/camera_keyboard.mjs
++++ /dev/null
+@@ -1,80 +0,0 @@
+-// Keyboard pan of the existing orbit camera; never owns a part, edit or scene.
+-export const CAMERA_SPEED_MPS = 4;
+-export const MAX_CAMERA_FRAME_S = .1;
+-const KEYS = new Set(['KeyW','KeyA','KeyS','KeyD']);
+-const textEntry = target => !!target?.closest?.('input,select,textarea,[contenteditable]:not([contenteditable="false"]),[role="textbox"]');
+-
+-// Horizontal axes use actual camera heading, not world axes or projected screen Y.
+-export function cameraPanDelta(keys,position,target,dt){
+-  if(!Number.isFinite(dt)||dt<=0)return [0,0];
+-  const x=target.x-position.x,z=target.z-position.z,heading=Math.hypot(x,z);
+-  const f=Number(keys.has('KeyW'))-Number(keys.has('KeyS'));
+-  const r=Number(keys.has('KeyD'))-Number(keys.has('KeyA'));
+-  const length=Math.hypot(f,r);
+-  if(!Number.isFinite(heading)||heading<1e-8||!length)return [0,0];
+-  const step=CAMERA_SPEED_MPS*Math.min(dt,MAX_CAMERA_FRAME_S)/(heading*length);
+-  return [(f*x-r*z)*step,(f*z+r*x)*step];
+-}
+-
+-export function bindCameraKeyboard({on,win,doc,camera,controls,canNavigate,
+-  requestFrame=fn=>requestAnimationFrame(fn),cancelFrame=id=>cancelAnimationFrame(id),
+-  now=()=>performance.now()}){
+-  const held=new Set(),pointers=new Set();
+-  let frame=null,last=null,closed=false;
+-  function clear(){
+-    held.clear();last=null;
+-    if(frame!==null)cancelFrame(frame);
+-    frame=null;
+-  }
+-  function allowed(target){
+-    return !closed&&!doc.hidden&&!pointers.size&&controls.enabled&&canNavigate()&&
+-      !textEntry(target)&&!textEntry(doc.activeElement);
+-  }
+-  function tick(t){
+-    frame=null;
+-    if(!held.size||!allowed()){clear();return;}
+-    const dt=(t-last)/1000;last=t;
+-    const [x,z]=cameraPanDelta(held,camera.position,controls.target,dt);
+-    if(x||z){
+-      camera.position.x+=x;camera.position.z+=z;
+-      controls.target.x+=x;controls.target.z+=z;
+-      // Existing OrbitControls change listener reprojects handles/placement & draws.
+-      controls.update();
+-    }
+-    if(held.size)frame=requestFrame(tick);
+-  }
+-  function down(e){
+-    // Existing edit shortcuts own their actions; they also end current panning.
+-    if(e.code==='Escape'||e.code==='Delete'||e.code==='Backspace'||
+-        e.code==='KeyZ'&&(e.ctrlKey||e.metaKey)){clear();return;}
+-    if(!KEYS.has(e.code))return;
+-    if(!e.isTrusted||e.defaultPrevented||e.isComposing||e.ctrlKey||e.metaKey||e.altKey||!allowed(e.target)){
+-      clear();return;
+-    }
+-    // A held key stopped by focus/gesture must be released before moving again.
+-    if(e.repeat&&!held.has(e.code))return;
+-    e.preventDefault();
+-    held.add(e.code);
+-    if(frame===null){last=now();frame=requestFrame(tick);}
+-  }
+-  function up(e){
+-    if(!KEYS.has(e.code))return;
+-    held.delete(e.code);
+-    if(!held.size)clear();
+-  }
+-  function release(e){pointers.delete(e.pointerId);}
+-  function reset(){pointers.clear();clear();}
+-  on(win,'keydown',down);
+-  on(win,'keyup',up);
+-  on(win,'pointerdown',e=>{clear();pointers.add(e.pointerId);},true);
+-  on(win,'pointerup',release,true);
+-  on(win,'pointercancel',release,true);
+-  on(win,'lostpointercapture',release,true);
+-  on(win,'pointermove',e=>{if(e.pointerType==='mouse'&&e.buttons===0) release(e);},true);
+-  on(win,'wheel',clear,true);
+-  on(win,'blur',reset);
+-  on(win,'pagehide',reset);
+-  on(doc,'visibilitychange',()=>{if(doc.hidden)reset();});
+-  on(doc,'focusin',e=>{if(textEntry(e.target))clear();});
+-  return {stop:clear,close(){closed=true;reset();}};
+-}
+diff --git a/tools/creative_corner/camera_keyboard.test.mjs b/tools/creative_corner/camera_keyboard.test.mjs
+deleted file mode 100644
+index 451469d..0000000
+--- a/tools/creative_corner/camera_keyboard.test.mjs
++++ /dev/null
+@@ -1,62 +0,0 @@
+-import {test} from 'node:test';
+-import assert from 'node:assert/strict';
+-import {cameraPanDelta,bindCameraKeyboard,CAMERA_SPEED_MPS,MAX_CAMERA_FRAME_S} from './camera_keyboard.mjs';
+-
+-const near=(a,b)=>assert.ok(Math.abs(a-b)<1e-10,`${a} vs ${b}`);
+-const nearVec=(a,b)=>a.forEach((x,i)=>near(x,b[i]));
+-const body={closest:()=>null}, input={closest:()=>({})};
+-const xz=v=>[v.x,v.z];
+-function rig(){
+-  const win={},doc={hidden:false,activeElement:body},handlers=new Map(),scheduled=new Map();
+-  let clock=0,next=1,active=true,updates=0;
+-  const camera={position:{x:0,y:4,z:6}};
+-  const controls={enabled:true,target:{x:0,y:1,z:0},update(){updates++;}};
+-  const on=(el,type,fn)=>{if(!handlers.has(el))handlers.set(el,new Map());handlers.get(el).set(type,fn);};
+-  const ctrl=bindCameraKeyboard({on,win,doc,camera,controls,canNavigate:()=>active,
+-    requestFrame:fn=>{const id=next++;scheduled.set(id,fn);return id;},cancelFrame:id=>scheduled.delete(id),now:()=>clock});
+-  function emit(el,type,event={}){handlers.get(el)?.get(type)?.(event);return event;}
+-  function key(code,extra={}){
+-    const e={code,isTrusted:true,defaultPrevented:false,target:body,preventDefault(){this.defaultPrevented=true;},...extra};
+-    emit(win,'keydown',e);return e;
+-  }
+-  function up(code){emit(win,'keyup',{code});}
+-  function frame(ms=50){clock+=ms;for(const [i,fn] of [...scheduled]){scheduled.delete(i);fn(clock);}}
+-  return {win,doc,camera,controls,key,up,frame,emit,ctrl,scheduled,get updates(){return updates;},block(){active=false;},allow(){active=true;}};
+-}
+-const step=CAMERA_SPEED_MPS*.05;
+-for(const [name,key,vec] of [['forward','KeyW',[0,-step]],['left','KeyA',[-step,0]],['back','KeyS',[0,step]],['right','KeyD',[step,0]]]){
+-  test('POS '+name+' moves target and camera horizontally',()=>{
+-    const r=rig(),e=r.key(key);r.frame();nearVec(xz(r.camera.position),[vec[0],6+vec[1]]);nearVec(xz(r.controls.target),vec);
+-    assert.equal(r.camera.position.y,4);assert.equal(r.controls.target.y,1);assert.equal(r.updates,1);assert.equal(e.defaultPrevented,true);
+-  });
+-}
+-test('POS diagonal has same speed',()=>{const r=rig();r.key('KeyW');r.key('KeyD');r.frame();near(Math.hypot(...xz(r.controls.target)),step);near(r.controls.target.x,-r.controls.target.z);});
+-test('POS camera rotated heading controls direction',()=>{const r=rig();r.camera.position.x=6;r.camera.position.z=0;r.key('KeyW');r.frame();nearVec(xz(r.controls.target),[-step,0]);});
+-test('POS held key continuous and keyup freezes',()=>{const r=rig();r.key('KeyW');r.frame();r.frame();near(r.controls.target.z,-step*2);r.up('KeyW');r.frame();near(r.controls.target.z,-step*2);assert.equal(r.scheduled.size,0);});
+-test('POS speed independent of normal frame durations',()=>{const a=rig(),b=rig();for(const r of [a,b])r.key('KeyW');for(let i=0;i<5;i++)a.frame(10);b.frame(50);nearVec(xz(a.controls.target),xz(b.controls.target));});
+-test('POS held opposite keys cancel and release one resumes',()=>{const r=rig();r.key('KeyW');r.key('KeyS');r.frame();assert.equal(r.updates,0);r.up('KeyS');r.frame();near(r.controls.target.z,-step);});
+-test('NEG invalid/nonpositive time and vertical heading',()=>{const v={x:0,z:0},keys=new Set(['KeyW']);for(const t of [0,-1,Infinity,NaN,.01])assert.deepEqual(cameraPanDelta(keys,v,v,t),[0,0]);});
+-test('NEG long suspend frame clamped',()=>{const r=rig();r.key('KeyW');r.frame(10000);near(r.controls.target.z,-CAMERA_SPEED_MPS*MAX_CAMERA_FRAME_S);});
+-for (const [name,extra] of [['synthetic',{isTrusted:false}],['already consumed',{defaultPrevented:true}],['IME',{isComposing:true}],['control',{ctrlKey:true}],['command',{metaKey:true}],['alt',{altKey:true}],['input',{target:input}],['stale autorepeat',{repeat:true}]]){
+-  test('NEG '+name+' key ignored',()=>{const r=rig();r.key('KeyW',extra);r.frame();assert.equal(r.updates,0);assert.equal(r.scheduled.size,0);});
+-}
+-test('NEG unrelated key not consumed',()=>{const r=rig(),e=r.key('KeyZ');r.frame();assert.equal(e.defaultPrevented,false);assert.equal(r.updates,0);});
+-test('NEG focused input blocks even window-target event and cancels prior movement',()=>{const r=rig();r.key('KeyW');r.frame();r.doc.activeElement=input;r.frame();assert.equal(r.updates,1);r.doc.activeElement=body;r.key('KeyW',{repeat:true});r.frame();assert.equal(r.updates,1);});
+-test('NEG menu or edit gate blocks and does not resume on autorepeat',()=>{const r=rig();r.key('KeyW');r.frame();r.block();r.frame();assert.equal(r.updates,1);r.allow();r.key('KeyW',{repeat:true});r.frame();assert.equal(r.updates,1);});
+-test('NEG disabled orbit controls block panning',()=>{const r=rig();r.controls.enabled=false;r.key('KeyW');r.frame();assert.equal(r.updates,0);});
+-test('NEG pointerdown stops movement and blocks until pointerup',()=>{const r=rig();r.key('KeyW');r.frame();r.emit(r.win,'pointerdown',{pointerId:1});r.key('KeyD');r.frame();assert.equal(r.updates,1);r.emit(r.win,'pointerup',{pointerId:1});r.key('KeyD');r.frame();assert.equal(r.updates,2);near(r.controls.target.x,step);});
+-test('NEG multi-pointer remains blocked after one release',()=>{const r=rig();for(const pointerId of [1,2])r.emit(r.win,'pointerdown',{pointerId});r.emit(r.win,'pointercancel',{pointerId:1});r.key('KeyD');r.frame();assert.equal(r.updates,0);r.emit(r.win,'lostpointercapture',{pointerId:2});r.key('KeyD');r.frame();assert.equal(r.updates,1);});
+-test('NEG blur clears held keys and pointers',()=>{const r=rig();r.key('KeyW');r.frame();r.emit(r.win,'blur');r.frame();r.key('KeyW',{repeat:true});r.frame();assert.equal(r.updates,1);});
+-test('NEG visibility hidden drops movement and no resume after visible',()=>{const r=rig();r.key('KeyW');r.frame();r.doc.hidden=true;r.emit(r.doc,'visibilitychange');r.frame();r.doc.hidden=false;r.frame();assert.equal(r.updates,1);});
+-test('NEG wheel stops held keyboard but does not consume wheel',()=>{const r=rig();r.key('KeyW');r.frame();let prevented=false;r.emit(r.win,'wheel',{preventDefault(){prevented=true;}});r.frame();assert.equal(prevented,false);assert.equal(r.updates,1);});
+-test('NEG focusin text stops without changing camera',()=>{const r=rig();r.key('KeyW');r.emit(r.doc,'focusin',{target:input});r.frame();assert.equal(r.updates,0);});
+-test('NEG close cancels pending frame and refuses further input',()=>{const r=rig();r.key('KeyW');r.ctrl.close();r.frame();r.key('KeyW');r.frame();assert.equal(r.updates,0);});
+-test('NEG pagehide clears held keys',()=>{const r=rig();r.key('KeyW');r.emit(r.win,'pagehide');r.frame();assert.equal(r.updates,0);});
+-
+-for(const [k,extra] of [['Escape',{}],['Delete',{}],['Backspace',{}],['KeyZ',{ctrlKey:true}]]){
+-test('NEG '+k+' edit shortcut stops camera and is not consumed',()=>{
+- const r=rig();r.key('KeyW');r.frame();const e=r.key(k,extra);r.frame();
+- assert.equal(e.defaultPrevented,false);assert.equal(r.updates,1);
+- r.key('KeyW',{repeat:true});r.frame();assert.equal(r.updates,1);
+- r.up('KeyW');r.key('KeyW');r.frame();assert.equal(r.updates,2);
+-});}
+diff --git a/tools/creative_corner/index.html b/tools/creative_corner/index.html
+index 79087bf..61e8be8 100644
+--- a/tools/creative_corner/index.html
++++ b/tools/creative_corner/index.html
+@@ -134,7 +134,7 @@ body:has(#material-note:not([hidden])) #selection{bottom:181px}body:has(#materia
+ <label class="lighting" for="lighting">光照<select id="lighting" autocomplete="off"><option value="original">原版 · 默认</option></select></label>
+ <form id="district" novalidate><label for="seed">种子</label><input id="seed" aria-label="街区种子" inputmode="numeric" value="11"><button>生成</button></form>
+ <div class="lighting"><button id="sound" aria-pressed="false">声音：开启</button><button id="material-sound" aria-pressed="false">材质声音：关</button></div>
+-<small id="camera-keys-hint">WASD 移动视角 · 鼠标拖动旋转 · 滚轮缩放</small><button id="street">街面视角</button><button id="home">回到全景</button><p id="info"></p>
++<button id="street">街面视角</button><button id="home">回到全景</button><p id="info"></p>
+ </div></details>
+ <details id="advanced"><summary>精确尺寸</summary><div class="surface">
+ <label for="parts">选中构件 <span id="count"></span></label><select id="parts" aria-label="选中构件"></select>
