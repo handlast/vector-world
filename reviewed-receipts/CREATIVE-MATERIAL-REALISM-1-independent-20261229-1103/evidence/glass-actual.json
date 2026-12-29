@@ -1,0 +1,109 @@
+{
+  "renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+  "pair": {
+    "A": [
+      {
+        "id": "sol/hot",
+        "p": [
+          -0.5,
+          1,
+          0.5
+        ],
+        "viewZ": -0.5311473915281819
+      },
+      {
+        "id": "sol/cold",
+        "p": [
+          0.5,
+          1,
+          -0.5
+        ],
+        "viewZ": -0.5311473915281819
+      }
+    ],
+    "B": [
+      {
+        "id": "sol/cold",
+        "p": [
+          0.5,
+          1,
+          -0.5
+        ],
+        "viewZ": -0.5311473915281819
+      },
+      {
+        "id": "sol/hot",
+        "p": [
+          -0.5,
+          1,
+          0.5
+        ],
+        "viewZ": -0.5311473915281819
+      }
+    ],
+    "stats": {
+      "paneCount": 2,
+      "triangleCount": 24,
+      "intersections": {
+        "supported": true,
+        "status": "SUPPORTED_NON_INTERSECTING",
+        "intersectingPairs": []
+      }
+    },
+    "pixelOrderEffect": {
+      "changed": 14768,
+      "max": 9,
+      "mean": 0.9073177083333334
+    },
+    "rebuildABA": {
+      "changed": 0,
+      "max": 0,
+      "mean": 0
+    },
+    "againstPerRayCorrect": {
+      "changed": 14768,
+      "max": 9,
+      "mean": 0.9073177083333334
+    },
+    "AOrder": [
+      "sol/hot",
+      "sol/cold"
+    ],
+    "BOrder": [
+      "sol/cold",
+      "sol/hot"
+    ],
+    "referenceOrder": [
+      "sol/hot",
+      "sol/cold"
+    ]
+  },
+  "straightControl": {
+    "stats": {
+      "paneCount": 2,
+      "triangleCount": 24,
+      "intersections": {
+        "supported": true,
+        "status": "SUPPORTED_NON_INTERSECTING",
+        "intersectingPairs": []
+      }
+    },
+    "effect": {
+      "changed": 0,
+      "max": 0,
+      "mean": 0
+    },
+    "orders": [
+      [
+        "sol/hot",
+        "sol/cold"
+      ],
+      [
+        "sol/hot",
+        "sol/cold"
+      ]
+    ]
+  },
+  "gl": 0,
+  "pageErrors": []
+}

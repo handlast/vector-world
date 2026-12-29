@@ -1,0 +1,48 @@
+city.log:ℹ tests 63
+city.log:ℹ pass 63
+city.log:ℹ fail 0
+material.log:ℹ tests 15
+material.log:ℹ pass 15
+material.log:ℹ fail 0
+regression.log:ℹ tests 26
+regression.log:ℹ pass 26
+regression.log:ℹ fail 0
+sound.log:ℹ tests 3
+sound.log:ℹ pass 3
+sound.log:ℹ fail 0
+597.log:ℹ tests 5
+597.log:ℹ pass 5
+597.log:ℹ fail 0
+new-root.log:ℹ tests 74
+new-root.log:ℹ pass 74
+new-root.log:ℹ fail 0
+29126d1332b465b53d42855477ddd1043819ffdc0f68551aea14acd8d7a0779e  evidence/webgl-root/closeup_brick_ab.png
+b4f156c286b096a4ac72e34d20f339d4c87ee682997639b48b73f331083ab13a  evidence/webgl-root/closeup_concrete_ab.png
+f34cdd8dde72282adb4686721edc7b06173c7a2af4b552ac53486a723a97ff53  evidence/webgl-root/closeup_glass_ab.png
+aa774307bce53721ee30f63d99304b5d2faff95681c1c7bdb66306bef92dfa56  evidence/webgl-root/closeup_metal_ab.png
+3e7095ed977b05f8bb68001bb6bdcbf0dfa16a5c38db9ade8de6be14f40244cb  evidence/webgl-root/closeup_wood_ab.png
+d6af3b37b5603daebcce961dd2d705f7ed5c2d9f1a091b8f0cb65b05af92829e  evidence/webgl-root/five_materials_closeup_ab.png
+BASE: OK
+CREATIVE-MATERIAL-REALISM-1.forward.patch: OK
+CREATIVE-MATERIAL-REALISM-1.reverse.patch: OK
+evidence/0550_baseline.json: OK
+evidence/0550_candidate.json: OK
+evidence/0850_baseline.json: OK
+evidence/0850_candidate.json: OK
+evidence/closeup_brick_ab.png: OK
+evidence/closeup_concrete_ab.png: OK
+evidence/closeup_glass_ab.png: OK
+evidence/closeup_metal_ab.png: OK
+evidence/closeup_wood_ab.png: OK
+evidence/five_materials_closeup_ab.png: OK
+evidence/same_color_control_ab.png: OK
+evidence/selected_move_families.log: OK
+evidence/streetscape_same_camera_ab.png: OK
+evidence/webgl2_acceptance_report.json: OK
+replay/node-tests.sh: OK
+replay/pack.mjs: OK
+replay/three_hook.mjs: OK
+replay/verify_material_realism_webgl2.py: OK
+REPORT.md: OK
+TREE: OK
+Vector-World-Corner.html: OK

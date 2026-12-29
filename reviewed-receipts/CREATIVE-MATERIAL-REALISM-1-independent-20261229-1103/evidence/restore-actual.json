@@ -1,0 +1,16 @@
+{
+  "after": {
+    "rev": 2,
+    "records": 2
+  },
+  "error": "UNKNOWN_CONSTRUCTION",
+  "observedRollback": {
+    "error": "injected_second_write",
+    "initialRev": 1,
+    "revision": 3,
+    "headRestored": true,
+    "earlierRestored": true,
+    "records": 1,
+    "idRetired": true
+  }
+}
