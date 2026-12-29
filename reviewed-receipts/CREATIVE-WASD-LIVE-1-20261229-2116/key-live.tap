@@ -1,0 +1,26 @@
+✔ speed is 8m/s (2.569529ms)
+✔ pan while captured mouse stroke disables orbit (1.502627ms)
+✔ held keyboard survives canvas pointerdown (0.42297ms)
+✔ key held across stroke release stays active (0.505223ms)
+✔ stationary pan callback exactly once per translated frame (0.636869ms)
+✔ diagonal normalizes during capture (2.134296ms)
+✔ second mouse pointer cancels (0.532585ms)
+✔ UI pointer blocks (1.271123ms)
+✔ touch pointer blocks (0.539828ms)
+✔ keyboard focus target input blocks (8.408097ms)
+✔ on edit gate change capture does not bypass restrictions (0.694437ms)
+✔ Escape while held stops; autorepeat cannot restart (1.457583ms)
+✔ blur while held drops input (0.165319ms)
+✔ modifier does not move (0.168715ms)
+✔ non-trusted event cannot pan (0.103193ms)
+✔ disabled controls without pointer still blocked (0.093525ms)
+✔ opposing keys do not callback (0.097633ms)
+✔ close blocks new pointer motion (0.099095ms)
+ℹ tests 18
+ℹ suites 0
+ℹ pass 18
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 925.974496

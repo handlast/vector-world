@@ -1,0 +1,7 @@
+start 7 7 true {'active': False, 'visible': False, 'samples': 0, 'points': [], 'segmentCount': 0, 'newChildren': 0, 'totalChildren': 0, 'triangles': 0, 'host': None, 'code': None, 'captured': False} 按住拖出墙线 · WASD 同时移动视角 · 松开建造 · Esc 取消
+irregularHeld 7 7 true {'active': False, 'visible': False, 'samples': 0, 'points': [], 'segmentCount': 0, 'newChildren': 0, 'totalChildren': 0, 'triangles': 0, 'host': None, 'code': None, 'captured': False} 已取消拖绘，构件未变
+Traceback (most recent call last):
+  File "/workspace/scratch/47c84ac6d5b2/vw-creative-wasd-live-20261229-2105/verify_irregular.py", line 47, in <module>
+    p.wait_for_timeout(50);g=snap(p,'irregularHeld');same(a,g);assert g['gesture']['active'] and g['gesture']['visible']
+                                                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError

@@ -1,0 +1,34 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {bindCameraKeyboard,CAMERA_SPEED_MPS} from './camera_keyboard.mjs';
+const body={closest:()=>null},input={closest:()=>({})};
+function rig(){
+ const win={},doc={hidden:false,activeElement:body},listeners=new Map(),frames=new Map();let now=0,next=1,pan=0,nav=true;
+ const camera={position:{x:0,y:4,z:6}},controls={enabled:true,target:{x:0,y:1,z:0},update(){}};
+ const on=(el,type,fn)=>{if(!listeners.has(el))listeners.set(el,new Map());listeners.get(el).set(type,fn);};
+ const emit=(el,type,ev={})=>listeners.get(el)?.get(type)?.(ev);
+ const bind=bindCameraKeyboard({on,win,doc,camera,controls,canNavigate:()=>nav,onPan:()=>pan++,pointerNavigation:e=>e.canvas===true&&e.pointerType==='mouse',now:()=>now,requestFrame:fn=>{const id=next++;frames.set(id,fn);return id;},cancelFrame:id=>frames.delete(id)});
+ const down=(code='KeyW',e={})=>emit(win,'keydown',{code,isTrusted:true,target:body,preventDefault(){},...e});
+ const up=(code='KeyW')=>emit(win,'keyup',{code});
+ const pointer=(id=1,canvas=true,pointerType='mouse')=>emit(win,'pointerdown',{pointerId:id,canvas,pointerType});
+ const frame=()=>{now+=50;for(const [id,f] of [...frames]){frames.delete(id);f(now);}};
+ return {win,doc,camera,controls,emit,down,up,pointer,frame,bind,get pan(){return pan;},block(){nav=false;}};
+}
+test('speed is 8m/s',()=>assert.equal(CAMERA_SPEED_MPS,8));
+test('pan while captured mouse stroke disables orbit',()=>{const r=rig();r.pointer();r.controls.enabled=false;r.down();r.frame();assert.equal(r.pan,1);assert.equal(r.controls.target.z,-.4);assert.equal(r.camera.position.z,5.6);assert.equal(r.camera.position.y,4);});
+test('held keyboard survives canvas pointerdown',()=>{const r=rig();r.down();r.frame();r.pointer();r.frame();assert.equal(r.pan,2);});
+test('key held across stroke release stays active',()=>{const r=rig();r.pointer();r.down();r.frame();r.emit(r.win,'pointerup',{pointerId:1});r.frame();assert.equal(r.pan,2);});
+test('stationary pan callback exactly once per translated frame',()=>{const r=rig();r.pointer();r.down();r.frame();r.frame();r.up();r.frame();assert.equal(r.pan,2);});
+test('diagonal normalizes during capture',()=>{const r=rig();r.pointer();r.down();r.down('KeyD');r.frame();assert.ok(Math.abs(Math.hypot(r.controls.target.x,r.controls.target.z)-.4)<1e-10);});
+test('second mouse pointer cancels',()=>{const r=rig();r.pointer();r.down();r.frame();r.pointer(2);r.frame();assert.equal(r.pan,1);});
+test('UI pointer blocks',()=>{const r=rig();r.pointer(1,false);r.down();r.frame();assert.equal(r.pan,0);});
+test('touch pointer blocks',()=>{const r=rig();r.pointer(1,true,'touch');r.down();r.frame();assert.equal(r.pan,0);});
+test('keyboard focus target input blocks',()=>{const r=rig();r.pointer();r.down('KeyW',{target:input});r.frame();assert.equal(r.pan,0);});
+test('on edit gate change capture does not bypass restrictions',()=>{const r=rig();r.pointer();r.down();r.frame();r.block();r.frame();assert.equal(r.pan,1);});
+test('Escape while held stops; autorepeat cannot restart',()=>{const r=rig();r.pointer();r.down();r.frame();r.down('Escape');r.down('KeyW',{repeat:true});r.frame();assert.equal(r.pan,1);});
+test('blur while held drops input',()=>{const r=rig();r.pointer();r.down();r.frame();r.emit(r.win,'blur');r.frame();assert.equal(r.pan,1);});
+test('modifier does not move',()=>{const r=rig();r.pointer();r.down('KeyW',{ctrlKey:true});r.frame();assert.equal(r.pan,0);});
+test('non-trusted event cannot pan',()=>{const r=rig();r.pointer();r.down('KeyW',{isTrusted:false});r.frame();assert.equal(r.pan,0);});
+test('disabled controls without pointer still blocked',()=>{const r=rig();r.controls.enabled=false;r.down();r.frame();assert.equal(r.pan,0);});
+test('opposing keys do not callback',()=>{const r=rig();r.pointer();r.down();r.down('KeyS');r.frame();assert.equal(r.pan,0);});
+test('close blocks new pointer motion',()=>{const r=rig();r.pointer();r.bind.close();r.down();r.frame();assert.equal(r.pan,0);});
