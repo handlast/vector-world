@@ -1,0 +1,232 @@
+From d6bdab99af2f543a931b973d40804270d6f3e5cc Mon Sep 17 00:00:00 2001
+From: Vector World Bot <bot@vector-world.local>
+Date: Tue, 29 Dec 2026 16:00:56 +0000
+Subject: [PATCH 4/4] H3 REVISE: add rotated OBB narrow-phase contact
+ classifier for yaw 0/0.47/PI/2
+
+---
+ .../h3_revise_contract.test.mjs               | 100 +++++++++++++++++
+ .../subpart_contact_integrity.mjs             | 103 ++++++++++++++++++
+ 2 files changed, 203 insertions(+)
+ create mode 100644 tools/creative_corner/h3_revise_contract.test.mjs
+
+diff --git a/tools/creative_corner/h3_revise_contract.test.mjs b/tools/creative_corner/h3_revise_contract.test.mjs
+new file mode 100644
+index 0000000..5f67581
+--- /dev/null
++++ b/tools/creative_corner/h3_revise_contract.test.mjs
+@@ -0,0 +1,100 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import * as THREE from 'three';
++import { classifyOrientedSubpartContacts } from './subpart_contact_integrity.mjs';
++import { buildBeveledSubpartGeometry } from './subpart_bevel_geom.mjs';
++
++function makeBrickPair(yawRad, gapM = 0, dyM = 0) {
++  // bakeSector frame: local +X = (cos(yaw), -sin(yaw)) in XZ
++  const dist = 0.24 + gapM;
++  return [
++    { id: 'b1', center: [0, 0.03, 0], halfExtents: [0.12, 0.03, 0.06], yawRad },
++    {
++      id: 'b2',
++      center: [Math.cos(yawRad) * dist, 0.03 + dyM, -Math.sin(yawRad) * dist],
++      halfExtents: [0.12, 0.03, 0.06],
++      yawRad,
++    },
++  ];
++}
++
++test('H3-REV POS-1: yaw=0, yaw=0.47, and yaw=PI/2 touching 0.24x0.06x0.12m bricks all detect exact +x/-x mating faces', () => {
++  for (const yaw of [0, 0.47, Math.PI / 2]) {
++    const res = classifyOrientedSubpartContacts(makeBrickPair(yaw));
++    assert.deepEqual(res[0].matingFaces, ['+x'], `yaw=${yaw} b1 failed`);
++    assert.deepEqual(res[1].matingFaces, ['-x'], `yaw=${yaw} b2 failed`);
++  }
++});
++
++test('H3-REV POS-2: yaw=0.47 real THREE.Raycaster hits both sides of locked seam without light leak', () => {
++  const yaw = 0.47;
++  const pair = makeBrickPair(yaw);
++  const contacts = classifyOrientedSubpartContacts(pair);
++  const mat = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide });
++  const meshes = [];
++  const geos = [];
++  try {
++    pair.forEach((b, i) => {
++      const g = buildBeveledSubpartGeometry({
++        widthM: 0.24,
++        height: 0.06,
++        depthM: 0.12,
++        bevelM: 0.005,
++        lockedFaces: contacts[i].matingFaces,
++      });
++      geos.push(g.geometry);
++      const m = new THREE.Mesh(g.geometry, mat);
++      m.position.set(b.center[0], 0, b.center[2]);
++      m.rotation.y = yaw;
++      m.updateMatrixWorld(true);
++      meshes.push(m);
++    });
++    const seamX = Math.cos(yaw) * 0.12;
++    const seamZ = -Math.sin(yaw) * 0.12;
++    const eps = 0.001;
++    const hitA = new THREE.Raycaster(
++      new THREE.Vector3(seamX - Math.cos(yaw) * eps, 1, seamZ + Math.sin(yaw) * eps),
++      new THREE.Vector3(0, -1, 0),
++    ).intersectObjects(meshes);
++    const hitB = new THREE.Raycaster(
++      new THREE.Vector3(seamX + Math.cos(yaw) * eps, 1, seamZ - Math.sin(yaw) * eps),
++      new THREE.Vector3(0, -1, 0),
++    ).intersectObjects(meshes);
++    assert.ok(hitA.length > 0 && Math.abs(hitA[0].point.y - 0.06) < 1e-5);
++    assert.ok(hitB.length > 0 && Math.abs(hitB[0].point.y - 0.06) < 1e-5);
++  } finally {
++    geos.forEach(g => g.dispose());
++    mat.dispose();
++  }
++});
++
++test('H3-REV NEG-1: intentional 5mm gap at yaw=0.47 does NOT falsely lock mating faces', () => {
++  const res = classifyOrientedSubpartContacts(makeBrickPair(0.47, 0.005));
++  assert.deepEqual(res[0].matingFaces, []);
++  assert.deepEqual(res[1].matingFaces, []);
++});
++
++test('H3-REV NEG-2: separated vertical floor/level at yaw=0.47 does NOT falsely lock faces', () => {
++  const res = classifyOrientedSubpartContacts(makeBrickPair(0.47, 0, 0.12));
++  assert.deepEqual(res[0].matingFaces, []);
++  assert.deepEqual(res[1].matingFaces, []);
++});
++
++test('H3-REV NEG-3: mismatched yaw between neighbours skips false parallel contact locking', () => {
++  const pair = [
++    { id: 'a', center: [0, 0.03, 0], halfExtents: [0.12, 0.03, 0.06], yawRad: 0 },
++    { id: 'b', center: [0.24, 0.03, 0], halfExtents: [0.12, 0.03, 0.06], yawRad: 0.47 },
++  ];
++  const res = classifyOrientedSubpartContacts(pair);
++  assert.deepEqual(res[0].matingFaces, []);
++  assert.deepEqual(res[1].matingFaces, []);
++});
++
++test('H3-REV NEG-4: invalid halfExtents or NaN yaw throws explicit validation error', () => {
++  assert.throws(() => classifyOrientedSubpartContacts([
++    { id: 'bad', center: [0, 0, 0], halfExtents: [0, 0.03, 0.06], yawRad: 0 },
++  ]), /INVALID_OBB_HALF_EXTENTS/);
++  assert.throws(() => classifyOrientedSubpartContacts([
++    { id: 'bad2', center: [0, 0, 0], halfExtents: [0.12, 0.03, 0.06], yawRad: NaN },
++  ]), /INVALID_OBB_YAW/);
++});
+diff --git a/tools/creative_corner/subpart_contact_integrity.mjs b/tools/creative_corner/subpart_contact_integrity.mjs
+index bfa9b27..c775af8 100644
+--- a/tools/creative_corner/subpart_contact_integrity.mjs
++++ b/tools/creative_corner/subpart_contact_integrity.mjs
+@@ -85,3 +85,106 @@ export function classifySubpartContactFaces(items, options = {}) {
+     };
+   });
+ }
++
++
++function validateOrientedBox(item, idx) {
++  if (!item || typeof item !== 'object') throw Error(`INVALID_OBB_ITEM:${idx}`);
++  if (typeof item.id !== 'string' || !item.id.trim()) throw Error(`INVALID_BOX_ID:${idx}`);
++  if (!Array.isArray(item.center) || item.center.length !== 3 || !item.center.every(Number.isFinite)) {
++    throw Error(`INVALID_OBB_CENTER:${idx}`);
++  }
++  if (!Array.isArray(item.halfExtents) || item.halfExtents.length !== 3 || !item.halfExtents.every(v => Number.isFinite(v) && v > 1e-9)) {
++    throw Error(`INVALID_OBB_HALF_EXTENTS:${item.id}`);
++  }
++  const yawRad = item.yawRad ?? 0;
++  if (!Number.isFinite(yawRad)) throw Error(`INVALID_OBB_YAW:${item.id}`);
++}
++
++/**
++ * Exact rotated narrow-phase contact classifier for co-oriented/orthogonal-yaw subparts
++ * in the bakeSector XZ frame: local +X = (cos(yaw), -sin(yaw)), local +Z = (sin(yaw), cos(yaw)).
++ * Fixes yaw=0.47 / yaw=PI/2 contacts where world AABB approximation fails completely.
++ */
++export function classifyOrientedSubpartContacts(items, options = {}) {
++  if (!Array.isArray(items) || items.length === 0) throw Error('ITEMS_ARRAY_REQUIRED');
++  const { toleranceM = EPS_DEFAULT, angleTolRad = 1e-3 } = options;
++  if (!Number.isFinite(toleranceM) || toleranceM < 0 || toleranceM > 0.05) {
++    throw Error('INVALID_TOLERANCE_M');
++  }
++  const seen = new Set();
++  for (let i = 0; i < items.length; i++) {
++    validateOrientedBox(items[i], i);
++    if (seen.has(items[i].id)) throw Error(`DUPLICATE_SUBPART_ID:${items[i].id}`);
++    seen.add(items[i].id);
++  }
++
++  const result = items.map(item => ({
++    id: item.id,
++    matingFaces: new Set(),
++    contactPairs: [],
++  }));
++
++  const axisMeta = [
++    ['-x', '+x', 0, 1, 2],
++    ['-y', '+y', 1, 0, 2],
++    ['-z', '+z', 2, 0, 1],
++  ];
++
++  const toLocal = (dx, dy, dz, yaw) => {
++    const c = Math.cos(yaw);
++    const s = Math.sin(yaw);
++    // bakeSector: u = cos(yaw)*dx - sin(yaw)*dz, w = sin(yaw)*dx + cos(yaw)*dz
++    return [c * dx - s * dz, dy, s * dx + c * dz];
++  };
++
++  for (let i = 0; i < items.length; i++) {
++    for (let j = i + 1; j < items.length; j++) {
++      const a = items[i];
++      const b = items[j];
++      const yawA = a.yawRad ?? 0;
++      const yawB = b.yawRad ?? 0;
++      // Only parallel frames share exact flat mating faces; skip mismatched yaw cleanly.
++      const dYaw = Math.abs(Math.atan2(Math.sin(yawB - yawA), Math.cos(yawB - yawA)));
++      if (dYaw > angleTolRad) continue;
++
++      const rel = toLocal(
++        b.center[0] - a.center[0],
++        b.center[1] - a.center[1],
++        b.center[2] - a.center[2],
++        yawA,
++      );
++
++      for (const [negFace, posFace, axis, o1, o2] of axisMeta) {
++        const tang1 = (a.halfExtents[o1] + b.halfExtents[o1]) - Math.abs(rel[o1]);
++        const tang2 = (a.halfExtents[o2] + b.halfExtents[o2]) - Math.abs(rel[o2]);
++        if (tang1 <= toleranceM || tang2 <= toleranceM) continue;
++        const targetDist = a.halfExtents[axis] + b.halfExtents[axis];
++        if (Math.abs(Math.abs(rel[axis]) - targetDist) <= toleranceM) {
++          if (rel[axis] >= 0) {
++            result[i].matingFaces.add(posFace);
++            result[j].matingFaces.add(negFace);
++            result[i].contactPairs.push({ neighborId: b.id, face: posFace });
++            result[j].contactPairs.push({ neighborId: a.id, face: negFace });
++          } else {
++            result[i].matingFaces.add(negFace);
++            result[j].matingFaces.add(posFace);
++            result[i].contactPairs.push({ neighborId: b.id, face: negFace });
++            result[j].contactPairs.push({ neighborId: a.id, face: posFace });
++          }
++        }
++      }
++    }
++  }
++
++  return result.map(r => {
++    const matingFaces = ['-x', '+x', '-y', '+y', '-z', '+z'].filter(f => r.matingFaces.has(f));
++    const exposedFaces = ['-x', '+x', '-y', '+y', '-z', '+z'].filter(f => !r.matingFaces.has(f));
++    return {
++      id: r.id,
++      matingFaces,
++      exposedFaces,
++      contactPairs: r.contactPairs,
++      fullySealed: exposedFaces.length === 0,
++    };
++  });
++}
+-- 
+2.39.5
+

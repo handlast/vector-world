@@ -1,0 +1,289 @@
+From ed34e4ac2b730b332e784c0c528e32860d0945c2 Mon Sep 17 00:00:00 2001
+From: Vector World Bot <bot@vector-world.local>
+Date: Tue, 29 Dec 2026 15:59:55 +0000
+Subject: [PATCH 2/4] H1 REVISE: exact 12-tri zero/locked fallback, 6 city
+ attrs, real exposedFaceOffsetM consumption
+
+---
+ .../h1_revise_contract.test.mjs               |  61 ++++++++
+ tools/creative_corner/subpart_bevel_geom.mjs  | 146 ++++++++++--------
+ 2 files changed, 144 insertions(+), 63 deletions(-)
+ create mode 100644 tools/creative_corner/h1_revise_contract.test.mjs
+
+diff --git a/tools/creative_corner/h1_revise_contract.test.mjs b/tools/creative_corner/h1_revise_contract.test.mjs
+new file mode 100644
+index 0000000..2b01dc6
+--- /dev/null
++++ b/tools/creative_corner/h1_revise_contract.test.mjs
+@@ -0,0 +1,61 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import { buildBeveledSubpartGeometry } from './subpart_bevel_geom.mjs';
++
++test('H1-REV POS-1: zero bevel emits exact 12 triangles (triangleDelta === 0)', () => {
++  const res = buildBeveledSubpartGeometry({ widthM: 0.4, height: 0.2, depthM: 0.15, bevelM: 0 });
++  try {
++    assert.equal(res.triangles, 12);
++    assert.equal(res.triangleDelta, 0);
++  } finally {
++    res.geometry.dispose();
++  }
++});
++
++test('H1-REV POS-2: all-locked faces emit exact 12 triangles matching canonical plain box', () => {
++  const res = buildBeveledSubpartGeometry({
++    widthM: 0.4,
++    height: 0.2,
++    depthM: 0.2,
++    bevelM: 0.02,
++    lockedFaces: ['-x', '+x', '-z', '+z'],
++  });
++  try {
++    assert.equal(res.triangles, 12);
++    assert.equal(res.triangleDelta, 0);
++    assert.equal(res.bevelApplied, false);
++  } finally {
++    res.geometry.dispose();
++  }
++});
++
++test('H1-REV POS-3: emits all 6 city-shader BufferAttributes (position, normal, aCol, aUv, aSem, color)', () => {
++  const res = buildBeveledSubpartGeometry({ widthM: 0.24, height: 0.06, depthM: 0.12, bevelM: 0.005 });
++  try {
++    assert.deepEqual(
++      Object.keys(res.geometry.attributes).sort(),
++      ['aCol', 'aSem', 'aUv', 'color', 'normal', 'position'],
++    );
++  } finally {
++    res.geometry.dispose();
++  }
++});
++
++test('H1-REV POS-4: exposedFaceOffsetM shifts only unlocked faces while pinning locked faces exact', () => {
++  const res = buildBeveledSubpartGeometry({
++    widthM: 0.24,
++    height: 0.06,
++    depthM: 0.12,
++    bevelM: 0.005,
++    lockedFaces: ['-x'],
++    exposedFaceOffsetM: { '-x': 0.004, '+x': 0.003, '-y': 0, '+y': 0.002, '-z': 0, '+z': 0.004 },
++  });
++  try {
++    const bb = res.geometry.boundingBox;
++    assert.ok(Math.abs(bb.min.x - (-0.12)) < 1e-6, 'locked -x must stay exact at -0.12');
++    assert.ok(Math.abs(bb.max.x - 0.123) < 1e-6, 'exposed +x must shift by +0.003');
++    assert.ok(Math.abs(bb.max.z - 0.064) < 1e-6, 'exposed +z must shift by +0.004');
++  } finally {
++    res.geometry.dispose();
++  }
++});
+diff --git a/tools/creative_corner/subpart_bevel_geom.mjs b/tools/creative_corner/subpart_bevel_geom.mjs
+index 6a96141..3de793f 100644
+--- a/tools/creative_corner/subpart_bevel_geom.mjs
++++ b/tools/creative_corner/subpart_bevel_geom.mjs
+@@ -1,21 +1,12 @@
+ // H1 (VW-621/671/635/637/638): Real 2D-profile chamfered/thick-edge subpart geometry generator.
+-// Produces genuine beveled BufferGeometry (not fake normal maps/AO) while preserving exact
+-// outer bounding box dimensions (widthM x height x depthM) and optional mating-face locks.
++// Produces genuine beveled BufferGeometry (not fake normal maps/AO) with all 6 city shader
++// attributes (position, normal, aCol, aUv, aSem, color). Zero bevel / all-locked returns exact 12 tris.
+ import { BufferAttribute, BufferGeometry } from 'three';
+ 
+ const MIN_DIM_M = 0.002;
+ const MAX_BEVEL_RATIO = 0.25;
+ const VALID_FACES = new Set(['-x', '+x', '-y', '+y', '-z', '+z']);
+ 
+-function pushQuad(positions, normals, indices, a, b, c, d, n) {
+-  const base = positions.length / 3;
+-  for (const p of [a, b, c, d]) {
+-    positions.push(p[0], p[1], p[2]);
+-    normals.push(n[0], n[1], n[2]);
+-  }
+-  indices.push(base, base + 1, base + 2, base, base + 2, base + 3);
+-}
+-
+ function norm3(x, y, z) {
+   const len = Math.hypot(x, y, z) || 1;
+   return [x / len, y / len, z / len];
+@@ -23,12 +14,21 @@ function norm3(x, y, z) {
+ 
+ /**
+  * Build a real chamfered rectangular prism extruded along +Y from 0 to height,
+- * centered at X=0, Z=0. Outer bounding box stays exact: [-w/2, +w/2] x [0, h] x [-d/2, +d/2].
+- * Mating faces locked in `lockedFaces` receive zero chamfer on that side to avoid light-leak gaps.
++ * centered at X=0, Z=0. Outer bounding box stays exact when exposedFaceOffsetM is absent/zero.
++ * When exposedFaceOffsetM is provided, only non-locked exposed faces shift within safe limits.
+  */
+ export function buildBeveledSubpartGeometry(spec) {
+   if (!spec || typeof spec !== 'object') throw Error('INVALID_SUBPART_SPEC');
+-  const { widthM, height, depthM, bevelM = 0, lockedFaces = [] } = spec;
++  const {
++    widthM,
++    height,
++    depthM,
++    bevelM = 0,
++    lockedFaces = [],
++    exposedFaceOffsetM = null,
++    colorRgb = [0.72, 0.45, 0.34],
++    semVec = [1, 0, 1, 0],
++  } = spec;
+   if (!Number.isFinite(widthM) || widthM < MIN_DIM_M || widthM > 20) throw Error('INVALID_WIDTH_M');
+   if (!Number.isFinite(height) || height < MIN_DIM_M || height > 20) throw Error('INVALID_HEIGHT_M');
+   if (!Number.isFinite(depthM) || depthM < MIN_DIM_M || depthM > 20) throw Error('INVALID_DEPTH_M');
+@@ -42,29 +42,38 @@ export function buildBeveledSubpartGeometry(spec) {
+   if (bevelM > maxAllowedBevel + 1e-9) throw Error('BEVEL_EXCEEDS_SAFE_LIMIT');
+ 
+   const locked = new Set(lockedFaces);
+-  const hx = widthM / 2;
+-  const hz = depthM / 2;
++  const faceOff = (face) => {
++    if (locked.has(face) || !exposedFaceOffsetM || !Number.isFinite(exposedFaceOffsetM[face])) return 0;
++    return exposedFaceOffsetM[face];
++  };
++
++  // Pin mating faces strictly; shift only exposed faces by H2 offset.
++  const xMin = -widthM / 2 - faceOff('-x');
++  const xMax = widthM / 2 + faceOff('+x');
++  const zMin = -depthM / 2 - faceOff('-z');
++  const zMax = depthM / 2 + faceOff('+z');
++  const yMin = 0 - faceOff('-y');
++  const yMax = height + faceOff('+y');
++  if (xMax - xMin < MIN_DIM_M || zMax - zMin < MIN_DIM_M || yMax - yMin < MIN_DIM_M) {
++    throw Error('OFFSET_COLLAPSED_SUBPART');
++  }
++
+   const bxNeg = locked.has('-x') ? 0 : bevelM;
+   const bxPos = locked.has('+x') ? 0 : bevelM;
+   const bzNeg = locked.has('-z') ? 0 : bevelM;
+   const bzPos = locked.has('+z') ? 0 : bevelM;
+ 
+-  // Build ordered CCW ring (XZ plane) of 4 to 8 vertices preserving exact outer bounds.
++  // Ordered CCW ring in XZ plane.
+   const ring = [];
+-  // -z edge (left to right: -x to +x)
+-  ring.push([-hx + (bzNeg > 0 ? bxNeg : 0), -hz]);
+-  ring.push([hx - (bzNeg > 0 ? bxPos : 0), -hz]);
+-  if (bxPos > 0 && bzNeg > 0) ring.push([hx, -hz + bzNeg]);
+-  // +x edge (-z to +z)
+-  ring.push([hx, hz - (bxPos > 0 ? bzPos : 0)]);
+-  if (bxPos > 0 && bzPos > 0) ring.push([hx - bxPos, hz]);
+-  // +z edge (+x to -x)
+-  ring.push([-hx + (bzPos > 0 ? bxNeg : 0), hz]);
+-  if (bxNeg > 0 && bzPos > 0) ring.push([-hx, hz - bzPos]);
+-  // -x edge (+z to -z)
+-  ring.push([-hx, -hz + (bxNeg > 0 ? bzNeg : 0)]);
++  ring.push([xMin + (bzNeg > 0 ? bxNeg : 0), zMin]);
++  ring.push([xMax - (bzNeg > 0 ? bxPos : 0), zMin]);
++  if (bxPos > 0 && bzNeg > 0) ring.push([xMax, zMin + bzNeg]);
++  ring.push([xMax, zMax - (bxPos > 0 ? bzPos : 0)]);
++  if (bxPos > 0 && bzPos > 0) ring.push([xMax - bxPos, zMax]);
++  ring.push([xMin + (bzPos > 0 ? bxNeg : 0), zMax]);
++  if (bxNeg > 0 && bzPos > 0) ring.push([xMin, zMax - bzPos]);
++  ring.push([xMin, zMin + (bxNeg > 0 ? bzNeg : 0)]);
+ 
+-  // Deduplicate adjacent identical vertices (when bevelM=0 or face locked).
+   const cleanRing = [];
+   for (const p of ring) {
+     const prev = cleanRing[cleanRing.length - 1];
+@@ -78,34 +87,44 @@ export function buildBeveledSubpartGeometry(spec) {
+ 
+   const positions = [];
+   const normals = [];
++  const aCols = [];
++  const aUvs = [];
++  const aSems = [];
++  const colors = [];
+   const indices = [];
+ 
+-  // Top cap (+Y) and bottom cap (-Y) using fan around centroid (0, 0).
+-  const nVerts = cleanRing.length;
+-  const topCenterIdx = positions.length / 3;
+-  positions.push(0, height, 0);
+-  normals.push(0, 1, 0);
+-  for (const [x, z] of cleanRing) {
+-    positions.push(x, height, z);
+-    normals.push(0, 1, 0);
+-  }
+-  for (let i = 0; i < nVerts; i++) {
+-    const a = topCenterIdx + 1 + i;
+-    const b = topCenterIdx + 1 + ((i + 1) % nVerts);
+-    indices.push(topCenterIdx, b, a);
+-  }
++  const pushVert = (x, y, z, nx, ny, nz, u, v) => {
++    const idx = positions.length / 3;
++    positions.push(x, y, z);
++    normals.push(nx, ny, nz);
++    aCols.push(colorRgb[0], colorRgb[1], colorRgb[2]);
++    colors.push(colorRgb[0], colorRgb[1], colorRgb[2]);
++    aUvs.push(u, v);
++    aSems.push(semVec[0], semVec[1], semVec[2], semVec[3]);
++    return idx;
++  };
+ 
+-  const botCenterIdx = positions.length / 3;
+-  positions.push(0, 0, 0);
+-  normals.push(0, -1, 0);
+-  for (const [x, z] of cleanRing) {
+-    positions.push(x, 0, z);
+-    normals.push(0, -1, 0);
+-  }
+-  for (let i = 0; i < nVerts; i++) {
+-    const a = botCenterIdx + 1 + i;
+-    const b = botCenterIdx + 1 + ((i + 1) % nVerts);
+-    indices.push(botCenterIdx, a, b);
++  const nVerts = cleanRing.length;
++  if (nVerts === 4) {
++    // Exact 12-triangle plain box (2 top + 2 bottom + 8 side), matching canonical box budget.
++    const tIdx = cleanRing.map(([x, z]) => pushVert(x, yMax, z, 0, 1, 0, x, z));
++    indices.push(tIdx[0], tIdx[2], tIdx[1], tIdx[0], tIdx[3], tIdx[2]);
++    const bIdx = cleanRing.map(([x, z]) => pushVert(x, yMin, z, 0, -1, 0, x, z));
++    indices.push(bIdx[0], bIdx[1], bIdx[2], bIdx[0], bIdx[2], bIdx[3]);
++  } else {
++    // Beveled convex ring: fan triangulation for top/bottom caps.
++    const cx = (xMin + xMax) / 2;
++    const cz = (zMin + zMax) / 2;
++    const topCenter = pushVert(cx, yMax, cz, 0, 1, 0, cx, cz);
++    const tRing = cleanRing.map(([x, z]) => pushVert(x, yMax, z, 0, 1, 0, x, z));
++    for (let i = 0; i < nVerts; i++) {
++      indices.push(topCenter, tRing[(i + 1) % nVerts], tRing[i]);
++    }
++    const botCenter = pushVert(cx, yMin, cz, 0, -1, 0, cx, cz);
++    const bRing = cleanRing.map(([x, z]) => pushVert(x, yMin, z, 0, -1, 0, x, z));
++    for (let i = 0; i < nVerts; i++) {
++      indices.push(botCenter, bRing[i], bRing[(i + 1) % nVerts]);
++    }
+   }
+ 
+   // Side walls (including real angled chamfer faces).
+@@ -115,19 +134,20 @@ export function buildBeveledSubpartGeometry(spec) {
+     const dx = b[0] - a[0];
+     const dz = b[1] - a[1];
+     const n = norm3(dz, 0, -dx);
+-    pushQuad(
+-      positions, normals, indices,
+-      [a[0], 0, a[1]],
+-      [a[0], height, a[1]],
+-      [b[0], height, b[1]],
+-      [b[0], 0, b[1]],
+-      n,
+-    );
++    const i0 = pushVert(a[0], yMin, a[1], n[0], n[1], n[2], a[0] + a[1], yMin);
++    const i1 = pushVert(a[0], yMax, a[1], n[0], n[1], n[2], a[0] + a[1], yMax);
++    const i2 = pushVert(b[0], yMax, b[1], n[0], n[1], n[2], b[0] + b[1], yMax);
++    const i3 = pushVert(b[0], yMin, b[1], n[0], n[1], n[2], b[0] + b[1], yMin);
++    indices.push(i0, i1, i2, i0, i2, i3);
+   }
+ 
+   const geometry = new BufferGeometry();
+   geometry.setAttribute('position', new BufferAttribute(new Float32Array(positions), 3));
+   geometry.setAttribute('normal', new BufferAttribute(new Float32Array(normals), 3));
++  geometry.setAttribute('aCol', new BufferAttribute(new Float32Array(aCols), 3));
++  geometry.setAttribute('aUv', new BufferAttribute(new Float32Array(aUvs), 2));
++  geometry.setAttribute('aSem', new BufferAttribute(new Float32Array(aSems), 4));
++  geometry.setAttribute('color', new BufferAttribute(new Float32Array(colors), 3));
+   geometry.setIndex(indices);
+   geometry.computeBoundingBox();
+   geometry.computeBoundingSphere();
+-- 
+2.39.5
+

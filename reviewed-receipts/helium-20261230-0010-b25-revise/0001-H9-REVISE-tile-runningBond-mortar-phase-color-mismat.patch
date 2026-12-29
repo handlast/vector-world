@@ -1,0 +1,281 @@
+From 707eb9a6cfd8298a62abf3297afff47f824691d0 Mon Sep 17 00:00:00 2001
+From: Vector World Bot <bot@vector-world.local>
+Date: Tue, 29 Dec 2026 15:59:30 +0000
+Subject: [PATCH 1/4] H9 REVISE: tile/runningBond mortar phase, color mismatch
+ guard, invariant join keys, 6 city attrs
+
+---
+ .../h9_revise_contract.test.mjs               | 115 ++++++++++++++++++
+ tools/creative_corner/wall_corner_join.mjs    |  58 +++++++--
+ .../wall_join_material_span.mjs               |   4 +-
+ 3 files changed, 166 insertions(+), 11 deletions(-)
+ create mode 100644 tools/creative_corner/h9_revise_contract.test.mjs
+
+diff --git a/tools/creative_corner/h9_revise_contract.test.mjs b/tools/creative_corner/h9_revise_contract.test.mjs
+new file mode 100644
+index 0000000..813940a
+--- /dev/null
++++ b/tools/creative_corner/h9_revise_contract.test.mjs
+@@ -0,0 +1,115 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import * as THREE from 'three';
++import { planGesture } from './gesture.mjs';
++import { bakeCreativeParts } from './creative_material_consumer.mjs';
++import { buildWallCornerJoins, buildCornerJoinGeometry } from './wall_corner_join.mjs';
++import { computeWallJoinMaterialSpans } from './wall_join_material_span.mjs';
++
++test('H9-REV POS-1: tile/runningBond activates real preserveMortarPhase=true', () => {
++  const plan = planGesture([[0, 0], [1, 0], [1, 1]], {
++    parts: [],
++    role: 'tile',
++    construction: 'runningBond',
++    height: 2.4,
++    depthM: 0.2,
++    idPrefix: 'manual/h9rev_tile',
++  });
++  const spans = computeWallJoinMaterialSpans(plan.specs);
++  assert.equal(spans.interfaces[0].compatible, true);
++  assert.equal(spans.interfaces[0].preserveMortarPhase, true);
++  assert.equal(spans.interfaces[0].preservePlankPhase, false);
++});
++
++test('H9-REV POS-2: join key is strictly invariant under world translation (4,8) and rotation when sourceIds supplied', () => {
++  const opts = { depthM: 0.2, height: 2.4, sourceIds: ['manual/w1', 'manual/w2'] };
++  const base = buildWallCornerJoins([[0, 0], [1, 0], [1, 1]], opts);
++  const shifted = buildWallCornerJoins([[4, 8], [5, 8], [5, 9]], opts);
++  // 90-degree rotated around origin
++  const rotated = buildWallCornerJoins([[0, 0], [0, 1], [-1, 1]], opts);
++  assert.equal(base.joins[0].key, shifted.joins[0].key);
++  assert.equal(base.joins[0].key, rotated.joins[0].key);
++});
++
++test('H9-REV POS-3: buildCornerJoinGeometry emits all 6 city-shader BufferAttributes matching bakeCreativeParts', () => {
++  const plan = planGesture([[0, 0], [1, 0], [1, 1]], {
++    parts: [],
++    role: 'tile',
++    construction: 'runningBond',
++    height: 2.4,
++    depthM: 0.2,
++    idPrefix: 'manual/h9rev_attr',
++  });
++  const spans = computeWallJoinMaterialSpans(plan.specs);
++  const joins = buildWallCornerJoins(plan.points, {
++    depthM: 0.2,
++    height: 2.4,
++    sourceIds: plan.specs.map(s => s.id),
++    arcOffsetsM: [0, spans.spans[1].arcStartM],
++  });
++  const geo = buildCornerJoinGeometry(joins.joins, { colorRgb: [0.72, 0.41, 0.31], semVec: [1, 0, 1, 0] });
++  const baked = bakeCreativeParts(plan.newParts, { owner: 'h9rev_ref' });
++  try {
++    assert.deepEqual(Object.keys(geo.attributes).sort(), Object.keys(baked.geometry.attributes).sort());
++    assert.equal(geo.attributes.aCol.itemSize, 3);
++    assert.equal(geo.attributes.aUv.itemSize, 2);
++    assert.equal(geo.attributes.aSem.itemSize, 4);
++    assert.equal(geo.attributes.color.itemSize, 3);
++    // Verify arc offset actually propagated into aUv.x
++    const uvArr = Array.from(geo.attributes.aUv.array);
++    assert.ok(uvArr.some((v, idx) => idx % 2 === 0 && v > 1.5), 'expected arc offset > 1.5 in aUv.u');
++  } finally {
++    geo.dispose();
++    baked.geometry.dispose();
++  }
++});
++
++test('H9-REV POS-4: real 60-subpart tile/runningBond corner hits all 3 outer points after join while far outer stays 0', () => {
++  const plan = planGesture([[0, 0], [1, 0], [1, 1]], {
++    parts: [],
++    role: 'tile',
++    construction: 'runningBond',
++    height: 2.4,
++    depthM: 0.2,
++    idPrefix: 'manual/h9rev_60',
++  });
++  const baked = bakeCreativeParts(plan.newParts, { owner: 'h9rev_60' });
++  const joins = buildWallCornerJoins(plan.points, {
++    depthM: 0.2,
++    height: 2.4,
++    sourceIds: plan.specs.map(s => s.id),
++  });
++  const joinGeo = buildCornerJoinGeometry(joins.joins);
++  const mat = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide });
++  const wallMesh = new THREE.Mesh(baked.geometry, mat);
++  const joinMesh = new THREE.Mesh(joinGeo, mat);
++  wallMesh.updateMatrixWorld(true);
++  joinMesh.updateMatrixWorld(true);
++  try {
++    for (const [x, z] of [[1.05, -0.05], [1.025, -0.025], [1.08, -0.08]]) {
++      assert.equal(new THREE.Raycaster(new THREE.Vector3(x, 10, z), new THREE.Vector3(0, -1, 0)).intersectObject(wallMesh).length, 0);
++      assert.ok(new THREE.Raycaster(new THREE.Vector3(x, 10, z), new THREE.Vector3(0, -1, 0)).intersectObjects([wallMesh, joinMesh]).length > 0);
++    }
++    assert.equal(new THREE.Raycaster(new THREE.Vector3(1.2, 10, -0.2), new THREE.Vector3(0, -1, 0)).intersectObjects([wallMesh, joinMesh]).length, 0);
++  } finally {
++    baked.geometry.dispose();
++    joinGeo.dispose();
++    mat.dispose();
++  }
++});
++
++test('H9-REV NEG-1: distinct player colors produce incompatible interface_only and never silently merge', () => {
++  const planA = planGesture([[0, 0], [1, 0]], { parts: [], role: 'tile', construction: 'runningBond', height: 2.4, depthM: 0.2, color: 0xb5654e, idPrefix: 'manual/cA' });
++  const planB = planGesture([[1, 0], [1, 1]], { parts: [], role: 'tile', construction: 'runningBond', height: 2.4, depthM: 0.2, color: 0x4e7bb5, idPrefix: 'manual/cB' });
++  const spans = computeWallJoinMaterialSpans([...planA.specs, ...planB.specs]);
++  assert.equal(spans.interfaces[0].compatible, false);
++  assert.equal(spans.interfaces[0].joinPolicy, 'interface_only');
++  assert.ok(spans.interfaces[0].mismatches.includes('color'));
++  assert.equal(spans.spans[1].arcStartM, 0);
++});
++
++test('H9-REV NEG-2: distinct sourceId pairs produce distinct invariant join keys', () => {
++  const a = buildWallCornerJoins([[0, 0], [1, 0], [1, 1]], { sourceIds: ['manual/a1', 'manual/a2'] });
++  const b = buildWallCornerJoins([[0, 0], [1, 0], [1, 1]], { sourceIds: ['manual/b1', 'manual/b2'] });
++  assert.notEqual(a.joins[0].key, b.joins[0].key);
++});
+diff --git a/tools/creative_corner/wall_corner_join.mjs b/tools/creative_corner/wall_corner_join.mjs
+index 3da78a3..f617296 100644
+--- a/tools/creative_corner/wall_corner_join.mjs
++++ b/tools/creative_corner/wall_corner_join.mjs
+@@ -68,10 +68,16 @@ function roundArcPoints(vertex, p0, p1, half, turnSign, segments) {
+   return pts;
+ }
+ 
+-export function stableCornerJoinKey(index, closed, vertex, depthM, joinType) {
+-  const qx = Math.round(vertex[0] * 1e4);
+-  const qz = Math.round(vertex[1] * 1e4);
++export function stableCornerJoinKey(index, closed, vertexOrIds, depthM, joinType) {
+   const qd = Math.round(depthM * 1e4);
++  // Prefer translation/rotation-invariant source+topology identity when sourceIds are supplied.
++  if (vertexOrIds && typeof vertexOrIds === 'object' && !Array.isArray(vertexOrIds)) {
++    const fromId = String(vertexOrIds.fromId ?? 'anon');
++    const toId = String(vertexOrIds.toId ?? 'anon');
++    return `join:${closed ? 'c' : 'o'}:${index}:${fromId.length}:${fromId}>${toId.length}:${toId}:d${qd}:${joinType}`;
++  }
++  const qx = Math.round((vertexOrIds?.[0] ?? 0) * 1e4);
++  const qz = Math.round((vertexOrIds?.[1] ?? 0) * 1e4);
+   return `join:${closed ? 'c' : 'o'}:${index}:${qx},${qz}:d${qd}:${joinType}`;
+ }
+ 
+@@ -96,6 +102,8 @@ export function buildWallCornerJoins(points, options = {}) {
+     miterLimit = DEFAULT_MITER_LIMIT,
+     roundSegments = DEFAULT_ROUND_SEGMENTS,
+     closed: closedOpt,
++    sourceIds = null,
++    arcOffsetsM = null,
+   } = options;
+ 
+   if (!Number.isFinite(depthM) || depthM <= 0 || depthM > 5) throw Error('INVALID_DEPTH_M');
+@@ -163,8 +171,19 @@ export function buildWallCornerJoins(points, options = {}) {
+     }
+ 
+     const polygonXZ = [v, ...outerArc];
++    const idPair = Array.isArray(sourceIds) && sourceIds.length >= 2
++      ? {
++          fromId: sourceIds[(i - 1 + sourceIds.length) % sourceIds.length],
++          toId: sourceIds[i % sourceIds.length],
++        }
++      : null;
++    const arcOffsetM = Array.isArray(arcOffsetsM) && Number.isFinite(arcOffsetsM[i]) ? arcOffsetsM[i] : 0;
+     joins.push({
+-      key: stableCornerJoinKey(i, closed, v, depthM, effectiveJoin),
++      key: idPair
++        ? stableCornerJoinKey(i, closed, idPair, depthM, effectiveJoin)
++        : stableCornerJoinKey(i, closed, v, depthM, effectiveJoin),
++      sourcePair: idPair,
++      arcOffsetM,
+       vertexIndex: i,
+       vertex: [v[0], v[1]],
+       depthM,
+@@ -204,17 +223,32 @@ function ensureCCW(poly) {
+  * Triangulate wall corner outer-fill prisms into a real Three.js BufferGeometry.
+  * Top face sits at y = baseY + height with upward normal (0, 1, 0) for accurate Raycaster hits.
+  */
+-export function buildCornerJoinGeometry(joins) {
++export function buildCornerJoinGeometry(joins, options = {}) {
+   if (!Array.isArray(joins)) throw Error('JOINS_ARRAY_REQUIRED');
++  const {
++    colorRgb = [0.68, 0.67, 0.64],
++    semVec = [2, 0, 0, 0], // concrete default semantic slot
++  } = options;
+   const positions = [];
+   const normals = [];
++  const aCols = [];
++  const aUvs = [];
++  const aSems = [];
++  const colors = [];
+   const indices = [];
+ 
+-  const pushTri = (a, b, c, n) => {
++  const pushTri = (a, b, c, n, arcOffsetM = 0) => {
+     const base = positions.length / 3;
+     for (const p of [a, b, c]) {
+       positions.push(p[0], p[1], p[2]);
+       normals.push(n[0], n[1], n[2]);
++      aCols.push(colorRgb[0], colorRgb[1], colorRgb[2]);
++      colors.push(colorRgb[0], colorRgb[1], colorRgb[2]);
++      // Metric UV carrying cumulative arc offset along horizontal faces.
++      const u = (Math.abs(n[1]) > 0.5 ? p[0] : p[0] + p[2]) + arcOffsetM;
++      const v = Math.abs(n[1]) > 0.5 ? p[2] : p[1];
++      aUvs.push(u, v);
++      aSems.push(semVec[0], semVec[1], semVec[2], semVec[3]);
+     }
+     indices.push(base, base + 1, base + 2);
+   };
+@@ -230,8 +264,8 @@ export function buildCornerJoinGeometry(joins) {
+       const p1 = poly[i];
+       const p2 = poly[i + 1];
+       // In right-handed XZ with +Y up, (x0,z0)->(x2,z2)->(x1,z1) yields +Y normal for CCW XZ.
+-      pushTri([v0[0], y1, v0[1]], [p2[0], y1, p2[1]], [p1[0], y1, p1[1]], [0, 1, 0]);
+-      pushTri([v0[0], y0, v0[1]], [p1[0], y0, p1[1]], [p2[0], y0, p2[1]], [0, -1, 0]);
++      pushTri([v0[0], y1, v0[1]], [p2[0], y1, p2[1]], [p1[0], y1, p1[1]], [0, 1, 0], join.arcOffsetM ?? 0);
++      pushTri([v0[0], y0, v0[1]], [p1[0], y0, p1[1]], [p2[0], y0, p2[1]], [0, -1, 0], join.arcOffsetM ?? 0);
+     }
+ 
+     // Side faces for closed solid volume.
+@@ -248,14 +282,18 @@ export function buildCornerJoinGeometry(joins) {
+       const b0 = [b[0], y0, b[1]];
+       const b1 = [b[0], y1, b[1]];
+       const a1 = [a[0], y1, a[1]];
+-      pushTri(a0, a1, b1, n);
+-      pushTri(a0, b1, b0, n);
++      pushTri(a0, a1, b1, n, join.arcOffsetM ?? 0);
++      pushTri(a0, b1, b0, n, join.arcOffsetM ?? 0);
+     }
+   }
+ 
+   const geometry = new BufferGeometry();
+   geometry.setAttribute('position', new BufferAttribute(new Float32Array(positions), 3));
+   geometry.setAttribute('normal', new BufferAttribute(new Float32Array(normals), 3));
++  geometry.setAttribute('aCol', new BufferAttribute(new Float32Array(aCols), 3));
++  geometry.setAttribute('aUv', new BufferAttribute(new Float32Array(aUvs), 2));
++  geometry.setAttribute('aSem', new BufferAttribute(new Float32Array(aSems), 4));
++  geometry.setAttribute('color', new BufferAttribute(new Float32Array(colors), 3));
+   geometry.setIndex(indices);
+   geometry.computeBoundingBox();
+   geometry.computeBoundingSphere();
+diff --git a/tools/creative_corner/wall_join_material_span.mjs b/tools/creative_corner/wall_join_material_span.mjs
+index c22ec09..bb16660 100644
+--- a/tools/creative_corner/wall_join_material_span.mjs
++++ b/tools/creative_corner/wall_join_material_span.mjs
+@@ -26,15 +26,17 @@ export function describeWallJoinInterface(prev, next) {
+   if (!near(prev.depthM, next.depthM)) mismatches.push('depthM');
+   if (!near(prev.height, next.height)) mismatches.push('height');
+   if (!near(prev.baseY ?? 0, next.baseY ?? 0)) mismatches.push('baseY');
++  if ((prev.color ?? null) !== (next.color ?? null)) mismatches.push('color');
+ 
+   const compatible = mismatches.length === 0;
++  const isMasonry = prev.role === 'tile' || prev.role === 'brick' || prev.role === 'stone' || prev.construction === 'runningBond';
+   return {
+     fromId: prev.id,
+     toId: next.id,
+     compatible,
+     joinPolicy: compatible ? 'continuous_arc_length' : 'interface_only',
+     mismatches,
+-    preserveMortarPhase: compatible && (prev.role === 'brick' || prev.role === 'stone'),
++    preserveMortarPhase: compatible && isMasonry,
+     preservePlankPhase: compatible && prev.role === 'wood',
+   };
+ }
+-- 
+2.39.5
+

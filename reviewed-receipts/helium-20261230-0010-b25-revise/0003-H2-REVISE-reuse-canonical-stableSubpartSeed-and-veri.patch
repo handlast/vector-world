@@ -1,0 +1,210 @@
+From 1c3ee452e6e4d5771cc6b657078433286650c873 Mon Sep 17 00:00:00 2001
+From: Vector World Bot <bot@vector-world.local>
+Date: Tue, 29 Dec 2026 16:00:31 +0000
+Subject: [PATCH 3/4] H2 REVISE: reuse canonical stableSubpartSeed and verify 3
+ distinct vertex SHAs
+
+---
+ .../h2_revise_contract.test.mjs               | 76 +++++++++++++++++++
+ .../subpart_stable_variation.mjs              | 37 +++++----
+ .../subpart_stable_variation.test.mjs         |  8 +-
+ 3 files changed, 98 insertions(+), 23 deletions(-)
+ create mode 100644 tools/creative_corner/h2_revise_contract.test.mjs
+
+diff --git a/tools/creative_corner/h2_revise_contract.test.mjs b/tools/creative_corner/h2_revise_contract.test.mjs
+new file mode 100644
+index 0000000..a7dd69f
+--- /dev/null
++++ b/tools/creative_corner/h2_revise_contract.test.mjs
+@@ -0,0 +1,76 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import crypto from 'node:crypto';
++import { stableSubpartSeed as canonicalSeed } from '../../web/tw-buildings/city/material_local.mjs';
++import {
++  stableSubpartSeed,
++  computeStableSubpartVariation,
++} from './subpart_stable_variation.mjs';
++import { buildBeveledSubpartGeometry } from './subpart_bevel_geom.mjs';
++
++function posSha(geo) {
++  return crypto.createHash('sha256')
++    .update(Buffer.from(geo.attributes.position.array.buffer))
++    .digest('hex');
++}
++
++test('H2-REV POS-1: reuses exact canonical stableSubpartSeed function reference and return value', () => {
++  assert.equal(stableSubpartSeed, canonicalSeed);
++  const s = stableSubpartSeed('corner/board', 'corner/board/derived/panel/r0c0/whole', 'tile');
++  const expected = canonicalSeed('corner/board', 'corner/board/derived/panel/r0c0/whole', 'tile');
++  assert.equal(s, expected);
++  assert.ok(Math.abs(s - 0.2844929670682177) < 1e-12, `got ${s}`);
++});
++
++test('H2-REV POS-2: 3 distinct seeds produce 3 distinct real vertex SHA256 hashes via exposedFaceOffsetM', () => {
++  const shas = new Set();
++  for (const childId of ['corner/board/derived/panel/r0c0/whole', 'corner/board/derived/panel/r0c1/whole', 'corner/board/derived/panel/r0c2/whole']) {
++    const v = computeStableSubpartVariation({
++      sourceId: 'corner/board',
++      childId,
++      role: 'tile',
++      depthM: 0.12,
++      widthM: 0.24,
++      contactFaces: ['-y'],
++    });
++    const g = buildBeveledSubpartGeometry({
++      widthM: 0.24,
++      height: 0.06,
++      depthM: 0.12,
++      bevelM: v.geometryJitter.bevelM,
++      lockedFaces: ['-y'],
++      exposedFaceOffsetM: v.geometryJitter.exposedFaceOffsetM,
++    });
++    try {
++      shas.add(posSha(g.geometry));
++    } finally {
++      g.geometry.dispose();
++    }
++  }
++  assert.equal(shas.size, 3);
++});
++
++test('H2-REV POS-3: identical seed produces bit-identical vertex SHA256 on replay', () => {
++  const make = () => {
++    const v = computeStableSubpartVariation({
++      sourceId: 'corner/board',
++      childId: 'corner/board/derived/panel/r0c0/whole',
++      role: 'tile',
++      depthM: 0.12,
++      widthM: 0.24,
++      contactFaces: ['-x', '-y'],
++    });
++    const g = buildBeveledSubpartGeometry({
++      widthM: 0.24,
++      height: 0.06,
++      depthM: 0.12,
++      bevelM: v.geometryJitter.bevelM,
++      lockedFaces: ['-x', '-y'],
++      exposedFaceOffsetM: v.geometryJitter.exposedFaceOffsetM,
++    });
++    const sha = posSha(g.geometry);
++    g.geometry.dispose();
++    return sha;
++  };
++  assert.equal(make(), make());
++});
+diff --git a/tools/creative_corner/subpart_stable_variation.mjs b/tools/creative_corner/subpart_stable_variation.mjs
+index 8a52aed..6f9ecd0 100644
+--- a/tools/creative_corner/subpart_stable_variation.mjs
++++ b/tools/creative_corner/subpart_stable_variation.mjs
+@@ -1,6 +1,11 @@
+-// H2 (VW-621/671/635/637/638): Deterministic length-prefixed per-subpart variation.
++// H2 (VW-621/671/635/637/638): Deterministic per-subpart variation reusing canonical
++// stableSubpartSeed from web/tw-buildings/city/material_local.mjs (NO duplicate seed function!).
+ // Separates color/roughness micro-variation from exposed-edge geometry jitter;
+ // mating/contact/opening/support faces are always pinned to exact 0 jitter.
++import { stableSubpartSeed } from '../../web/tw-buildings/city/material_local.mjs';
++
++export { stableSubpartSeed };
++
+ const VALID_FACES = new Set(['-x', '+x', '-y', '+y', '-z', '+z']);
+ 
+ function fnv1a32(str, seed = 0x811c9dc5) {
+@@ -12,22 +17,12 @@ function fnv1a32(str, seed = 0x811c9dc5) {
+   return h >>> 0;
+ }
+ 
+-function unitFromSeed(seed, salt) {
+-  const mixed = fnv1a32(`${salt.length}:${salt}|${seed >>> 0}`, seed ^ 0x9e3779b9);
++function unitFromCanonicalSeed(canonicalSeed, salt) {
++  const seedKey = String(canonicalSeed);
++  const mixed = fnv1a32(`${salt.length}:${salt}|${seedKey.length}:${seedKey}`, 0x9e3779b9);
+   return (mixed >>> 0) / 0x100000000;
+ }
+ 
+-/**
+- * Length-prefixed deterministic identity hash so "ab"+"c" never collides with "a"+"bc".
+- */
+-export function stableSubpartSeed(sourceId, childId, role) {
+-  if (typeof sourceId !== 'string' || !sourceId.trim()) throw Error('INVALID_SOURCE_ID');
+-  if (typeof childId !== 'string' || !childId.trim()) throw Error('INVALID_CHILD_ID');
+-  if (typeof role !== 'string' || !role.trim()) throw Error('INVALID_ROLE');
+-  const key = `${sourceId.length}:${sourceId}|${childId.length}:${childId}|${role.length}:${role}`;
+-  return fnv1a32(key);
+-}
+-
+ const ROLE_PROFILES = Object.freeze({
+   wood: Object.freeze({
+     lumaSpan: 0.06,
+@@ -80,7 +75,9 @@ export function computeStableSubpartVariation({
+   contactFaces = [],
+   hasOpeningBoundary = false,
+ }) {
+-  const seed = stableSubpartSeed(sourceId, childId, role);
++  if (typeof sourceId !== 'string' || !sourceId.trim()) throw Error('INVALID_SOURCE_ID');
++  if (typeof childId !== 'string' || !childId.trim()) throw Error('INVALID_CHILD_ID');
++  if (typeof role !== 'string' || !role.trim()) throw Error('INVALID_ROLE');
+   if (!Object.hasOwn(ROLE_PROFILES, role)) throw Error(`UNSUPPORTED_ROLE:${role}`);
+   if (!Number.isFinite(depthM) || depthM <= 0 || depthM > 20) throw Error('INVALID_DEPTH_M');
+   if (!Number.isFinite(widthM) || widthM <= 0 || widthM > 20) throw Error('INVALID_WIDTH_M');
+@@ -89,11 +86,13 @@ export function computeStableSubpartVariation({
+     if (!VALID_FACES.has(f)) throw Error(`UNKNOWN_FACE:${f}`);
+   }
+ 
++  // Reuse canonical repo seed verbatim (float in [0, 1)).
++  const seed = stableSubpartSeed(sourceId, childId, role);
+   const profile = ROLE_PROFILES[role];
+   const colorVariation = {
+-    lumaDelta: (unitFromSeed(seed, 'luma') * 2 - 1) * profile.lumaSpan,
+-    warmthDelta: (unitFromSeed(seed, 'warmth') * 2 - 1) * profile.warmthSpan,
+-    roughnessDelta: (unitFromSeed(seed, 'rough') * 2 - 1) * profile.roughnessSpan,
++    lumaDelta: (unitFromCanonicalSeed(seed, 'luma') * 2 - 1) * profile.lumaSpan,
++    warmthDelta: (unitFromCanonicalSeed(seed, 'warmth') * 2 - 1) * profile.warmthSpan,
++    roughnessDelta: (unitFromCanonicalSeed(seed, 'rough') * 2 - 1) * profile.roughnessSpan,
+   };
+ 
+   const allowGeometryJitter =
+@@ -107,7 +106,7 @@ export function computeStableSubpartVariation({
+     if (!allowGeometryJitter || locked.has(face)) {
+       exposedFaceOffsetM[face] = 0;
+     } else {
+-      exposedFaceOffsetM[face] = (unitFromSeed(seed, `geo:${face}`) * 2 - 1) * profile.maxEdgeJitterM;
++      exposedFaceOffsetM[face] = (unitFromCanonicalSeed(seed, `geo:${face}`) * 2 - 1) * profile.maxEdgeJitterM;
+     }
+   }
+ 
+diff --git a/tools/creative_corner/subpart_stable_variation.test.mjs b/tools/creative_corner/subpart_stable_variation.test.mjs
+index bdf9104..d819ee7 100644
+--- a/tools/creative_corner/subpart_stable_variation.test.mjs
++++ b/tools/creative_corner/subpart_stable_variation.test.mjs
+@@ -94,15 +94,15 @@ test('H2 POS-8: variation amplitude stays strictly within physical craft envelop
+ 
+ // --- Negative tests (12) ---
+ test('H2 NEG-1: empty sourceId throws INVALID_SOURCE_ID', () => {
+-  assert.throws(() => stableSubpartSeed('', 'c1', 'wood'), /INVALID_SOURCE_ID/);
++  assert.throws(() => computeStableSubpartVariation({ sourceId: '', childId: 'c1', role: 'wood', depthM: 0.2 }), /INVALID_SOURCE_ID/);
+ });
+ 
+ test('H2 NEG-2: empty childId throws INVALID_CHILD_ID', () => {
+-  assert.throws(() => stableSubpartSeed('s1', '  ', 'wood'), /INVALID_CHILD_ID/);
++  assert.throws(() => computeStableSubpartVariation({ sourceId: 's1', childId: '  ', role: 'wood', depthM: 0.2 }), /INVALID_CHILD_ID/);
+ });
+ 
+ test('H2 NEG-3: empty role throws INVALID_ROLE', () => {
+-  assert.throws(() => stableSubpartSeed('s1', 'c1', ''), /INVALID_ROLE/);
++  assert.throws(() => computeStableSubpartVariation({ sourceId: 's1', childId: 'c1', role: '', depthM: 0.2 }), /INVALID_ROLE/);
+ });
+ 
+ test('H2 NEG-4: unsupported role throws UNSUPPORTED_ROLE', () => {
+@@ -142,7 +142,7 @@ test('H2 NEG-9: unknown face name in contactFaces throws UNKNOWN_FACE', () => {
+ });
+ 
+ test('H2 NEG-10: non-string sourceId throws INVALID_SOURCE_ID', () => {
+-  assert.throws(() => stableSubpartSeed(123, 'c1', 'wood'), /INVALID_SOURCE_ID/);
++  assert.throws(() => computeStableSubpartVariation({ sourceId: 123, childId: 'c1', role: 'wood', depthM: 0.2 }), /INVALID_SOURCE_ID/);
+ });
+ 
+ test('H2 NEG-11: excessive depthM > 20 throws INVALID_DEPTH_M', () => {
+-- 
+2.39.5
+

@@ -1,0 +1,57 @@
+VECTOR WORLD — BATCH 25 REVISE VERIFICATION REPORT (H9 / H1 / H2 / H3 精准返修)
+=================================================================================
+Date: 2026-12-29
+Task Range: REVISE for H9 & H1-H3 (VW-175/176/181/613/621/635/637/638/671)
+Priority: P0/P1 REVISE
+Status: VERIFIED_LOCAL_UNIT_AND_RAYCAST / WAIT_INPUT (GPU/Browser/Real-Device)
+
+1. SOURCE & BASELINE GROUNDING (ZERO MAIN MODIFICATION / ZERO GIT PUSH)
+- handlast/agent-briefs main: 4e90de1571028ad22ec25ff03a9fc5a00871f1d6
+- handlast/vector-world archive/verified-tools: b0d37c4259a2028571bd712abccf13ffe34c0a99
+- handlast/vector-world main: c24d267347167d932f0bc8b84139ff7ddfd53852 (unchanged)
+- Exact Reconstructed Base Chain:
+  CRAFT-2 tree 754fd43538a82a850921c900cc053cf67258cbfd
+  + B23 (H9: b0ca6398...) + B24 (H1-H3: e85f4dca...)
+  -> Combined B25 Base Tree: 148f869ffd25f4641f9a130300995a965e65fd10
+- Joint Candidate Tree (after 4 REVISE patches via git am):
+  78e1ebd0a182f90f2379eaeafdc9614136d29eeb
+- Clean-Baseline Roundtrip Check:
+  REPLAY_TREE=78e1ebd0a182f90f2379eaeafdc9614136d29eeb (TREE_MATCH=OK)
+  ROUND_TREE=148f869ffd25f4641f9a130300995a965e65fd10 (ROUNDTRIP_INDEX_MATCH=OK)
+  REAPPLY_TREE=78e1ebd0a182f90f2379eaeafdc9614136d29eeb
+- Untouched: main, app.mjs, index.html, shaders, existing R2/CRAFT-2 logic.
+
+2. STANDALONE REVISE PATCH MANIFEST (4 PATCHES, TOTAL 43618 BYTES, NO .zip / NO .mjs / NO MERGED .patch)
+0001-H9-REVISE-tile-runningBond-mortar-phase-color-mismat.patch
+  Bytes: 13082
+  SHA256: 4acf52c9d0fa6c8aa36edc15583522bcd1c9d203150ebbf113def758de82bbdd
+  Fixes: (1) Real tile/runningBond activates preserveMortarPhase=true; (2) distinct player color emits interface_only with mismatch 'color'; (3) join key uses sourceId+topology instead of world coordinates (invariant under translation (4,8) and 90-deg rotation); (4) buildCornerJoinGeometry emits all 6 city-shader BufferAttributes (position, normal, aCol, aUv, aSem, color) with arc offset propagated into aUv.x.
+  Tests: 80/80 PASS (1664.607949 ms) across all 5 H9 suites.
+
+0002-H1-REVISE-exact-12-tri-zero-locked-fallback-6-city-a.patch
+  Bytes: 11937
+  SHA256: 661695d92f496d030e2446c4e4fd0fca124e6bdaa6582ed1d04cf72b293348ba
+  Fixes: (1) Zero bevel & all-locked faces emit exact 12 triangles (triangleDelta === 0); (2) emits all 6 city-shader BufferAttributes; (3) consumes H2 exposedFaceOffsetM on unlocked faces while pinning locked mating faces exact.
+  Tests: 24/24 PASS (533.05615 ms).
+
+0003-H2-REVISE-reuse-canonical-stableSubpartSeed-and-veri.patch
+  Bytes: 9287
+  SHA256: 3e71794b30c39a1636734305cba2839bba8339cd6c8de07244b1e67a86646ff4
+  Fixes: (1) Removed duplicate stableSubpartSeed and directly re-exports canonical stableSubpartSeed from web/tw-buildings/city/material_local.mjs (verified exact value 0.2844929670682177 for corner/board/derived/panel/r0c0/whole); (2) verified 3 distinct seeds produce 3 distinct real vertex SHA256 hashes via exposedFaceOffsetM while same seed replays bit-identically.
+  Tests: 23/23 PASS (519.943152 ms).
+
+0004-H3-REVISE-add-rotated-OBB-narrow-phase-contact-class.patch
+  Bytes: 9312
+  SHA256: 4afa301491accfb32c21673d34d265f8d2b4cb75ff9aa896f4e8f724a6b30b8d
+  Fixes: Added classifyOrientedSubpartContacts using exact bakeSector rotated local frame (local +X = (cos(yaw), -sin(yaw))). Verified yaw=0, yaw=0.47, and yaw=PI/2 touching 0.24x0.06x0.12m bricks detect exact +x/-x mating faces and pass THREE.Raycaster zero-light-leak seam checks; intentional 5mm gap, vertical floor offset, and mismatched yaw stay unlocked.
+  Tests: 26/26 PASS (505.597545 ms).
+
+3. FULL REPLAY REGRESSION (21 SUITES, ALL TIMINGS IN ms)
+- 352/352 PASS, 0 fail, 0 cancelled, 0 skipped, duration_ms=6886.474885 ms
+- Runtime: Node.js v18.20.4 with --experimental-loader ./tools/vw138_three_loader.mjs.
+
+4. HONEST WAIT_INPUT / UNTESTED BOUNDARIES
+- app.mjs / index.html / bakeSector consumer wiring remains deferred to Astra after Sol independent review of B25.
+- Real WebGL2 GPU browser captures & native mobile touch / human hand feel: WAIT_INPUT / OWNER_RETEST.
+- Remaining queued items: H4-H8, H10-H15.
+- Excluded paused/held items untouched: VW-088, VW-100-103, VW-039, VW-017/031/032/037/053/059. P3+ not executed.

@@ -1,0 +1,87 @@
+{
+  "H9": {
+    "children": 60,
+    "liveOuterRayHits": [
+      0,
+      0,
+      0
+    ],
+    "mortar": true,
+    "keysEqual": true,
+    "translationUvSha": [
+      "a1f244de58377c4faed0957d8d6a8a499507436b6d7a22138439998c97762f08",
+      "78b961e01ae3dc6b92ed7ff96c8ad5c0dd509f1a38d36be02f1ab2b138f23b1a"
+    ],
+    "defaultJoinSem": [
+      2,
+      0,
+      0,
+      0
+    ],
+    "realSem": [
+      1,
+      0.09494621306657791,
+      0,
+      129
+    ]
+  },
+  "H1": {
+    "zero": 12,
+    "unboundedOffsetMax": 1.1200000047683716
+  },
+  "H2": {
+    "canonical": true,
+    "variations": [
+      {
+        "seed": 0.04701026726979762,
+        "position": "1b018c3668131b49e7d99bef61747617849d54dab863d178c3cb380f7de4370d",
+        "color": "3bae9f906f277533d7742c484c4937c5c844c60117d63068959468e68e9770db",
+        "luma": 0.06855561350006611
+      },
+      {
+        "seed": 0.7601304900599644,
+        "position": "c0678d7000d618dac626c27403d1d0bc2cb382d3b2d8367f55e2fbc065eaf118",
+        "color": "3bae9f906f277533d7742c484c4937c5c844c60117d63068959468e68e9770db",
+        "luma": 0.0128532041143626
+      },
+      {
+        "seed": 0.9362960049184039,
+        "position": "928f962559425fb7bd6c6fbb93402fecb35281564a3b7625e8b1fedf2d93c368",
+        "color": "3bae9f906f277533d7742c484c4937c5c844c60117d63068959468e68e9770db",
+        "luma": -0.0368350712582469
+      }
+    ]
+  },
+  "H3": {
+    "aligned": [
+      [
+        [
+          "+x"
+        ],
+        [
+          "-x"
+        ]
+      ],
+      [
+        [
+          "+x"
+        ],
+        [
+          "-x"
+        ]
+      ],
+      [
+        [
+          "+x"
+        ],
+        [
+          "-x"
+        ]
+      ]
+    ],
+    "orthogonalRealContact": [
+      [],
+      []
+    ]
+  }
+}

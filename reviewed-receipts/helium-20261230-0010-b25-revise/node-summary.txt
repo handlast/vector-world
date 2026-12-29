@@ -1,0 +1,9 @@
+✔ NEG-12: wood shader has zero Math.random or uTime flicker (0.114794ms)
+ℹ tests 668
+ℹ suites 0
+ℹ pass 668
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 9767.319222
