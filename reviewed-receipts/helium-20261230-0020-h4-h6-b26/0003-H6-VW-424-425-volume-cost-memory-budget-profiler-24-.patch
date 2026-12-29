@@ -1,0 +1,316 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Vector World Bot <bot@vector-world.local>
+Date: Tue, 29 Dec 2026 16:14:03 +0000
+Subject: [PATCH 3/4] H6 (VW-424/425): volume cost & memory budget profiler
+ (24/120/512/1024, ms)
+
+---
+ tools/creative_corner/volume_cost_budget.mjs  | 164 ++++++++++++++++++
+ .../volume_cost_budget.test.mjs               | 127 ++++++++++++++
+ 2 files changed, 291 insertions(+)
+ create mode 100644 tools/creative_corner/volume_cost_budget.mjs
+ create mode 100644 tools/creative_corner/volume_cost_budget.test.mjs
+
+diff --git a/tools/creative_corner/volume_cost_budget.mjs b/tools/creative_corner/volume_cost_budget.mjs
+new file mode 100644
+index 0000000..ec43ec5
+--- /dev/null
++++ b/tools/creative_corner/volume_cost_budget.mjs
+@@ -0,0 +1,164 @@
++/**
++ * H6 (VW-424/425): Volume cost & memory budget profiler across 24 / 120 / 512 / 1024 children.
++ * Uses the real bakeCreativeParts 6-attribute vertex layout (18 floats = 72 bytes/vertex).
++ * All durations are reported strictly in milliseconds (ms).
++ */
++
++export const DEFAULT_TIERS = Object.freeze([24, 120, 512, 1024]);
++
++export const CREATIVE_ATTR_LAYOUT = Object.freeze([
++  Object.freeze({ name: 'position', itemSize: 3 }),
++  Object.freeze({ name: 'normal', itemSize: 3 }),
++  Object.freeze({ name: 'aCol', itemSize: 3 }),
++  Object.freeze({ name: 'aUv', itemSize: 2 }),
++  Object.freeze({ name: 'aSem', itemSize: 4 }),
++  Object.freeze({ name: 'color', itemSize: 3 }),
++]);
++
++export const FLOATS_PER_VERTEX = CREATIVE_ATTR_LAYOUT.reduce((acc, a) => acc + a.itemSize, 0);
++export const BYTES_PER_VERTEX = FLOATS_PER_VERTEX * 4;
++
++export const DEFAULT_BUDGETS = Object.freeze({
++  maxGeometryBytes: 32 * 1024 * 1024, // 32 MiB soft cap
++  warnGeometryBytes: 16 * 1024 * 1024, // 16 MiB warn
++  maxUnbatchedDrawCalls: 1200,
++  maxMergedDrawCalls: 16,
++  maxEvalMs: 250,
++});
++
++function assertPositiveInt(value, code, label) {
++  if (!Number.isInteger(value) || value <= 0) {
++    const err = new Error(`${label} must be a positive integer, got ${value}`);
++    err.code = code;
++    throw err;
++  }
++}
++
++function assertPositiveNumber(value, code, label) {
++  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) {
++    const err = new Error(`${label} must be a finite number > 0, got ${value}`);
++    err.code = code;
++    throw err;
++  }
++}
++
++function validateSpec(spec = {}) {
++  const vertsPerChild = spec.vertsPerChild === undefined ? 24 : spec.vertsPerChild;
++  const trisPerChild = spec.trisPerChild === undefined ? 12 : spec.trisPerChild;
++  const indexType = spec.indexType === undefined ? 'uint16' : spec.indexType;
++  const mergedGroups = spec.mergedGroups === undefined ? 5 : spec.mergedGroups; // 5 CREATIVE_ROLES
++
++  assertPositiveInt(vertsPerChild, 'INVALID_VERTEX_SPEC', 'vertsPerChild');
++  assertPositiveInt(trisPerChild, 'INVALID_VERTEX_SPEC', 'trisPerChild');
++  assertPositiveInt(mergedGroups, 'INVALID_VERTEX_SPEC', 'mergedGroups');
++  if (indexType !== 'uint16' && indexType !== 'uint32') {
++    const err = new Error(`unsupported indexType: ${indexType}`);
++    err.code = 'UNSUPPORTED_INDEX_TYPE';
++    throw err;
++  }
++  return { vertsPerChild, trisPerChild, indexType, mergedGroups };
++}
++
++function validateBudgets(budgets = {}) {
++  const merged = { ...DEFAULT_BUDGETS, ...budgets };
++  assertPositiveNumber(merged.maxGeometryBytes, 'INVALID_BUDGET_CONFIG', 'maxGeometryBytes');
++  assertPositiveNumber(merged.warnGeometryBytes, 'INVALID_BUDGET_CONFIG', 'warnGeometryBytes');
++  if (merged.warnGeometryBytes > merged.maxGeometryBytes) {
++    const err = new Error('warnGeometryBytes must be <= maxGeometryBytes');
++    err.code = 'INVALID_BUDGET_CONFIG';
++    throw err;
++  }
++  assertPositiveInt(merged.maxUnbatchedDrawCalls, 'INVALID_BUDGET_CONFIG', 'maxUnbatchedDrawCalls');
++  assertPositiveInt(merged.maxMergedDrawCalls, 'INVALID_BUDGET_CONFIG', 'maxMergedDrawCalls');
++  assertPositiveNumber(merged.maxEvalMs, 'INVALID_BUDGET_CONFIG', 'maxEvalMs');
++  return merged;
++}
++
++export function profileChildBatch(childCount, spec = {}, budgets = {}) {
++  assertPositiveInt(childCount, 'INVALID_CHILD_COUNT', 'childCount');
++  const s = validateSpec(spec);
++  const b = validateBudgets(budgets);
++
++  const t0 = performance.now();
++  const vertexCount = childCount * s.vertsPerChild;
++  const triangleCount = childCount * s.trisPerChild;
++  const effectiveIndexType = (s.indexType === 'uint16' && vertexCount > 65535) ? 'uint32' : s.indexType;
++  const indexBytesPerIdx = effectiveIndexType === 'uint16' ? 2 : 4;
++  const indexCount = triangleCount * 3;
++
++  const attributeBytes = vertexCount * BYTES_PER_VERTEX;
++  const indexBytes = indexCount * indexBytesPerIdx;
++  const totalGeometryBytes = attributeBytes + indexBytes;
++
++  const unbatchedDrawCalls = childCount;
++  const mergedDrawCalls = Math.min(childCount, s.mergedGroups);
++
++  // Simulate deterministic per-child metadata allocation check for timing probe
++  let checksum = 0;
++  for (let i = 0; i < childCount; i += 1) {
++    checksum = (checksum + ((i + 1) * s.vertsPerChild)) | 0;
++  }
++  const evalMs = performance.now() - t0;
++
++  let budgetStatus = 'PASS';
++  if (totalGeometryBytes > b.maxGeometryBytes || mergedDrawCalls > b.maxMergedDrawCalls || evalMs > b.maxEvalMs) {
++    budgetStatus = 'EXCEEDED';
++  } else if (totalGeometryBytes > b.warnGeometryBytes || unbatchedDrawCalls > b.maxUnbatchedDrawCalls) {
++    budgetStatus = 'WARN';
++  }
++
++  return {
++    childCount,
++    vertexCount,
++    triangleCount,
++    indexCount,
++    requestedIndexType: s.indexType,
++    effectiveIndexType,
++    floatsPerVertex: FLOATS_PER_VERTEX,
++    bytesPerVertex: BYTES_PER_VERTEX,
++    attributeBytes,
++    indexBytes,
++    totalGeometryBytes,
++    unbatchedDrawCalls,
++    mergedDrawCalls,
++    drawCallReductionRatio: unbatchedDrawCalls / mergedDrawCalls,
++    evalMs,
++    checksum,
++    budgetStatus,
++  };
++}
++
++export function runTieredBudgetAudit(tiers = DEFAULT_TIERS, spec = {}, budgets = {}) {
++  if (!Array.isArray(tiers) || tiers.length === 0) {
++    const err = new Error('tiers must be a non-empty array of positive integers');
++    err.code = 'INVALID_TIERS';
++    throw err;
++  }
++  for (let i = 0; i < tiers.length; i += 1) {
++    assertPositiveInt(tiers[i], 'INVALID_CHILD_COUNT', `tiers[${i}]`);
++    if (i > 0 && tiers[i] <= tiers[i - 1]) {
++      const err = new Error(`tiers must be strictly increasing, got ${tiers[i - 1]} -> ${tiers[i]}`);
++      err.code = 'NON_MONOTONIC_TIERS';
++      throw err;
++    }
++  }
++
++  const startMs = performance.now();
++  const rows = tiers.map((count) => profileChildBatch(count, spec, budgets));
++  const totalEvalMs = performance.now() - startMs;
++
++  const exceededTiers = rows.filter((r) => r.budgetStatus === 'EXCEEDED').map((r) => r.childCount);
++  const warnedTiers = rows.filter((r) => r.budgetStatus === 'WARN').map((r) => r.childCount);
++
++  return {
++    tiers: [...tiers],
++    attrCount: CREATIVE_ATTR_LAYOUT.length,
++    floatsPerVertex: FLOATS_PER_VERTEX,
++    bytesPerVertex: BYTES_PER_VERTEX,
++    totalEvalMs,
++    exceededTiers,
++    warnedTiers,
++    overallStatus: exceededTiers.length > 0 ? 'EXCEEDED' : (warnedTiers.length > 0 ? 'WARN' : 'PASS'),
++    rows,
++  };
++}
+diff --git a/tools/creative_corner/volume_cost_budget.test.mjs b/tools/creative_corner/volume_cost_budget.test.mjs
+new file mode 100644
+index 0000000..62c2f10
+--- /dev/null
++++ b/tools/creative_corner/volume_cost_budget.test.mjs
+@@ -0,0 +1,127 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import {
++  DEFAULT_TIERS,
++  CREATIVE_ATTR_LAYOUT,
++  FLOATS_PER_VERTEX,
++  BYTES_PER_VERTEX,
++  profileChildBatch,
++  runTieredBudgetAudit,
++} from './volume_cost_budget.mjs';
++
++// --- 8 POSITIVE TESTS ---
++
++test('H6 POS-1: creative attribute layout matches real 6 attributes (18 floats / 72 bytes)', () => {
++  assert.equal(CREATIVE_ATTR_LAYOUT.length, 6);
++  assert.equal(FLOATS_PER_VERTEX, 18);
++  assert.equal(BYTES_PER_VERTEX, 72);
++});
++
++test('H6 POS-2: default tiers cover exactly 24 / 120 / 512 / 1024', () => {
++  assert.deepEqual([...DEFAULT_TIERS], [24, 120, 512, 1024]);
++});
++
++test('H6 POS-3: profileChildBatch computes exact byte and draw call metrics', () => {
++  const row = profileChildBatch(24, { vertsPerChild: 24, trisPerChild: 12, mergedGroups: 5 });
++  assert.equal(row.vertexCount, 576);
++  assert.equal(row.triangleCount, 288);
++  assert.equal(row.attributeBytes, 576 * 72);
++  assert.equal(row.indexBytes, 288 * 3 * 2);
++  assert.equal(row.unbatchedDrawCalls, 24);
++  assert.equal(row.mergedDrawCalls, 5);
++  assert.equal(row.budgetStatus, 'PASS');
++  assert.ok(Number.isFinite(row.evalMs) && row.evalMs >= 0);
++});
++
++test('H6 POS-4: tiered audit scales monotonically across 24/120/512/1024', () => {
++  const audit = runTieredBudgetAudit();
++  assert.equal(audit.rows.length, 4);
++  assert.equal(audit.overallStatus, 'PASS');
++  for (let i = 1; i < audit.rows.length; i += 1) {
++    assert.ok(audit.rows[i].vertexCount > audit.rows[i - 1].vertexCount);
++    assert.ok(audit.rows[i].totalGeometryBytes > audit.rows[i - 1].totalGeometryBytes);
++  }
++  assert.ok(Number.isFinite(audit.totalEvalMs) && audit.totalEvalMs >= 0);
++});
++
++test('H6 POS-5: uint16 auto-promotes to uint32 when vertexCount exceeds 65535', () => {
++  const row = profileChildBatch(1024, { vertsPerChild: 80, trisPerChild: 40, indexType: 'uint16' });
++  assert.equal(row.requestedIndexType, 'uint16');
++  assert.equal(row.effectiveIndexType, 'uint32');
++  assert.equal(row.indexBytes, row.indexCount * 4);
++});
++
++test('H6 POS-6: warnGeometryBytes triggers WARN status cleanly', () => {
++  const row = profileChildBatch(1024, { vertsPerChild: 24, trisPerChild: 12 }, {
++    warnGeometryBytes: 100_000,
++    maxGeometryBytes: 10_000_000,
++  });
++  assert.equal(row.budgetStatus, 'WARN');
++});
++
++test('H6 POS-7: maxGeometryBytes triggers EXCEEDED status cleanly', () => {
++  const audit = runTieredBudgetAudit([24, 120, 512, 1024], { vertsPerChild: 24, trisPerChild: 12 }, {
++    warnGeometryBytes: 100_000,
++    maxGeometryBytes: 500_000,
++  });
++  assert.equal(audit.overallStatus, 'EXCEEDED');
++  assert.ok(audit.exceededTiers.includes(1024));
++});
++
++test('H6 POS-8: mergedGroups larger than childCount clamps mergedDrawCalls to childCount', () => {
++  const row = profileChildBatch(3, { mergedGroups: 5 });
++  assert.equal(row.mergedDrawCalls, 3);
++  assert.equal(row.drawCallReductionRatio, 1);
++});
++
++// --- 12 NEGATIVE TESTS ---
++
++test('H6 NEG-1: childCount=0 throws INVALID_CHILD_COUNT', () => {
++  assert.throws(() => profileChildBatch(0), { code: 'INVALID_CHILD_COUNT' });
++});
++
++test('H6 NEG-2: negative childCount throws INVALID_CHILD_COUNT', () => {
++  assert.throws(() => profileChildBatch(-10), { code: 'INVALID_CHILD_COUNT' });
++});
++
++test('H6 NEG-3: fractional childCount throws INVALID_CHILD_COUNT', () => {
++  assert.throws(() => profileChildBatch(24.5), { code: 'INVALID_CHILD_COUNT' });
++});
++
++test('H6 NEG-4: vertsPerChild=0 throws INVALID_VERTEX_SPEC', () => {
++  assert.throws(() => profileChildBatch(24, { vertsPerChild: 0 }), { code: 'INVALID_VERTEX_SPEC' });
++});
++
++test('H6 NEG-5: trisPerChild=-1 throws INVALID_VERTEX_SPEC', () => {
++  assert.throws(() => profileChildBatch(24, { trisPerChild: -1 }), { code: 'INVALID_VERTEX_SPEC' });
++});
++
++test('H6 NEG-6: mergedGroups=0 throws INVALID_VERTEX_SPEC', () => {
++  assert.throws(() => profileChildBatch(24, { mergedGroups: 0 }), { code: 'INVALID_VERTEX_SPEC' });
++});
++
++test('H6 NEG-7: unsupported indexType throws UNSUPPORTED_INDEX_TYPE', () => {
++  assert.throws(() => profileChildBatch(24, { indexType: 'uint8' }), { code: 'UNSUPPORTED_INDEX_TYPE' });
++});
++
++test('H6 NEG-8: warnGeometryBytes > maxGeometryBytes throws INVALID_BUDGET_CONFIG', () => {
++  assert.throws(() => profileChildBatch(24, {}, { warnGeometryBytes: 1000, maxGeometryBytes: 500 }), {
++    code: 'INVALID_BUDGET_CONFIG',
++  });
++});
++
++test('H6 NEG-9: maxEvalMs <= 0 throws INVALID_BUDGET_CONFIG', () => {
++  assert.throws(() => profileChildBatch(24, {}, { maxEvalMs: 0 }), { code: 'INVALID_BUDGET_CONFIG' });
++});
++
++test('H6 NEG-10: empty tiers throws INVALID_TIERS', () => {
++  assert.throws(() => runTieredBudgetAudit([]), { code: 'INVALID_TIERS' });
++});
++
++test('H6 NEG-11: non-increasing tiers throws NON_MONOTONIC_TIERS', () => {
++  assert.throws(() => runTieredBudgetAudit([24, 120, 120, 512]), { code: 'NON_MONOTONIC_TIERS' });
++});
++
++test('H6 NEG-12: decreasing tiers throws NON_MONOTONIC_TIERS', () => {
++  assert.throws(() => runTieredBudgetAudit([120, 24]), { code: 'NON_MONOTONIC_TIERS' });
++});

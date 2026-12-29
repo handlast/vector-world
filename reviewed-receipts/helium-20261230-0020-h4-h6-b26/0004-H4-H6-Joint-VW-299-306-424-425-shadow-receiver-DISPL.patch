@@ -1,0 +1,200 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Vector World Bot <bot@vector-world.local>
+Date: Tue, 29 Dec 2026 16:14:45 +0000
+Subject: [PATCH 4/4] H4-H6 Joint (VW-299/306/424/425): shadow receiver,
+ DISPLAY_APPROX AO & cost budget integration tests
+
+---
+ .../shadow_contact_cost_joint.test.mjs        | 183 ++++++++++++++++++
+ 1 file changed, 183 insertions(+)
+ create mode 100644 tools/creative_corner/shadow_contact_cost_joint.test.mjs
+
+diff --git a/tools/creative_corner/shadow_contact_cost_joint.test.mjs b/tools/creative_corner/shadow_contact_cost_joint.test.mjs
+new file mode 100644
+index 0000000..a1b2b5a
+--- /dev/null
++++ b/tools/creative_corner/shadow_contact_cost_joint.test.mjs
+@@ -0,0 +1,183 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import {
++  auditShadowReceiverChain,
++  classifyShadowProbePosition,
++} from './shadow_receiver_audit.mjs';
++import {
++  MODEL_TAG,
++  computeContactShadowFalloff,
++  evaluateContactAOBatch,
++} from './contact_ao_proto.mjs';
++import {
++  DEFAULT_TIERS,
++  runTieredBudgetAudit,
++  profileChildBatch,
++} from './volume_cost_budget.mjs';
++
++const WALL_BOX = { min: [-2, 0, -0.2], max: [2, 2.4, 0] };
++
++// --- 6 POSITIVE JOINT TESTS ---
++
++test('JOINT H4-H6 POS-1: contact slat passes shadow audit and triggers max DISPLAY_APPROX AO', () => {
++  const audit = auditShadowReceiverChain({
++    id: 'wall_main',
++    materialType: 'standard',
++    receiveShadow: true,
++    lightsEnabled: true,
++  });
++  assert.equal(audit.verified, true);
++  assert.equal(audit.consumesInShader, true);
++
++  const slatBox = { min: [-0.2, 0.2, 0.0], max: [0.2, 1.0, 0.08] };
++  const probe = classifyShadowProbePosition(WALL_BOX, slatBox);
++  assert.equal(probe.zone, 'contact');
++
++  const ao = computeContactShadowFalloff(probe.gapM, { albedoRgb: [0.82, 0.54, 0.34] });
++  assert.equal(ao.modelTag, MODEL_TAG);
++  assert.equal(ao.zone, 'contact');
++  assert.ok(ao.occlusion > 0.6);
++  assert.ok(ao.colorBounce.multiBounceRgb[0] > ao.colorBounce.multiBounceRgb[2]);
++});
++
++test('JOINT H4-H6 POS-2: contact -> near_gap -> far monotonicity propagates across H4 and H5', () => {
++  const gaps = [
++    classifyShadowProbePosition(WALL_BOX, { min: [-0.2, 0.2, 0.0], max: [0.2, 1.0, 0.08] }),
++    classifyShadowProbePosition(WALL_BOX, { min: [-0.2, 0.2, 0.12], max: [0.2, 1.0, 0.20] }),
++    classifyShadowProbePosition(WALL_BOX, { min: [-0.2, 0.2, 1.5], max: [0.2, 1.0, 1.58] }),
++  ];
++  const aoBatch = evaluateContactAOBatch(
++    gaps.map((g, idx) => ({ id: `probe_${idx}`, gapM: g.gapM, albedoRgb: [0.75, 0.5, 0.35] }))
++  );
++  assert.equal(aoBatch.probeCount, 3);
++  assert.equal(aoBatch.contactCount, 1);
++  assert.ok(aoBatch.items[0].occlusion > aoBatch.items[1].occlusion);
++  assert.ok(aoBatch.items[1].occlusion > aoBatch.items[2].occlusion);
++});
++
++test('JOINT H4-H6 POS-3: full 24/120/512/1024 budget audit stays PASS and reports ms timings', () => {
++  const budget = runTieredBudgetAudit(DEFAULT_TIERS, { vertsPerChild: 24, trisPerChild: 12 });
++  assert.equal(budget.overallStatus, 'PASS');
++  assert.equal(budget.rows.length, 4);
++  for (const row of budget.rows) {
++    assert.ok(Number.isFinite(row.evalMs) && row.evalMs >= 0);
++  }
++  assert.ok(Number.isFinite(budget.totalEvalMs) && budget.totalEvalMs >= 0);
++});
++
++test('JOINT H4-H6 POS-4: custom shader with uShadowMap pairs cleanly with H5 AO evaluation', () => {
++  const audit = auditShadowReceiverChain({
++    id: 'facade_custom',
++    materialType: 'custom',
++    receiveShadow: true,
++    lightsEnabled: true,
++    fragmentShader: 'uniform sampler2D uShadowMap; void main() { float s = texture2D(uShadowMap, vUv).r; }',
++  });
++  assert.equal(audit.verified, true);
++  assert.equal(audit.consumesInShader, true);
++
++  const ao = computeContactShadowFalloff(0.05, { albedoRgb: [0.6, 0.6, 0.62] });
++  assert.equal(ao.modelTag, 'DISPLAY_APPROX');
++  assert.ok(ao.visibility < 1);
++});
++
++test('JOINT H4-H6 POS-5: 1024 children heavy mesh auto-promotes uint16 -> uint32 cleanly', () => {
++  const heavy = profileChildBatch(1024, { vertsPerChild: 80, trisPerChild: 40, indexType: 'uint16' });
++  assert.equal(heavy.effectiveIndexType, 'uint32');
++  assert.equal(heavy.mergedDrawCalls, 5);
++  assert.ok(heavy.totalGeometryBytes > heavy.attributeBytes);
++});
++
++test('JOINT H4-H6 POS-6: combined H4+H5+H6 pipeline executes deterministically in ms', () => {
++  const t0 = performance.now();
++  const audit = auditShadowReceiverChain({
++    id: 'wall_det',
++    materialType: 'standard',
++    receiveShadow: true,
++    lightsEnabled: true,
++  });
++  const probe = classifyShadowProbePosition(WALL_BOX, { min: [0, 0.5, 0.0], max: [0.4, 1.2, 0.06] });
++  const ao = computeContactShadowFalloff(probe.gapM, { albedoRgb: [0.7, 0.45, 0.3] });
++  const budget = runTieredBudgetAudit([24, 120, 512, 1024]);
++  const elapsedMs = performance.now() - t0;
++
++  assert.equal(audit.verified, true);
++  assert.equal(ao.modelTag, 'DISPLAY_APPROX');
++  assert.equal(budget.overallStatus, 'PASS');
++  assert.ok(Number.isFinite(elapsedMs) && elapsedMs < 250);
++});
++
++// --- 8 NEGATIVE JOINT TESTS ---
++
++test('JOINT H4-H6 NEG-1: flag-only unconsumed receiver must be flagged before relying on contact AO', () => {
++  const audit = auditShadowReceiverChain({
++    id: 'bad_custom',
++    materialType: 'custom',
++    receiveShadow: true,
++    lightsEnabled: true,
++    fragmentShader: 'void main() { gl_FragColor = vec4(1.0); }',
++  });
++  assert.equal(audit.verified, false);
++  assert.equal(audit.consumesInShader, false);
++  assert.equal(audit.status, 'FLAG_ONLY_UNCONSUMED');
++});
++
++test('JOINT H4-H6 NEG-2: lightsEnabled=false prevents real shadow consumption despite receiveShadow=true', () => {
++  const audit = auditShadowReceiverChain({
++    id: 'unlit_wall',
++    materialType: 'standard',
++    receiveShadow: true,
++    lightsEnabled: false,
++  });
++  assert.equal(audit.verified, false);
++  assert.equal(audit.consumesInShader, false);
++  assert.equal(audit.status, 'FLAG_ONLY_UNCONSUMED');
++});
++
++test('JOINT H4-H6 NEG-3: malformed probe box propagates DEGENERATE_PROBE_BOX before AO step', () => {
++  assert.throws(
++    () => classifyShadowProbePosition(WALL_BOX, { min: [1, 1, 1], max: [0, 2, 2] }),
++    /DEGENERATE_PROBE_BOX/
++  );
++});
++
++test('JOINT H4-H6 NEG-4: negative gapM injected directly into H5 rejects INVALID_GAP_M', () => {
++  assert.throws(
++    () => computeContactShadowFalloff(-0.05),
++    { code: 'INVALID_GAP_M' }
++  );
++});
++
++test('JOINT H4-H6 NEG-5: out-of-range albedoRgb rejects INVALID_ALBEDO_RGB in joint batch', () => {
++  assert.throws(
++    () => evaluateContactAOBatch([{ id: 'bad', gapM: 0.0, albedoRgb: [1.5, 0.2, 0.1] }]),
++    { code: 'INVALID_ALBEDO_RGB' }
++  );
++});
++
++test('JOINT H4-H6 NEG-6: duplicate probe ids reject DUPLICATE_PROBE_ID', () => {
++  assert.throws(
++    () => evaluateContactAOBatch([
++      { id: 'x', gapM: 0.0 },
++      { id: 'x', gapM: 0.2 },
++    ]),
++    { code: 'DUPLICATE_PROBE_ID' }
++  );
++});
++
++test('JOINT H4-H6 NEG-7: tight budget cap triggers EXCEEDED at 1024 tier', () => {
++  const budget = runTieredBudgetAudit([24, 120, 512, 1024], { vertsPerChild: 24, trisPerChild: 12 }, {
++    warnGeometryBytes: 128_000,
++    maxGeometryBytes: 256_000,
++  });
++  assert.equal(budget.overallStatus, 'EXCEEDED');
++  assert.ok(budget.exceededTiers.includes(512));
++  assert.ok(budget.exceededTiers.includes(1024));
++});
++
++test('JOINT H4-H6 NEG-8: non-monotonic tier order rejects NON_MONOTONIC_TIERS', () => {
++  assert.throws(
++    () => runTieredBudgetAudit([24, 512, 120, 1024]),
++    { code: 'NON_MONOTONIC_TIERS' }
++  );
++});

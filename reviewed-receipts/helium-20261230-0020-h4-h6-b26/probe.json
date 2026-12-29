@@ -1,0 +1,171 @@
+{
+  "falseShadowAudit": {
+    "id": "comment",
+    "materialType": "custom",
+    "castShadow": false,
+    "receiveShadow": true,
+    "lightsEnabled": true,
+    "consumesInShader": true,
+    "verified": true,
+    "status": "VERIFIED_RECEIVER",
+    "matchedTokens": [
+      "USE_SHADOWMAP"
+    ],
+    "missing": []
+  },
+  "actualCityAudit": {
+    "id": "actual-city-static",
+    "materialType": "custom",
+    "castShadow": false,
+    "receiveShadow": true,
+    "lightsEnabled": false,
+    "consumesInShader": false,
+    "verified": false,
+    "status": "FLAG_ONLY_UNCONSUMED",
+    "matchedTokens": [],
+    "missing": [
+      "lightsEnabled=false",
+      "shader_missing_shadow_sampling"
+    ]
+  },
+  "cityHasCustomSun": true,
+  "contact": {
+    "aabb": {
+      "gapM": 0,
+      "zone": "contact"
+    },
+    "axisProjectedGap": 0.05999999819980266,
+    "aabbOcclusion": 0.62,
+    "actualGapOcclusion": 0.5548003801239839
+  },
+  "cost": [
+    {
+      "count": 24,
+      "actualChildren": 24,
+      "actualVertices": 576,
+      "actualTris": 288,
+      "index": "Uint32Array",
+      "indexBytes": 3456,
+      "attrAlias": true,
+      "logicalBytes": 44928,
+      "uniqueBytes": 38016,
+      "bakeMs": 3.863022000000001,
+      "groups": 0,
+      "estimated": {
+        "childCount": 24,
+        "vertexCount": 576,
+        "triangleCount": 288,
+        "indexCount": 864,
+        "requestedIndexType": "uint16",
+        "effectiveIndexType": "uint16",
+        "floatsPerVertex": 18,
+        "bytesPerVertex": 72,
+        "attributeBytes": 41472,
+        "indexBytes": 1728,
+        "totalGeometryBytes": 43200,
+        "unbatchedDrawCalls": 24,
+        "mergedDrawCalls": 5,
+        "drawCallReductionRatio": 4.8,
+        "evalMs": 0.0058910000000196305,
+        "checksum": 7200,
+        "budgetStatus": "PASS"
+      }
+    },
+    {
+      "count": 120,
+      "actualChildren": 120,
+      "actualVertices": 2880,
+      "actualTris": 1440,
+      "index": "Uint32Array",
+      "indexBytes": 17280,
+      "attrAlias": true,
+      "logicalBytes": 224640,
+      "uniqueBytes": 190080,
+      "bakeMs": 7.056487000000004,
+      "groups": 0,
+      "estimated": {
+        "childCount": 120,
+        "vertexCount": 2880,
+        "triangleCount": 1440,
+        "indexCount": 4320,
+        "requestedIndexType": "uint16",
+        "effectiveIndexType": "uint16",
+        "floatsPerVertex": 18,
+        "bytesPerVertex": 72,
+        "attributeBytes": 207360,
+        "indexBytes": 8640,
+        "totalGeometryBytes": 216000,
+        "unbatchedDrawCalls": 120,
+        "mergedDrawCalls": 5,
+        "drawCallReductionRatio": 24,
+        "evalMs": 0.12523399999997764,
+        "checksum": 174240,
+        "budgetStatus": "PASS"
+      }
+    },
+    {
+      "count": 512,
+      "actualChildren": 512,
+      "actualVertices": 12288,
+      "actualTris": 6144,
+      "index": "Uint32Array",
+      "indexBytes": 73728,
+      "attrAlias": true,
+      "logicalBytes": 958464,
+      "uniqueBytes": 811008,
+      "bakeMs": 53.74146500000006,
+      "groups": 0,
+      "estimated": {
+        "childCount": 512,
+        "vertexCount": 12288,
+        "triangleCount": 6144,
+        "indexCount": 18432,
+        "requestedIndexType": "uint16",
+        "effectiveIndexType": "uint16",
+        "floatsPerVertex": 18,
+        "bytesPerVertex": 72,
+        "attributeBytes": 884736,
+        "indexBytes": 36864,
+        "totalGeometryBytes": 921600,
+        "unbatchedDrawCalls": 512,
+        "mergedDrawCalls": 5,
+        "drawCallReductionRatio": 102.4,
+        "evalMs": 0.02500699999995959,
+        "checksum": 3151872,
+        "budgetStatus": "PASS"
+      }
+    },
+    {
+      "count": 1024,
+      "actualChildren": 1024,
+      "actualVertices": 24576,
+      "actualTris": 12288,
+      "index": "Uint32Array",
+      "indexBytes": 147456,
+      "attrAlias": true,
+      "logicalBytes": 1916928,
+      "uniqueBytes": 1622016,
+      "bakeMs": 86.29959499999995,
+      "groups": 0,
+      "estimated": {
+        "childCount": 1024,
+        "vertexCount": 24576,
+        "triangleCount": 12288,
+        "indexCount": 36864,
+        "requestedIndexType": "uint16",
+        "effectiveIndexType": "uint16",
+        "floatsPerVertex": 18,
+        "bytesPerVertex": 72,
+        "attributeBytes": 1769472,
+        "indexBytes": 73728,
+        "totalGeometryBytes": 1843200,
+        "unbatchedDrawCalls": 1024,
+        "mergedDrawCalls": 5,
+        "drawCallReductionRatio": 204.8,
+        "evalMs": 0.022320999999919877,
+        "checksum": 12595200,
+        "budgetStatus": "PASS"
+      }
+    }
+  ]
+}

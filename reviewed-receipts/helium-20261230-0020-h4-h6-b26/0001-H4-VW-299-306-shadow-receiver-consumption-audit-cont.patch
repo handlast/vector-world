@@ -1,0 +1,284 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Vector World Bot <bot@vector-world.local>
+Date: Tue, 29 Dec 2026 16:13:26 +0000
+Subject: [PATCH 1/4] H4 (VW-299/306): shadow receiver consumption audit &
+ contact zone probe
+
+---
+ .../creative_corner/shadow_receiver_audit.mjs | 102 ++++++++++++
+ .../shadow_receiver_audit.test.mjs            | 157 ++++++++++++++++++
+ 2 files changed, 259 insertions(+)
+ create mode 100644 tools/creative_corner/shadow_receiver_audit.mjs
+ create mode 100644 tools/creative_corner/shadow_receiver_audit.test.mjs
+
+diff --git a/tools/creative_corner/shadow_receiver_audit.mjs b/tools/creative_corner/shadow_receiver_audit.mjs
+new file mode 100644
+index 0000000..85cd2d7
+--- /dev/null
++++ b/tools/creative_corner/shadow_receiver_audit.mjs
+@@ -0,0 +1,102 @@
++// H4 (VW-299/306/424/425): Real shadow receiver chain auditor.
++// Verifies actual shader/material shadow consumption rather than trusting receiveShadow flags alone.
++
++const SHADOW_CONSUMPTION_TOKENS = [
++  'USE_SHADOWMAP',
++  'getShadowMask',
++  'getShadow(',
++  'directionalShadowMap',
++  'vDirectionalShadowCoord',
++  'uShadowMap',
++];
++
++/**
++ * Audit a material + optional custom fragment shader for genuine shadow consumption.
++ * Returns { receivesFlag, consumesInShader, verified, status, matchedTokens, missing }.
++ */
++export function auditShadowReceiverChain(entry) {
++  if (!entry || typeof entry !== 'object') throw Error('INVALID_SHADOW_ENTRY');
++  const {
++    id,
++    receiveShadow,
++    castShadow = false,
++    materialType = 'custom',
++    fragmentShader = '',
++    lightsEnabled = true,
++  } = entry;
++  if (typeof id !== 'string' || !id.trim()) throw Error('INVALID_ENTRY_ID');
++  if (typeof receiveShadow !== 'boolean') throw Error('INVALID_RECEIVE_SHADOW_FLAG');
++  if (typeof castShadow !== 'boolean') throw Error('INVALID_CAST_SHADOW_FLAG');
++  if (typeof fragmentShader !== 'string') throw Error('INVALID_FRAGMENT_SHADER');
++  if (typeof lightsEnabled !== 'boolean') throw Error('INVALID_LIGHTS_FLAG');
++  if (materialType !== 'standard' && materialType !== 'custom' && materialType !== 'basic') {
++    throw Error(`UNSUPPORTED_MATERIAL_TYPE:${materialType}`);
++  }
++
++  const matchedTokens = SHADOW_CONSUMPTION_TOKENS.filter(tok => fragmentShader.includes(tok));
++  const consumesInShader =
++    materialType === 'standard'
++      ? lightsEnabled
++      : materialType === 'custom'
++        ? lightsEnabled && matchedTokens.length > 0
++        : false;
++
++  const verified = receiveShadow && consumesInShader;
++  let status = 'VERIFIED_RECEIVER';
++  const missing = [];
++  if (!receiveShadow) missing.push('receiveShadow=false');
++  if (!lightsEnabled) missing.push('lightsEnabled=false');
++  if (materialType === 'basic') missing.push('unlit_material_cannot_receive_shadow');
++  if (materialType === 'custom' && matchedTokens.length === 0) missing.push('shader_missing_shadow_sampling');
++
++  if (!verified) {
++    status = receiveShadow && !consumesInShader ? 'FLAG_ONLY_UNCONSUMED' : 'NOT_RECEIVING';
++  }
++
++  return {
++    id,
++    materialType,
++    castShadow,
++    receiveShadow,
++    lightsEnabled,
++    consumesInShader,
++    verified,
++    status,
++    matchedTokens,
++    missing,
++  };
++}
++
++/**
++ * Measure proximity between a fixed wall AABB and a movable slat AABB along X/Z/Y
++ * to classify shadow receiver test position: 'contact' | 'near_gap' | 'far'.
++ */
++export function classifyShadowProbePosition(wallBox, slatBox, options = {}) {
++  const { contactEpsM = 0.005, nearRangeM = 0.35 } = options;
++  if (!wallBox || !slatBox || !Array.isArray(wallBox.min) || !Array.isArray(wallBox.max) ||
++      !Array.isArray(slatBox.min) || !Array.isArray(slatBox.max)) {
++    throw Error('INVALID_PROBE_BOX');
++  }
++  if (wallBox.min.length !== 3 || wallBox.max.length !== 3 ||
++      slatBox.min.length !== 3 || slatBox.max.length !== 3) {
++    throw Error('INVALID_PROBE_BOX_DIM');
++  }
++  if (!Number.isFinite(contactEpsM) || contactEpsM < 0) throw Error('INVALID_CONTACT_EPS');
++  if (!Number.isFinite(nearRangeM) || nearRangeM <= contactEpsM) throw Error('INVALID_NEAR_RANGE');
++
++  let sqDist = 0;
++  for (let a = 0; a < 3; a++) {
++    if (!Number.isFinite(wallBox.min[a]) || !Number.isFinite(wallBox.max[a]) ||
++        !Number.isFinite(slatBox.min[a]) || !Number.isFinite(slatBox.max[a])) {
++      throw Error('NON_FINITE_PROBE_COORD');
++    }
++    if (wallBox.max[a] <= wallBox.min[a] || slatBox.max[a] <= slatBox.min[a]) {
++      throw Error('DEGENERATE_PROBE_BOX');
++    }
++    const gap = Math.max(0, wallBox.min[a] - slatBox.max[a], slatBox.min[a] - wallBox.max[a]);
++    sqDist += gap * gap;
++  }
++  const gapM = Math.sqrt(sqDist);
++  const zone = gapM <= contactEpsM ? 'contact' : gapM <= nearRangeM ? 'near_gap' : 'far';
++  return { gapM, zone };
++}
+diff --git a/tools/creative_corner/shadow_receiver_audit.test.mjs b/tools/creative_corner/shadow_receiver_audit.test.mjs
+new file mode 100644
+index 0000000..de63d66
+--- /dev/null
++++ b/tools/creative_corner/shadow_receiver_audit.test.mjs
+@@ -0,0 +1,157 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import {
++  auditShadowReceiverChain,
++  classifyShadowProbePosition,
++} from './shadow_receiver_audit.mjs';
++
++const wall = { min: [0, 0, 0], max: [0.2, 2.4, 2.0] };
++
++// --- Positive tests (8) ---
++test('H4 POS-1: standard material with receiveShadow and lights verifies true consumption', () => {
++  const res = auditShadowReceiverChain({
++    id: 'std/wall',
++    receiveShadow: true,
++    castShadow: true,
++    materialType: 'standard',
++    lightsEnabled: true,
++  });
++  assert.equal(res.verified, true);
++  assert.equal(res.status, 'VERIFIED_RECEIVER');
++});
++
++test('H4 POS-2: custom shader sampling USE_SHADOWMAP & getShadowMask verifies true consumption', () => {
++  const res = auditShadowReceiverChain({
++    id: 'custom/city',
++    receiveShadow: true,
++    materialType: 'custom',
++    lightsEnabled: true,
++    fragmentShader: '#ifdef USE_SHADOWMAP\nfloat sm = getShadowMask();\n#endif',
++  });
++  assert.equal(res.verified, true);
++  assert.deepEqual(res.matchedTokens, ['USE_SHADOWMAP', 'getShadowMask']);
++});
++
++test('H4 POS-3: custom shader with explicit uShadowMap uniform verifies consumption', () => {
++  const res = auditShadowReceiverChain({
++    id: 'custom/manual',
++    receiveShadow: true,
++    materialType: 'custom',
++    fragmentShader: 'uniform sampler2D uShadowMap; float s = texture2D(uShadowMap, uv).r;',
++  });
++  assert.equal(res.verified, true);
++  assert.deepEqual(res.matchedTokens, ['uShadowMap']);
++});
++
++test('H4 POS-4: slat touching wall classifies as contact zone with gapM=0', () => {
++  const slat = { min: [0.2, 0.2, 0.4], max: [0.28, 1.8, 0.6] };
++  const res = classifyShadowProbePosition(wall, slat);
++  assert.equal(res.zone, 'contact');
++  assert.ok(Math.abs(res.gapM) < 1e-9);
++});
++
++test('H4 POS-5: slat moved 12cm away classifies as near_gap', () => {
++  const slat = { min: [0.32, 0.2, 0.4], max: [0.4, 1.8, 0.6] };
++  const res = classifyShadowProbePosition(wall, slat);
++  assert.equal(res.zone, 'near_gap');
++  assert.ok(Math.abs(res.gapM - 0.12) < 1e-6);
++});
++
++test('H4 POS-6: slat moved 1.5m away classifies as far', () => {
++  const slat = { min: [1.7, 0.2, 0.4], max: [1.78, 1.8, 0.6] };
++  const res = classifyShadowProbePosition(wall, slat);
++  assert.equal(res.zone, 'far');
++  assert.ok(Math.abs(res.gapM - 1.5) < 1e-6);
++});
++
++test('H4 POS-7: custom shader without receiveShadow reports NOT_RECEIVING transparently', () => {
++  const res = auditShadowReceiverChain({
++    id: 'custom/noflag',
++    receiveShadow: false,
++    materialType: 'custom',
++    fragmentShader: 'float s = getShadowMask();',
++  });
++  assert.equal(res.verified, false);
++  assert.equal(res.status, 'NOT_RECEIVING');
++});
++
++test('H4 POS-8: directionalShadowMap token counts as real shadow consumption', () => {
++  const res = auditShadowReceiverChain({
++    id: 'custom/dir',
++    receiveShadow: true,
++    materialType: 'custom',
++    fragmentShader: 'vec4 sd = directionalShadowMap[0];',
++  });
++  assert.equal(res.verified, true);
++  assert.deepEqual(res.matchedTokens, ['directionalShadowMap']);
++});
++
++// --- Negative tests (12) ---
++test('H4 NEG-1: custom shader with receiveShadow=true but NO sampling flags FLAG_ONLY_UNCONSUMED', () => {
++  const res = auditShadowReceiverChain({
++    id: 'custom/fake',
++    receiveShadow: true,
++    materialType: 'custom',
++    fragmentShader: 'gl_FragColor = vec4(1.0);',
++  });
++  assert.equal(res.verified, false);
++  assert.equal(res.status, 'FLAG_ONLY_UNCONSUMED');
++  assert.ok(res.missing.includes('shader_missing_shadow_sampling'));
++});
++
++test('H4 NEG-2: basic unlit material with receiveShadow=true flags FLAG_ONLY_UNCONSUMED', () => {
++  const res = auditShadowReceiverChain({
++    id: 'basic/fake',
++    receiveShadow: true,
++    materialType: 'basic',
++  });
++  assert.equal(res.verified, false);
++  assert.equal(res.status, 'FLAG_ONLY_UNCONSUMED');
++});
++
++test('H4 NEG-3: lightsEnabled=false blocks shadow consumption even on standard material', () => {
++  const res = auditShadowReceiverChain({
++    id: 'std/nolight',
++    receiveShadow: true,
++    materialType: 'standard',
++    lightsEnabled: false,
++  });
++  assert.equal(res.verified, false);
++  assert.equal(res.status, 'FLAG_ONLY_UNCONSUMED');
++});
++
++test('H4 NEG-4: null entry throws INVALID_SHADOW_ENTRY', () => {
++  assert.throws(() => auditShadowReceiverChain(null), /INVALID_SHADOW_ENTRY/);
++});
++
++test('H4 NEG-5: empty id throws INVALID_ENTRY_ID', () => {
++  assert.throws(() => auditShadowReceiverChain({ id: '', receiveShadow: true }), /INVALID_ENTRY_ID/);
++});
++
++test('H4 NEG-6: non-boolean receiveShadow throws INVALID_RECEIVE_SHADOW_FLAG', () => {
++  assert.throws(() => auditShadowReceiverChain({ id: 'x', receiveShadow: 'yes' }), /INVALID_RECEIVE_SHADOW_FLAG/);
++});
++
++test('H4 NEG-7: unsupported materialType throws UNSUPPORTED_MATERIAL_TYPE', () => {
++  assert.throws(() => auditShadowReceiverChain({ id: 'x', receiveShadow: true, materialType: 'phong' }), /UNSUPPORTED_MATERIAL_TYPE/);
++});
++
++test('H4 NEG-8: malformed fragmentShader throws INVALID_FRAGMENT_SHADER', () => {
++  assert.throws(() => auditShadowReceiverChain({ id: 'x', receiveShadow: true, fragmentShader: 42 }), /INVALID_FRAGMENT_SHADER/);
++});
++
++test('H4 NEG-9: degenerate probe box throws DEGENERATE_PROBE_BOX', () => {
++  assert.throws(() => classifyShadowProbePosition(wall, { min: [0, 0, 0], max: [0, 1, 1] }), /DEGENERATE_PROBE_BOX/);
++});
++
++test('H4 NEG-10: non-finite probe coord throws NON_FINITE_PROBE_COORD', () => {
++  assert.throws(() => classifyShadowProbePosition(wall, { min: [NaN, 0, 0], max: [1, 1, 1] }), /NON_FINITE_PROBE_COORD/);
++});
++
++test('H4 NEG-11: negative contactEpsM throws INVALID_CONTACT_EPS', () => {
++  assert.throws(() => classifyShadowProbePosition(wall, { min: [0.3, 0, 0], max: [0.4, 1, 1] }, { contactEpsM: -0.01 }), /INVALID_CONTACT_EPS/);
++});
++
++test('H4 NEG-12: nearRangeM <= contactEpsM throws INVALID_NEAR_RANGE', () => {
++  assert.throws(() => classifyShadowProbePosition(wall, { min: [0.3, 0, 0], max: [0.4, 1, 1] }, { contactEpsM: 0.1, nearRangeM: 0.1 }), /INVALID_NEAR_RANGE/);
++});

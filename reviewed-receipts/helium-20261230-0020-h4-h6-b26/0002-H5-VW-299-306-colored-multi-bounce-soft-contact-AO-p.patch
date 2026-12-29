@@ -1,0 +1,352 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Vector World Bot <bot@vector-world.local>
+Date: Tue, 29 Dec 2026 16:14:03 +0000
+Subject: [PATCH 2/4] H5 (VW-299/306): colored multi-bounce soft contact AO
+ proto (DISPLAY_APPROX)
+
+---
+ tools/creative_corner/contact_ao_proto.mjs    | 197 ++++++++++++++++++
+ .../creative_corner/contact_ao_proto.test.mjs | 130 ++++++++++++
+ 2 files changed, 327 insertions(+)
+ create mode 100644 tools/creative_corner/contact_ao_proto.mjs
+ create mode 100644 tools/creative_corner/contact_ao_proto.test.mjs
+
+diff --git a/tools/creative_corner/contact_ao_proto.mjs b/tools/creative_corner/contact_ao_proto.mjs
+new file mode 100644
+index 0000000..6c01c80
+--- /dev/null
++++ b/tools/creative_corner/contact_ao_proto.mjs
+@@ -0,0 +1,197 @@
++/**
++ * H5 (VW-299/306): Filament-inspired colored multi-bounce soft contact AO prototype.
++ * Explicitly tagged DISPLAY_APPROX — not physical global illumination or path tracing.
++ */
++
++export const MODEL_TAG = 'DISPLAY_APPROX';
++export const MODEL_BASIS = 'filament_multibounce_colored_contact_ao_proto';
++
++function assertFiniteNumber(value, code, message) {
++  if (typeof value !== 'number' || !Number.isFinite(value)) {
++    const err = new Error(message);
++    err.code = code;
++    throw err;
++  }
++}
++
++export function validateLinearRgb(rgb, code = 'INVALID_ALBEDO_RGB') {
++  if (!Array.isArray(rgb) || rgb.length !== 3) {
++    const err = new Error('albedoRgb must be a 3-element array [r, g, b]');
++    err.code = code;
++    throw err;
++  }
++  const out = [0, 0, 0];
++  for (let i = 0; i < 3; i += 1) {
++    assertFiniteNumber(rgb[i], code, `albedoRgb[${i}] must be a finite number`);
++    if (rgb[i] < 0 || rgb[i] > 1) {
++      const err = new Error(`albedoRgb[${i}] must be within [0, 1], got ${rgb[i]}`);
++      err.code = code;
++      throw err;
++    }
++    out[i] = rgb[i];
++  }
++  return out;
++}
++
++function clamp01(x) {
++  if (x <= 0) return 0;
++  if (x >= 1) return 1;
++  return x;
++}
++
++/**
++ * Filament / Jimenez et al. (2016) multi-bounce colored AO approximation:
++ *   a =  2.0404 * albedo - 0.3324
++ *   b = -4.7951 * albedo + 0.6417
++ *   c =  2.7552 * albedo + 0.6903
++ *   out = max(v, ((v * a + b) * v + c) * v)
++ */
++export function computeMultiBounceAO(visibility, albedoRgb, options = {}) {
++  assertFiniteNumber(visibility, 'INVALID_VISIBILITY', 'visibility must be a finite number');
++  if (visibility < 0 || visibility > 1) {
++    const err = new Error(`visibility must be within [0, 1], got ${visibility}`);
++    err.code = 'INVALID_VISIBILITY';
++    throw err;
++  }
++  const albedo = validateLinearRgb(albedoRgb, 'INVALID_ALBEDO_RGB');
++  const strength = options.strength === undefined ? 1.0 : options.strength;
++  assertFiniteNumber(strength, 'INVALID_STRENGTH', 'strength must be a finite number');
++  if (strength < 0 || strength > 1) {
++    const err = new Error(`strength must be within [0, 1], got ${strength}`);
++    err.code = 'INVALID_STRENGTH';
++    throw err;
++  }
++
++  const rawRgb = [0, 0, 0];
++  const multiBounceRgb = [0, 0, 0];
++  for (let i = 0; i < 3; i += 1) {
++    const alb = albedo[i];
++    const a = 2.0404 * alb - 0.3324;
++    const b = -4.7951 * alb + 0.6417;
++    const c = 2.7552 * alb + 0.6903;
++    const poly = ((visibility * a + b) * visibility + c) * visibility;
++    const mb = clamp01(Math.max(visibility, poly));
++    rawRgb[i] = mb;
++    multiBounceRgb[i] = clamp01(1 - (1 - mb) * strength);
++  }
++
++  return {
++    modelTag: MODEL_TAG,
++    modelBasis: MODEL_BASIS,
++    isPhysicalGlobalIllumination: false,
++    visibility,
++    strength,
++    albedoRgb: albedo,
++    rawMultiBounceRgb: rawRgb,
++    multiBounceRgb,
++  };
++}
++
++export function computeContactShadowFalloff(gapM, options = {}) {
++  assertFiniteNumber(gapM, 'INVALID_GAP_M', 'gapM must be a finite number');
++  if (gapM < 0) {
++    const err = new Error(`gapM must be >= 0, got ${gapM}`);
++    err.code = 'INVALID_GAP_M';
++    throw err;
++  }
++  const contactRadiusM = options.contactRadiusM === undefined ? 0.18 : options.contactRadiusM;
++  assertFiniteNumber(contactRadiusM, 'INVALID_CONTACT_RADIUS', 'contactRadiusM must be a finite number');
++  if (contactRadiusM <= 0) {
++    const err = new Error(`contactRadiusM must be > 0, got ${contactRadiusM}`);
++    err.code = 'INVALID_CONTACT_RADIUS';
++    throw err;
++  }
++  const softness = options.softness === undefined ? 1.0 : options.softness;
++  assertFiniteNumber(softness, 'INVALID_SOFTNESS', 'softness must be a finite number');
++  if (softness <= 0) {
++    const err = new Error(`softness must be > 0, got ${softness}`);
++    err.code = 'INVALID_SOFTNESS';
++    throw err;
++  }
++  const maxOcclusion = options.maxOcclusion === undefined ? 0.62 : options.maxOcclusion;
++  assertFiniteNumber(maxOcclusion, 'INVALID_MAX_OCCLUSION', 'maxOcclusion must be a finite number');
++  if (maxOcclusion < 0 || maxOcclusion > 1) {
++    const err = new Error(`maxOcclusion must be within [0, 1], got ${maxOcclusion}`);
++    err.code = 'INVALID_MAX_OCCLUSION';
++    throw err;
++  }
++
++  const normalizedDist = gapM / contactRadiusM;
++  const falloff = Math.exp(-(normalizedDist * normalizedDist) * softness);
++  const occlusion = maxOcclusion * falloff;
++  const visibility = clamp01(1 - occlusion);
++
++  const result = {
++    modelTag: MODEL_TAG,
++    modelBasis: MODEL_BASIS,
++    gapM,
++    contactRadiusM,
++    softness,
++    maxOcclusion,
++    occlusion,
++    visibility,
++    zone: gapM <= 0.02 ? 'contact' : (gapM <= contactRadiusM ? 'near' : 'far'),
++  };
++
++  if (options.albedoRgb !== undefined) {
++    result.colorBounce = computeMultiBounceAO(visibility, options.albedoRgb, {
++      strength: options.strength,
++    });
++  }
++  return result;
++}
++
++export function evaluateContactAOBatch(probes, options = {}) {
++  if (!Array.isArray(probes)) {
++    const err = new Error('probes must be an array');
++    err.code = 'INVALID_PROBES_ARRAY';
++    throw err;
++  }
++  const items = [];
++  let maxOcclusion = 0;
++  let minVisibility = 1;
++  let contactCount = 0;
++  const seenIds = new Set();
++
++  for (const probe of probes) {
++    if (!probe || typeof probe !== 'object') {
++      const err = new Error('each probe must be a non-null object');
++      err.code = 'INVALID_PROBE_ENTRY';
++      throw err;
++    }
++    if (typeof probe.id !== 'string' || probe.id.trim().length === 0) {
++      const err = new Error('probe.id must be a non-empty string');
++      err.code = 'INVALID_PROBE_ID';
++      throw err;
++    }
++    if (seenIds.has(probe.id)) {
++      const err = new Error(`duplicate probe id: ${probe.id}`);
++      err.code = 'DUPLICATE_PROBE_ID';
++      throw err;
++    }
++    seenIds.add(probe.id);
++
++    const res = computeContactShadowFalloff(probe.gapM, {
++      contactRadiusM: options.contactRadiusM,
++      softness: options.softness,
++      maxOcclusion: options.maxOcclusion,
++      strength: options.strength,
++      albedoRgb: probe.albedoRgb,
++    });
++    if (res.occlusion > maxOcclusion) maxOcclusion = res.occlusion;
++    if (res.visibility < minVisibility) minVisibility = res.visibility;
++    if (res.zone === 'contact') contactCount += 1;
++    items.push({ id: probe.id, ...res });
++  }
++
++  return {
++    modelTag: MODEL_TAG,
++    modelBasis: MODEL_BASIS,
++    isPhysicalGlobalIllumination: false,
++    probeCount: items.length,
++    contactCount,
++    maxOcclusion,
++    minVisibility: items.length === 0 ? 1 : minVisibility,
++    items,
++  };
++}
+diff --git a/tools/creative_corner/contact_ao_proto.test.mjs b/tools/creative_corner/contact_ao_proto.test.mjs
+new file mode 100644
+index 0000000..04810eb
+--- /dev/null
++++ b/tools/creative_corner/contact_ao_proto.test.mjs
+@@ -0,0 +1,130 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import {
++  MODEL_TAG,
++  MODEL_BASIS,
++  computeMultiBounceAO,
++  computeContactShadowFalloff,
++  evaluateContactAOBatch,
++} from './contact_ao_proto.mjs';
++
++// --- 8 POSITIVE TESTS ---
++
++test('H5 POS-1: explicit DISPLAY_APPROX label and non-GI flag', () => {
++  const res = computeMultiBounceAO(0.5, [0.8, 0.5, 0.3]);
++  assert.equal(res.modelTag, MODEL_TAG);
++  assert.equal(res.modelTag, 'DISPLAY_APPROX');
++  assert.equal(res.modelBasis, MODEL_BASIS);
++  assert.equal(res.isPhysicalGlobalIllumination, false);
++});
++
++test('H5 POS-2: multi-bounce AO lifts visibility >= single-bounce baseline', () => {
++  const v = 0.4;
++  const res = computeMultiBounceAO(v, [0.9, 0.2, 0.1]);
++  for (let i = 0; i < 3; i += 1) {
++    assert.ok(res.multiBounceRgb[i] >= v, `channel ${i} should lift >= ${v}`);
++  }
++  assert.ok(res.multiBounceRgb[0] > res.multiBounceRgb[2], 'redder albedo should bounce warmer red');
++});
++
++test('H5 POS-3: visibility=1 returns unoccluded [1,1,1]', () => {
++  const res = computeMultiBounceAO(1.0, [0.7, 0.4, 0.2]);
++  assert.deepEqual(res.multiBounceRgb, [1, 1, 1]);
++});
++
++test('H5 POS-4: visibility=0 returns [0,0,0]', () => {
++  const res = computeMultiBounceAO(0.0, [0.8, 0.6, 0.4]);
++  assert.deepEqual(res.multiBounceRgb, [0, 0, 0]);
++});
++
++test('H5 POS-5: strength=0 disables darkening completely', () => {
++  const res = computeMultiBounceAO(0.25, [0.5, 0.5, 0.5], { strength: 0 });
++  assert.deepEqual(res.multiBounceRgb, [1, 1, 1]);
++});
++
++test('H5 POS-6: contact falloff is strictly highest at gapM=0 and decays with distance', () => {
++  const c0 = computeContactShadowFalloff(0.0);
++  const cNear = computeContactShadowFalloff(0.12);
++  const cFar = computeContactShadowFalloff(1.2);
++  assert.equal(c0.zone, 'contact');
++  assert.equal(cNear.zone, 'near');
++  assert.equal(cFar.zone, 'far');
++  assert.ok(c0.occlusion > cNear.occlusion && cNear.occlusion > cFar.occlusion);
++  assert.ok(cFar.occlusion < 1e-4);
++});
++
++test('H5 POS-7: contact falloff attaches colored bounce when albedoRgb is supplied', () => {
++  const res = computeContactShadowFalloff(0.0, {
++    maxOcclusion: 0.6,
++    albedoRgb: [0.85, 0.55, 0.35],
++  });
++  assert.ok(res.colorBounce);
++  assert.equal(res.colorBounce.modelTag, 'DISPLAY_APPROX');
++  assert.ok(res.colorBounce.multiBounceRgb[0] > res.colorBounce.multiBounceRgb[2]);
++});
++
++test('H5 POS-8: batch evaluation aggregates contactCount, maxOcclusion, minVisibility', () => {
++  const batch = evaluateContactAOBatch([
++    { id: 'slat_0', gapM: 0.0, albedoRgb: [0.7, 0.5, 0.3] },
++    { id: 'slat_1', gapM: 0.1, albedoRgb: [0.7, 0.5, 0.3] },
++    { id: 'slat_2', gapM: 0.8, albedoRgb: [0.7, 0.5, 0.3] },
++  ]);
++  assert.equal(batch.probeCount, 3);
++  assert.equal(batch.contactCount, 1);
++  assert.equal(batch.modelTag, 'DISPLAY_APPROX');
++  assert.ok(batch.maxOcclusion > 0.6);
++  assert.ok(batch.minVisibility < 0.4);
++});
++
++// --- 12 NEGATIVE TESTS ---
++
++test('H5 NEG-1: visibility < 0 throws INVALID_VISIBILITY', () => {
++  assert.throws(() => computeMultiBounceAO(-0.1, [0.5, 0.5, 0.5]), { code: 'INVALID_VISIBILITY' });
++});
++
++test('H5 NEG-2: visibility > 1 throws INVALID_VISIBILITY', () => {
++  assert.throws(() => computeMultiBounceAO(1.01, [0.5, 0.5, 0.5]), { code: 'INVALID_VISIBILITY' });
++});
++
++test('H5 NEG-3: NaN visibility throws INVALID_VISIBILITY', () => {
++  assert.throws(() => computeMultiBounceAO(Number.NaN, [0.5, 0.5, 0.5]), { code: 'INVALID_VISIBILITY' });
++});
++
++test('H5 NEG-4: wrong albedoRgb length throws INVALID_ALBEDO_RGB', () => {
++  assert.throws(() => computeMultiBounceAO(0.5, [0.5, 0.5]), { code: 'INVALID_ALBEDO_RGB' });
++});
++
++test('H5 NEG-5: albedoRgb component > 1 throws INVALID_ALBEDO_RGB', () => {
++  assert.throws(() => computeMultiBounceAO(0.5, [0.5, 1.2, 0.5]), { code: 'INVALID_ALBEDO_RGB' });
++});
++
++test('H5 NEG-6: albedoRgb component < 0 throws INVALID_ALBEDO_RGB', () => {
++  assert.throws(() => computeMultiBounceAO(0.5, [-0.01, 0.5, 0.5]), { code: 'INVALID_ALBEDO_RGB' });
++});
++
++test('H5 NEG-7: strength outside [0,1] throws INVALID_STRENGTH', () => {
++  assert.throws(() => computeMultiBounceAO(0.5, [0.5, 0.5, 0.5], { strength: 1.5 }), { code: 'INVALID_STRENGTH' });
++});
++
++test('H5 NEG-8: negative gapM throws INVALID_GAP_M', () => {
++  assert.throws(() => computeContactShadowFalloff(-0.02), { code: 'INVALID_GAP_M' });
++});
++
++test('H5 NEG-9: zero contactRadiusM throws INVALID_CONTACT_RADIUS', () => {
++  assert.throws(() => computeContactShadowFalloff(0.1, { contactRadiusM: 0 }), { code: 'INVALID_CONTACT_RADIUS' });
++});
++
++test('H5 NEG-10: non-positive softness throws INVALID_SOFTNESS', () => {
++  assert.throws(() => computeContactShadowFalloff(0.1, { softness: -1 }), { code: 'INVALID_SOFTNESS' });
++});
++
++test('H5 NEG-11: maxOcclusion > 1 throws INVALID_MAX_OCCLUSION', () => {
++  assert.throws(() => computeContactShadowFalloff(0.1, { maxOcclusion: 1.1 }), { code: 'INVALID_MAX_OCCLUSION' });
++});
++
++test('H5 NEG-12: duplicate probe id in batch throws DUPLICATE_PROBE_ID', () => {
++  assert.throws(() => evaluateContactAOBatch([
++    { id: 'dup', gapM: 0.0 },
++    { id: 'dup', gapM: 0.1 },
++  ]), { code: 'DUPLICATE_PROBE_ID' });
++});

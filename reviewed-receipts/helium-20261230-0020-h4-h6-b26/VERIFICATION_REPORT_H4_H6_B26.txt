@@ -1,0 +1,57 @@
+VECTOR WORLD VERIFICATION REPORT — BATCH 26 (H4-H6, P1)
+Tasks: VW-299 / VW-306 / VW-424 / VW-425
+Date: 2026-12-29T08:15-08:00
+Delivery Rule: 4 standalone .patch files + 1 plain-text .txt report (no .zip, no merged .patch, no .mjs)
+Git Isolation: ZERO git push, ZERO remote branch/PR, ZERO edits to main / app.mjs / index.html
+
+=== 1. REMOTE REFS (READ-ONLY SNAPSHOT) ===
+handlast/agent-briefs main: 4e90de1571028ad22ec25ff03a9fc5a00871f1d6
+handlast/vector-world archive/verified-tools: b0d37c4259a2028571bd712abccf13ffe34c0a99
+handlast/vector-world main: c24d267347167d932f0bc8b84139ff7ddfd53852
+
+=== 2. BASELINE & REPLAY VERIFICATION ===
+Base commit (CRAFT-2): ba3c5102fb98fa9ca106b2c4e35e24566f376649
+BASE_TREE:      754fd43538a82a850921c900cc053cf67258cbfd
+CAND_TREE:      f8830ffab4a60457e4e74437bd8bf0db9c8af68a
+REPLAY_TREE:    f8830ffab4a60457e4e74437bd8bf0db9c8af68a  (TREE_MATCH=OK)
+ROUNDTRIP_TREE: 754fd43538a82a850921c900cc053cf67258cbfd  (ROUNDTRIP_INDEX_MATCH=OK)
+
+=== 3. PATCH MANIFEST (SHA256 & BYTES) ===
+1) 0001-H4-VW-299-306-shadow-receiver-consumption-audit-cont.patch
+   SHA256: 9f2c2523d03e030c0cc2c041ece76e74a1ce8e44fede8b13cfa65ff92824b884
+   Bytes:  11243
+   Scope:  tools/creative_corner/shadow_receiver_audit.mjs
+           tools/creative_corner/shadow_receiver_audit.test.mjs (8 pos + 12 neg = 20 PASS, 296.624012 ms)
+
+2) 0002-H5-VW-299-306-colored-multi-bounce-soft-contact-AO-p.patch
+   SHA256: db7be5f80efc17239dbd05b9bd8a9d2cdabc83ed645f3810a72a6cc18395ea60
+   Bytes:  12974
+   Scope:  tools/creative_corner/contact_ao_proto.mjs
+           tools/creative_corner/contact_ao_proto.test.mjs (8 pos + 12 neg = 20 PASS, 272.698811 ms)
+
+3) 0003-H6-VW-424-425-volume-cost-memory-budget-profiler-24-.patch
+   SHA256: 6e5ca9495be9deccb745ae98bd391625896b150b9230ee6e297fb708b4d67f05
+   Bytes:  12673
+   Scope:  tools/creative_corner/volume_cost_budget.mjs
+           tools/creative_corner/volume_cost_budget.test.mjs (8 pos + 12 neg = 20 PASS, 268.664615 ms)
+
+4) 0004-H4-H6-Joint-VW-299-306-424-425-shadow-receiver-DISPL.patch
+   SHA256: 4aac1ec23a1dd952992d8ed4766c9205bb9a85afb148fdb50280d25e26f2b2f1
+   Bytes:  7656
+   Scope:  tools/creative_corner/shadow_contact_cost_joint.test.mjs (6 pos + 8 neg = 14 PASS, 254.242133 ms)
+
+Total patches size: 44546 bytes (< 25 MB limit)
+
+=== 4. REPLAY REGRESSION RESULTS (ALL TIMINGS IN ms) ===
+New 4 suites (H4 + H5 + H6 + Joint): 74/74 PASS (1017.273734 ms)
+Full creative_corner node:test regression (21 suites = 4 new + 17 existing):
+  416/416 PASS, 0 FAIL, 0 SKIP (8649.257058 ms)
+Note: 10 pre-existing standalone test scripts in tools/creative_corner/ are non-node:test scripts
+and fail under `node --test` wrapper on unmodified baseline (outside Batch 26 scope).
+
+=== 5. HONEST BOUNDARIES (WAIT_INPUT / OWNER_RETEST) ===
+- H5 colored multi-bounce soft contact AO is explicitly labeled DISPLAY_APPROX
+  (Filament / Jimenez et al. 2016 polynomial approximation; not physical GI or path tracing).
+- GPU / WebGL2 real-frame screenshots, physical mobile touch latency, and human hand feel
+  cannot be executed inside this headless Node sandbox and remain WAIT_INPUT / OWNER_RETEST.
+- All durations are reported strictly in milliseconds (ms), never FPS.
