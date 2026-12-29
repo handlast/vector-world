@@ -1,0 +1,369 @@
+diff --git a/research/vw_633_635_r5/manualCopyInstanceLedger.mjs b/research/vw_633_635_r5/manualCopyInstanceLedger.mjs
+index 9442dbc..a401d20 100644
+--- a/research/vw_633_635_r5/manualCopyInstanceLedger.mjs
++++ b/research/vw_633_635_r5/manualCopyInstanceLedger.mjs
+@@ -92,7 +92,8 @@ export class ManualCopyInstanceLedger {
+   }
+ 
+   // Shared identity and history for prototype copies and already validated city parts.
+-  _assertAvailable(nextId) {
++  addInstance(record) {
++    const nextId = record.id;
+     this._assertScoped(nextId, 'instanceId');
+     if (this._prototypes.has(nextId)) {
+       throw new Error(`INSTANCE_PROTOTYPE_COLLISION:${nextId}`);
+@@ -102,10 +103,6 @@ export class ManualCopyInstanceLedger {
+     if (this._retiredInstanceIds.has(nextId)) {
+       throw new Error(`RETIRED_INSTANCE_ID_REUSE:${nextId}`);
+     }
+-  }
+-
+-  addInstance(record) {
+-    this._assertAvailable(record.id);
+     const generation = ++this._generation;
+     const rec = deepFreezeClone({ ...record, generation, version: ++this.revision });
+     this._instances.set(rec.id, rec);
+@@ -113,26 +110,6 @@ export class ManualCopyInstanceLedger {
+     return rec;
+   }
+ 
+-  // Build and freeze the whole stroke before publishing even its first member.
+-  // All children share a revision, but retain independent generations and IDs.
+-  addInstances(records) {
+-    if (!Array.isArray(records) || !records.length) throw new Error('EMPTY_BATCH');
+-    const ids = new Set(), version = this.revision + 1;
+-    const snapshots = Object.freeze(records.map((record, index) => {
+-      const rec = deepFreezeClone({ ...record, generation: this._generation + index + 1, version });
+-      this._assertAvailable(rec.id);
+-      if (ids.has(rec.id)) throw new Error(`DUPLICATE_INSTANCE_ID:${rec.id}`);
+-      ids.add(rec.id);
+-      return rec;
+-    }));
+-    const entry = Object.freeze({ type: 'addBatch', instanceId: snapshots[0].id, snapshots });
+-    for (const rec of snapshots) this._instances.set(rec.id, rec);
+-    this._generation += snapshots.length;
+-    this.revision = version;
+-    this._history.push(entry);
+-    return snapshots;
+-  }
+-
+   editPart(instanceId, part) {
+     const snapshot = this._instances.get(instanceId);
+     if (!snapshot || part.id !== instanceId) throw new Error('INSTANCE_MISMATCH');
+@@ -158,11 +135,6 @@ export class ManualCopyInstanceLedger {
+     this.revision++;
+     if (last.type === 'edit') {
+       this._instances.set(last.instanceId, last.snapshot);
+-    } else if (last.type === 'addBatch') {
+-      for (const { id } of last.snapshots) {
+-        this._instances.delete(id);
+-        this._retiredInstanceIds.add(id);
+-      }
+     } else if (last.type === 'add') {
+       this._instances.delete(last.instanceId);
+       this._retiredInstanceIds.add(last.instanceId);
+diff --git a/research/vw_636/manualPartTransaction.mjs b/research/vw_636/manualPartTransaction.mjs
+index 0ed5aa8..1774e00 100644
+--- a/research/vw_636/manualPartTransaction.mjs
++++ b/research/vw_636/manualPartTransaction.mjs
+@@ -152,40 +152,6 @@ export class ManualPartTransactionPort {
+     return this.#ledger.addInstance(record);
+   }
+ 
+-  // The candidate remains bound to this port. Callers can preflight its exact
+-  // frozen parts, including derived geometry, before a single ledger write.
+-  previewCreateBatch(rawSpecs, opts = {}) {
+-    return this.#prepare(() => {
+-      const { expectedRevision, expectedHead } = opts;
+-      if (expectedRevision === undefined) throw new Error('EXPECTED_REVISION_REQUIRED');
+-      this.#check({ expectedRevision });
+-      if (expectedHead !== this.historyHead) throw new Error('STALE_HISTORY_HEAD');
+-      if (!Array.isArray(rawSpecs) || !rawSpecs.length) throw new Error('EMPTY_BATCH');
+-      const seen = new Set();
+-      const records = Object.freeze(Array.from(rawSpecs, spec => {
+-        const record = this.#createRecord(spec);
+-        this.#ledger._assertAvailable(record.id);
+-        if (seen.has(record.id)) throw new Error(`DUPLICATE_INSTANCE_ID:${record.id}`);
+-        seen.add(record.id);
+-        return Object.freeze(record);
+-      }));
+-      let active = true;
+-      return Object.freeze({
+-        parts: Object.freeze(records.map(record => record.part)),
+-        revision: expectedRevision,
+-        cancel: () => { this.#assertIdle(); active = false; },
+-        commit: () => {
+-          this.#assertIdle();
+-          if (!active || this.revision !== expectedRevision || this.historyHead !== expectedHead) {
+-            throw new Error('STALE_PREVIEW');
+-          }
+-          active = false;
+-          return this.#ledger.addInstances(records);
+-        },
+-      });
+-    });
+-  }
+-
+   #createRecord(rawSpec) {
+     const part = buildManualPartFromSpec(rawSpec);
+     return { id: part.id, sourceId: part.id, part };
+@@ -307,7 +273,7 @@ export class ManualPartTransactionPort {
+       }
+     });
+     const entry = this.#ledger.undoLast();
+-    if (entry && (entry.type === 'edit' || entry.type === 'delete')) this.#restored.add(entry.snapshot);
++    if (entry && entry.type !== 'add') this.#restored.add(entry.snapshot);
+     return entry;
+   }
+ 
+diff --git a/tools/creative_corner/gesture.mjs b/tools/creative_corner/gesture.mjs
+deleted file mode 100644
+index e2b4a14..0000000
+--- a/tools/creative_corner/gesture.mjs
++++ /dev/null
+@@ -1,172 +0,0 @@
+-// VW-181/613/671. Reuse the 17:20 R1 Douglas–Peucker pass and R2 endpoint
+-// conversion. All sizes are in world metres. Never accept a caller's cost.
+-import {buildManualPartFromSpec} from '../../research/vw_636/manualPartTransaction.mjs';
+-import {MAX_ABS_COORD_M, deepFreezeClone} from '../../research/vw_633_635_r5/manualVectorPartPort.mjs';
+-import {assertCreativeRole, assertSurfaceFinishForRole} from './material_realism.mjs';
+-import {
+-  CONSTRUCTION_LABELS, MAX_BOARD_CHILDREN, bakeCreativeParts,
+-} from './creative_material_consumer.mjs';
+-
+-const MIN_SEG_M = 0.05;
+-const MAX_PREVIEW_CHILDREN = 256;
+-const fields = new Set(['parts','role','construction','height','depthM','baseY','color',
+-  'grainAxis','surfaceFinish','idPrefix','mode','quantizeM','simplifyTolM']);
+-
+-function perpDist(p, a, b) {
+-  const dx = b[0] - a[0];
+-  const dy = b[1] - a[1];
+-  const lenSq = dx * dx + dy * dy;
+-  if (lenSq <= 1e-12) return Math.hypot(p[0] - a[0], p[1] - a[1]);
+-  const t = Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / lenSq));
+-  return Math.hypot(p[0] - (a[0] + t * dx), p[1] - (a[1] + t * dy));
+-}
+-
+-function simplifyDP(pts, tol) {
+-  if (pts.length <= 2) return pts.slice();
+-  let maxD = -1;
+-  let idx = -1;
+-  const first = pts[0];
+-  const last = pts[pts.length - 1];
+-  for (let i = 1; i < pts.length - 1; i++) {
+-    const d = perpDist(pts[i], first, last);
+-    if (d > maxD) { maxD = d; idx = i; }
+-  }
+-  if (maxD > tol && idx > 0) {
+-    const left = simplifyDP(pts.slice(0, idx + 1), tol);
+-    const right = simplifyDP(pts.slice(idx), tol);
+-    return left.slice(0, -1).concat(right);
+-  }
+-  return [first, last];
+-}
+-
+-const equal = (a, b) => a[0] === b[0] && a[1] === b[1];
+-const cross = (a, b, c) => (b[0]-a[0])*(c[1]-a[1]) - (b[1]-a[1])*(c[0]-a[0]);
+-function overlaps(a,b,c,d) {
+-  return Math.max(Math.min(a,b),Math.min(c,d)) <= Math.min(Math.max(a,b),Math.max(c,d));
+-}
+-
+-// Do not let a shortcut introduce or hide a crossing. A single shared end
+-// between the first and last edges is legal only for a simple closed path.
+-function checkTopology(p) {
+-  const last = p.length - 1, closed = equal(p[0],p[last]);
+-  let area = 0;
+-  for (let i=0; i<last; i++) {
+-    const a=p[i], b=p[i+1], next=p[i+2] ?? (closed ? p[1] : null);
+-    area += cross(p[0],a,b);
+-    if (next && Math.abs(cross(a,b,next)) <= 1e-12 &&
+-        (b[0]-a[0])*(next[0]-b[0])+(b[1]-a[1])*(next[1]-b[1]) < 0) {
+-      throw Error('COLLAPSED_BACKTRACK');
+-    }
+-    for (let j=i+2; j<last; j++) {
+-      if (closed && i===0 && j===last-1) continue;
+-      const c=p[j], d=p[j+1];
+-      if (overlaps(a[0],b[0],c[0],d[0]) && overlaps(a[1],b[1],c[1],d[1])
+-          && cross(a,b,c)*cross(a,b,d)<=0 && cross(c,d,a)*cross(c,d,b)<=0) {
+-        throw Error('SELF_INTERSECTION');
+-      }
+-    }
+-  }
+-  if (closed && (last<3 || Math.abs(area)<=1e-12)) throw Error('DEGENERATE_LOOP');
+-}
+-
+-function pathPoints(samples, quantizeM, simplifyTolM) {
+-  if (!Array.isArray(samples) || samples.length<2) throw Error('NEED_MIN_TWO_POINTS');
+-  if (!Number.isFinite(quantizeM) || quantizeM<=0 || quantizeM>0.1) throw Error('INVALID_QUANTIZE_M');
+-  if (!Number.isFinite(simplifyTolM) || simplifyTolM<0 || simplifyTolM>0.25) throw Error('INVALID_SIMPLIFY_TOL_M');
+-  const path=[];
+-  for (const p of samples) {
+-    if (!Array.isArray(p) || p.length!==2 || !Number.isFinite(p[0]) || !Number.isFinite(p[1])) {
+-      throw Error('INVALID_POINT_2D');
+-    }
+-    const q=p.map(x=>{
+-      const n=Math.round(x/quantizeM);
+-      if (!Number.isSafeInteger(n) || Math.abs(x)>MAX_ABS_COORD_M) throw Error('WORLD_COORD_OUT_OF_RANGE');
+-      return n*quantizeM || 0;
+-    });
+-    const a=path.at(-2), b=path.at(-1);
+-    if (b && equal(b,q)) continue;
+-    if (a && cross(a,b,q)===0 && (b[0]-a[0])*(q[0]-b[0])+(b[1]-a[1])*(q[1]-b[1])>0) path.pop();
+-    path.push(q);
+-    // Bound worst-case quadratic topology work on noisy pointer streams.
+-    if (path.length>4096) throw Error('GESTURE_SAMPLE_LIMIT');
+-  }
+-  if (path.length<2) throw Error('ZERO_LENGTH_AFTER_QUANTIZE');
+-  checkTopology(path);
+-  const points=simplifyDP(path,simplifyTolM);
+-  checkTopology(points);
+-  return points;
+-}
+-
+-function segmentSpec(id,a,b,{role,construction,height,depthM,baseY,color,surfaceFinish,grainAxis}) {
+-  const dx=b[0]-a[0], dz=b[1]-a[1], widthM=Math.hypot(dx,dz);
+-  if (widthM < MIN_SEG_M-1e-9) throw Error('SEGMENT_TOO_SHORT');
+-  // bakeSector maps local +X to (cos(yaw), -sin(yaw)) in XZ.
+-  const spec={id,role,widthM,height,depthM,origin:[(a[0]+b[0])/2,(a[1]+b[1])/2],
+-    baseY,yawRad:Math.atan2(-dz,dx) || 0,construction};
+-  if (color!==undefined) spec.color=color;
+-  if (surfaceFinish!==undefined) spec.surfaceFinish=surfaceFinish;
+-  if (grainAxis!==undefined) spec.grainAxis=grainAxis;
+-  return spec;
+-}
+-
+-// Cache only canonical, deeply immutable snapshots, never caller counts.
+-// A replacement part has a different identity even when it keeps its ID.
+-const costs = new WeakMap();
+-function measure(part) {
+-  if (costs.has(part)) return costs.get(part);
+-  const baked=bakeCreativeParts([part],{owner:'gesture_cost'});
+-  try {
+-    const cost={children:baked.totalChildren,triangles:baked.geometry.index.count/3};
+-    if (deepFreezeClone(part)===part) costs.set(part,cost);
+-    return cost;
+-  } finally {
+-    baked.geometry.dispose();
+-  }
+-}
+-
+-/** Read-only, horizontal, single-stroke candidate. Pass board.list().map(r=>r.part)
+- * at the captured revision. Never commit a failed candidate or preview receipt. */
+-export function planGesture(samples, options) {
+-  if (!options || typeof options!=='object' || Array.isArray(options)) throw Error('INVALID_GESTURE_OPTIONS');
+-  for (const key of Object.keys(options)) {
+-    if (!fields.has(key)) throw Error('UNKNOWN_GESTURE_FIELD:'+key);
+-  }
+-  const {parts,role,construction,height,depthM,baseY=0,color,surfaceFinish,idPrefix,
+-    mode='commit',quantizeM=1e-6,simplifyTolM=0.015}=options;
+-  if (!Array.isArray(parts)) throw Error('EXISTING_PARTS_REQUIRED');
+-  if (typeof idPrefix!=='string' || !idPrefix.trim()) throw Error('INVALID_ID');
+-  if (mode!=='preview' && mode!=='commit') throw Error('INVALID_MODE');
+-  assertCreativeRole(role);
+-  if (typeof construction!=='string' || !Object.hasOwn(CONSTRUCTION_LABELS,construction)) throw Error('UNKNOWN_CONSTRUCTION');
+-  if (surfaceFinish!==undefined) assertSurfaceFinishForRole(role,surfaceFinish);
+-  if (color!==undefined && (!Number.isInteger(color)||color<0||color>0xffffff)) throw Error('INVALID_COLOR');
+-  if (!Number.isFinite(height) || height<=0 || height>20) throw Error('INVALID_HEIGHT');
+-  if (!Number.isFinite(depthM) || depthM<=0 || depthM>5) throw Error('INVALID_DEPTH_M');
+-  if (!Number.isFinite(baseY)) throw Error('INVALID_BASE_Y');
+-  const points=pathPoints(samples,quantizeM,simplifyTolM);
+-  const specs=points.slice(1).map((p,i)=>segmentSpec(idPrefix+'/'+(i+1),points[i],p,{...options,baseY}));
+-  const ids=new Set();
+-  for (const {id} of [...parts,...specs]) {
+-    if (typeof id!=='string'||!id.trim()||ids.has(id)) throw Error('INVALID_OR_DUPLICATE_ID');
+-    ids.add(id);
+-  }
+-  if (ids.size>MAX_BOARD_CHILDREN) throw Error('BOARD_BUDGET_EXCEEDED');
+-  let existingChildren=0, newChildren=0, triangles=0;
+-  for (const part of parts) existingChildren+=measure(part).children;
+-  const newParts=[];
+-  for (const spec of specs) {
+-    const part=buildManualPartFromSpec(spec);
+-    newParts.push(part);
+-    const cost=measure(part);
+-    newChildren+=cost.children;
+-    triangles+=cost.triangles;
+-    if (newChildren+existingChildren>MAX_BOARD_CHILDREN) break;
+-  }
+-  const totalChildren=newChildren+existingChildren;
+-  const result=deepFreezeClone({points,specs,newParts,segmentCount:specs.length,
+-    existingChildren,newChildren,totalChildren,triangles});
+-  const code=totalChildren>MAX_BOARD_CHILDREN ? 'BOARD_BUDGET_EXCEEDED'
+-    : mode==='preview' && newChildren>MAX_PREVIEW_CHILDREN ? 'PREVIEW_BUDGET_EXCEEDED' : null;
+-  if (code) throw Object.assign(Error(code),result,{code,complete:newParts.length===specs.length});
+-  return result;
+-}
+diff --git a/tools/creative_corner/index.html b/tools/creative_corner/index.html
+index 7ac7ec0..023c446 100644
+--- a/tools/creative_corner/index.html
++++ b/tools/creative_corner/index.html
+@@ -124,7 +124,6 @@ body:has(#material-note:not([hidden])) #selection{bottom:181px}body:has(#materia
+ <div id="title">街角工坊<small>VECTOR WORLD</small></div>
+ <details id="menu"><summary title="街景与视角">⚙ 街区</summary><div class="surface">
+ <label class="lighting" for="lighting">光照<select id="lighting" autocomplete="off"><option value="original">原版 · 默认</option></select></label>
+-<label class="lighting" for="cel-mode">画风<select id="cel-mode" autocomplete="off" style="flex:1"><option value="realistic">原版 · 默认</option><option value="cel_soft">柔和色阶</option><option value="cel_crisp">鲜明色阶</option></select></label>
+ <form id="district" novalidate><label for="seed">种子</label><input id="seed" aria-label="街区种子" inputmode="numeric" value="11"><button>生成</button></form>
+ <div class="lighting"><button id="sound" aria-pressed="false">声音：开启</button><button id="material-sound" aria-pressed="false">材质声音：关</button></div>
+ <button id="street">街面视角</button><button id="home">回到全景</button><p id="info"></p>
+diff --git a/web/tw-buildings/city/render.mjs b/web/tw-buildings/city/render.mjs
+index bbd0fa1..d232d19 100644
+--- a/web/tw-buildings/city/render.mjs
++++ b/web/tw-buildings/city/render.mjs
+@@ -18,8 +18,6 @@ import { applyPresetAtomic } from './preset-tx.mjs';
+ import { CITY_PRESETS } from './light.mjs';
+ import { CITY_VS, CITY_INST_VS, CITY_FS, CANOPY_VS, CANOPY_FS, CITY_SKY_VS, CITY_SKY_FS } from './shaders.mjs';
+ 
+-const CEL_MODE_CODES = Object.freeze({ realistic: 0, cel_soft: 1, cel_crisp: 2 });
+-
+ function buildCanopyGeometry(canopies) {
+   const ico = new THREE.IcosahedronGeometry(1, 1); // lean 80-tri canopy sphere
+   const g = new THREE.InstancedBufferGeometry();
+@@ -207,7 +205,6 @@ function buildCity({ seed = 11, count = 30, on, presetKey = 'night', shadowSize
+   const S = {
+     on: { ...on },
+     preset: presetKey,
+-    celMode: 'realistic',
+     sun: null,
+     bakes: {
+       district_ms: Math.round(districtMs * 100) / 100,
+@@ -264,30 +261,12 @@ function buildCity({ seed = 11, count = 30, on, presetKey = 'night', shadowSize
+     rebakeShadow();
+   }
+ 
+-  // The same shader programs serve all three modes. A mode change is not
+-  // evidence of compilation. Only the caller with a live renderer can check it.
+-  function setCelMode(mode, redraw) {
+-    if (typeof mode !== 'string' || !Object.hasOwn(CEL_MODE_CODES, mode)) {
+-      throw new RangeError('UNKNOWN_CEL_MODE');
+-    }
+-    const previous = S.celMode;
+-    S.celMode = mode;
+-    U.uFc.value.w = CEL_MODE_CODES[mode];
+-    try {
+-      redraw?.();
+-    } catch (err) {
+-      S.celMode = previous;
+-      U.uFc.value.w = CEL_MODE_CODES[previous];
+-      throw err;
+-    }
+-  }
+-
+   function setFlags(next) {
+     S.on = { ...next };
+     const o = S.on;
+     U.uFa.value.set(+o.mat, +o.detail, +o.lod, +o.sun);
+     U.uFb.value.set(+o.shadow, +o.ao, +o.lights, +o.interior);
+-    U.uFc.value.set(+o.street, +o.props, +o.sky, CEL_MODE_CODES[S.celMode]);
++    U.uFc.value.set(+o.street, +o.props, +o.sky, 0);
+     streetMesh.visible = o.street;
+     for (const ib of instBuilt) {
+       ib.mesh.visible = ib.cat === 'props' ? o.props : o.geo;
+@@ -418,7 +397,6 @@ function buildCity({ seed = 11, count = 30, on, presetKey = 'night', shadowSize
+     blockBatches,
+     uniforms: U,
+     setPreset,
+-    setCelMode,
+     setFlags,
+     update,
+     pickMember,
