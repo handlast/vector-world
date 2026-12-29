@@ -1,0 +1,44 @@
+✔ POS-1: render.mjs defaults to cel_crisp with uFc.w === 2 (3183.151569ms)
+✔ POS-2: new seed keeps single default cel_crisp style (4561.616294ms)
+✔ POS-3: lighting preset switch does not alter celMode (713.0073ms)
+✔ POS-4: player-facing style switcher (#cel-mode) removed from index.html (0.962881ms)
+✔ POS-5: app.mjs defaults loadDistrict to cel_crisp and exposes dev diagnostics only (2.989742ms)
+✔ POS-6: shaders expose uAblate and uProcTex independent ablation uniforms (0.630349ms)
+✔ POS-7: calibrated defaults reduce uniform plastic flattening vs old 1.0/0.32 (182.408013ms)
+✔ POS-8: setCelAblation toggles each layer independently and updates uniforms (160.152384ms)
+✔ POS-9: macro cel bands remain strictly driven by geometric normal Ng (0.654284ms)
+✔ NEG-1: unknown celMode rejected with RangeError (306.196155ms)
+✔ NEG-2: non-string celMode rejected (612.617334ms)
+✔ NEG-3: redraw failure rolls back celMode and uFc.w (227.057958ms)
+✔ NEG-4: hSuppress < 0 rejected (315.337893ms)
+✔ NEG-5: hSuppress > 1 rejected (262.626258ms)
+✔ NEG-6: albFlatten NaN rejected (89.472342ms)
+✔ NEG-7: albFlatten Infinity rejected (218.922985ms)
+✔ NEG-8: non-boolean macroBands rejected (132.544192ms)
+✔ NEG-9: non-boolean softSpec rejected (443.473058ms)
+✔ NEG-10: non-boolean procTex rejected (542.316684ms)
+✔ NEG-11: app.mjs no longer binds player cel-mode DOM element (2.20897ms)
+✔ NEG-12: old hard-coded uniform plastic flattening removed from CITY_FS (0.645767ms)
+✔ NEG-13: mutating returned ablation object does not mutate internal state (156.97719ms)
+✔ JOINT-POS-1: single default cel_crisp style holds across 3 seeds and 3 lighting presets (6050.203793ms)
+✔ JOINT-POS-2: 2x2 real ablation matrix (procTex x macroBands) toggles cleanly via uniforms (851.539402ms)
+✔ JOINT-POS-3: 5-material same-grey-base board bakes cleanly with valid glass pane sorting (188.168024ms)
+✔ JOINT-POS-4: place -> move -> remove -> empty-board -> undo -> rebuild full lifecycle (23.476589ms)
+✔ JOINT-POS-5: final HTML exposes zero player style switcher and has mobile-safe move/remove controls (2.252693ms)
+✔ JOINT-POS-6: 5-material shader contracts keep dielectric vs metallic F0 separated (5.229852ms)
+✔ JOINT-NEG-1: child budget overflow (>1024) blocked by validateCreativeCandidate (14.335311ms)
+✔ JOINT-NEG-2: deleting unrelated part never deletes existing placed wood part (36.942033ms)
+✔ JOINT-NEG-3: ordinary undo removes latest unrelated edit before earlier part (20.232392ms)
+✔ JOINT-NEG-4: old uniform plastic flattening expressions absent in final CITY_FS (12.352272ms)
+✔ JOINT-NEG-5: app.mjs has zero unsafe board.list().at(-1).id dereference (0.852334ms)
+✔ JOINT-NEG-6: app.mjs does not call sound.afterPlacement inside removeSelected (2.224571ms)
+✔ JOINT-NEG-7: creative shaders never reference world wp for intrinsic patterns (1.578763ms)
+✔ JOINT-NEG-8: honest WAIT_INPUT boundary remains documented for real GPU & mobile touch (5.152416ms)
+ℹ tests 36
+ℹ suites 0
+ℹ pass 36
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 14356.783292
