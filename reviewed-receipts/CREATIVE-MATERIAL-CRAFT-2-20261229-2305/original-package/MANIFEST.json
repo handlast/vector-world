@@ -1,0 +1,73 @@
+{
+  "archive": "CREATIVE-MATERIAL-CRAFT-2.tar.gz",
+  "size_bytes": 4515338,
+  "sha256": "98e521d9fe045edf8745b1632db4c3802a341a85f0b538cb7d00635e7a350502",
+  "parts": [
+    {
+      "name": "bundle.part-00",
+      "sha": "bee1c041e8234fbb9c1c70e51ef9a77d16893b7e",
+      "sha256": "ca29ffad454f1873311d0aa8b11a62f32f2e0b1ad4011dc5d2b684ce7c992172",
+      "bytes": 450000
+    },
+    {
+      "name": "bundle.part-01",
+      "sha": "f58a3d7d4f9df9efa85db2265daf889e946ee261",
+      "sha256": "aabaef8a18f42b81d1d41f35828980685ed7cb12e22d0182dfb03b05468cc69d",
+      "bytes": 450000
+    },
+    {
+      "name": "bundle.part-02",
+      "sha": "05f6edaf9441eb4a6ffe626646b1a495f6fc9a96",
+      "sha256": "8576825c91d0bc6938e93506fbd642ba892f387e8d81e1e041dd6107b6c00433",
+      "bytes": 450000
+    },
+    {
+      "name": "bundle.part-03",
+      "sha": "41a7bc33a922e27ce1a1a593055101e45c5aeb6c",
+      "sha256": "48f92a4f66c77908f05dc5ca4d6421bd09a062119b56565f0316526a1d4c5be9",
+      "bytes": 450000
+    },
+    {
+      "name": "bundle.part-04",
+      "sha": "3fd936bdb25ee18413c40842abfe07850a701169",
+      "sha256": "90d0d77d39a111900bdc7f4298a75febdb09d2a1253e4d71762ad7421ac93eb3",
+      "bytes": 450000
+    },
+    {
+      "name": "bundle.part-05",
+      "sha": "380d44be59a10f20c0d2bbdcd17133f9d37ce36e",
+      "sha256": "d403153f6f7ab7208708114f9fc6a4da77ef4486b27971ef2229ef4385cd3d8c",
+      "bytes": 450000
+    },
+    {
+      "name": "bundle.part-06",
+      "sha": "13560382b4823faa137b1313ee610eeea2a31f4b",
+      "sha256": "0ea0fc81d5f1f7370465f1f18752b889333e87cd08c25ba61d7d969c535e93eb",
+      "bytes": 450000
+    },
+    {
+      "name": "bundle.part-07",
+      "sha": "c3f4e0d9685d5ee79e775b079b82ad689975e35f",
+      "sha256": "e10c0cd8f7e52ff34415ce2245fdba892f8202729a13648cc1b9b874a01e6515",
+      "bytes": 450000
+    },
+    {
+      "name": "bundle.part-08",
+      "sha": "ac57f96a82103abdfaf839029ae886aeb72ae438",
+      "sha256": "3ca034e895fcdb1dbb73c414c1fe01940a70744fd3fb44107e787fc121f7a845",
+      "bytes": 450000
+    },
+    {
+      "name": "bundle.part-09",
+      "sha": "c1cf70e5b3ddf3646164794d7cbc9e7d129de6ca",
+      "sha256": "20893c4bf4a57f41ed222a8a26fc46577a93771a2cab2d1052a6558cd50705a7",
+      "bytes": 450000
+    },
+    {
+      "name": "bundle.part-10",
+      "sha": "624e83929c7bf1720789f5bc3517a65d9985447e",
+      "sha256": "59233abb6a20386b1dfb1b3c67897f0a1ee8901f0402126fed9c18991c44250f",
+      "bytes": 15338
+    }
+  ]
+}

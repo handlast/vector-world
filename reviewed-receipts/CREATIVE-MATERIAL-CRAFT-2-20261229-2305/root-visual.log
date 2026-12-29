@@ -1,0 +1,25 @@
+loaded ['cel_crisp', 7, 7, True]
+street-day 0 [] 289037af
+street-dusk 0 [] d6ef9614
+fixture 49
+row-day 0 [['glass_pane:corner/sample5', -6.413774950931051], ['glass_pane:corner/sample4', -5.9950963658175835]] 738062c8
+detail-day 0 [] 81cafb89
+hidden-day 0 [] b61bf1bd
+real-day 0 [['glass_pane:corner/sample5', -6.413774950931051], ['glass_pane:corner/sample4', -5.9950963658175835]] 00f2b15b
+real-hidden-day 0 [] 7bb2bc3d
+restore-day 0 [['glass_pane:corner/sample5', -6.413774950931051], ['glass_pane:corner/sample4', -5.9950963658175835]] 738062c8
+factor-01 0 [['glass_pane:corner/sample5', -6.413774950931051], ['glass_pane:corner/sample4', -5.9950963658175835]] 94560b9b
+factor-10 0 [['glass_pane:corner/sample5', -6.413774950931051], ['glass_pane:corner/sample4', -5.9950963658175835]] e6c20a51
+factor-00 0 [['glass_pane:corner/sample5', -6.413774950931051], ['glass_pane:corner/sample4', -5.9950963658175835]] 2b0c2cbb
+factor-11r 0 [['glass_pane:corner/sample5', -6.413774950931051], ['glass_pane:corner/sample4', -5.9950963658175835]] 738062c8
+row-dusk 0 [['glass_pane:corner/sample5', -6.413774950931051], ['glass_pane:corner/sample4', -5.9950963658175835]] 0f738c65
+detail-dusk 0 [] 12a6b2b7
+hidden-dusk 0 [] 6b6d1c01
+real-dusk 0 [['glass_pane:corner/sample5', -6.413774950931051], ['glass_pane:corner/sample4', -5.9950963658175835]] d55f66d1
+real-hidden-dusk 0 [] bcf8c85e
+restore-dusk 0 [['glass_pane:corner/sample5', -6.413774950931051], ['glass_pane:corner/sample4', -5.9950963658175835]] 0f738c65
+row-night 0 [['glass_pane:corner/sample5', -6.413774950931051], ['glass_pane:corner/sample4', -5.9950963658175835]] 0791d37e
+hidden-night 0 [] 01e6ce35
+real-night 0 [['glass_pane:corner/sample5', -6.413774950931051], ['glass_pane:corner/sample4', -5.9950963658175835]] 5c651a4b
+real-hidden-night 0 [] f092ea12
+restore-night 0 [['glass_pane:corner/sample5', -6.413774950931051], ['glass_pane:corner/sample4', -5.9950963658175835]] 0791d37e

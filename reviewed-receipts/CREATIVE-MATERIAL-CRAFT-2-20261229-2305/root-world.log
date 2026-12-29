@@ -1,0 +1,22 @@
+✔ JP fiber normal + UV derivative x world (2.955939ms)
+✔ JN arbitrary room data never rewritten x world (3.692105ms)
+✔ JP fiber normal + UV derivative x local (0.542575ms)
+✔ JN arbitrary room data never rewritten x local (0.409024ms)
+✔ JP fiber normal + UV derivative y world (0.535631ms)
+✔ JN arbitrary room data never rewritten y world (0.491899ms)
+✔ JP fiber normal + UV derivative y local (1.60928ms)
+✔ JN arbitrary room data never rewritten y local (0.482723ms)
+✔ JN end flag forbidden for metal (3.483786ms)
+✔ JN end flag forbidden for concrete (1.342291ms)
+✔ JN end flag forbidden for glass (2.846418ms)
+✔ JN end flag forbidden for tile (0.783866ms)
+✔ JP real move and ordinary undo restore geometry wood (22.780939ms)
+✔ JP real move and ordinary undo restore geometry tile (35.118377ms)
+ℹ tests 14
+ℹ suites 0
+ℹ pass 14
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 392.629817

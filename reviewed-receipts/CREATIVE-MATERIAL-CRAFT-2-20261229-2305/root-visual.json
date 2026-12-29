@@ -1,0 +1,1347 @@
+{
+  "url": "file:///workspace/scratch/47c84ac6d5b2/vw-craft-root-2305/browser/Corner.html",
+  "errors": [],
+  "external": [],
+  "shots": {
+    "street-day": {
+      "order": [],
+      "view": "street",
+      "pos": [
+        5.2,
+        4.15,
+        6.45
+      ],
+      "look": [
+        0,
+        1.25,
+        0
+      ],
+      "fov": 52,
+      "mode": "cel_crisp",
+      "proc": true,
+      "spec": true,
+      "preset": "neutral_clear_day",
+      "night": 0,
+      "fc": 2,
+      "abl": [
+        0.35,
+        0.1,
+        1,
+        1
+      ],
+      "tex": 1,
+      "rev": 7,
+      "n": 7,
+      "gl": 0,
+      "gpu": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+      "links": [
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "shared": true,
+      "transparent": true,
+      "depthWrite": false,
+      "sha256": "289037af02f5fc07dfe2e0f42aceab56ea82cf086d18abc5703757dcbb103d75"
+    },
+    "street-dusk": {
+      "order": [],
+      "view": "street",
+      "pos": [
+        5.2,
+        4.15,
+        6.45
+      ],
+      "look": [
+        0,
+        1.25,
+        0
+      ],
+      "fov": 52,
+      "mode": "cel_crisp",
+      "proc": true,
+      "spec": true,
+      "preset": "warm_oblique_dusk",
+      "night": 0.52,
+      "fc": 2,
+      "abl": [
+        0.35,
+        0.1,
+        1,
+        1
+      ],
+      "tex": 1,
+      "rev": 7,
+      "n": 7,
+      "gl": 0,
+      "gpu": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+      "links": [
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "shared": true,
+      "transparent": true,
+      "depthWrite": false,
+      "sha256": "d6ef96145c9ac7ea51f9a5a787218368e25efef4fe03f846e3598e618e854085"
+    },
+    "row-day": {
+      "order": [
+        [
+          "glass_pane:corner/sample5",
+          -6.413774950931051
+        ],
+        [
+          "glass_pane:corner/sample4",
+          -5.9950963658175835
+        ]
+      ],
+      "view": "row",
+      "pos": [
+        1.34,
+        2.55,
+        9.65
+      ],
+      "look": [
+        0,
+        1.03,
+        3.38
+      ],
+      "fov": 42,
+      "mode": "cel_crisp",
+      "proc": true,
+      "spec": true,
+      "preset": "neutral_clear_day",
+      "night": 0,
+      "fc": 2,
+      "abl": [
+        0.35,
+        0.1,
+        1,
+        1
+      ],
+      "tex": 1,
+      "rev": 8,
+      "n": 13,
+      "gl": 0,
+      "gpu": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+      "links": [
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "shared": true,
+      "transparent": true,
+      "depthWrite": false,
+      "sha256": "738062c8c02ba27580e3e5862ab0554b6c045b44782f981105f8eb1a86fcdaea"
+    },
+    "detail-day": {
+      "order": [],
+      "view": "detail",
+      "pos": [
+        -0.38,
+        2.02,
+        5.95
+      ],
+      "look": [
+        -2.05,
+        1.03,
+        3.38
+      ],
+      "fov": 47,
+      "mode": "cel_crisp",
+      "proc": true,
+      "spec": true,
+      "preset": "neutral_clear_day",
+      "night": 0,
+      "fc": 2,
+      "abl": [
+        0.35,
+        0.1,
+        1,
+        1
+      ],
+      "tex": 1,
+      "rev": 8,
+      "n": 13,
+      "gl": 0,
+      "gpu": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+      "links": [
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "shared": true,
+      "transparent": true,
+      "depthWrite": false,
+      "sha256": "81cafb898a404829c45d8ce3caf239fbdf96fb91445c2ed683612942f4965253"
+    },
+    "hidden-day": {
+      "order": [],
+      "view": "row",
+      "pos": [
+        1.34,
+        2.55,
+        9.65
+      ],
+      "look": [
+        0,
+        1.03,
+        3.38
+      ],
+      "fov": 42,
+      "mode": "cel_crisp",
+      "proc": true,
+      "spec": true,
+      "preset": "neutral_clear_day",
+      "night": 0,
+      "fc": 2,
+      "abl": [
+        0.35,
+        0.1,
+        1,
+        1
+      ],
+      "tex": 1,
+      "rev": 8,
+      "n": 13,
+      "gl": 0,
+      "gpu": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+      "links": [
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "shared": true,
+      "transparent": true,
+      "depthWrite": false,
+      "sha256": "b61bf1bd383334b32af3b334aa6dbcd90771bb172f19c929d60ae6a30cd0e7ba"
+    },
+    "real-day": {
+      "order": [
+        [
+          "glass_pane:corner/sample5",
+          -6.413774950931051
+        ],
+        [
+          "glass_pane:corner/sample4",
+          -5.9950963658175835
+        ]
+      ],
+      "view": "row",
+      "pos": [
+        1.34,
+        2.55,
+        9.65
+      ],
+      "look": [
+        0,
+        1.03,
+        3.38
+      ],
+      "fov": 42,
+      "mode": "realistic",
+      "proc": true,
+      "spec": true,
+      "preset": "neutral_clear_day",
+      "night": 0,
+      "fc": 0,
+      "abl": [
+        0.35,
+        0.1,
+        1,
+        1
+      ],
+      "tex": 1,
+      "rev": 8,
+      "n": 13,
+      "gl": 0,
+      "gpu": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+      "links": [
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "shared": true,
+      "transparent": true,
+      "depthWrite": false,
+      "sha256": "00f2b15b37de70a8ed1f016f499853cd7aabf2e15dd6e9e1d88ac5cc33a349a7"
+    },
+    "real-hidden-day": {
+      "order": [],
+      "view": "row",
+      "pos": [
+        1.34,
+        2.55,
+        9.65
+      ],
+      "look": [
+        0,
+        1.03,
+        3.38
+      ],
+      "fov": 42,
+      "mode": "realistic",
+      "proc": true,
+      "spec": true,
+      "preset": "neutral_clear_day",
+      "night": 0,
+      "fc": 0,
+      "abl": [
+        0.35,
+        0.1,
+        1,
+        1
+      ],
+      "tex": 1,
+      "rev": 8,
+      "n": 13,
+      "gl": 0,
+      "gpu": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+      "links": [
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "shared": true,
+      "transparent": true,
+      "depthWrite": false,
+      "sha256": "7bb2bc3da128d518b986283c0581322ff667acda98414b78abc95c945dffc8be"
+    },
+    "restore-day": {
+      "order": [
+        [
+          "glass_pane:corner/sample5",
+          -6.413774950931051
+        ],
+        [
+          "glass_pane:corner/sample4",
+          -5.9950963658175835
+        ]
+      ],
+      "view": "row",
+      "pos": [
+        1.34,
+        2.55,
+        9.65
+      ],
+      "look": [
+        0,
+        1.03,
+        3.38
+      ],
+      "fov": 42,
+      "mode": "cel_crisp",
+      "proc": true,
+      "spec": true,
+      "preset": "neutral_clear_day",
+      "night": 0,
+      "fc": 2,
+      "abl": [
+        0.35,
+        0.1,
+        1,
+        1
+      ],
+      "tex": 1,
+      "rev": 8,
+      "n": 13,
+      "gl": 0,
+      "gpu": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+      "links": [
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "shared": true,
+      "transparent": true,
+      "depthWrite": false,
+      "sha256": "738062c8c02ba27580e3e5862ab0554b6c045b44782f981105f8eb1a86fcdaea"
+    },
+    "factor-01": {
+      "order": [
+        [
+          "glass_pane:corner/sample5",
+          -6.413774950931051
+        ],
+        [
+          "glass_pane:corner/sample4",
+          -5.9950963658175835
+        ]
+      ],
+      "view": "row",
+      "pos": [
+        1.34,
+        2.55,
+        9.65
+      ],
+      "look": [
+        0,
+        1.03,
+        3.38
+      ],
+      "fov": 42,
+      "mode": "cel_crisp",
+      "proc": false,
+      "spec": true,
+      "preset": "neutral_clear_day",
+      "night": 0,
+      "fc": 2,
+      "abl": [
+        0.35,
+        0.1,
+        1,
+        1
+      ],
+      "tex": 0,
+      "rev": 8,
+      "n": 13,
+      "gl": 0,
+      "gpu": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+      "links": [
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "shared": true,
+      "transparent": true,
+      "depthWrite": false,
+      "sha256": "94560b9b22a7c10a4d37b446904c5632d831a15a63a0776c739b3890a57e765d"
+    },
+    "factor-10": {
+      "order": [
+        [
+          "glass_pane:corner/sample5",
+          -6.413774950931051
+        ],
+        [
+          "glass_pane:corner/sample4",
+          -5.9950963658175835
+        ]
+      ],
+      "view": "row",
+      "pos": [
+        1.34,
+        2.55,
+        9.65
+      ],
+      "look": [
+        0,
+        1.03,
+        3.38
+      ],
+      "fov": 42,
+      "mode": "cel_crisp",
+      "proc": true,
+      "spec": false,
+      "preset": "neutral_clear_day",
+      "night": 0,
+      "fc": 2,
+      "abl": [
+        0.35,
+        0.1,
+        0,
+        1
+      ],
+      "tex": 1,
+      "rev": 8,
+      "n": 13,
+      "gl": 0,
+      "gpu": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+      "links": [
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "shared": true,
+      "transparent": true,
+      "depthWrite": false,
+      "sha256": "e6c20a510ca6be05b76e6fb4a3549b0bdd18091b0183b52b3891688fcf4a2f16"
+    },
+    "factor-00": {
+      "order": [
+        [
+          "glass_pane:corner/sample5",
+          -6.413774950931051
+        ],
+        [
+          "glass_pane:corner/sample4",
+          -5.9950963658175835
+        ]
+      ],
+      "view": "row",
+      "pos": [
+        1.34,
+        2.55,
+        9.65
+      ],
+      "look": [
+        0,
+        1.03,
+        3.38
+      ],
+      "fov": 42,
+      "mode": "cel_crisp",
+      "proc": false,
+      "spec": false,
+      "preset": "neutral_clear_day",
+      "night": 0,
+      "fc": 2,
+      "abl": [
+        0.35,
+        0.1,
+        0,
+        1
+      ],
+      "tex": 0,
+      "rev": 8,
+      "n": 13,
+      "gl": 0,
+      "gpu": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+      "links": [
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "shared": true,
+      "transparent": true,
+      "depthWrite": false,
+      "sha256": "2b0c2cbb138b831191e24d0ffc38882e75f075ad4cf50a4f852a50d2ff05b9a6"
+    },
+    "factor-11r": {
+      "order": [
+        [
+          "glass_pane:corner/sample5",
+          -6.413774950931051
+        ],
+        [
+          "glass_pane:corner/sample4",
+          -5.9950963658175835
+        ]
+      ],
+      "view": "row",
+      "pos": [
+        1.34,
+        2.55,
+        9.65
+      ],
+      "look": [
+        0,
+        1.03,
+        3.38
+      ],
+      "fov": 42,
+      "mode": "cel_crisp",
+      "proc": true,
+      "spec": true,
+      "preset": "neutral_clear_day",
+      "night": 0,
+      "fc": 2,
+      "abl": [
+        0.35,
+        0.1,
+        1,
+        1
+      ],
+      "tex": 1,
+      "rev": 8,
+      "n": 13,
+      "gl": 0,
+      "gpu": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+      "links": [
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "shared": true,
+      "transparent": true,
+      "depthWrite": false,
+      "sha256": "738062c8c02ba27580e3e5862ab0554b6c045b44782f981105f8eb1a86fcdaea"
+    },
+    "row-dusk": {
+      "order": [
+        [
+          "glass_pane:corner/sample5",
+          -6.413774950931051
+        ],
+        [
+          "glass_pane:corner/sample4",
+          -5.9950963658175835
+        ]
+      ],
+      "view": "row",
+      "pos": [
+        1.34,
+        2.55,
+        9.65
+      ],
+      "look": [
+        0,
+        1.03,
+        3.38
+      ],
+      "fov": 42,
+      "mode": "cel_crisp",
+      "proc": true,
+      "spec": true,
+      "preset": "warm_oblique_dusk",
+      "night": 0.52,
+      "fc": 2,
+      "abl": [
+        0.35,
+        0.1,
+        1,
+        1
+      ],
+      "tex": 1,
+      "rev": 8,
+      "n": 13,
+      "gl": 0,
+      "gpu": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+      "links": [
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "shared": true,
+      "transparent": true,
+      "depthWrite": false,
+      "sha256": "0f738c659a4266ef2c42bea94276d766dcb6eafa153fb2de0abf6b86687582c1"
+    },
+    "detail-dusk": {
+      "order": [],
+      "view": "detail",
+      "pos": [
+        -0.38,
+        2.02,
+        5.95
+      ],
+      "look": [
+        -2.05,
+        1.03,
+        3.38
+      ],
+      "fov": 47,
+      "mode": "cel_crisp",
+      "proc": true,
+      "spec": true,
+      "preset": "warm_oblique_dusk",
+      "night": 0.52,
+      "fc": 2,
+      "abl": [
+        0.35,
+        0.1,
+        1,
+        1
+      ],
+      "tex": 1,
+      "rev": 8,
+      "n": 13,
+      "gl": 0,
+      "gpu": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+      "links": [
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "shared": true,
+      "transparent": true,
+      "depthWrite": false,
+      "sha256": "12a6b2b722d675eeba9aacf9d466eae981f85328031c643d47d542493ae1cf7e"
+    },
+    "hidden-dusk": {
+      "order": [],
+      "view": "row",
+      "pos": [
+        1.34,
+        2.55,
+        9.65
+      ],
+      "look": [
+        0,
+        1.03,
+        3.38
+      ],
+      "fov": 42,
+      "mode": "cel_crisp",
+      "proc": true,
+      "spec": true,
+      "preset": "warm_oblique_dusk",
+      "night": 0.52,
+      "fc": 2,
+      "abl": [
+        0.35,
+        0.1,
+        1,
+        1
+      ],
+      "tex": 1,
+      "rev": 8,
+      "n": 13,
+      "gl": 0,
+      "gpu": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+      "links": [
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "shared": true,
+      "transparent": true,
+      "depthWrite": false,
+      "sha256": "6b6d1c0187154be2183a0b0207abac78ad38ac59caf476376a5814dee1df87d4"
+    },
+    "real-dusk": {
+      "order": [
+        [
+          "glass_pane:corner/sample5",
+          -6.413774950931051
+        ],
+        [
+          "glass_pane:corner/sample4",
+          -5.9950963658175835
+        ]
+      ],
+      "view": "row",
+      "pos": [
+        1.34,
+        2.55,
+        9.65
+      ],
+      "look": [
+        0,
+        1.03,
+        3.38
+      ],
+      "fov": 42,
+      "mode": "realistic",
+      "proc": true,
+      "spec": true,
+      "preset": "warm_oblique_dusk",
+      "night": 0.52,
+      "fc": 0,
+      "abl": [
+        0.35,
+        0.1,
+        1,
+        1
+      ],
+      "tex": 1,
+      "rev": 8,
+      "n": 13,
+      "gl": 0,
+      "gpu": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+      "links": [
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "shared": true,
+      "transparent": true,
+      "depthWrite": false,
+      "sha256": "d55f66d184fa94ba20387824fe9a8e717cc177ec9191882deeeb0ba9fec5fe66"
+    },
+    "real-hidden-dusk": {
+      "order": [],
+      "view": "row",
+      "pos": [
+        1.34,
+        2.55,
+        9.65
+      ],
+      "look": [
+        0,
+        1.03,
+        3.38
+      ],
+      "fov": 42,
+      "mode": "realistic",
+      "proc": true,
+      "spec": true,
+      "preset": "warm_oblique_dusk",
+      "night": 0.52,
+      "fc": 0,
+      "abl": [
+        0.35,
+        0.1,
+        1,
+        1
+      ],
+      "tex": 1,
+      "rev": 8,
+      "n": 13,
+      "gl": 0,
+      "gpu": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+      "links": [
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "shared": true,
+      "transparent": true,
+      "depthWrite": false,
+      "sha256": "bcf8c85eafe6e5f2eb49fb4df0e4b8b3857ee85e205b26585a48030dbda555ac"
+    },
+    "restore-dusk": {
+      "order": [
+        [
+          "glass_pane:corner/sample5",
+          -6.413774950931051
+        ],
+        [
+          "glass_pane:corner/sample4",
+          -5.9950963658175835
+        ]
+      ],
+      "view": "row",
+      "pos": [
+        1.34,
+        2.55,
+        9.65
+      ],
+      "look": [
+        0,
+        1.03,
+        3.38
+      ],
+      "fov": 42,
+      "mode": "cel_crisp",
+      "proc": true,
+      "spec": true,
+      "preset": "warm_oblique_dusk",
+      "night": 0.52,
+      "fc": 2,
+      "abl": [
+        0.35,
+        0.1,
+        1,
+        1
+      ],
+      "tex": 1,
+      "rev": 8,
+      "n": 13,
+      "gl": 0,
+      "gpu": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+      "links": [
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "shared": true,
+      "transparent": true,
+      "depthWrite": false,
+      "sha256": "0f738c659a4266ef2c42bea94276d766dcb6eafa153fb2de0abf6b86687582c1"
+    },
+    "row-night": {
+      "order": [
+        [
+          "glass_pane:corner/sample5",
+          -6.413774950931051
+        ],
+        [
+          "glass_pane:corner/sample4",
+          -5.9950963658175835
+        ]
+      ],
+      "view": "row",
+      "pos": [
+        1.34,
+        2.55,
+        9.65
+      ],
+      "look": [
+        0,
+        1.03,
+        3.38
+      ],
+      "fov": 42,
+      "mode": "cel_crisp",
+      "proc": true,
+      "spec": true,
+      "preset": "night",
+      "night": 1,
+      "fc": 2,
+      "abl": [
+        0.35,
+        0.1,
+        1,
+        1
+      ],
+      "tex": 1,
+      "rev": 8,
+      "n": 13,
+      "gl": 0,
+      "gpu": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+      "links": [
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "shared": true,
+      "transparent": true,
+      "depthWrite": false,
+      "sha256": "0791d37e061d4b943853415b8df99d83fa123acbeea2aa26519f716e3d68091c"
+    },
+    "hidden-night": {
+      "order": [],
+      "view": "row",
+      "pos": [
+        1.34,
+        2.55,
+        9.65
+      ],
+      "look": [
+        0,
+        1.03,
+        3.38
+      ],
+      "fov": 42,
+      "mode": "cel_crisp",
+      "proc": true,
+      "spec": true,
+      "preset": "night",
+      "night": 1,
+      "fc": 2,
+      "abl": [
+        0.35,
+        0.1,
+        1,
+        1
+      ],
+      "tex": 1,
+      "rev": 8,
+      "n": 13,
+      "gl": 0,
+      "gpu": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+      "links": [
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "shared": true,
+      "transparent": true,
+      "depthWrite": false,
+      "sha256": "01e6ce352e3756e2645da6843875d651e9215f302561968677c585bdc401fe43"
+    },
+    "real-night": {
+      "order": [
+        [
+          "glass_pane:corner/sample5",
+          -6.413774950931051
+        ],
+        [
+          "glass_pane:corner/sample4",
+          -5.9950963658175835
+        ]
+      ],
+      "view": "row",
+      "pos": [
+        1.34,
+        2.55,
+        9.65
+      ],
+      "look": [
+        0,
+        1.03,
+        3.38
+      ],
+      "fov": 42,
+      "mode": "realistic",
+      "proc": true,
+      "spec": true,
+      "preset": "night",
+      "night": 1,
+      "fc": 0,
+      "abl": [
+        0.35,
+        0.1,
+        1,
+        1
+      ],
+      "tex": 1,
+      "rev": 8,
+      "n": 13,
+      "gl": 0,
+      "gpu": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+      "links": [
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "shared": true,
+      "transparent": true,
+      "depthWrite": false,
+      "sha256": "5c651a4bdca9a37e972338146733f4aa94cd36ee3ee43097ef9a518486622f72"
+    },
+    "real-hidden-night": {
+      "order": [],
+      "view": "row",
+      "pos": [
+        1.34,
+        2.55,
+        9.65
+      ],
+      "look": [
+        0,
+        1.03,
+        3.38
+      ],
+      "fov": 42,
+      "mode": "realistic",
+      "proc": true,
+      "spec": true,
+      "preset": "night",
+      "night": 1,
+      "fc": 0,
+      "abl": [
+        0.35,
+        0.1,
+        1,
+        1
+      ],
+      "tex": 1,
+      "rev": 8,
+      "n": 13,
+      "gl": 0,
+      "gpu": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+      "links": [
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "shared": true,
+      "transparent": true,
+      "depthWrite": false,
+      "sha256": "f092ea12f332cc9456713c33926729a2efb68eac3453420d5ecc6361aeca66f8"
+    },
+    "restore-night": {
+      "order": [
+        [
+          "glass_pane:corner/sample5",
+          -6.413774950931051
+        ],
+        [
+          "glass_pane:corner/sample4",
+          -5.9950963658175835
+        ]
+      ],
+      "view": "row",
+      "pos": [
+        1.34,
+        2.55,
+        9.65
+      ],
+      "look": [
+        0,
+        1.03,
+        3.38
+      ],
+      "fov": 42,
+      "mode": "cel_crisp",
+      "proc": true,
+      "spec": true,
+      "preset": "night",
+      "night": 1,
+      "fc": 2,
+      "abl": [
+        0.35,
+        0.1,
+        1,
+        1
+      ],
+      "tex": 1,
+      "rev": 8,
+      "n": 13,
+      "gl": 0,
+      "gpu": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+      "links": [
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "shared": true,
+      "transparent": true,
+      "depthWrite": false,
+      "sha256": "0791d37e061d4b943853415b8df99d83fa123acbeea2aa26519f716e3d68091c"
+    }
+  },
+  "glass": {
+    "day": {
+      "contributingPixels": 14383,
+      "contributionDelta": 10757,
+      "meanRGBmaxDelta": 3.2401446151706876,
+      "aba": 0,
+      "meanOn": [
+        149.02864492804005,
+        153.05784606827504,
+        156.09260933045957
+      ]
+    },
+    "dusk": {
+      "contributingPixels": 14384,
+      "contributionDelta": 9160,
+      "meanRGBmaxDelta": 2.7659899888765294,
+      "aba": 0,
+      "meanOn": [
+        136.68868186874306,
+        111.76251390433815,
+        107.63758342602893
+      ]
+    },
+    "night": {
+      "contributingPixels": 14384,
+      "contributionDelta": 9219,
+      "meanRGBmaxDelta": 3.2836484983314795,
+      "aba": 0,
+      "meanOn": [
+        53.20203003337041,
+        58.856576751946605,
+        74.70348998887653
+      ]
+    }
+  },
+  "browser": "158.0.8127.0",
+  "initial": [
+    "cel_crisp",
+    7,
+    7,
+    true
+  ],
+  "fixture": {
+    "specs": [
+      {
+        "id": "corner/sample0",
+        "origin": [
+          -2.8,
+          3.4
+        ],
+        "widthM": 1.3,
+        "height": 1.75,
+        "depthM": 0.24,
+        "baseY": 0.18,
+        "role": "wood",
+        "color": 11570024,
+        "yawRad": -0.16,
+        "construction": "slats"
+      },
+      {
+        "id": "corner/sample1",
+        "origin": [
+          -1.4,
+          3.4
+        ],
+        "widthM": 1.3,
+        "height": 1.75,
+        "depthM": 0.24,
+        "baseY": 0.18,
+        "role": "tile",
+        "color": 11570024,
+        "yawRad": -0.16,
+        "construction": "runningBond"
+      },
+      {
+        "id": "corner/sample2",
+        "origin": [
+          0,
+          3.4
+        ],
+        "widthM": 1.3,
+        "height": 1.75,
+        "depthM": 0.24,
+        "baseY": 0.18,
+        "role": "concrete",
+        "color": 11570024,
+        "yawRad": -0.16,
+        "construction": "precast"
+      },
+      {
+        "id": "corner/sample3",
+        "origin": [
+          1.4,
+          3.4
+        ],
+        "widthM": 1.3,
+        "height": 1.75,
+        "depthM": 0.24,
+        "baseY": 0.18,
+        "role": "metal",
+        "color": 11570024,
+        "yawRad": -0.16,
+        "construction": "solid"
+      },
+      {
+        "id": "corner/sample4",
+        "origin": [
+          2.8,
+          3.4
+        ],
+        "widthM": 1.3,
+        "height": 1.75,
+        "depthM": 0.045,
+        "baseY": 0.18,
+        "role": "glass",
+        "color": 11570024,
+        "yawRad": -0.16,
+        "construction": "solid"
+      },
+      {
+        "id": "corner/sample5",
+        "origin": [
+          2.8,
+          2.96
+        ],
+        "widthM": 1.3,
+        "height": 1.75,
+        "depthM": 0.045,
+        "baseY": 0.18,
+        "role": "glass",
+        "color": 11570024,
+        "yawRad": -0.16,
+        "construction": "solid"
+      }
+    ],
+    "diag": {
+      "legacyManualUv": false,
+      "programs": 8,
+      "drawCalls": 21,
+      "triangles": 50853,
+      "geometries": 21,
+      "textures": 4,
+      "manualVertexBytes": 70560,
+      "manualIndexBytes": 7056,
+      "glassPaneCount": 2,
+      "glassTriangleCount": 24,
+      "glassVertexBytes": 2880,
+      "glassIndexBytes": 288,
+      "glassMaterialCount": 1,
+      "glassIntersections": {
+        "supported": true,
+        "status": "SUPPORTED_NON_INTERSECTING",
+        "intersectingPairs": []
+      },
+      "totalChildren": 49
+    },
+    "children": 49,
+    "rev": 8
+  },
+  "factor": {
+    "11-10": 68386,
+    "01-00": 79082,
+    "11-01": 116736,
+    "10-00": 117965,
+    "11-11r": 0
+  },
+  "complete": true
+}

@@ -1,0 +1,2774 @@
+{
+  "errors": [],
+  "external": [],
+  "browser": "158.0.8127.0",
+  "url": "file:///workspace/scratch/47c84ac6d5b2/vw-craft-root-2305/browser/Corner.html",
+  "catalog": [
+    [
+      "natural_grain",
+      "自然顺纹"
+    ],
+    [
+      "planed_varnish",
+      "刨光清漆"
+    ],
+    [
+      "planed",
+      "刨光原木"
+    ]
+  ],
+  "finish": [
+    {
+      "faces": [
+        257,
+        257,
+        257,
+        321,
+        257,
+        321
+      ],
+      "rev": 7,
+      "part": "corner/柜台",
+      "gl": 0,
+      "meta": {
+        "yawRad": 0,
+        "widthM": 2.84,
+        "depthM": 0.52,
+        "height": 0.9300000000000002,
+        "baseY": 0.18,
+        "origin": [
+          0,
+          0.56
+        ]
+      },
+      "hash": [
+        "f24924e1",
+        "e9487285",
+        "5a0c31e5",
+        "6992d41d",
+        "57db1bd5",
+        "658a7445"
+      ]
+    },
+    {
+      "faces": [
+        259,
+        259,
+        259,
+        323,
+        259,
+        323
+      ],
+      "rev": 8,
+      "part": "corner/柜台",
+      "gl": 0,
+      "meta": {
+        "yawRad": 0,
+        "widthM": 2.84,
+        "depthM": 0.52,
+        "height": 0.9300000000000002,
+        "baseY": 0.18,
+        "origin": [
+          0,
+          0.56
+        ],
+        "surfaceFinish": "planed_varnish"
+      },
+      "hash": [
+        "f24924e1",
+        "e9487285",
+        "5a0c31e5",
+        "6992d41d",
+        "94677975",
+        "658a7445"
+      ]
+    },
+    {
+      "faces": [
+        261,
+        261,
+        261,
+        325,
+        261,
+        325
+      ],
+      "rev": 9,
+      "part": "corner/柜台",
+      "gl": 0,
+      "meta": {
+        "yawRad": 0,
+        "widthM": 2.84,
+        "depthM": 0.52,
+        "height": 0.9300000000000002,
+        "baseY": 0.18,
+        "origin": [
+          0,
+          0.56
+        ],
+        "surfaceFinish": "planed"
+      },
+      "hash": [
+        "f24924e1",
+        "e9487285",
+        "5a0c31e5",
+        "6992d41d",
+        "1fb0ba25",
+        "658a7445"
+      ]
+    },
+    {
+      "faces": [
+        257,
+        257,
+        257,
+        321,
+        257,
+        321
+      ],
+      "rev": 10,
+      "part": "corner/柜台",
+      "gl": 0,
+      "meta": {
+        "yawRad": 0,
+        "widthM": 2.84,
+        "depthM": 0.52,
+        "height": 0.9300000000000002,
+        "baseY": 0.18,
+        "origin": [
+          0,
+          0.56
+        ],
+        "surfaceFinish": "natural_grain"
+      },
+      "hash": [
+        "f24924e1",
+        "e9487285",
+        "5a0c31e5",
+        "6992d41d",
+        "57db1bd5",
+        "658a7445"
+      ]
+    }
+  ],
+  "startMove": {
+    "n": 7,
+    "rev": 10,
+    "rows": [
+      [
+        "corner/背板",
+        1,
+        {
+          "yawRad": 0,
+          "widthM": 3.2,
+          "depthM": 0.16,
+          "height": 2.45,
+          "baseY": 0.18,
+          "origin": [
+            0,
+            -0.95
+          ]
+        }
+      ],
+      [
+        "corner/左柱",
+        2,
+        {
+          "yawRad": 0,
+          "widthM": 0.18,
+          "depthM": 0.18,
+          "height": 2.45,
+          "baseY": 0.18,
+          "origin": [
+            -1.51,
+            0.68
+          ]
+        }
+      ],
+      [
+        "corner/右柱",
+        3,
+        {
+          "yawRad": 0,
+          "widthM": 0.18,
+          "depthM": 0.18,
+          "height": 2.45,
+          "baseY": 0.18,
+          "origin": [
+            1.51,
+            0.68
+          ]
+        }
+      ],
+      [
+        "corner/顶棚",
+        4,
+        {
+          "yawRad": 0,
+          "widthM": 3.84,
+          "depthM": 2.42,
+          "height": 0.16000000000000014,
+          "baseY": 2.6300000000000003,
+          "origin": [
+            0,
+            -0.1
+          ]
+        }
+      ],
+      [
+        "corner/檐板",
+        5,
+        {
+          "yawRad": 0,
+          "widthM": 3.84,
+          "depthM": 0.12,
+          "height": 0.27,
+          "baseY": 2.41,
+          "origin": [
+            0,
+            1.07
+          ]
+        }
+      ],
+      [
+        "corner/台面",
+        6,
+        {
+          "yawRad": 0,
+          "widthM": 3.46,
+          "depthM": 0.84,
+          "height": 0.11999999999999988,
+          "baseY": 1.11,
+          "origin": [
+            0,
+            0.56
+          ]
+        }
+      ],
+      [
+        "corner/柜台",
+        10,
+        {
+          "yawRad": 0,
+          "widthM": 2.84,
+          "depthM": 0.52,
+          "height": 0.9300000000000002,
+          "baseY": 0.18,
+          "origin": [
+            0,
+            0.56
+          ],
+          "surfaceFinish": "natural_grain"
+        }
+      ]
+    ],
+    "buffers": [
+      "f24924e1",
+      "e9487285",
+      "5a0c31e5",
+      "6992d41d",
+      "57db1bd5",
+      "658a7445"
+    ],
+    "gesture": {
+      "active": false,
+      "visible": false,
+      "samples": 0,
+      "points": [],
+      "segmentCount": 0,
+      "newChildren": 0,
+      "totalChildren": 0,
+      "triangles": 0,
+      "host": null,
+      "code": null,
+      "previewStale": false,
+      "captured": false
+    },
+    "active": "false",
+    "status": "拖动选中件 · 保持高度，不检测承重 · 再点移动取消",
+    "camera": [
+      5.2,
+      4.150000000000001,
+      6.449999999999999
+    ],
+    "target": [
+      0,
+      1.25,
+      0
+    ],
+    "ghostTris": null,
+    "gl": 0,
+    "gpu": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+    "renderFrames": [],
+    "inputs": [
+      {
+        "type": "pointermove",
+        "t": 11704.799999999814,
+        "buttons": 0,
+        "x": 55,
+        "y": 96.38999938964844,
+        "key": null,
+        "rev": 7
+      },
+      {
+        "type": "pointerdown",
+        "t": 11712.199999999255,
+        "buttons": 1,
+        "x": 55,
+        "y": 96.38999938964844,
+        "key": null,
+        "rev": 7
+      },
+      {
+        "type": "pointerup",
+        "t": 11716.399999999441,
+        "buttons": 0,
+        "x": 55,
+        "y": 96.38999938964844,
+        "key": null,
+        "rev": 7
+      },
+      {
+        "type": "pointermove",
+        "t": 13386.099999999627,
+        "buttons": 0,
+        "x": 114,
+        "y": 96.38999938964844,
+        "key": null,
+        "rev": 10
+      },
+      {
+        "type": "pointerdown",
+        "t": 13386.299999999814,
+        "buttons": 1,
+        "x": 114,
+        "y": 96.38999938964844,
+        "key": null,
+        "rev": 10
+      },
+      {
+        "type": "pointerup",
+        "t": 13387.199999999255,
+        "buttons": 0,
+        "x": 114,
+        "y": 96.38999938964844,
+        "key": null,
+        "rev": 10
+      },
+      {
+        "type": "pointermove",
+        "t": 13557.299999999814,
+        "buttons": 0,
+        "x": 727,
+        "y": 763,
+        "key": null,
+        "rev": 10
+      },
+      {
+        "type": "pointerdown",
+        "t": 13561.5,
+        "buttons": 1,
+        "x": 727,
+        "y": 763,
+        "key": null,
+        "rev": 10
+      },
+      {
+        "type": "pointerup",
+        "t": 13562.199999999255,
+        "buttons": 0,
+        "x": 727,
+        "y": 763,
+        "key": null,
+        "rev": 10
+      }
+    ]
+  },
+  "moveRay": {
+    "x": 500,
+    "y": 414,
+    "end": [
+      565,
+      426
+    ],
+    "initial": [
+      0,
+      0.56
+    ],
+    "expected": [
+      0.8122533480571237,
+      0.3763734699695829
+    ]
+  },
+  "release": {
+    "n": 7,
+    "rev": 11,
+    "rows": [
+      [
+        "corner/背板",
+        1,
+        {
+          "yawRad": 0,
+          "widthM": 3.2,
+          "depthM": 0.16,
+          "height": 2.45,
+          "baseY": 0.18,
+          "origin": [
+            0,
+            -0.95
+          ]
+        }
+      ],
+      [
+        "corner/左柱",
+        2,
+        {
+          "yawRad": 0,
+          "widthM": 0.18,
+          "depthM": 0.18,
+          "height": 2.45,
+          "baseY": 0.18,
+          "origin": [
+            -1.51,
+            0.68
+          ]
+        }
+      ],
+      [
+        "corner/右柱",
+        3,
+        {
+          "yawRad": 0,
+          "widthM": 0.18,
+          "depthM": 0.18,
+          "height": 2.45,
+          "baseY": 0.18,
+          "origin": [
+            1.51,
+            0.68
+          ]
+        }
+      ],
+      [
+        "corner/顶棚",
+        4,
+        {
+          "yawRad": 0,
+          "widthM": 3.84,
+          "depthM": 2.42,
+          "height": 0.16000000000000014,
+          "baseY": 2.6300000000000003,
+          "origin": [
+            0,
+            -0.1
+          ]
+        }
+      ],
+      [
+        "corner/檐板",
+        5,
+        {
+          "yawRad": 0,
+          "widthM": 3.84,
+          "depthM": 0.12,
+          "height": 0.27,
+          "baseY": 2.41,
+          "origin": [
+            0,
+            1.07
+          ]
+        }
+      ],
+      [
+        "corner/台面",
+        6,
+        {
+          "yawRad": 0,
+          "widthM": 3.46,
+          "depthM": 0.84,
+          "height": 0.11999999999999988,
+          "baseY": 1.11,
+          "origin": [
+            0,
+            0.56
+          ]
+        }
+      ],
+      [
+        "corner/柜台",
+        11,
+        {
+          "yawRad": 0,
+          "widthM": 2.84,
+          "depthM": 0.52,
+          "height": 0.9300000000000002,
+          "baseY": 0.18,
+          "origin": [
+            0.8122533480571237,
+            0.3763734699695829
+          ],
+          "surfaceFinish": "natural_grain"
+        }
+      ]
+    ],
+    "buffers": [
+      "83f01d29",
+      "e9487285",
+      "5a0c31e5",
+      "6992d41d",
+      "57db1bd5",
+      "658a7445"
+    ],
+    "gesture": {
+      "active": false,
+      "visible": false,
+      "samples": 0,
+      "points": [],
+      "segmentCount": 0,
+      "newChildren": 0,
+      "totalChildren": 0,
+      "triangles": 0,
+      "host": null,
+      "code": null,
+      "previewStale": false,
+      "captured": false
+    },
+    "active": "false",
+    "status": "已水平移动 · 可撤销",
+    "camera": [
+      5.2,
+      4.150000000000001,
+      6.449999999999999
+    ],
+    "target": [
+      0,
+      1.25,
+      0
+    ],
+    "ghostTris": null,
+    "gl": 0,
+    "gpu": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+    "renderFrames": [],
+    "inputs": [
+      {
+        "type": "pointermove",
+        "t": 11704.799999999814,
+        "buttons": 0,
+        "x": 55,
+        "y": 96.38999938964844,
+        "key": null,
+        "rev": 7
+      },
+      {
+        "type": "pointerdown",
+        "t": 11712.199999999255,
+        "buttons": 1,
+        "x": 55,
+        "y": 96.38999938964844,
+        "key": null,
+        "rev": 7
+      },
+      {
+        "type": "pointerup",
+        "t": 11716.399999999441,
+        "buttons": 0,
+        "x": 55,
+        "y": 96.38999938964844,
+        "key": null,
+        "rev": 7
+      },
+      {
+        "type": "pointermove",
+        "t": 13386.099999999627,
+        "buttons": 0,
+        "x": 114,
+        "y": 96.38999938964844,
+        "key": null,
+        "rev": 10
+      },
+      {
+        "type": "pointerdown",
+        "t": 13386.299999999814,
+        "buttons": 1,
+        "x": 114,
+        "y": 96.38999938964844,
+        "key": null,
+        "rev": 10
+      },
+      {
+        "type": "pointerup",
+        "t": 13387.199999999255,
+        "buttons": 0,
+        "x": 114,
+        "y": 96.38999938964844,
+        "key": null,
+        "rev": 10
+      },
+      {
+        "type": "pointermove",
+        "t": 13557.299999999814,
+        "buttons": 0,
+        "x": 727,
+        "y": 763,
+        "key": null,
+        "rev": 10
+      },
+      {
+        "type": "pointerdown",
+        "t": 13561.5,
+        "buttons": 1,
+        "x": 727,
+        "y": 763,
+        "key": null,
+        "rev": 10
+      },
+      {
+        "type": "pointerup",
+        "t": 13562.199999999255,
+        "buttons": 0,
+        "x": 727,
+        "y": 763,
+        "key": null,
+        "rev": 10
+      },
+      {
+        "type": "pointermove",
+        "t": 13674.299999999814,
+        "buttons": 0,
+        "x": 500,
+        "y": 414,
+        "key": null,
+        "rev": 10
+      },
+      {
+        "type": "pointerdown",
+        "t": 13686.599999999627,
+        "buttons": 1,
+        "x": 500,
+        "y": 414,
+        "key": null,
+        "rev": 10
+      },
+      {
+        "type": "pointermove",
+        "t": 13702.799999999814,
+        "buttons": 1,
+        "x": 521,
+        "y": 418,
+        "key": null,
+        "rev": 10
+      },
+      {
+        "type": "pointerup",
+        "t": 13774,
+        "buttons": 0,
+        "x": 565,
+        "y": 426,
+        "key": null,
+        "rev": 10
+      }
+    ]
+  },
+  "actual": [
+    0.8122533480571237,
+    0.3763734699695829
+  ],
+  "finalErrorM": 0.0,
+  "undo": {
+    "n": 7,
+    "rev": 12,
+    "rows": [
+      [
+        "corner/背板",
+        1,
+        {
+          "yawRad": 0,
+          "widthM": 3.2,
+          "depthM": 0.16,
+          "height": 2.45,
+          "baseY": 0.18,
+          "origin": [
+            0,
+            -0.95
+          ]
+        }
+      ],
+      [
+        "corner/左柱",
+        2,
+        {
+          "yawRad": 0,
+          "widthM": 0.18,
+          "depthM": 0.18,
+          "height": 2.45,
+          "baseY": 0.18,
+          "origin": [
+            -1.51,
+            0.68
+          ]
+        }
+      ],
+      [
+        "corner/右柱",
+        3,
+        {
+          "yawRad": 0,
+          "widthM": 0.18,
+          "depthM": 0.18,
+          "height": 2.45,
+          "baseY": 0.18,
+          "origin": [
+            1.51,
+            0.68
+          ]
+        }
+      ],
+      [
+        "corner/顶棚",
+        4,
+        {
+          "yawRad": 0,
+          "widthM": 3.84,
+          "depthM": 2.42,
+          "height": 0.16000000000000014,
+          "baseY": 2.6300000000000003,
+          "origin": [
+            0,
+            -0.1
+          ]
+        }
+      ],
+      [
+        "corner/檐板",
+        5,
+        {
+          "yawRad": 0,
+          "widthM": 3.84,
+          "depthM": 0.12,
+          "height": 0.27,
+          "baseY": 2.41,
+          "origin": [
+            0,
+            1.07
+          ]
+        }
+      ],
+      [
+        "corner/台面",
+        6,
+        {
+          "yawRad": 0,
+          "widthM": 3.46,
+          "depthM": 0.84,
+          "height": 0.11999999999999988,
+          "baseY": 1.11,
+          "origin": [
+            0,
+            0.56
+          ]
+        }
+      ],
+      [
+        "corner/柜台",
+        10,
+        {
+          "yawRad": 0,
+          "widthM": 2.84,
+          "depthM": 0.52,
+          "height": 0.9300000000000002,
+          "baseY": 0.18,
+          "origin": [
+            0,
+            0.56
+          ],
+          "surfaceFinish": "natural_grain"
+        }
+      ]
+    ],
+    "buffers": [
+      "f24924e1",
+      "e9487285",
+      "5a0c31e5",
+      "6992d41d",
+      "57db1bd5",
+      "658a7445"
+    ],
+    "gesture": {
+      "active": false,
+      "visible": false,
+      "samples": 0,
+      "points": [],
+      "segmentCount": 0,
+      "newChildren": 0,
+      "totalChildren": 0,
+      "triangles": 0,
+      "host": null,
+      "code": null,
+      "previewStale": false,
+      "captured": false
+    },
+    "active": "false",
+    "status": "已撤销上一步",
+    "camera": [
+      5.2,
+      4.150000000000001,
+      6.449999999999999
+    ],
+    "target": [
+      0,
+      1.25,
+      0
+    ],
+    "ghostTris": null,
+    "gl": 0,
+    "gpu": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+    "renderFrames": [],
+    "inputs": [
+      {
+        "type": "pointermove",
+        "t": 11704.799999999814,
+        "buttons": 0,
+        "x": 55,
+        "y": 96.38999938964844,
+        "key": null,
+        "rev": 7
+      },
+      {
+        "type": "pointerdown",
+        "t": 11712.199999999255,
+        "buttons": 1,
+        "x": 55,
+        "y": 96.38999938964844,
+        "key": null,
+        "rev": 7
+      },
+      {
+        "type": "pointerup",
+        "t": 11716.399999999441,
+        "buttons": 0,
+        "x": 55,
+        "y": 96.38999938964844,
+        "key": null,
+        "rev": 7
+      },
+      {
+        "type": "pointermove",
+        "t": 13386.099999999627,
+        "buttons": 0,
+        "x": 114,
+        "y": 96.38999938964844,
+        "key": null,
+        "rev": 10
+      },
+      {
+        "type": "pointerdown",
+        "t": 13386.299999999814,
+        "buttons": 1,
+        "x": 114,
+        "y": 96.38999938964844,
+        "key": null,
+        "rev": 10
+      },
+      {
+        "type": "pointerup",
+        "t": 13387.199999999255,
+        "buttons": 0,
+        "x": 114,
+        "y": 96.38999938964844,
+        "key": null,
+        "rev": 10
+      },
+      {
+        "type": "pointermove",
+        "t": 13557.299999999814,
+        "buttons": 0,
+        "x": 727,
+        "y": 763,
+        "key": null,
+        "rev": 10
+      },
+      {
+        "type": "pointerdown",
+        "t": 13561.5,
+        "buttons": 1,
+        "x": 727,
+        "y": 763,
+        "key": null,
+        "rev": 10
+      },
+      {
+        "type": "pointerup",
+        "t": 13562.199999999255,
+        "buttons": 0,
+        "x": 727,
+        "y": 763,
+        "key": null,
+        "rev": 10
+      },
+      {
+        "type": "pointermove",
+        "t": 13674.299999999814,
+        "buttons": 0,
+        "x": 500,
+        "y": 414,
+        "key": null,
+        "rev": 10
+      },
+      {
+        "type": "pointerdown",
+        "t": 13686.599999999627,
+        "buttons": 1,
+        "x": 500,
+        "y": 414,
+        "key": null,
+        "rev": 10
+      },
+      {
+        "type": "pointermove",
+        "t": 13702.799999999814,
+        "buttons": 1,
+        "x": 521,
+        "y": 418,
+        "key": null,
+        "rev": 10
+      },
+      {
+        "type": "pointerup",
+        "t": 13774,
+        "buttons": 0,
+        "x": 565,
+        "y": 426,
+        "key": null,
+        "rev": 10
+      },
+      {
+        "type": "keydown",
+        "t": 13937.399999999441,
+        "buttons": null,
+        "x": null,
+        "y": null,
+        "key": "ControlLeft",
+        "rev": 11
+      },
+      {
+        "type": "keydown",
+        "t": 13941.799999999814,
+        "buttons": null,
+        "x": null,
+        "y": null,
+        "key": "KeyZ",
+        "rev": 11
+      },
+      {
+        "type": "keyup",
+        "t": 14069.5,
+        "buttons": null,
+        "x": null,
+        "y": null,
+        "key": "KeyZ",
+        "rev": 12
+      },
+      {
+        "type": "keyup",
+        "t": 14075.899999999441,
+        "buttons": null,
+        "x": null,
+        "y": null,
+        "key": "ControlLeft",
+        "rev": 12
+      }
+    ]
+  },
+  "panStart": {
+    "n": 7,
+    "rev": 12,
+    "rows": [
+      [
+        "corner/背板",
+        1,
+        {
+          "yawRad": 0,
+          "widthM": 3.2,
+          "depthM": 0.16,
+          "height": 2.45,
+          "baseY": 0.18,
+          "origin": [
+            0,
+            -0.95
+          ]
+        }
+      ],
+      [
+        "corner/左柱",
+        2,
+        {
+          "yawRad": 0,
+          "widthM": 0.18,
+          "depthM": 0.18,
+          "height": 2.45,
+          "baseY": 0.18,
+          "origin": [
+            -1.51,
+            0.68
+          ]
+        }
+      ],
+      [
+        "corner/右柱",
+        3,
+        {
+          "yawRad": 0,
+          "widthM": 0.18,
+          "depthM": 0.18,
+          "height": 2.45,
+          "baseY": 0.18,
+          "origin": [
+            1.51,
+            0.68
+          ]
+        }
+      ],
+      [
+        "corner/顶棚",
+        4,
+        {
+          "yawRad": 0,
+          "widthM": 3.84,
+          "depthM": 2.42,
+          "height": 0.16000000000000014,
+          "baseY": 2.6300000000000003,
+          "origin": [
+            0,
+            -0.1
+          ]
+        }
+      ],
+      [
+        "corner/檐板",
+        5,
+        {
+          "yawRad": 0,
+          "widthM": 3.84,
+          "depthM": 0.12,
+          "height": 0.27,
+          "baseY": 2.41,
+          "origin": [
+            0,
+            1.07
+          ]
+        }
+      ],
+      [
+        "corner/台面",
+        6,
+        {
+          "yawRad": 0,
+          "widthM": 3.46,
+          "depthM": 0.84,
+          "height": 0.11999999999999988,
+          "baseY": 1.11,
+          "origin": [
+            0,
+            0.56
+          ]
+        }
+      ],
+      [
+        "corner/柜台",
+        10,
+        {
+          "yawRad": 0,
+          "widthM": 2.84,
+          "depthM": 0.52,
+          "height": 0.9300000000000002,
+          "baseY": 0.18,
+          "origin": [
+            0,
+            0.56
+          ],
+          "surfaceFinish": "natural_grain"
+        }
+      ]
+    ],
+    "buffers": [
+      "f24924e1",
+      "e9487285",
+      "5a0c31e5",
+      "6992d41d",
+      "57db1bd5",
+      "658a7445"
+    ],
+    "gesture": {
+      "active": true,
+      "visible": true,
+      "samples": 2,
+      "points": [
+        [
+          -1.513564,
+          4.495734
+        ],
+        [
+          0.043452,
+          3.240465
+        ]
+      ],
+      "segmentCount": 1,
+      "newChildren": 50,
+      "totalChildren": 57,
+      "triangles": 600,
+      "host": {
+        "kind": "platform",
+        "id": "platform",
+        "topY": 0.18
+      },
+      "code": null,
+      "previewStale": false,
+      "captured": true
+    },
+    "active": "true",
+    "status": "1 段 · 50 子件 · 松开建造",
+    "camera": [
+      6.516323877973297,
+      4.884103701177418,
+      8.082747887101492
+    ],
+    "target": [
+      0,
+      1.25,
+      0
+    ],
+    "ghostTris": 600,
+    "gl": 0,
+    "gpu": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+    "renderFrames": [
+      {
+        "t": 14915.799999999814,
+        "cpuMs": 37.30000000074506,
+        "n": 50,
+        "visible": true,
+        "triangles": 600,
+        "rev": 12
+      }
+    ],
+    "inputs": [
+      {
+        "type": "pointermove",
+        "t": 11704.799999999814,
+        "buttons": 0,
+        "x": 55,
+        "y": 96.38999938964844,
+        "key": null,
+        "rev": 7
+      },
+      {
+        "type": "pointerdown",
+        "t": 11712.199999999255,
+        "buttons": 1,
+        "x": 55,
+        "y": 96.38999938964844,
+        "key": null,
+        "rev": 7
+      },
+      {
+        "type": "pointerup",
+        "t": 11716.399999999441,
+        "buttons": 0,
+        "x": 55,
+        "y": 96.38999938964844,
+        "key": null,
+        "rev": 7
+      },
+      {
+        "type": "pointermove",
+        "t": 13386.099999999627,
+        "buttons": 0,
+        "x": 114,
+        "y": 96.38999938964844,
+        "key": null,
+        "rev": 10
+      },
+      {
+        "type": "pointerdown",
+        "t": 13386.299999999814,
+        "buttons": 1,
+        "x": 114,
+        "y": 96.38999938964844,
+        "key": null,
+        "rev": 10
+      },
+      {
+        "type": "pointerup",
+        "t": 13387.199999999255,
+        "buttons": 0,
+        "x": 114,
+        "y": 96.38999938964844,
+        "key": null,
+        "rev": 10
+      },
+      {
+        "type": "pointermove",
+        "t": 13557.299999999814,
+        "buttons": 0,
+        "x": 727,
+        "y": 763,
+        "key": null,
+        "rev": 10
+      },
+      {
+        "type": "pointerdown",
+        "t": 13561.5,
+        "buttons": 1,
+        "x": 727,
+        "y": 763,
+        "key": null,
+        "rev": 10
+      },
+      {
+        "type": "pointerup",
+        "t": 13562.199999999255,
+        "buttons": 0,
+        "x": 727,
+        "y": 763,
+        "key": null,
+        "rev": 10
+      },
+      {
+        "type": "pointermove",
+        "t": 13674.299999999814,
+        "buttons": 0,
+        "x": 500,
+        "y": 414,
+        "key": null,
+        "rev": 10
+      },
+      {
+        "type": "pointerdown",
+        "t": 13686.599999999627,
+        "buttons": 1,
+        "x": 500,
+        "y": 414,
+        "key": null,
+        "rev": 10
+      },
+      {
+        "type": "pointermove",
+        "t": 13702.799999999814,
+        "buttons": 1,
+        "x": 521,
+        "y": 418,
+        "key": null,
+        "rev": 10
+      },
+      {
+        "type": "pointerup",
+        "t": 13774,
+        "buttons": 0,
+        "x": 565,
+        "y": 426,
+        "key": null,
+        "rev": 10
+      },
+      {
+        "type": "keydown",
+        "t": 13937.399999999441,
+        "buttons": null,
+        "x": null,
+        "y": null,
+        "key": "ControlLeft",
+        "rev": 11
+      },
+      {
+        "type": "keydown",
+        "t": 13941.799999999814,
+        "buttons": null,
+        "x": null,
+        "y": null,
+        "key": "KeyZ",
+        "rev": 11
+      },
+      {
+        "type": "keyup",
+        "t": 14069.5,
+        "buttons": null,
+        "x": null,
+        "y": null,
+        "key": "KeyZ",
+        "rev": 12
+      },
+      {
+        "type": "keyup",
+        "t": 14075.899999999441,
+        "buttons": null,
+        "x": null,
+        "y": null,
+        "key": "ControlLeft",
+        "rev": 12
+      },
+      {
+        "type": "pointermove",
+        "t": 14154.699999999255,
+        "buttons": 1,
+        "x": 1120,
+        "y": 470,
+        "key": null,
+        "rev": 12
+      },
+      {
+        "type": "pointermove",
+        "t": 14450,
+        "buttons": 1,
+        "x": 808,
+        "y": 721,
+        "key": null,
+        "rev": 12
+      },
+      {
+        "type": "pointerdown",
+        "t": 14453.299999999814,
+        "buttons": 1,
+        "x": 808,
+        "y": 721,
+        "key": null,
+        "rev": 12
+      },
+      {
+        "type": "pointerup",
+        "t": 14460.599999999627,
+        "buttons": 0,
+        "x": 808,
+        "y": 721,
+        "key": null,
+        "rev": 12
+      },
+      {
+        "type": "pointermove",
+        "t": 14738.099999999627,
+        "buttons": 0,
+        "x": 273.3292541503906,
+        "y": 569.8026123046875,
+        "key": null,
+        "rev": 12
+      },
+      {
+        "type": "pointerdown",
+        "t": 14748,
+        "buttons": 1,
+        "x": 273.3292541503906,
+        "y": 569.8026123046875,
+        "key": null,
+        "rev": 12
+      },
+      {
+        "type": "pointermove",
+        "t": 14828.399999999441,
+        "buttons": 1,
+        "x": 456.66461181640625,
+        "y": 569.8026123046875,
+        "key": null,
+        "rev": 12
+      }
+    ]
+  },
+  "panEnd": {
+    "n": 7,
+    "rev": 12,
+    "rows": [
+      [
+        "corner/背板",
+        1,
+        {
+          "yawRad": 0,
+          "widthM": 3.2,
+          "depthM": 0.16,
+          "height": 2.45,
+          "baseY": 0.18,
+          "origin": [
+            0,
+            -0.95
+          ]
+        }
+      ],
+      [
+        "corner/左柱",
+        2,
+        {
+          "yawRad": 0,
+          "widthM": 0.18,
+          "depthM": 0.18,
+          "height": 2.45,
+          "baseY": 0.18,
+          "origin": [
+            -1.51,
+            0.68
+          ]
+        }
+      ],
+      [
+        "corner/右柱",
+        3,
+        {
+          "yawRad": 0,
+          "widthM": 0.18,
+          "depthM": 0.18,
+          "height": 2.45,
+          "baseY": 0.18,
+          "origin": [
+            1.51,
+            0.68
+          ]
+        }
+      ],
+      [
+        "corner/顶棚",
+        4,
+        {
+          "yawRad": 0,
+          "widthM": 3.84,
+          "depthM": 2.42,
+          "height": 0.16000000000000014,
+          "baseY": 2.6300000000000003,
+          "origin": [
+            0,
+            -0.1
+          ]
+        }
+      ],
+      [
+        "corner/檐板",
+        5,
+        {
+          "yawRad": 0,
+          "widthM": 3.84,
+          "depthM": 0.12,
+          "height": 0.27,
+          "baseY": 2.41,
+          "origin": [
+            0,
+            1.07
+          ]
+        }
+      ],
+      [
+        "corner/台面",
+        6,
+        {
+          "yawRad": 0,
+          "widthM": 3.46,
+          "depthM": 0.84,
+          "height": 0.11999999999999988,
+          "baseY": 1.11,
+          "origin": [
+            0,
+            0.56
+          ]
+        }
+      ],
+      [
+        "corner/柜台",
+        10,
+        {
+          "yawRad": 0,
+          "widthM": 2.84,
+          "depthM": 0.52,
+          "height": 0.9300000000000002,
+          "baseY": 0.18,
+          "origin": [
+            0,
+            0.56
+          ],
+          "surfaceFinish": "natural_grain"
+        }
+      ]
+    ],
+    "buffers": [
+      "f24924e1",
+      "e9487285",
+      "5a0c31e5",
+      "6992d41d",
+      "57db1bd5",
+      "658a7445"
+    ],
+    "gesture": {
+      "active": true,
+      "visible": true,
+      "samples": 6,
+      "points": [
+        [
+          -1.513564,
+          4.495734
+        ],
+        [
+          0.043452,
+          3.240465
+        ],
+        [
+          -1.1435309999999999,
+          1.7681499999999999
+        ]
+      ],
+      "segmentCount": 2,
+      "newChildren": 95,
+      "totalChildren": 102,
+      "triangles": 1140,
+      "host": {
+        "kind": "platform",
+        "id": "platform",
+        "topY": 0.18
+      },
+      "code": null,
+      "previewStale": false,
+      "captured": true
+    },
+    "active": "true",
+    "status": "2 段 · 95 子件 · 松开建造",
+    "camera": [
+      5.329341540427156,
+      4.88410370117742,
+      6.610433256875991
+    ],
+    "target": [
+      -1.1869823375461408,
+      1.2499999999999998,
+      -1.4723146302255015
+    ],
+    "ghostTris": 1140,
+    "gl": 0,
+    "gpu": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+    "renderFrames": [
+      {
+        "t": 14915.799999999814,
+        "cpuMs": 37.30000000074506,
+        "n": 50,
+        "visible": true,
+        "triangles": 600,
+        "rev": 12
+      },
+      {
+        "t": 15051.699999999255,
+        "cpuMs": 6.5,
+        "n": 50,
+        "visible": true,
+        "triangles": 600,
+        "rev": 12
+      },
+      {
+        "t": 15144.199999999255,
+        "cpuMs": 10,
+        "n": 65,
+        "visible": true,
+        "triangles": 780,
+        "rev": 12
+      },
+      {
+        "t": 15291.799999999814,
+        "cpuMs": 7.7999999998137355,
+        "n": 80,
+        "visible": true,
+        "triangles": 960,
+        "rev": 12
+      },
+      {
+        "t": 15446,
+        "cpuMs": 17.300000000745058,
+        "n": 95,
+        "visible": true,
+        "triangles": 1140,
+        "rev": 12
+      }
+    ],
+    "inputs": [
+      {
+        "type": "pointermove",
+        "t": 11704.799999999814,
+        "buttons": 0,
+        "x": 55,
+        "y": 96.38999938964844,
+        "key": null,
+        "rev": 7
+      },
+      {
+        "type": "pointerdown",
+        "t": 11712.199999999255,
+        "buttons": 1,
+        "x": 55,
+        "y": 96.38999938964844,
+        "key": null,
+        "rev": 7
+      },
+      {
+        "type": "pointerup",
+        "t": 11716.399999999441,
+        "buttons": 0,
+        "x": 55,
+        "y": 96.38999938964844,
+        "key": null,
+        "rev": 7
+      },
+      {
+        "type": "pointermove",
+        "t": 13386.099999999627,
+        "buttons": 0,
+        "x": 114,
+        "y": 96.38999938964844,
+        "key": null,
+        "rev": 10
+      },
+      {
+        "type": "pointerdown",
+        "t": 13386.299999999814,
+        "buttons": 1,
+        "x": 114,
+        "y": 96.38999938964844,
+        "key": null,
+        "rev": 10
+      },
+      {
+        "type": "pointerup",
+        "t": 13387.199999999255,
+        "buttons": 0,
+        "x": 114,
+        "y": 96.38999938964844,
+        "key": null,
+        "rev": 10
+      },
+      {
+        "type": "pointermove",
+        "t": 13557.299999999814,
+        "buttons": 0,
+        "x": 727,
+        "y": 763,
+        "key": null,
+        "rev": 10
+      },
+      {
+        "type": "pointerdown",
+        "t": 13561.5,
+        "buttons": 1,
+        "x": 727,
+        "y": 763,
+        "key": null,
+        "rev": 10
+      },
+      {
+        "type": "pointerup",
+        "t": 13562.199999999255,
+        "buttons": 0,
+        "x": 727,
+        "y": 763,
+        "key": null,
+        "rev": 10
+      },
+      {
+        "type": "pointermove",
+        "t": 13674.299999999814,
+        "buttons": 0,
+        "x": 500,
+        "y": 414,
+        "key": null,
+        "rev": 10
+      },
+      {
+        "type": "pointerdown",
+        "t": 13686.599999999627,
+        "buttons": 1,
+        "x": 500,
+        "y": 414,
+        "key": null,
+        "rev": 10
+      },
+      {
+        "type": "pointermove",
+        "t": 13702.799999999814,
+        "buttons": 1,
+        "x": 521,
+        "y": 418,
+        "key": null,
+        "rev": 10
+      },
+      {
+        "type": "pointerup",
+        "t": 13774,
+        "buttons": 0,
+        "x": 565,
+        "y": 426,
+        "key": null,
+        "rev": 10
+      },
+      {
+        "type": "keydown",
+        "t": 13937.399999999441,
+        "buttons": null,
+        "x": null,
+        "y": null,
+        "key": "ControlLeft",
+        "rev": 11
+      },
+      {
+        "type": "keydown",
+        "t": 13941.799999999814,
+        "buttons": null,
+        "x": null,
+        "y": null,
+        "key": "KeyZ",
+        "rev": 11
+      },
+      {
+        "type": "keyup",
+        "t": 14069.5,
+        "buttons": null,
+        "x": null,
+        "y": null,
+        "key": "KeyZ",
+        "rev": 12
+      },
+      {
+        "type": "keyup",
+        "t": 14075.899999999441,
+        "buttons": null,
+        "x": null,
+        "y": null,
+        "key": "ControlLeft",
+        "rev": 12
+      },
+      {
+        "type": "pointermove",
+        "t": 14154.699999999255,
+        "buttons": 1,
+        "x": 1120,
+        "y": 470,
+        "key": null,
+        "rev": 12
+      },
+      {
+        "type": "pointermove",
+        "t": 14450,
+        "buttons": 1,
+        "x": 808,
+        "y": 721,
+        "key": null,
+        "rev": 12
+      },
+      {
+        "type": "pointerdown",
+        "t": 14453.299999999814,
+        "buttons": 1,
+        "x": 808,
+        "y": 721,
+        "key": null,
+        "rev": 12
+      },
+      {
+        "type": "pointerup",
+        "t": 14460.599999999627,
+        "buttons": 0,
+        "x": 808,
+        "y": 721,
+        "key": null,
+        "rev": 12
+      },
+      {
+        "type": "pointermove",
+        "t": 14738.099999999627,
+        "buttons": 0,
+        "x": 273.3292541503906,
+        "y": 569.8026123046875,
+        "key": null,
+        "rev": 12
+      },
+      {
+        "type": "pointerdown",
+        "t": 14748,
+        "buttons": 1,
+        "x": 273.3292541503906,
+        "y": 569.8026123046875,
+        "key": null,
+        "rev": 12
+      },
+      {
+        "type": "pointermove",
+        "t": 14828.399999999441,
+        "buttons": 1,
+        "x": 456.66461181640625,
+        "y": 569.8026123046875,
+        "key": null,
+        "rev": 12
+      },
+      {
+        "type": "keydown",
+        "t": 15006,
+        "buttons": null,
+        "x": null,
+        "y": null,
+        "key": "KeyW",
+        "rev": 12
+      },
+      {
+        "type": "keyup",
+        "t": 15447.699999999255,
+        "buttons": null,
+        "x": null,
+        "y": null,
+        "key": "KeyW",
+        "rev": 12
+      }
+    ]
+  },
+  "panRelease": {
+    "n": 9,
+    "rev": 13,
+    "rows": [
+      [
+        "corner/背板",
+        1,
+        {
+          "yawRad": 0,
+          "widthM": 3.2,
+          "depthM": 0.16,
+          "height": 2.45,
+          "baseY": 0.18,
+          "origin": [
+            0,
+            -0.95
+          ]
+        }
+      ],
+      [
+        "corner/左柱",
+        2,
+        {
+          "yawRad": 0,
+          "widthM": 0.18,
+          "depthM": 0.18,
+          "height": 2.45,
+          "baseY": 0.18,
+          "origin": [
+            -1.51,
+            0.68
+          ]
+        }
+      ],
+      [
+        "corner/右柱",
+        3,
+        {
+          "yawRad": 0,
+          "widthM": 0.18,
+          "depthM": 0.18,
+          "height": 2.45,
+          "baseY": 0.18,
+          "origin": [
+            1.51,
+            0.68
+          ]
+        }
+      ],
+      [
+        "corner/顶棚",
+        4,
+        {
+          "yawRad": 0,
+          "widthM": 3.84,
+          "depthM": 2.42,
+          "height": 0.16000000000000014,
+          "baseY": 2.6300000000000003,
+          "origin": [
+            0,
+            -0.1
+          ]
+        }
+      ],
+      [
+        "corner/檐板",
+        5,
+        {
+          "yawRad": 0,
+          "widthM": 3.84,
+          "depthM": 0.12,
+          "height": 0.27,
+          "baseY": 2.41,
+          "origin": [
+            0,
+            1.07
+          ]
+        }
+      ],
+      [
+        "corner/台面",
+        6,
+        {
+          "yawRad": 0,
+          "widthM": 3.46,
+          "depthM": 0.84,
+          "height": 0.11999999999999988,
+          "baseY": 1.11,
+          "origin": [
+            0,
+            0.56
+          ]
+        }
+      ],
+      [
+        "corner/柜台",
+        10,
+        {
+          "yawRad": 0,
+          "widthM": 2.84,
+          "depthM": 0.52,
+          "height": 0.9300000000000002,
+          "baseY": 0.18,
+          "origin": [
+            0,
+            0.56
+          ],
+          "surfaceFinish": "natural_grain"
+        }
+      ],
+      [
+        "corner/连绘 13/1",
+        13,
+        {
+          "yawRad": 0.6785110642841691,
+          "widthM": 1.9999997716542368,
+          "depthM": 0.12,
+          "height": 2.4,
+          "baseY": 0.18,
+          "origin": [
+            -0.7350559999999999,
+            3.8680994999999996
+          ],
+          "construction": "runningBond"
+        }
+      ],
+      [
+        "corner/连绘 13/2",
+        13,
+        {
+          "yawRad": 2.2493074294126534,
+          "widthM": 1.891200703657335,
+          "depthM": 0.12,
+          "height": 2.4,
+          "baseY": 0.18,
+          "origin": [
+            -0.5500394999999999,
+            2.5043075
+          ],
+          "construction": "runningBond"
+        }
+      ]
+    ],
+    "buffers": [
+      "44219845",
+      "656be545",
+      "54336e65",
+      "4e1edc45",
+      "67a478e5",
+      "b728d075"
+    ],
+    "gesture": {
+      "active": false,
+      "visible": false,
+      "samples": 0,
+      "points": [],
+      "segmentCount": 0,
+      "newChildren": 0,
+      "totalChildren": 0,
+      "triangles": 0,
+      "host": null,
+      "code": null,
+      "previewStale": false,
+      "captured": false
+    },
+    "active": "true",
+    "status": "已建造 2 段 · 可继续连绘 · 一次撤销整笔",
+    "camera": [
+      5.329341540427156,
+      4.88410370117742,
+      6.610433256875991
+    ],
+    "target": [
+      -1.1869823375461408,
+      1.2499999999999998,
+      -1.4723146302255015
+    ],
+    "ghostTris": null,
+    "gl": 0,
+    "gpu": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+    "renderFrames": [
+      {
+        "t": 14915.799999999814,
+        "cpuMs": 37.30000000074506,
+        "n": 50,
+        "visible": true,
+        "triangles": 600,
+        "rev": 12
+      },
+      {
+        "t": 15051.699999999255,
+        "cpuMs": 6.5,
+        "n": 50,
+        "visible": true,
+        "triangles": 600,
+        "rev": 12
+      },
+      {
+        "t": 15144.199999999255,
+        "cpuMs": 10,
+        "n": 65,
+        "visible": true,
+        "triangles": 780,
+        "rev": 12
+      },
+      {
+        "t": 15291.799999999814,
+        "cpuMs": 7.7999999998137355,
+        "n": 80,
+        "visible": true,
+        "triangles": 960,
+        "rev": 12
+      },
+      {
+        "t": 15446,
+        "cpuMs": 17.300000000745058,
+        "n": 95,
+        "visible": true,
+        "triangles": 1140,
+        "rev": 12
+      }
+    ],
+    "inputs": [
+      {
+        "type": "pointermove",
+        "t": 11704.799999999814,
+        "buttons": 0,
+        "x": 55,
+        "y": 96.38999938964844,
+        "key": null,
+        "rev": 7
+      },
+      {
+        "type": "pointerdown",
+        "t": 11712.199999999255,
+        "buttons": 1,
+        "x": 55,
+        "y": 96.38999938964844,
+        "key": null,
+        "rev": 7
+      },
+      {
+        "type": "pointerup",
+        "t": 11716.399999999441,
+        "buttons": 0,
+        "x": 55,
+        "y": 96.38999938964844,
+        "key": null,
+        "rev": 7
+      },
+      {
+        "type": "pointermove",
+        "t": 13386.099999999627,
+        "buttons": 0,
+        "x": 114,
+        "y": 96.38999938964844,
+        "key": null,
+        "rev": 10
+      },
+      {
+        "type": "pointerdown",
+        "t": 13386.299999999814,
+        "buttons": 1,
+        "x": 114,
+        "y": 96.38999938964844,
+        "key": null,
+        "rev": 10
+      },
+      {
+        "type": "pointerup",
+        "t": 13387.199999999255,
+        "buttons": 0,
+        "x": 114,
+        "y": 96.38999938964844,
+        "key": null,
+        "rev": 10
+      },
+      {
+        "type": "pointermove",
+        "t": 13557.299999999814,
+        "buttons": 0,
+        "x": 727,
+        "y": 763,
+        "key": null,
+        "rev": 10
+      },
+      {
+        "type": "pointerdown",
+        "t": 13561.5,
+        "buttons": 1,
+        "x": 727,
+        "y": 763,
+        "key": null,
+        "rev": 10
+      },
+      {
+        "type": "pointerup",
+        "t": 13562.199999999255,
+        "buttons": 0,
+        "x": 727,
+        "y": 763,
+        "key": null,
+        "rev": 10
+      },
+      {
+        "type": "pointermove",
+        "t": 13674.299999999814,
+        "buttons": 0,
+        "x": 500,
+        "y": 414,
+        "key": null,
+        "rev": 10
+      },
+      {
+        "type": "pointerdown",
+        "t": 13686.599999999627,
+        "buttons": 1,
+        "x": 500,
+        "y": 414,
+        "key": null,
+        "rev": 10
+      },
+      {
+        "type": "pointermove",
+        "t": 13702.799999999814,
+        "buttons": 1,
+        "x": 521,
+        "y": 418,
+        "key": null,
+        "rev": 10
+      },
+      {
+        "type": "pointerup",
+        "t": 13774,
+        "buttons": 0,
+        "x": 565,
+        "y": 426,
+        "key": null,
+        "rev": 10
+      },
+      {
+        "type": "keydown",
+        "t": 13937.399999999441,
+        "buttons": null,
+        "x": null,
+        "y": null,
+        "key": "ControlLeft",
+        "rev": 11
+      },
+      {
+        "type": "keydown",
+        "t": 13941.799999999814,
+        "buttons": null,
+        "x": null,
+        "y": null,
+        "key": "KeyZ",
+        "rev": 11
+      },
+      {
+        "type": "keyup",
+        "t": 14069.5,
+        "buttons": null,
+        "x": null,
+        "y": null,
+        "key": "KeyZ",
+        "rev": 12
+      },
+      {
+        "type": "keyup",
+        "t": 14075.899999999441,
+        "buttons": null,
+        "x": null,
+        "y": null,
+        "key": "ControlLeft",
+        "rev": 12
+      },
+      {
+        "type": "pointermove",
+        "t": 14154.699999999255,
+        "buttons": 1,
+        "x": 1120,
+        "y": 470,
+        "key": null,
+        "rev": 12
+      },
+      {
+        "type": "pointermove",
+        "t": 14450,
+        "buttons": 1,
+        "x": 808,
+        "y": 721,
+        "key": null,
+        "rev": 12
+      },
+      {
+        "type": "pointerdown",
+        "t": 14453.299999999814,
+        "buttons": 1,
+        "x": 808,
+        "y": 721,
+        "key": null,
+        "rev": 12
+      },
+      {
+        "type": "pointerup",
+        "t": 14460.599999999627,
+        "buttons": 0,
+        "x": 808,
+        "y": 721,
+        "key": null,
+        "rev": 12
+      },
+      {
+        "type": "pointermove",
+        "t": 14738.099999999627,
+        "buttons": 0,
+        "x": 273.3292541503906,
+        "y": 569.8026123046875,
+        "key": null,
+        "rev": 12
+      },
+      {
+        "type": "pointerdown",
+        "t": 14748,
+        "buttons": 1,
+        "x": 273.3292541503906,
+        "y": 569.8026123046875,
+        "key": null,
+        "rev": 12
+      },
+      {
+        "type": "pointermove",
+        "t": 14828.399999999441,
+        "buttons": 1,
+        "x": 456.66461181640625,
+        "y": 569.8026123046875,
+        "key": null,
+        "rev": 12
+      },
+      {
+        "type": "keydown",
+        "t": 15006,
+        "buttons": null,
+        "x": null,
+        "y": null,
+        "key": "KeyW",
+        "rev": 12
+      },
+      {
+        "type": "keyup",
+        "t": 15447.699999999255,
+        "buttons": null,
+        "x": null,
+        "y": null,
+        "key": "KeyW",
+        "rev": 12
+      },
+      {
+        "type": "pointerup",
+        "t": 15695.699999999255,
+        "buttons": 0,
+        "x": 456.66461181640625,
+        "y": 569.8026123046875,
+        "key": null,
+        "rev": 12
+      }
+    ]
+  },
+  "panUndo": {
+    "n": 7,
+    "rev": 14,
+    "rows": [
+      [
+        "corner/背板",
+        1,
+        {
+          "yawRad": 0,
+          "widthM": 3.2,
+          "depthM": 0.16,
+          "height": 2.45,
+          "baseY": 0.18,
+          "origin": [
+            0,
+            -0.95
+          ]
+        }
+      ],
+      [
+        "corner/左柱",
+        2,
+        {
+          "yawRad": 0,
+          "widthM": 0.18,
+          "depthM": 0.18,
+          "height": 2.45,
+          "baseY": 0.18,
+          "origin": [
+            -1.51,
+            0.68
+          ]
+        }
+      ],
+      [
+        "corner/右柱",
+        3,
+        {
+          "yawRad": 0,
+          "widthM": 0.18,
+          "depthM": 0.18,
+          "height": 2.45,
+          "baseY": 0.18,
+          "origin": [
+            1.51,
+            0.68
+          ]
+        }
+      ],
+      [
+        "corner/顶棚",
+        4,
+        {
+          "yawRad": 0,
+          "widthM": 3.84,
+          "depthM": 2.42,
+          "height": 0.16000000000000014,
+          "baseY": 2.6300000000000003,
+          "origin": [
+            0,
+            -0.1
+          ]
+        }
+      ],
+      [
+        "corner/檐板",
+        5,
+        {
+          "yawRad": 0,
+          "widthM": 3.84,
+          "depthM": 0.12,
+          "height": 0.27,
+          "baseY": 2.41,
+          "origin": [
+            0,
+            1.07
+          ]
+        }
+      ],
+      [
+        "corner/台面",
+        6,
+        {
+          "yawRad": 0,
+          "widthM": 3.46,
+          "depthM": 0.84,
+          "height": 0.11999999999999988,
+          "baseY": 1.11,
+          "origin": [
+            0,
+            0.56
+          ]
+        }
+      ],
+      [
+        "corner/柜台",
+        10,
+        {
+          "yawRad": 0,
+          "widthM": 2.84,
+          "depthM": 0.52,
+          "height": 0.9300000000000002,
+          "baseY": 0.18,
+          "origin": [
+            0,
+            0.56
+          ],
+          "surfaceFinish": "natural_grain"
+        }
+      ]
+    ],
+    "buffers": [
+      "f24924e1",
+      "e9487285",
+      "5a0c31e5",
+      "6992d41d",
+      "57db1bd5",
+      "658a7445"
+    ],
+    "gesture": {
+      "active": false,
+      "visible": false,
+      "samples": 0,
+      "points": [],
+      "segmentCount": 0,
+      "newChildren": 0,
+      "totalChildren": 0,
+      "triangles": 0,
+      "host": null,
+      "code": null,
+      "previewStale": false,
+      "captured": false
+    },
+    "active": "false",
+    "status": "已撤销上一步",
+    "camera": [
+      5.329341540427156,
+      4.88410370117742,
+      6.610433256875991
+    ],
+    "target": [
+      -1.1869823375461408,
+      1.2499999999999998,
+      -1.4723146302255015
+    ],
+    "ghostTris": null,
+    "gl": 0,
+    "gpu": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+    "renderFrames": [
+      {
+        "t": 14915.799999999814,
+        "cpuMs": 37.30000000074506,
+        "n": 50,
+        "visible": true,
+        "triangles": 600,
+        "rev": 12
+      },
+      {
+        "t": 15051.699999999255,
+        "cpuMs": 6.5,
+        "n": 50,
+        "visible": true,
+        "triangles": 600,
+        "rev": 12
+      },
+      {
+        "t": 15144.199999999255,
+        "cpuMs": 10,
+        "n": 65,
+        "visible": true,
+        "triangles": 780,
+        "rev": 12
+      },
+      {
+        "t": 15291.799999999814,
+        "cpuMs": 7.7999999998137355,
+        "n": 80,
+        "visible": true,
+        "triangles": 960,
+        "rev": 12
+      },
+      {
+        "t": 15446,
+        "cpuMs": 17.300000000745058,
+        "n": 95,
+        "visible": true,
+        "triangles": 1140,
+        "rev": 12
+      }
+    ],
+    "inputs": [
+      {
+        "type": "pointermove",
+        "t": 11704.799999999814,
+        "buttons": 0,
+        "x": 55,
+        "y": 96.38999938964844,
+        "key": null,
+        "rev": 7
+      },
+      {
+        "type": "pointerdown",
+        "t": 11712.199999999255,
+        "buttons": 1,
+        "x": 55,
+        "y": 96.38999938964844,
+        "key": null,
+        "rev": 7
+      },
+      {
+        "type": "pointerup",
+        "t": 11716.399999999441,
+        "buttons": 0,
+        "x": 55,
+        "y": 96.38999938964844,
+        "key": null,
+        "rev": 7
+      },
+      {
+        "type": "pointermove",
+        "t": 13386.099999999627,
+        "buttons": 0,
+        "x": 114,
+        "y": 96.38999938964844,
+        "key": null,
+        "rev": 10
+      },
+      {
+        "type": "pointerdown",
+        "t": 13386.299999999814,
+        "buttons": 1,
+        "x": 114,
+        "y": 96.38999938964844,
+        "key": null,
+        "rev": 10
+      },
+      {
+        "type": "pointerup",
+        "t": 13387.199999999255,
+        "buttons": 0,
+        "x": 114,
+        "y": 96.38999938964844,
+        "key": null,
+        "rev": 10
+      },
+      {
+        "type": "pointermove",
+        "t": 13557.299999999814,
+        "buttons": 0,
+        "x": 727,
+        "y": 763,
+        "key": null,
+        "rev": 10
+      },
+      {
+        "type": "pointerdown",
+        "t": 13561.5,
+        "buttons": 1,
+        "x": 727,
+        "y": 763,
+        "key": null,
+        "rev": 10
+      },
+      {
+        "type": "pointerup",
+        "t": 13562.199999999255,
+        "buttons": 0,
+        "x": 727,
+        "y": 763,
+        "key": null,
+        "rev": 10
+      },
+      {
+        "type": "pointermove",
+        "t": 13674.299999999814,
+        "buttons": 0,
+        "x": 500,
+        "y": 414,
+        "key": null,
+        "rev": 10
+      },
+      {
+        "type": "pointerdown",
+        "t": 13686.599999999627,
+        "buttons": 1,
+        "x": 500,
+        "y": 414,
+        "key": null,
+        "rev": 10
+      },
+      {
+        "type": "pointermove",
+        "t": 13702.799999999814,
+        "buttons": 1,
+        "x": 521,
+        "y": 418,
+        "key": null,
+        "rev": 10
+      },
+      {
+        "type": "pointerup",
+        "t": 13774,
+        "buttons": 0,
+        "x": 565,
+        "y": 426,
+        "key": null,
+        "rev": 10
+      },
+      {
+        "type": "keydown",
+        "t": 13937.399999999441,
+        "buttons": null,
+        "x": null,
+        "y": null,
+        "key": "ControlLeft",
+        "rev": 11
+      },
+      {
+        "type": "keydown",
+        "t": 13941.799999999814,
+        "buttons": null,
+        "x": null,
+        "y": null,
+        "key": "KeyZ",
+        "rev": 11
+      },
+      {
+        "type": "keyup",
+        "t": 14069.5,
+        "buttons": null,
+        "x": null,
+        "y": null,
+        "key": "KeyZ",
+        "rev": 12
+      },
+      {
+        "type": "keyup",
+        "t": 14075.899999999441,
+        "buttons": null,
+        "x": null,
+        "y": null,
+        "key": "ControlLeft",
+        "rev": 12
+      },
+      {
+        "type": "pointermove",
+        "t": 14154.699999999255,
+        "buttons": 1,
+        "x": 1120,
+        "y": 470,
+        "key": null,
+        "rev": 12
+      },
+      {
+        "type": "pointermove",
+        "t": 14450,
+        "buttons": 1,
+        "x": 808,
+        "y": 721,
+        "key": null,
+        "rev": 12
+      },
+      {
+        "type": "pointerdown",
+        "t": 14453.299999999814,
+        "buttons": 1,
+        "x": 808,
+        "y": 721,
+        "key": null,
+        "rev": 12
+      },
+      {
+        "type": "pointerup",
+        "t": 14460.599999999627,
+        "buttons": 0,
+        "x": 808,
+        "y": 721,
+        "key": null,
+        "rev": 12
+      },
+      {
+        "type": "pointermove",
+        "t": 14738.099999999627,
+        "buttons": 0,
+        "x": 273.3292541503906,
+        "y": 569.8026123046875,
+        "key": null,
+        "rev": 12
+      },
+      {
+        "type": "pointerdown",
+        "t": 14748,
+        "buttons": 1,
+        "x": 273.3292541503906,
+        "y": 569.8026123046875,
+        "key": null,
+        "rev": 12
+      },
+      {
+        "type": "pointermove",
+        "t": 14828.399999999441,
+        "buttons": 1,
+        "x": 456.66461181640625,
+        "y": 569.8026123046875,
+        "key": null,
+        "rev": 12
+      },
+      {
+        "type": "keydown",
+        "t": 15006,
+        "buttons": null,
+        "x": null,
+        "y": null,
+        "key": "KeyW",
+        "rev": 12
+      },
+      {
+        "type": "keyup",
+        "t": 15447.699999999255,
+        "buttons": null,
+        "x": null,
+        "y": null,
+        "key": "KeyW",
+        "rev": 12
+      },
+      {
+        "type": "pointerup",
+        "t": 15695.699999999255,
+        "buttons": 0,
+        "x": 456.66461181640625,
+        "y": 569.8026123046875,
+        "key": null,
+        "rev": 12
+      },
+      {
+        "type": "keydown",
+        "t": 16150.5,
+        "buttons": null,
+        "x": null,
+        "y": null,
+        "key": "Escape",
+        "rev": 13
+      },
+      {
+        "type": "keyup",
+        "t": 16253.299999999814,
+        "buttons": null,
+        "x": null,
+        "y": null,
+        "key": "Escape",
+        "rev": 13
+      },
+      {
+        "type": "keydown",
+        "t": 16259.599999999627,
+        "buttons": null,
+        "x": null,
+        "y": null,
+        "key": "ControlLeft",
+        "rev": 13
+      },
+      {
+        "type": "keydown",
+        "t": 16261.699999999255,
+        "buttons": null,
+        "x": null,
+        "y": null,
+        "key": "KeyZ",
+        "rev": 13
+      },
+      {
+        "type": "keyup",
+        "t": 16300.799999999814,
+        "buttons": null,
+        "x": null,
+        "y": null,
+        "key": "KeyZ",
+        "rev": 14
+      },
+      {
+        "type": "keyup",
+        "t": 16306.299999999814,
+        "buttons": null,
+        "x": null,
+        "y": null,
+        "key": "ControlLeft",
+        "rev": 14
+      }
+    ]
+  },
+  "complete": true
+}
