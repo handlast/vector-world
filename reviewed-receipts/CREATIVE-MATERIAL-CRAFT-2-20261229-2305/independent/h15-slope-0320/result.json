@@ -1,0 +1,146 @@
+{
+  "fixture": "Synthetic 4m-wide real indexed triangle mesh at 0%/+10%/-10% slopes; no production terrain or browser mutation; current plane drawing is intentional",
+  "specs": [
+    {
+      "id": "creative_corner/diagnostic/1",
+      "role": "concrete",
+      "widthM": 4,
+      "height": 1.2,
+      "depthM": 0.2,
+      "origin": [
+        0,
+        0
+      ],
+      "baseY": 0.18,
+      "yawRad": 0,
+      "construction": "solid"
+    }
+  ],
+  "children": 1,
+  "triangles": 12,
+  "results": [
+    {
+      "slope": 0,
+      "samples": [
+        {
+          "x": -1.99,
+          "groundY": 0.18000000715255737,
+          "wallBottomY": 0.18000000715255737,
+          "gap": 0,
+          "normalY": 1
+        },
+        {
+          "x": -1,
+          "groundY": 0.18000000715255737,
+          "wallBottomY": 0.18000000715255737,
+          "gap": 0,
+          "normalY": 1
+        },
+        {
+          "x": 0,
+          "groundY": 0.18000000715255737,
+          "wallBottomY": 0.18000000715255737,
+          "gap": 0,
+          "normalY": 1
+        },
+        {
+          "x": 1,
+          "groundY": 0.18000000715255737,
+          "wallBottomY": 0.18000000715255737,
+          "gap": 0,
+          "normalY": 1
+        },
+        {
+          "x": 1.99,
+          "groundY": 0.18000000715255737,
+          "wallBottomY": 0.18000000715255737,
+          "gap": 0,
+          "normalY": 1
+        }
+      ]
+    },
+    {
+      "slope": 0.1,
+      "samples": [
+        {
+          "x": -1.99,
+          "groundY": 0.18100000709295294,
+          "wallBottomY": 0.18000000715255737,
+          "gap": -0.001,
+          "normalY": 0.9950371907972053
+        },
+        {
+          "x": -1,
+          "groundY": 0.2800000011920929,
+          "wallBottomY": 0.18000000715255737,
+          "gap": -0.1,
+          "normalY": 0.9950371907972053
+        },
+        {
+          "x": 0,
+          "groundY": 0.3799999952316284,
+          "wallBottomY": 0.18000000715255737,
+          "gap": -0.2,
+          "normalY": 0.9950371907972053
+        },
+        {
+          "x": 1,
+          "groundY": 0.47999998927116394,
+          "wallBottomY": 0.18000000715255737,
+          "gap": -0.3,
+          "normalY": 0.9950371907972053
+        },
+        {
+          "x": 1.99,
+          "groundY": 0.5789999833703039,
+          "wallBottomY": 0.18000000715255737,
+          "gap": -0.399,
+          "normalY": 0.9950371907972053
+        }
+      ]
+    },
+    {
+      "slope": -0.1,
+      "samples": [
+        {
+          "x": -1.99,
+          "groundY": 0.17900000713765607,
+          "wallBottomY": 0.18000000715255737,
+          "gap": 0.001,
+          "normalY": 0.9950371900631851
+        },
+        {
+          "x": -1,
+          "groundY": 0.08000000566244125,
+          "wallBottomY": 0.18000000715255737,
+          "gap": 0.1,
+          "normalY": 0.9950371900631851
+        },
+        {
+          "x": 0,
+          "groundY": -0.019999995827674866,
+          "wallBottomY": 0.18000000715255737,
+          "gap": 0.2,
+          "normalY": 0.9950371900631851
+        },
+        {
+          "x": 1,
+          "groundY": -0.11999999731779099,
+          "wallBottomY": 0.18000000715255737,
+          "gap": 0.3,
+          "normalY": 0.9950371900631851
+        },
+        {
+          "x": 1.99,
+          "groundY": -0.2189999987930058,
+          "wallBottomY": 0.18000000715255737,
+          "gap": 0.399,
+          "normalY": 0.9950371900631851
+        }
+      ]
+    }
+  ],
+  "xyzRejection": "INVALID_POINT_2D",
+  "boardRevision": 0,
+  "boardCount": 0
+}
