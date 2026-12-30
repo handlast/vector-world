@@ -1,0 +1,33 @@
+From 987eace1d053113a870d302c241c22b37e144032 Mon Sep 17 00:00:00 2001
+From: Vector World Worker <worker@vector-world.local>
+Date: Wed, 30 Dec 2026 14:19:07 +0000
+Subject: [PATCH 4/5] test(stroke_fit): add raw narrow crossover regression
+ tests (0.005..0.15m) to stroke_r7
+
+---
+ tools/creative_corner_stroke_fit/stroke_r7.test.mjs | 12 ++++++++++++
+ 1 file changed, 12 insertions(+)
+
+diff --git a/tools/creative_corner_stroke_fit/stroke_r7.test.mjs b/tools/creative_corner_stroke_fit/stroke_r7.test.mjs
+index ce1f773..b93dbc2 100644
+--- a/tools/creative_corner_stroke_fit/stroke_r7.test.mjs
++++ b/tools/creative_corner_stroke_fit/stroke_r7.test.mjs
+@@ -135,3 +135,15 @@ test('R7-ABLATION: all R6 counterexamples resolved in single pass (ms timing)',
+     elapsedMs: Number(elapsedMs.toFixed(3)),
+   }));
+ });
++
++test('R7-N04: raw narrow crossovers z=0.005..0.15m rejected pre-simplification across fit, sample, and budget', () => {
++  for (const z of [0.005, 0.01, 0.02, 0.03, 0.04, 0.05, 0.06, 0.08, 0.1, 0.15]) {
++    const raw = [[0, 0], [5, 0], [3, z], [4, -z], [1, z]];
++    const fit = fitStroke(raw);
++    assert.equal(fit.geometry.rejected, true, `expected rejected=true at z=${z}`);
++    assert.equal(fit.geometry.selfIntersecting, true, `expected selfIntersecting=true at z=${z}`);
++    assert.equal(fit.reason, 'SELF_INTERSECTION', `expected SELF_INTERSECTION at z=${z}`);
++    assert.throws(() => sampleFittedGeometry(fit), (e) => e.code === 'FIT_REJECTED');
++    assert.throws(() => planBrickWallBudget(fit), (e) => e.code === 'FIT_REJECTED');
++  }
++});
+-- 
+2.39.5
+

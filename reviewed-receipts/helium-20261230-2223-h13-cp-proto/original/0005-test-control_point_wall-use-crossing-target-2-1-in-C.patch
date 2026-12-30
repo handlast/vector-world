@@ -1,0 +1,26 @@
+From 6c2376ce794c165a6546ab48cc5dee38f0f0a861 Mon Sep 17 00:00:00 2001
+From: Vector World Worker <worker@vector-world.local>
+Date: Wed, 30 Dec 2026 14:19:27 +0000
+Subject: [PATCH 5/5] test(control_point_wall): use crossing target [2,-1] in
+ CP-N05 self-intersection test
+
+---
+ tools/creative_corner_stroke_fit/control_point_wall.test.mjs | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/tools/creative_corner_stroke_fit/control_point_wall.test.mjs b/tools/creative_corner_stroke_fit/control_point_wall.test.mjs
+index 4d1b905..6a77531 100644
+--- a/tools/creative_corner_stroke_fit/control_point_wall.test.mjs
++++ b/tools/creative_corner_stroke_fit/control_point_wall.test.mjs
+@@ -146,7 +146,7 @@ test('CP-N04: segment shorter than MIN_CONTROL_SEG_M (0.05m) rejected on create'
+ test('CP-N05: moveControlPoint creating self-intersection rejected and original untouched', () => {
+   const w = createControlPointWall({ id: 'w/s', points: [[0, 0], [4, 0], [4, 4], [0, 4]] });
+   assert.throws(
+-    () => moveControlPoint(w, 3, [5, -1]),
++    () => moveControlPoint(w, 3, [2, -1]),
+     (e) => e.code === 'SELF_INTERSECTION'
+   );
+   assert.deepEqual(w.points[3], [0, 4]);
+-- 
+2.39.5
+

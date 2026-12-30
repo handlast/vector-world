@@ -1,0 +1,57 @@
+VW-613 / VW-680 / H13 (Option A vs Option B Control-Point Centerline Prototype)
+Generated: 2026-12-30 (isolated local workspace; zero git push, zero main/branch changes)
+Aligned Brief: handlast/agent-briefs batches/tiny-glade-control-point-architecture-20261230-2156.md
+(NO heuristic threshold stacking; preserves all verified R7 fixes; stops blind R8+)
+
+Remote Anchors (Read-Only Scan):
+- handlast/agent-briefs main: 7c2784242172ec5142fa99fc3f8a90d2d5b7efe7
+- handlast/vector-world main (untouched): c24d267347167d932f0bc8b84139ff7ddfd53852
+- handlast/vector-world archive/verified-tools: 53909cc9ac630f82d644254a62215935236ad707
+- Playable FPS trial (separate, untouched): 27e92b3a65f5cc31b84a2fb2b2bb34dd2f8935aa
+
+Replay Base & Tree Verification (Exact Match to R7 Receipt):
+- Base commit: 2718c6a444d1bfd3b6842dbe12eb043bb3746faa
+- BASE_TREE: ceafcb29a61ac9eccc6ffd086b067e84b32c5b6f (matches helium-20261230-2152-stroke-r7/INDEPENDENT.md)
+- HEAD_TREE: 3b3ef80be0b509f79c951701e071d871f2218d87
+- REPLAY_TREE (git am): 3b3ef80be0b509f79c951701e071d871f2218d87 -> TREE_MATCH=OK
+- REV_TREE (git apply -R --index): ceafcb29a61ac9eccc6ffd086b067e84b32c5b6f -> ROUNDTRIP_INDEX_MATCH=OK
+
+Patches (5 standalone .patch files):
+1. 0001-fix-stroke_fit-check-raw-active-path-topology-before.patch (1846 B)
+   SHA256: 724e1d826e2b5cd785dbf6209f6f3fde97956fdb90ac4de26ad2756977ef7aa7
+2. 0002-feat-control_point_wall-add-editable-control-point-c.patch (10001 B)
+   SHA256: 1cdaef8b000f831e26f699f8cb409f6f88c37023809d0cf49a8b86382765b288
+3. 0003-test-control_point_wall-add-10-pos-12-neg-and-A-vs-B.patch (10738 B)
+   SHA256: a97b077e3fe9279d223b8d4dd64769b9a0da4c20be94a8164567d4c90e2d716d
+4. 0004-test-stroke_fit-add-raw-narrow-crossover-regression-.patch (1579 B)
+   SHA256: 806149098391e83aada232673e5e3cd9c1fed6aeb659647861bf9f2187d47873
+5. 0005-test-control_point_wall-use-crossing-target-2-1-in-C.patch (1199 B)
+   SHA256: ec551708623069a27b6dd7ac1a1accaebeb474984c0a20f4a54a422dd5016c3f
+
+What Was Delivered:
+1. Option A minimal guard (resolves R7 independent review REVISE item):
+   - stroke_fit.mjs now checks hasPolylineSelfIntersection(cleanPoints) BEFORE simplifyDP
+     in the polyline fallback branch. Raw narrow crossovers [0,0],[5,0],[3,z],[4,-z],[1,z]
+     for z=0.005/0.01/0.02/0.03/0.04/0.05/0.06/0.08/0.10/0.15m are all rejected with
+     reason='SELF_INTERSECTION', selfIntersecting=true, rawSelfIntersecting=true.
+   - Multi-loop arcs keep reason='MULTI_LOOP_DETECTED' (preserving R4 compatibility).
+2. Option B prototype (editable control-point wall centerline):
+   - New module tools/creative_corner_stroke_fit/control_point_wall.mjs:
+     createControlPointWall, wallToSegments, moveControlPoint, insertControlPoint,
+     removeControlPoint, setWallClosed, evaluateWallSuggestion.
+   - Immutable edits preserve id/role/construction/height/depthM/baseY/seed and reject
+     any edit violating MIN_CONTROL_SEG_M (0.05m) or pre-simplification self-intersection.
+   - evaluateWallSuggestion separates intentional slight closed-loop overdraw (361deg ->
+     status='suggest_close', requiresConfirmation=true, zero silent write) from illegal
+     self-intersections (raw narrow crossovers / bowtie -> status='rejected', zero write).
+3. Tests (10 positive, 12 negative, A-vs-B comparison, raw narrow crossover regression):
+   - control_point_wall.test.mjs + stroke_r7.test.mjs + stroke_fit.test.mjs +
+     stroke_r5.test.mjs + stroke_r6.test.mjs: 71/71 PASS, 0 FAIL, duration_ms=1807.978277
+
+Honest WAIT_INPUT / Out-of-Scope Boundaries:
+- Full live consumer tests (planGesture, ManualPartTransactionPort, derivePanelFamily on
+  private b80bae644 / 27e92b3a working tree) require Sol independent replay; Node tests
+  above used minimal stubs for pure CPU execution.
+- Actual first-person browser playtesting, mouse drag-feel comparison (Option A vs B),
+  live 256/1024 inventory, and hardware GPU/WebGL2 screenshots remain WAIT_INPUT.
+- Excluded/paused tasks untouched: VW-088, VW-100..103, VW-039, VW-017/031/032/037/053/059.

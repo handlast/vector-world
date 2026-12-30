@@ -1,0 +1,1319 @@
+{
+  "arcs": [
+    {
+      "deg": 360,
+      "r": 0.5,
+      "rawSelf": false,
+      "kind": "circle",
+      "reason": "CIRCLE_FIT",
+      "rejected": false,
+      "raw": {
+        "children": 16,
+        "tri": 192,
+        "rev": 1
+      },
+      "sample": 14,
+      "sampleSelf": false,
+      "actual": {
+        "children": 13,
+        "tri": 156,
+        "rev": 1
+      },
+      "budget": "OK",
+      "budgetActual": {
+        "children": 12,
+        "tri": 144,
+        "rev": 1
+      }
+    },
+    {
+      "deg": 360,
+      "r": 2,
+      "rawSelf": false,
+      "kind": "circle",
+      "reason": "CIRCLE_FIT",
+      "rejected": false,
+      "raw": {
+        "children": 36,
+        "tri": 432,
+        "rev": 1
+      },
+      "sample": 52,
+      "sampleSelf": false,
+      "actual": {
+        "children": 51,
+        "tri": 612,
+        "rev": 1
+      },
+      "budget": "OK",
+      "budgetActual": {
+        "children": 16,
+        "tri": 192,
+        "rev": 1
+      }
+    },
+    {
+      "deg": 360,
+      "r": 4,
+      "rawSelf": false,
+      "kind": "circle",
+      "reason": "CIRCLE_FIT",
+      "rejected": false,
+      "raw": {
+        "children": 64,
+        "tri": 768,
+        "rev": 1
+      },
+      "sample": 102,
+      "sampleSelf": false,
+      "actual": {
+        "children": 64,
+        "tri": 768,
+        "rev": 1
+      },
+      "budget": "OK",
+      "budgetActual": {
+        "children": 23,
+        "tri": 276,
+        "rev": 1
+      }
+    },
+    {
+      "deg": 361,
+      "r": 0.5,
+      "rawSelf": true,
+      "kind": "circle",
+      "reason": "CIRCLE_FIT",
+      "rejected": false,
+      "raw": {
+        "error": "SELF_INTERSECTION",
+        "rev": 0
+      },
+      "sample": 14,
+      "sampleSelf": false,
+      "actual": {
+        "children": 13,
+        "tri": 156,
+        "rev": 1
+      },
+      "budget": "OK",
+      "budgetActual": {
+        "children": 12,
+        "tri": 144,
+        "rev": 1
+      }
+    },
+    {
+      "deg": 361,
+      "r": 2,
+      "rawSelf": true,
+      "kind": "circle",
+      "reason": "CIRCLE_FIT",
+      "rejected": false,
+      "raw": {
+        "error": "SELF_INTERSECTION",
+        "rev": 0
+      },
+      "sample": 52,
+      "sampleSelf": false,
+      "actual": {
+        "children": 51,
+        "tri": 612,
+        "rev": 1
+      },
+      "budget": "OK",
+      "budgetActual": {
+        "children": 16,
+        "tri": 192,
+        "rev": 1
+      }
+    },
+    {
+      "deg": 361,
+      "r": 4,
+      "rawSelf": true,
+      "kind": "circle",
+      "reason": "CIRCLE_FIT",
+      "rejected": false,
+      "raw": {
+        "error": "SELF_INTERSECTION",
+        "rev": 0
+      },
+      "sample": 102,
+      "sampleSelf": false,
+      "actual": {
+        "children": 64,
+        "tri": 768,
+        "rev": 1
+      },
+      "budget": "OK",
+      "budgetActual": {
+        "children": 23,
+        "tri": 276,
+        "rev": 1
+      }
+    },
+    {
+      "deg": 365,
+      "r": 0.5,
+      "rawSelf": true,
+      "kind": "polyline",
+      "reason": "SELF_INTERSECTION",
+      "rejected": true,
+      "raw": {
+        "error": "SELF_INTERSECTION",
+        "rev": 0
+      },
+      "sample": "FIT_REJECTED",
+      "budget": "FIT_REJECTED"
+    },
+    {
+      "deg": 365,
+      "r": 2,
+      "rawSelf": true,
+      "kind": "polyline",
+      "reason": "SELF_INTERSECTION",
+      "rejected": true,
+      "raw": {
+        "error": "SELF_INTERSECTION",
+        "rev": 0
+      },
+      "sample": "FIT_REJECTED",
+      "budget": "FIT_REJECTED"
+    },
+    {
+      "deg": 365,
+      "r": 4,
+      "rawSelf": true,
+      "kind": "polyline",
+      "reason": "SELF_INTERSECTION",
+      "rejected": true,
+      "raw": {
+        "error": "SELF_INTERSECTION",
+        "rev": 0
+      },
+      "sample": "FIT_REJECTED",
+      "budget": "FIT_REJECTED"
+    },
+    {
+      "deg": 370,
+      "r": 0.5,
+      "rawSelf": true,
+      "kind": "polyline",
+      "reason": "SELF_INTERSECTION",
+      "rejected": true,
+      "raw": {
+        "error": "SELF_INTERSECTION",
+        "rev": 0
+      },
+      "sample": "FIT_REJECTED",
+      "budget": "FIT_REJECTED"
+    },
+    {
+      "deg": 370,
+      "r": 2,
+      "rawSelf": true,
+      "kind": "polyline",
+      "reason": "SELF_INTERSECTION",
+      "rejected": true,
+      "raw": {
+        "error": "SELF_INTERSECTION",
+        "rev": 0
+      },
+      "sample": "FIT_REJECTED",
+      "budget": "FIT_REJECTED"
+    },
+    {
+      "deg": 370,
+      "r": 4,
+      "rawSelf": true,
+      "kind": "polyline",
+      "reason": "SELF_INTERSECTION",
+      "rejected": true,
+      "raw": {
+        "error": "SELF_INTERSECTION",
+        "rev": 0
+      },
+      "sample": "FIT_REJECTED",
+      "budget": "FIT_REJECTED"
+    },
+    {
+      "deg": 375,
+      "r": 0.5,
+      "rawSelf": true,
+      "kind": "polyline",
+      "reason": "SELF_INTERSECTION",
+      "rejected": true,
+      "raw": {
+        "error": "SELF_INTERSECTION",
+        "rev": 0
+      },
+      "sample": "FIT_REJECTED",
+      "budget": "FIT_REJECTED"
+    },
+    {
+      "deg": 375,
+      "r": 2,
+      "rawSelf": true,
+      "kind": "polyline",
+      "reason": "SELF_INTERSECTION",
+      "rejected": true,
+      "raw": {
+        "error": "SELF_INTERSECTION",
+        "rev": 0
+      },
+      "sample": "FIT_REJECTED",
+      "budget": "FIT_REJECTED"
+    },
+    {
+      "deg": 375,
+      "r": 4,
+      "rawSelf": true,
+      "kind": "polyline",
+      "reason": "SELF_INTERSECTION",
+      "rejected": true,
+      "raw": {
+        "error": "SELF_INTERSECTION",
+        "rev": 0
+      },
+      "sample": "FIT_REJECTED",
+      "budget": "FIT_REJECTED"
+    },
+    {
+      "deg": 379,
+      "r": 0.5,
+      "rawSelf": true,
+      "kind": "polyline",
+      "reason": "SELF_INTERSECTION",
+      "rejected": true,
+      "raw": {
+        "error": "SELF_INTERSECTION",
+        "rev": 0
+      },
+      "sample": "FIT_REJECTED",
+      "budget": "FIT_REJECTED"
+    },
+    {
+      "deg": 379,
+      "r": 2,
+      "rawSelf": true,
+      "kind": "polyline",
+      "reason": "SELF_INTERSECTION",
+      "rejected": true,
+      "raw": {
+        "error": "SELF_INTERSECTION",
+        "rev": 0
+      },
+      "sample": "FIT_REJECTED",
+      "budget": "FIT_REJECTED"
+    },
+    {
+      "deg": 379,
+      "r": 4,
+      "rawSelf": true,
+      "kind": "polyline",
+      "reason": "SELF_INTERSECTION",
+      "rejected": true,
+      "raw": {
+        "error": "SELF_INTERSECTION",
+        "rev": 0
+      },
+      "sample": "FIT_REJECTED",
+      "budget": "FIT_REJECTED"
+    },
+    {
+      "deg": 380,
+      "r": 0.5,
+      "rawSelf": true,
+      "kind": "polyline",
+      "reason": "MULTI_LOOP_DETECTED",
+      "rejected": true,
+      "raw": {
+        "error": "SELF_INTERSECTION",
+        "rev": 0
+      },
+      "sample": "FIT_REJECTED",
+      "budget": "FIT_REJECTED"
+    },
+    {
+      "deg": 380,
+      "r": 2,
+      "rawSelf": true,
+      "kind": "polyline",
+      "reason": "MULTI_LOOP_DETECTED",
+      "rejected": true,
+      "raw": {
+        "error": "SELF_INTERSECTION",
+        "rev": 0
+      },
+      "sample": "FIT_REJECTED",
+      "budget": "FIT_REJECTED"
+    },
+    {
+      "deg": 380,
+      "r": 4,
+      "rawSelf": true,
+      "kind": "polyline",
+      "reason": "MULTI_LOOP_DETECTED",
+      "rejected": true,
+      "raw": {
+        "error": "SELF_INTERSECTION",
+        "rev": 0
+      },
+      "sample": "FIT_REJECTED",
+      "budget": "FIT_REJECTED"
+    },
+    {
+      "deg": 381,
+      "r": 0.5,
+      "rawSelf": true,
+      "kind": "polyline",
+      "reason": "MULTI_LOOP_DETECTED",
+      "rejected": true,
+      "raw": {
+        "error": "SELF_INTERSECTION",
+        "rev": 0
+      },
+      "sample": "FIT_REJECTED",
+      "budget": "FIT_REJECTED"
+    },
+    {
+      "deg": 381,
+      "r": 2,
+      "rawSelf": true,
+      "kind": "polyline",
+      "reason": "MULTI_LOOP_DETECTED",
+      "rejected": true,
+      "raw": {
+        "error": "SELF_INTERSECTION",
+        "rev": 0
+      },
+      "sample": "FIT_REJECTED",
+      "budget": "FIT_REJECTED"
+    },
+    {
+      "deg": 381,
+      "r": 4,
+      "rawSelf": true,
+      "kind": "polyline",
+      "reason": "MULTI_LOOP_DETECTED",
+      "rejected": true,
+      "raw": {
+        "error": "SELF_INTERSECTION",
+        "rev": 0
+      },
+      "sample": "FIT_REJECTED",
+      "budget": "FIT_REJECTED"
+    },
+    {
+      "deg": 385,
+      "r": 0.5,
+      "rawSelf": true,
+      "kind": "polyline",
+      "reason": "MULTI_LOOP_DETECTED",
+      "rejected": true,
+      "raw": {
+        "error": "SELF_INTERSECTION",
+        "rev": 0
+      },
+      "sample": "FIT_REJECTED",
+      "budget": "FIT_REJECTED"
+    },
+    {
+      "deg": 385,
+      "r": 2,
+      "rawSelf": true,
+      "kind": "polyline",
+      "reason": "MULTI_LOOP_DETECTED",
+      "rejected": true,
+      "raw": {
+        "error": "SELF_INTERSECTION",
+        "rev": 0
+      },
+      "sample": "FIT_REJECTED",
+      "budget": "FIT_REJECTED"
+    },
+    {
+      "deg": 385,
+      "r": 4,
+      "rawSelf": true,
+      "kind": "polyline",
+      "reason": "MULTI_LOOP_DETECTED",
+      "rejected": true,
+      "raw": {
+        "error": "SELF_INTERSECTION",
+        "rev": 0
+      },
+      "sample": "FIT_REJECTED",
+      "budget": "FIT_REJECTED"
+    },
+    {
+      "deg": 389,
+      "r": 0.5,
+      "rawSelf": true,
+      "kind": "polyline",
+      "reason": "MULTI_LOOP_DETECTED",
+      "rejected": true,
+      "raw": {
+        "error": "SELF_INTERSECTION",
+        "rev": 0
+      },
+      "sample": "FIT_REJECTED",
+      "budget": "FIT_REJECTED"
+    },
+    {
+      "deg": 389,
+      "r": 2,
+      "rawSelf": true,
+      "kind": "polyline",
+      "reason": "MULTI_LOOP_DETECTED",
+      "rejected": true,
+      "raw": {
+        "error": "SELF_INTERSECTION",
+        "rev": 0
+      },
+      "sample": "FIT_REJECTED",
+      "budget": "FIT_REJECTED"
+    },
+    {
+      "deg": 389,
+      "r": 4,
+      "rawSelf": true,
+      "kind": "polyline",
+      "reason": "MULTI_LOOP_DETECTED",
+      "rejected": true,
+      "raw": {
+        "error": "SELF_INTERSECTION",
+        "rev": 0
+      },
+      "sample": "FIT_REJECTED",
+      "budget": "FIT_REJECTED"
+    },
+    {
+      "deg": 390,
+      "r": 0.5,
+      "rawSelf": true,
+      "kind": "polyline",
+      "reason": "MULTI_LOOP_DETECTED",
+      "rejected": true,
+      "raw": {
+        "error": "SELF_INTERSECTION",
+        "rev": 0
+      },
+      "sample": "FIT_REJECTED",
+      "budget": "FIT_REJECTED"
+    },
+    {
+      "deg": 390,
+      "r": 2,
+      "rawSelf": true,
+      "kind": "polyline",
+      "reason": "MULTI_LOOP_DETECTED",
+      "rejected": true,
+      "raw": {
+        "error": "SELF_INTERSECTION",
+        "rev": 0
+      },
+      "sample": "FIT_REJECTED",
+      "budget": "FIT_REJECTED"
+    },
+    {
+      "deg": 390,
+      "r": 4,
+      "rawSelf": true,
+      "kind": "polyline",
+      "reason": "MULTI_LOOP_DETECTED",
+      "rejected": true,
+      "raw": {
+        "error": "SELF_INTERSECTION",
+        "rev": 0
+      },
+      "sample": "FIT_REJECTED",
+      "budget": "FIT_REJECTED"
+    }
+  ],
+  "rotations": [
+    {
+      "z": 0.04,
+      "a": 0,
+      "rawSelf": false,
+      "kind": "polyline",
+      "reason": "SHARP_CORNER_DETECTED",
+      "rejected": false,
+      "raw": {
+        "children": 3,
+        "tri": 36,
+        "rev": 1
+      },
+      "sample": 4,
+      "sampleSelf": false,
+      "actual": {
+        "children": 3,
+        "tri": 36,
+        "rev": 1
+      },
+      "budget": "OK",
+      "budgetActual": {
+        "children": 3,
+        "tri": 36,
+        "rev": 1
+      }
+    },
+    {
+      "z": 0.04,
+      "a": 37,
+      "rawSelf": false,
+      "kind": "polyline",
+      "reason": "SHARP_CORNER_DETECTED",
+      "rejected": false,
+      "raw": {
+        "children": 3,
+        "tri": 36,
+        "rev": 1
+      },
+      "sample": 4,
+      "sampleSelf": false,
+      "actual": {
+        "children": 3,
+        "tri": 36,
+        "rev": 1
+      },
+      "budget": "OK",
+      "budgetActual": {
+        "children": 3,
+        "tri": 36,
+        "rev": 1
+      }
+    },
+    {
+      "z": 0.04,
+      "a": 90,
+      "rawSelf": false,
+      "kind": "polyline",
+      "reason": "SHARP_CORNER_DETECTED",
+      "rejected": false,
+      "raw": {
+        "children": 3,
+        "tri": 36,
+        "rev": 1
+      },
+      "sample": 4,
+      "sampleSelf": false,
+      "actual": {
+        "children": 3,
+        "tri": 36,
+        "rev": 1
+      },
+      "budget": "OK",
+      "budgetActual": {
+        "children": 3,
+        "tri": 36,
+        "rev": 1
+      }
+    },
+    {
+      "z": 0.04,
+      "a": 135,
+      "rawSelf": false,
+      "kind": "polyline",
+      "reason": "SHARP_CORNER_DETECTED",
+      "rejected": false,
+      "raw": {
+        "children": 3,
+        "tri": 36,
+        "rev": 1
+      },
+      "sample": 4,
+      "sampleSelf": false,
+      "actual": {
+        "children": 3,
+        "tri": 36,
+        "rev": 1
+      },
+      "budget": "OK",
+      "budgetActual": {
+        "children": 3,
+        "tri": 36,
+        "rev": 1
+      }
+    },
+    {
+      "z": 0.04,
+      "a": -90,
+      "rawSelf": false,
+      "kind": "polyline",
+      "reason": "SHARP_CORNER_DETECTED",
+      "rejected": false,
+      "raw": {
+        "children": 3,
+        "tri": 36,
+        "rev": 1
+      },
+      "sample": 4,
+      "sampleSelf": false,
+      "actual": {
+        "children": 3,
+        "tri": 36,
+        "rev": 1
+      },
+      "budget": "OK",
+      "budgetActual": {
+        "children": 3,
+        "tri": 36,
+        "rev": 1
+      }
+    },
+    {
+      "z": 0.045,
+      "a": 0,
+      "rawSelf": false,
+      "kind": "polyline",
+      "reason": "SHARP_CORNER_DETECTED",
+      "rejected": false,
+      "raw": {
+        "children": 3,
+        "tri": 36,
+        "rev": 1
+      },
+      "sample": 4,
+      "sampleSelf": false,
+      "actual": {
+        "children": 3,
+        "tri": 36,
+        "rev": 1
+      },
+      "budget": "OK",
+      "budgetActual": {
+        "children": 3,
+        "tri": 36,
+        "rev": 1
+      }
+    },
+    {
+      "z": 0.045,
+      "a": 37,
+      "rawSelf": false,
+      "kind": "polyline",
+      "reason": "SHARP_CORNER_DETECTED",
+      "rejected": false,
+      "raw": {
+        "children": 3,
+        "tri": 36,
+        "rev": 1
+      },
+      "sample": 4,
+      "sampleSelf": false,
+      "actual": {
+        "children": 3,
+        "tri": 36,
+        "rev": 1
+      },
+      "budget": "OK",
+      "budgetActual": {
+        "children": 3,
+        "tri": 36,
+        "rev": 1
+      }
+    },
+    {
+      "z": 0.045,
+      "a": 90,
+      "rawSelf": false,
+      "kind": "polyline",
+      "reason": "SHARP_CORNER_DETECTED",
+      "rejected": false,
+      "raw": {
+        "children": 3,
+        "tri": 36,
+        "rev": 1
+      },
+      "sample": 4,
+      "sampleSelf": false,
+      "actual": {
+        "children": 3,
+        "tri": 36,
+        "rev": 1
+      },
+      "budget": "OK",
+      "budgetActual": {
+        "children": 3,
+        "tri": 36,
+        "rev": 1
+      }
+    },
+    {
+      "z": 0.045,
+      "a": 135,
+      "rawSelf": false,
+      "kind": "polyline",
+      "reason": "SHARP_CORNER_DETECTED",
+      "rejected": false,
+      "raw": {
+        "children": 3,
+        "tri": 36,
+        "rev": 1
+      },
+      "sample": 4,
+      "sampleSelf": false,
+      "actual": {
+        "children": 3,
+        "tri": 36,
+        "rev": 1
+      },
+      "budget": "OK",
+      "budgetActual": {
+        "children": 3,
+        "tri": 36,
+        "rev": 1
+      }
+    },
+    {
+      "z": 0.045,
+      "a": -90,
+      "rawSelf": false,
+      "kind": "polyline",
+      "reason": "SHARP_CORNER_DETECTED",
+      "rejected": false,
+      "raw": {
+        "children": 3,
+        "tri": 36,
+        "rev": 1
+      },
+      "sample": 4,
+      "sampleSelf": false,
+      "actual": {
+        "children": 3,
+        "tri": 36,
+        "rev": 1
+      },
+      "budget": "OK",
+      "budgetActual": {
+        "children": 3,
+        "tri": 36,
+        "rev": 1
+      }
+    },
+    {
+      "z": 0.05,
+      "a": 0,
+      "rawSelf": false,
+      "kind": "polyline",
+      "reason": "SHARP_CORNER_DETECTED",
+      "rejected": false,
+      "raw": {
+        "children": 3,
+        "tri": 36,
+        "rev": 1
+      },
+      "sample": 4,
+      "sampleSelf": false,
+      "actual": {
+        "children": 3,
+        "tri": 36,
+        "rev": 1
+      },
+      "budget": "OK",
+      "budgetActual": {
+        "children": 3,
+        "tri": 36,
+        "rev": 1
+      }
+    },
+    {
+      "z": 0.05,
+      "a": 37,
+      "rawSelf": false,
+      "kind": "polyline",
+      "reason": "SHARP_CORNER_DETECTED",
+      "rejected": false,
+      "raw": {
+        "children": 3,
+        "tri": 36,
+        "rev": 1
+      },
+      "sample": 4,
+      "sampleSelf": false,
+      "actual": {
+        "children": 3,
+        "tri": 36,
+        "rev": 1
+      },
+      "budget": "OK",
+      "budgetActual": {
+        "children": 3,
+        "tri": 36,
+        "rev": 1
+      }
+    },
+    {
+      "z": 0.05,
+      "a": 90,
+      "rawSelf": false,
+      "kind": "polyline",
+      "reason": "SHARP_CORNER_DETECTED",
+      "rejected": false,
+      "raw": {
+        "children": 3,
+        "tri": 36,
+        "rev": 1
+      },
+      "sample": 4,
+      "sampleSelf": false,
+      "actual": {
+        "children": 3,
+        "tri": 36,
+        "rev": 1
+      },
+      "budget": "OK",
+      "budgetActual": {
+        "children": 3,
+        "tri": 36,
+        "rev": 1
+      }
+    },
+    {
+      "z": 0.05,
+      "a": 135,
+      "rawSelf": false,
+      "kind": "polyline",
+      "reason": "SHARP_CORNER_DETECTED",
+      "rejected": false,
+      "raw": {
+        "children": 3,
+        "tri": 36,
+        "rev": 1
+      },
+      "sample": 4,
+      "sampleSelf": false,
+      "actual": {
+        "children": 3,
+        "tri": 36,
+        "rev": 1
+      },
+      "budget": "OK",
+      "budgetActual": {
+        "children": 3,
+        "tri": 36,
+        "rev": 1
+      }
+    },
+    {
+      "z": 0.05,
+      "a": -90,
+      "rawSelf": false,
+      "kind": "polyline",
+      "reason": "SHARP_CORNER_DETECTED",
+      "rejected": false,
+      "raw": {
+        "children": 3,
+        "tri": 36,
+        "rev": 1
+      },
+      "sample": 4,
+      "sampleSelf": false,
+      "actual": {
+        "children": 3,
+        "tri": 36,
+        "rev": 1
+      },
+      "budget": "OK",
+      "budgetActual": {
+        "children": 3,
+        "tri": 36,
+        "rev": 1
+      }
+    },
+    {
+      "z": 0.06,
+      "a": 0,
+      "rawSelf": false,
+      "kind": "polyline",
+      "reason": "SHARP_CORNER_DETECTED",
+      "rejected": false,
+      "raw": {
+        "children": 3,
+        "tri": 36,
+        "rev": 1
+      },
+      "sample": 4,
+      "sampleSelf": false,
+      "actual": {
+        "children": 3,
+        "tri": 36,
+        "rev": 1
+      },
+      "budget": "OK",
+      "budgetActual": {
+        "children": 3,
+        "tri": 36,
+        "rev": 1
+      }
+    },
+    {
+      "z": 0.06,
+      "a": 37,
+      "rawSelf": false,
+      "kind": "polyline",
+      "reason": "SHARP_CORNER_DETECTED",
+      "rejected": false,
+      "raw": {
+        "children": 3,
+        "tri": 36,
+        "rev": 1
+      },
+      "sample": 4,
+      "sampleSelf": false,
+      "actual": {
+        "children": 3,
+        "tri": 36,
+        "rev": 1
+      },
+      "budget": "OK",
+      "budgetActual": {
+        "children": 3,
+        "tri": 36,
+        "rev": 1
+      }
+    },
+    {
+      "z": 0.06,
+      "a": 90,
+      "rawSelf": false,
+      "kind": "polyline",
+      "reason": "SHARP_CORNER_DETECTED",
+      "rejected": false,
+      "raw": {
+        "children": 3,
+        "tri": 36,
+        "rev": 1
+      },
+      "sample": 4,
+      "sampleSelf": false,
+      "actual": {
+        "children": 3,
+        "tri": 36,
+        "rev": 1
+      },
+      "budget": "OK",
+      "budgetActual": {
+        "children": 3,
+        "tri": 36,
+        "rev": 1
+      }
+    },
+    {
+      "z": 0.06,
+      "a": 135,
+      "rawSelf": false,
+      "kind": "polyline",
+      "reason": "SHARP_CORNER_DETECTED",
+      "rejected": false,
+      "raw": {
+        "children": 3,
+        "tri": 36,
+        "rev": 1
+      },
+      "sample": 4,
+      "sampleSelf": false,
+      "actual": {
+        "children": 3,
+        "tri": 36,
+        "rev": 1
+      },
+      "budget": "OK",
+      "budgetActual": {
+        "children": 3,
+        "tri": 36,
+        "rev": 1
+      }
+    },
+    {
+      "z": 0.06,
+      "a": -90,
+      "rawSelf": false,
+      "kind": "polyline",
+      "reason": "SHARP_CORNER_DETECTED",
+      "rejected": false,
+      "raw": {
+        "children": 3,
+        "tri": 36,
+        "rev": 1
+      },
+      "sample": 4,
+      "sampleSelf": false,
+      "actual": {
+        "children": 3,
+        "tri": 36,
+        "rev": 1
+      },
+      "budget": "OK",
+      "budgetActual": {
+        "children": 3,
+        "tri": 36,
+        "rev": 1
+      }
+    },
+    {
+      "z": 0.08,
+      "a": 0,
+      "rawSelf": false,
+      "kind": "polyline",
+      "reason": "SHARP_CORNER_DETECTED",
+      "rejected": false,
+      "raw": {
+        "children": 3,
+        "tri": 36,
+        "rev": 1
+      },
+      "sample": 4,
+      "sampleSelf": false,
+      "actual": {
+        "children": 3,
+        "tri": 36,
+        "rev": 1
+      },
+      "budget": "OK",
+      "budgetActual": {
+        "children": 3,
+        "tri": 36,
+        "rev": 1
+      }
+    },
+    {
+      "z": 0.08,
+      "a": 37,
+      "rawSelf": false,
+      "kind": "polyline",
+      "reason": "SHARP_CORNER_DETECTED",
+      "rejected": false,
+      "raw": {
+        "children": 3,
+        "tri": 36,
+        "rev": 1
+      },
+      "sample": 4,
+      "sampleSelf": false,
+      "actual": {
+        "children": 3,
+        "tri": 36,
+        "rev": 1
+      },
+      "budget": "OK",
+      "budgetActual": {
+        "children": 3,
+        "tri": 36,
+        "rev": 1
+      }
+    },
+    {
+      "z": 0.08,
+      "a": 90,
+      "rawSelf": false,
+      "kind": "polyline",
+      "reason": "SHARP_CORNER_DETECTED",
+      "rejected": false,
+      "raw": {
+        "children": 3,
+        "tri": 36,
+        "rev": 1
+      },
+      "sample": 4,
+      "sampleSelf": false,
+      "actual": {
+        "children": 3,
+        "tri": 36,
+        "rev": 1
+      },
+      "budget": "OK",
+      "budgetActual": {
+        "children": 3,
+        "tri": 36,
+        "rev": 1
+      }
+    },
+    {
+      "z": 0.08,
+      "a": 135,
+      "rawSelf": false,
+      "kind": "polyline",
+      "reason": "SHARP_CORNER_DETECTED",
+      "rejected": false,
+      "raw": {
+        "children": 3,
+        "tri": 36,
+        "rev": 1
+      },
+      "sample": 4,
+      "sampleSelf": false,
+      "actual": {
+        "children": 3,
+        "tri": 36,
+        "rev": 1
+      },
+      "budget": "OK",
+      "budgetActual": {
+        "children": 3,
+        "tri": 36,
+        "rev": 1
+      }
+    },
+    {
+      "z": 0.08,
+      "a": -90,
+      "rawSelf": false,
+      "kind": "polyline",
+      "reason": "SHARP_CORNER_DETECTED",
+      "rejected": false,
+      "raw": {
+        "children": 3,
+        "tri": 36,
+        "rev": 1
+      },
+      "sample": 4,
+      "sampleSelf": false,
+      "actual": {
+        "children": 3,
+        "tri": 36,
+        "rev": 1
+      },
+      "budget": "OK",
+      "budgetActual": {
+        "children": 3,
+        "tri": 36,
+        "rev": 1
+      }
+    }
+  ],
+  "crosses": [
+    {
+      "z": 0.005,
+      "rawSelf": true,
+      "kind": "polyline",
+      "reason": "SELF_INTERSECTION",
+      "rejected": true,
+      "raw": {
+        "error": "SELF_INTERSECTION",
+        "rev": 0
+      },
+      "sample": "FIT_REJECTED",
+      "budget": "FIT_REJECTED"
+    },
+    {
+      "z": 0.01,
+      "rawSelf": true,
+      "kind": "polyline",
+      "reason": "SELF_INTERSECTION",
+      "rejected": true,
+      "raw": {
+        "error": "SELF_INTERSECTION",
+        "rev": 0
+      },
+      "sample": "FIT_REJECTED",
+      "budget": "FIT_REJECTED"
+    },
+    {
+      "z": 0.02,
+      "rawSelf": true,
+      "kind": "polyline",
+      "reason": "SELF_INTERSECTION",
+      "rejected": true,
+      "raw": {
+        "error": "SELF_INTERSECTION",
+        "rev": 0
+      },
+      "sample": "FIT_REJECTED",
+      "budget": "FIT_REJECTED"
+    },
+    {
+      "z": 0.03,
+      "rawSelf": true,
+      "kind": "polyline",
+      "reason": "SELF_INTERSECTION",
+      "rejected": true,
+      "raw": {
+        "error": "SELF_INTERSECTION",
+        "rev": 0
+      },
+      "sample": "FIT_REJECTED",
+      "budget": "FIT_REJECTED"
+    },
+    {
+      "z": 0.04,
+      "rawSelf": true,
+      "kind": "polyline",
+      "reason": "SELF_INTERSECTION",
+      "rejected": true,
+      "raw": {
+        "error": "SELF_INTERSECTION",
+        "rev": 0
+      },
+      "sample": "FIT_REJECTED",
+      "budget": "FIT_REJECTED"
+    },
+    {
+      "z": 0.05,
+      "rawSelf": true,
+      "kind": "polyline",
+      "reason": "SELF_INTERSECTION",
+      "rejected": true,
+      "raw": {
+        "error": "SELF_INTERSECTION",
+        "rev": 0
+      },
+      "sample": "FIT_REJECTED",
+      "budget": "FIT_REJECTED"
+    },
+    {
+      "z": 0.06,
+      "rawSelf": true,
+      "kind": "polyline",
+      "reason": "SELF_INTERSECTION",
+      "rejected": true,
+      "raw": {
+        "error": "SELF_INTERSECTION",
+        "rev": 0
+      },
+      "sample": "FIT_REJECTED",
+      "budget": "FIT_REJECTED"
+    },
+    {
+      "z": 0.08,
+      "rawSelf": true,
+      "kind": "polyline",
+      "reason": "SELF_INTERSECTION",
+      "rejected": true,
+      "raw": {
+        "error": "SELF_INTERSECTION",
+        "rev": 0
+      },
+      "sample": "FIT_REJECTED",
+      "budget": "FIT_REJECTED"
+    },
+    {
+      "z": 0.1,
+      "rawSelf": true,
+      "kind": "polyline",
+      "reason": "SELF_INTERSECTION",
+      "rejected": true,
+      "raw": {
+        "error": "SELF_INTERSECTION",
+        "rev": 0
+      },
+      "sample": "FIT_REJECTED",
+      "budget": "FIT_REJECTED"
+    },
+    {
+      "z": 0.15,
+      "rawSelf": true,
+      "kind": "polyline",
+      "reason": "SELF_INTERSECTION",
+      "rejected": true,
+      "raw": {
+        "error": "SELF_INTERSECTION",
+        "rev": 0
+      },
+      "sample": "FIT_REJECTED",
+      "budget": "FIT_REJECTED"
+    }
+  ]
+}

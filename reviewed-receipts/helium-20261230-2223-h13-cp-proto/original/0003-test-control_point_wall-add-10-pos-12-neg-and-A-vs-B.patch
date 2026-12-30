@@ -1,0 +1,262 @@
+From 437acacb095ace75e840bfa3f397be2f5a579151 Mon Sep 17 00:00:00 2001
+From: Vector World Worker <worker@vector-world.local>
+Date: Wed, 30 Dec 2026 14:19:01 +0000
+Subject: [PATCH 3/5] test(control_point_wall): add 10 pos, 12 neg, and A-vs-B
+ comparison tests (ms timing)
+
+---
+ .../control_point_wall.test.mjs               | 242 ++++++++++++++++++
+ 1 file changed, 242 insertions(+)
+ create mode 100644 tools/creative_corner_stroke_fit/control_point_wall.test.mjs
+
+diff --git a/tools/creative_corner_stroke_fit/control_point_wall.test.mjs b/tools/creative_corner_stroke_fit/control_point_wall.test.mjs
+new file mode 100644
+index 0000000..4d1b905
+--- /dev/null
++++ b/tools/creative_corner_stroke_fit/control_point_wall.test.mjs
+@@ -0,0 +1,242 @@
++// VW-613 / VW-680 / H13 (Option A vs Option B prototype verification suite).
++// 10 positive cases, 12 negative cases, and ms-timed A-vs-B comparison.
++import assert from 'node:assert/strict';
++import test from 'node:test';
++import {
++  MIN_CONTROL_SEG_M,
++  createControlPointWall,
++  evaluateWallSuggestion,
++  insertControlPoint,
++  moveControlPoint,
++  removeControlPoint,
++  setWallClosed,
++  wallToSegments,
++} from './control_point_wall.mjs';
++import { fitStroke, sampleFittedGeometry } from './stroke_fit.mjs';
++
++function makeArc(cx, cz, r, a0, a1, n = 96) {
++  return Array.from({ length: n + 1 }, (_, i) => {
++    const a = a0 + ((a1 - a0) * i) / n;
++    return [cx + r * Math.cos(a), cz + r * Math.sin(a)];
++  });
++}
++
++// --- 10 POSITIVE CASES ---
++
++test('CP-P01: create straight control-point wall with stable id and exact length', () => {
++  const w = createControlPointWall({ id: 'w/1', points: [[0, 0], [8, 0]], role: 'brick', height: 2.4, depthM: 0.12, baseY: 0.18, seed: 42 });
++  const segs = wallToSegments(w);
++  assert.equal(segs.length, 1);
++  assert.equal(segs[0].id, 'w/1/seg-0');
++  assert.ok(Math.abs(segs[0].lengthM - 8) < 1e-9);
++  assert.equal(segs[0].role, 'brick');
++  assert.equal(segs[0].seed, 42);
++});
++
++test('CP-P02: create L-corner wall preserves 2 segments and exact corner vertex', () => {
++  const w = createControlPointWall({ id: 'w/L', points: [[0, 0], [4, 0], [4, 3]] });
++  const segs = wallToSegments(w);
++  assert.equal(segs.length, 2);
++  assert.deepEqual(segs[0].end, [4, 0]);
++  assert.deepEqual(segs[1].start, [4, 0]);
++});
++
++test('CP-P03: explicit setWallClosed(true) closes quad into 4 segments', () => {
++  const open = createControlPointWall({ id: 'w/q', points: [[0, 0], [4, 0], [4, 4], [0, 4]], closed: false });
++  assert.equal(wallToSegments(open).length, 3);
++  const closed = setWallClosed(open, true);
++  assert.equal(closed.closed, true);
++  assert.equal(wallToSegments(closed).length, 4);
++});
++
++test('CP-P04: moveControlPoint updates segment geometry while keeping id/role/seed/baseY', () => {
++  const w = createControlPointWall({ id: 'w/mv', points: [[0, 0], [4, 0]], role: 'wood', baseY: 0.18, seed: 7 });
++  const moved = moveControlPoint(w, 1, [4, 3]);
++  assert.equal(moved.id, 'w/mv');
++  assert.equal(moved.role, 'wood');
++  assert.equal(moved.baseY, 0.18);
++  assert.equal(moved.seed, 7);
++  assert.ok(Math.abs(wallToSegments(moved)[0].lengthM - 5) < 1e-9);
++});
++
++test('CP-P05: moveControlPoint leaves original wall completely immutable', () => {
++  const w = createControlPointWall({ id: 'w/imm', points: [[0, 0], [4, 0]] });
++  const moved = moveControlPoint(w, 1, [5, 2]);
++  assert.deepEqual(w.points[1], [4, 0]);
++  assert.deepEqual(moved.points[1], [5, 2]);
++});
++
++test('CP-P06: insertControlPoint splits 1 segment into 2 connected segments', () => {
++  const w = createControlPointWall({ id: 'w/ins', points: [[0, 0], [6, 0]] });
++  const split = insertControlPoint(w, 0, [3, 1.5]);
++  const segs = wallToSegments(split);
++  assert.equal(segs.length, 2);
++  assert.deepEqual(segs[0].end, [3, 1.5]);
++  assert.deepEqual(segs[1].start, [3, 1.5]);
++});
++
++test('CP-P07: removeControlPoint merges 2 segments into 1 valid segment', () => {
++  const w = createControlPointWall({ id: 'w/rem', points: [[0, 0], [3, 1.5], [6, 0]] });
++  const merged = removeControlPoint(w, 1);
++  const segs = wallToSegments(merged);
++  assert.equal(segs.length, 1);
++  assert.ok(Math.abs(segs[0].lengthM - 6) < 1e-9);
++});
++
++test('CP-P08: thin parallel returns 0.04..0.08m remain valid 4-point control walls (3 segments)', () => {
++  for (const z of [0.04, 0.045, 0.05, 0.055, 0.06, 0.07, 0.08]) {
++    const res = evaluateWallSuggestion([[0, 0], [5, 0], [3, z], [1, z]], { id: `w/ret-${z}` });
++    assert.equal(res.status, 'valid', `expected valid at z=${z}`);
++    assert.equal(res.segments.length, 3, `expected 3 segments at z=${z}`);
++    assert.deepEqual(res.proposedWall.points[2], [3, z]);
++  }
++});
++
++test('CP-P09: 361deg slight circle overdraw returns explicit suggest_close requiring confirmation', () => {
++  const arc361 = makeArc(0, 0, 2, 0, (361 * Math.PI) / 180, 96);
++  const res = evaluateWallSuggestion(arc361);
++  assert.equal(res.status, 'suggest_close');
++  assert.equal(res.requiresConfirmation, true);
++  assert.equal(res.proposedWall, null);
++  assert.equal(res.segments.length, 0);
++});
++
++test('CP-P10: evaluateWallSuggestion accepts clean straight stroke with jitter as 1 segment', () => {
++  const line = [[0, 0], [2, 0.006], [4, -0.005], [6, 0.004], [8, 0]];
++  const res = evaluateWallSuggestion(line, { id: 'w/line' });
++  assert.equal(res.status, 'valid');
++  assert.equal(res.segments.length, 1);
++  assert.ok(Math.abs(res.segments[0].lengthM - 8) < 1e-2);
++});
++
++// --- 12 NEGATIVE CASES ---
++
++test('CP-N01: raw narrow crossover z=0.005/0.01/0.02m rejected pre-simplification', () => {
++  for (const z of [0.005, 0.01, 0.02]) {
++    const res = evaluateWallSuggestion([[0, 0], [5, 0], [3, z], [4, -z], [1, z]]);
++    assert.equal(res.status, 'rejected', `expected rejected at z=${z}`);
++    assert.equal(res.rawSelfIntersecting, true);
++    assert.equal(res.reason, 'SELF_INTERSECTION');
++  }
++});
++
++test('CP-N02: wider narrow crossovers z=0.03..0.15m rejected pre-simplification', () => {
++  for (const z of [0.03, 0.04, 0.05, 0.06, 0.08, 0.1, 0.15]) {
++    const res = evaluateWallSuggestion([[0, 0], [5, 0], [3, z], [4, -z], [1, z]]);
++    assert.equal(res.status, 'rejected', `expected rejected at z=${z}`);
++    assert.equal(res.rawSelfIntersecting, true);
++  }
++});
++
++test('CP-N03: bowtie polyline rejected on direct createControlPointWall', () => {
++  assert.throws(
++    () => createControlPointWall({ points: [[0, 0], [4, 4], [0, 4], [4, 0]] }),
++    (e) => e.code === 'SELF_INTERSECTION'
++  );
++});
++
++test('CP-N04: segment shorter than MIN_CONTROL_SEG_M (0.05m) rejected on create', () => {
++  assert.equal(MIN_CONTROL_SEG_M, 0.05);
++  assert.throws(
++    () => createControlPointWall({ points: [[0, 0], [0.049, 0]] }),
++    (e) => e.code === 'SEGMENT_TOO_SHORT'
++  );
++});
++
++test('CP-N05: moveControlPoint creating self-intersection rejected and original untouched', () => {
++  const w = createControlPointWall({ id: 'w/s', points: [[0, 0], [4, 0], [4, 4], [0, 4]] });
++  assert.throws(
++    () => moveControlPoint(w, 3, [5, -1]),
++    (e) => e.code === 'SELF_INTERSECTION'
++  );
++  assert.deepEqual(w.points[3], [0, 4]);
++});
++
++test('CP-N06: moveControlPoint creating segment < 0.05m rejected', () => {
++  const w = createControlPointWall({ id: 'w/m', points: [[0, 0], [4, 0]] });
++  assert.throws(
++    () => moveControlPoint(w, 1, [0.02, 0.02]),
++    (e) => e.code === 'SEGMENT_TOO_SHORT'
++  );
++});
++
++test('CP-N07: insertControlPoint creating segment < 0.05m rejected', () => {
++  const w = createControlPointWall({ id: 'w/i', points: [[0, 0], [4, 0]] });
++  assert.throws(
++    () => insertControlPoint(w, 0, [0.01, 0]),
++    (e) => e.code === 'SEGMENT_TOO_SHORT'
++  );
++});
++
++test('CP-N08: removeControlPoint below 2 points (open) or 3 points (closed) rejected', () => {
++  const open = createControlPointWall({ points: [[0, 0], [4, 0]] });
++  assert.throws(() => removeControlPoint(open, 0), (e) => e.code === 'WALL_TOO_FEW_POINTS');
++  const closed = createControlPointWall({ points: [[0, 0], [4, 0], [2, 3]], closed: true });
++  assert.throws(() => removeControlPoint(closed, 0), (e) => e.code === 'CLOSED_WALL_TOO_FEW_POINTS');
++});
++
++test('CP-N09: NaN or Infinity coordinate rejected', () => {
++  assert.throws(
++    () => createControlPointWall({ points: [[0, 0], [NaN, 0]] }),
++    (e) => e.code === 'INVALID_CONTROL_POINT'
++  );
++  assert.throws(
++    () => createControlPointWall({ points: [[0, 0], [Infinity, 0]] }),
++    (e) => e.code === 'INVALID_CONTROL_POINT'
++  );
++});
++
++test('CP-N10: coordinate exceeding MAX_ABS_COORD_M rejected', () => {
++  assert.throws(
++    () => createControlPointWall({ points: [[0, 0], [1e6, 0]] }),
++    (e) => e.code === 'CONTROL_POINT_OUT_OF_BOUNDS'
++  );
++});
++
++test('CP-N11: out-of-range index and non-boolean closed rejected', () => {
++  const w = createControlPointWall({ points: [[0, 0], [4, 0]] });
++  assert.throws(() => moveControlPoint(w, 5, [2, 2]), (e) => e.code === 'INVALID_CONTROL_INDEX');
++  assert.throws(() => setWallClosed(w, 'yes'), (e) => e.code === 'INVALID_WALL_PARAM');
++});
++
++test('CP-N12: 390deg overdraw rejected (not promoted to suggest_close)', () => {
++  const arc390 = makeArc(0, 0, 2, 0, (390 * Math.PI) / 180, 100);
++  const res = evaluateWallSuggestion(arc390);
++  assert.equal(res.status, 'rejected');
++  assert.equal(res.proposedWall, null);
++});
++
++// --- A vs B COMPARISON (ms timing) ---
++
++test('CP-AB-COMPARE: Option A (raw-guarded fitStroke) vs Option B (control-point wall)', () => {
++  const t0 = performance.now();
++  const crossovers = [0.005, 0.01, 0.02].map((z) => [[0, 0], [5, 0], [3, z], [4, -z], [1, z]]);
++  const optARejected = crossovers.filter((p) => fitStroke(p).geometry.rejected).length;
++  const optBRejected = crossovers.filter((p) => evaluateWallSuggestion(p).status === 'rejected').length;
++
++  const arc361 = makeArc(0, 0, 2, 0, (361 * Math.PI) / 180, 96);
++  const optA361 = fitStroke(arc361).kind;
++  const optB361 = evaluateWallSuggestion(arc361).status;
++
++  const return04 = [[0, 0], [5, 0], [3, 0.04], [1, 0.04]];
++  const optA04Pts = sampleFittedGeometry(fitStroke(return04)).length;
++  const optB04Segs = evaluateWallSuggestion(return04).segments.length;
++  const elapsedMs = performance.now() - t0;
++
++  assert.equal(optARejected, 3);
++  assert.equal(optBRejected, 3);
++  assert.equal(optA361, 'circle');
++  assert.equal(optB361, 'suggest_close');
++  assert.equal(optA04Pts, 4);
++  assert.equal(optB04Segs, 3);
++  console.log(JSON.stringify({
++    suite: 'H13-AB-COMPARE',
++    optARejected,
++    optBRejected,
++    optA361,
++    optB361,
++    optA04Pts,
++    optB04Segs,
++    elapsedMs: Number(elapsedMs.toFixed(3)),
++  }));
++});
+-- 
+2.39.5
+

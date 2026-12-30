@@ -1,0 +1,9 @@
+724e1d826e2b5cd785dbf6209f6f3fde97956fdb90ac4de26ad2756977ef7aa7  original/0001-fix-stroke_fit-check-raw-active-path-topology-before.patch
+1cdaef8b000f831e26f699f8cb409f6f88c37023809d0cf49a8b86382765b288  original/0002-feat-control_point_wall-add-editable-control-point-c.patch
+a97b077e3fe9279d223b8d4dd64769b9a0da4c20be94a8164567d4c90e2d716d  original/0003-test-control_point_wall-add-10-pos-12-neg-and-A-vs-B.patch
+806149098391e83aada232673e5e3cd9c1fed6aeb659647861bf9f2187d47873  original/0004-test-stroke_fit-add-raw-narrow-crossover-regression-.patch
+ec551708623069a27b6dd7ac1a1accaebeb474984c0a20f4a54a422dd5016c3f  original/0005-test-control_point_wall-use-crossing-target-2-1-in-C.patch
+b0ba8061072c713d9205ff1e0cd964ddcc3cfaf2da1ee2fe182d064fbe3c2aeb  original/VERIFICATION_REPORT_H13_CP_PROTO.txt
+609c8ef93c91674cd824409f40995d13125cafa6066f07d6bf7583f7c8fb9c21  INDEPENDENT.md
+b003fedb7bf04c20fb369615918c08325f0f77d20da7c0458899de798e609636  cp-real.json
+c8bb3b3634ce151eb6af4a1fedee64535f6674404c104a5331a7e357bc06c57e  r7-boundary.json

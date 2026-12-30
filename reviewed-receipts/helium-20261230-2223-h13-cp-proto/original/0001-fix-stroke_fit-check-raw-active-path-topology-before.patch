@@ -1,0 +1,41 @@
+From 5ba82b719f89d0e60ad241713299fe8ffed6c60e Mon Sep 17 00:00:00 2001
+From: Vector World Worker <worker@vector-world.local>
+Date: Wed, 30 Dec 2026 14:18:29 +0000
+Subject: [PATCH 1/5] fix(stroke_fit): check raw active path topology before
+ destructive simplification
+
+---
+ tools/creative_corner_stroke_fit/stroke_fit.mjs | 7 +++++--
+ 1 file changed, 5 insertions(+), 2 deletions(-)
+
+diff --git a/tools/creative_corner_stroke_fit/stroke_fit.mjs b/tools/creative_corner_stroke_fit/stroke_fit.mjs
+index e52fec6..666b338 100644
+--- a/tools/creative_corner_stroke_fit/stroke_fit.mjs
++++ b/tools/creative_corner_stroke_fit/stroke_fit.mjs
+@@ -531,18 +531,21 @@ export function fitStroke(rawPoints, userOpts = {}) {
+             : isCircleSpan && circle && circle.endpointGapM > circleCloseLimitM
+               ? 'OPEN_GAP_TOO_LARGE'
+               : 'RESIDUAL_EXCEEDED';
++    const rawSelfIntersecting = hasPolylineSelfIntersection(cleanPoints);
+     chosen = buildPolylineFallback(cleanPoints, resampled, opts, fbReason);
++    const simplifiedSelfIntersecting = hasPolylineSelfIntersection(chosen.points);
+     if (isMultiLoop) {
+       chosen.rejected = true;
+       chosen.windingTurns = Math.round(circle.windingTurns * 100) / 100;
+       chosen.absTurnRad = circle.absTurnRad;
+-      if (hasPolylineSelfIntersection(chosen.points)) {
++      if (rawSelfIntersecting || simplifiedSelfIntersecting) {
+         chosen.selfIntersecting = true;
+       }
+       reason = fbReason;
+-    } else if (hasPolylineSelfIntersection(chosen.points)) {
++    } else if (rawSelfIntersecting || simplifiedSelfIntersecting) {
+       chosen.rejected = true;
+       chosen.selfIntersecting = true;
++      chosen.rawSelfIntersecting = rawSelfIntersecting;
+       chosen.fallbackReason = 'SELF_INTERSECTION';
+       reason = 'SELF_INTERSECTION';
+     } else {
+-- 
+2.39.5
+
