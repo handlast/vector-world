@@ -1,0 +1,78 @@
+loading 1280
+selected 27 []
+P01 controls >=44, bounds, center hits, pairwise disjoint True
+start 7 7 corner/柜台 0 0 
+yawDraft 7 7 corner/柜台 0 0 左右拖动旋转 · 松手应用，轻点微调
+P02 trusted drag and live degrees True
+N01 preview cannot write True
+yaw 8 8 corner/柜台 25 0 已水平旋转构件 · 可撤销
+P03 one release one yaw edit True
+N02 no duplicate creation or selection leak True
+N03 camera untouched True
+N04 no intrinsic size drift True
+menu 36 []
+JP01 save panel controls True
+JP02 real saved angle at night True
+saved 8 8 corner/柜台 25 0 已请求下载 · 7 件，含街区和光照
+JN01 save creates no history True
+undo4 9 7 corner/柜台 0 0 已撤销上一步
+P04 undo yaw restores all six buffers True
+beforeTilt 9 7 corner/柜台 0 0 已撤销上一步
+tiltDraft 9 7 corner/柜台 0 0 上下拖动倾斜 · 松手应用，轻点微调
+P05 live tilt angle True
+N05 tilt preview cannot write True
+tilt 10 8 corner/柜台 0 20 已倾斜构件 · 可撤销
+P06 one tilt True
+N06 tilt lowest Y invariant True
+undo8 11 7 corner/柜台 0 0 已撤销上一步
+P07 undo tilt True
+baseTap 11 7 corner/柜台 0 0 已撤销上一步
+tap 11 7 corner/柜台 0 0 精确角度 · 点应用旋转确认一次
+N07 tap opens fine edit with no write True
+fine 32 []
+P08 fine control targets True
+plus 11 7 corner/柜台 0 0 精确角度 · 点应用旋转确认一次
+N08 fine adjustment waits for apply True
+cancel 11 7 corner/柜台 0 0 已取消旋转
+N09 fine cancel exact True
+aborted 11 7 corner/柜台 0 0 已取消旋转
+N10 pointercancel or Escape discards drag True
+wrongAxis 11 7 corner/柜台 0 0 角度未变
+N11 perpendicular drag no edit True
+return 11 7 corner/柜台 0 0 角度未变
+N12 drag back to origin no history True
+right 11 7 corner/柜台 0 0 角度未变
+JN02 secondary button ignored True
+deleteHeld 11 7 corner/柜台 0 0 左右拖动旋转 · 松手应用，轻点微调
+JN03 Delete while captured does not remove True
+wasdHeld 11 7 corner/柜台 0 0 左右拖动旋转 · 松手应用，轻点微调
+JN04 captured handle owns gesture, no camera drift True
+fast 12 8 corner/柜台 34 0 已水平旋转构件 · 可撤销
+JP03 release coordinate wins 34 not 11 True
+undo20 13 7 corner/柜台 0 0 已撤销上一步
+JP04 fast undo True
+beforeRemove 13 7 corner/柜台 0 0 已撤销上一步
+miss 13 7 corner/柜台 0 0 已撤销上一步
+JN05 release away from delete cannot remove True
+removed 14 8 corner/背板 0 0 已拆除构件 · 可撤销
+JP05 delete once True
+undo24 15 7 corner/柜台 0 0 已撤销上一步
+JP06 undo delete True
+beforeSize 15 7 corner/柜台 0 0 已撤销上一步
+advanced 36 []
+JP07 advanced controls True
+invalid 15 7 corner/柜台 0 0 请输入大于 0 且不超过 1000 米的十进制数。
+JN06 invalid dimension no edit True
+newSize 16 8 corner/柜台 0 0 宽度已更新 · 2.07 米
+JP08 size change True
+undo28 17 7 corner/柜台 0 0 已撤销上一步
+JP09 undo size True
+beforeDraw 17 7 corner/柜台 0 0 已撤销上一步
+path 18 []
+JP10 path controls True
+path 17 7 corner/柜台 0 0 按住拖出墙线 · WASD 同时移动视角 · 松开建造 · Esc 取消
+JN07 choose path alone cannot place True
+blueprint 17 7 corner/柜台 0 0 移动鼠标预览立柱 · 点击放置 · Esc 退出
+JN08 choose blueprint alone cannot place True
+JP real linked WebGL2 True
+JN no page errors or external requests True

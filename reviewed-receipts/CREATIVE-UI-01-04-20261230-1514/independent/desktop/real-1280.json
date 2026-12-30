@@ -1,0 +1,6370 @@
+{
+ "width": 1280,
+ "height": 800,
+ "errors": [],
+ "external": [],
+ "checks": [
+  [
+   "P01 controls >=44, bounds, center hits, pairwise disjoint",
+   true
+  ],
+  [
+   "P02 trusted drag and live degrees",
+   true
+  ],
+  [
+   "N01 preview cannot write",
+   true
+  ],
+  [
+   "P03 one release one yaw edit",
+   true
+  ],
+  [
+   "N02 no duplicate creation or selection leak",
+   true
+  ],
+  [
+   "N03 camera untouched",
+   true
+  ],
+  [
+   "N04 no intrinsic size drift",
+   true
+  ],
+  [
+   "JP01 save panel controls",
+   true
+  ],
+  [
+   "JP02 real saved angle at night",
+   true
+  ],
+  [
+   "JN01 save creates no history",
+   true
+  ],
+  [
+   "P04 undo yaw restores all six buffers",
+   true
+  ],
+  [
+   "P05 live tilt angle",
+   true
+  ],
+  [
+   "N05 tilt preview cannot write",
+   true
+  ],
+  [
+   "P06 one tilt",
+   true
+  ],
+  [
+   "N06 tilt lowest Y invariant",
+   true
+  ],
+  [
+   "P07 undo tilt",
+   true
+  ],
+  [
+   "N07 tap opens fine edit with no write",
+   true
+  ],
+  [
+   "P08 fine control targets",
+   true
+  ],
+  [
+   "N08 fine adjustment waits for apply",
+   true
+  ],
+  [
+   "N09 fine cancel exact",
+   true
+  ],
+  [
+   "N10 pointercancel or Escape discards drag",
+   true
+  ],
+  [
+   "N11 perpendicular drag no edit",
+   true
+  ],
+  [
+   "N12 drag back to origin no history",
+   true
+  ],
+  [
+   "JN02 secondary button ignored",
+   true
+  ],
+  [
+   "JN03 Delete while captured does not remove",
+   true
+  ],
+  [
+   "JN04 captured handle owns gesture, no camera drift",
+   true
+  ],
+  [
+   "JP03 release coordinate wins 34 not 11",
+   true
+  ],
+  [
+   "JP04 fast undo",
+   true
+  ],
+  [
+   "JN05 release away from delete cannot remove",
+   true
+  ],
+  [
+   "JP05 delete once",
+   true
+  ],
+  [
+   "JP06 undo delete",
+   true
+  ],
+  [
+   "JP07 advanced controls",
+   true
+  ],
+  [
+   "JN06 invalid dimension no edit",
+   true
+  ],
+  [
+   "JP08 size change",
+   true
+  ],
+  [
+   "JP09 undo size",
+   true
+  ],
+  [
+   "JP10 path controls",
+   true
+  ],
+  [
+   "JN07 choose path alone cannot place",
+   true
+  ],
+  [
+   "JN08 choose blueprint alone cannot place",
+   true
+  ],
+  [
+   "JP real linked WebGL2",
+   true
+  ],
+  [
+   "JN no page errors or external requests",
+   true
+  ]
+ ],
+ "states": {
+  "start": {
+   "rev": 7,
+   "h": 7,
+   "n": 7,
+   "sel": "corner/柜台",
+   "rows": "5047cca4c53dc8ef12524e3d2eb4c54d27c016e4ff9c574aa421161fdb2ef63a",
+   "six": [
+    "a8285cb6159e01892934afa84a55acfbed614f69b85281468651aa5f9c4cd0b5",
+    "55ca92e1a375517f29f73bd587951627ad19c845178b2a9a7bbd6eab3ffa1f6d",
+    "63688bc0eab40525a9228a94a3bfaa78da99a741364435406bc7ea8824aaed6b",
+    "b63a9e57abf52ba900e2f881957a0e32c00f089a1d06ba68859c9bf4abbea5cb",
+    "25856f95fcbccc2304cffc513645f6fccee7d9ef392b43c6f63acc821eded789",
+    "3766ca9934fce31d7ea39cc580f8e50e513c4f0a03acea5f3075bda694c567da"
+   ],
+   "yaw": 0,
+   "tilt": 0,
+   "low": 0.18,
+   "dims": {
+    "widthM": 2.84,
+    "height": 0.9300000000000002,
+    "depthM": 0.52
+   },
+   "camera": [
+    5.2,
+    4.150000000000001,
+    6.449999999999999
+   ],
+   "direct": false,
+   "open": false,
+   "draft": null,
+   "part": {
+    "id": "corner/柜台",
+    "role": "wood",
+    "color": 13797961,
+    "poly": [
+     [
+      -1.42,
+      0.18
+     ],
+     [
+      1.42,
+      0.18
+     ],
+     [
+      1.42,
+      1.11
+     ],
+     [
+      -1.42,
+      1.11
+     ]
+    ],
+    "z": [
+     -0.26,
+     0.26
+    ],
+    "origin": [
+     0,
+     0.56
+    ],
+    "yaw": 0,
+    "lod": "detail",
+    "seedVal": 0.1,
+    "meta": {
+     "yawRad": 0,
+     "widthM": 2.84,
+     "depthM": 0.52,
+     "height": 0.9300000000000002,
+     "baseY": 0.18,
+     "origin": [
+      0,
+      0.56
+     ]
+    }
+   },
+   "look": "night",
+   "readouts": [
+    "0°",
+    "0°"
+   ],
+   "status": "",
+   "angle": "0°",
+   "gl": 0,
+   "links": [
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true
+   ]
+  },
+  "yawDraft": {
+   "rev": 7,
+   "h": 7,
+   "n": 7,
+   "sel": "corner/柜台",
+   "rows": "5047cca4c53dc8ef12524e3d2eb4c54d27c016e4ff9c574aa421161fdb2ef63a",
+   "six": [
+    "a8285cb6159e01892934afa84a55acfbed614f69b85281468651aa5f9c4cd0b5",
+    "55ca92e1a375517f29f73bd587951627ad19c845178b2a9a7bbd6eab3ffa1f6d",
+    "63688bc0eab40525a9228a94a3bfaa78da99a741364435406bc7ea8824aaed6b",
+    "b63a9e57abf52ba900e2f881957a0e32c00f089a1d06ba68859c9bf4abbea5cb",
+    "25856f95fcbccc2304cffc513645f6fccee7d9ef392b43c6f63acc821eded789",
+    "3766ca9934fce31d7ea39cc580f8e50e513c4f0a03acea5f3075bda694c567da"
+   ],
+   "yaw": 0,
+   "tilt": 0,
+   "low": 0.18,
+   "dims": {
+    "widthM": 2.84,
+    "height": 0.9300000000000002,
+    "depthM": 0.52
+   },
+   "camera": [
+    5.2,
+    4.150000000000001,
+    6.449999999999999
+   ],
+   "direct": true,
+   "open": true,
+   "draft": {
+    "id": "corner/柜台",
+    "role": "wood",
+    "color": 13797961,
+    "poly": [
+     [
+      -1.42,
+      0.18
+     ],
+     [
+      1.42,
+      0.18
+     ],
+     [
+      1.42,
+      1.11
+     ],
+     [
+      -1.42,
+      1.11
+     ]
+    ],
+    "z": [
+     -0.26,
+     0.26
+    ],
+    "origin": [
+     0,
+     0.56
+    ],
+    "yaw": 0.4363323129985824,
+    "lod": "detail",
+    "seedVal": 0.1,
+    "meta": {
+     "yawRad": 0.4363323129985824,
+     "widthM": 2.84,
+     "depthM": 0.52,
+     "height": 0.9300000000000002,
+     "baseY": 0.18,
+     "origin": [
+      0,
+      0.56
+     ]
+    }
+   },
+   "part": {
+    "id": "corner/柜台",
+    "role": "wood",
+    "color": 13797961,
+    "poly": [
+     [
+      -1.42,
+      0.18
+     ],
+     [
+      1.42,
+      0.18
+     ],
+     [
+      1.42,
+      1.11
+     ],
+     [
+      -1.42,
+      1.11
+     ]
+    ],
+    "z": [
+     -0.26,
+     0.26
+    ],
+    "origin": [
+     0,
+     0.56
+    ],
+    "yaw": 0,
+    "lod": "detail",
+    "seedVal": 0.1,
+    "meta": {
+     "yawRad": 0,
+     "widthM": 2.84,
+     "depthM": 0.52,
+     "height": 0.9300000000000002,
+     "baseY": 0.18,
+     "origin": [
+      0,
+      0.56
+     ]
+    }
+   },
+   "look": "night",
+   "readouts": [
+    "25°",
+    "0°"
+   ],
+   "status": "左右拖动旋转 · 松手应用，轻点微调",
+   "angle": "25°",
+   "gl": 0,
+   "links": [
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true
+   ]
+  },
+  "yaw": {
+   "rev": 8,
+   "h": 8,
+   "n": 7,
+   "sel": "corner/柜台",
+   "rows": "11208a7d12eb17ffb933a7edc14b0e9d315d7106f45870c77e81b338777161b2",
+   "six": [
+    "a58772b6d2ab27484808b03dc1161d01c9bc7f6493e80a86a78cdb76ddaf608e",
+    "30e1a32b40c8121d444de923b87e358dd9e3937f79989308c13375a40624e80d",
+    "63688bc0eab40525a9228a94a3bfaa78da99a741364435406bc7ea8824aaed6b",
+    "b63a9e57abf52ba900e2f881957a0e32c00f089a1d06ba68859c9bf4abbea5cb",
+    "25856f95fcbccc2304cffc513645f6fccee7d9ef392b43c6f63acc821eded789",
+    "3766ca9934fce31d7ea39cc580f8e50e513c4f0a03acea5f3075bda694c567da"
+   ],
+   "yaw": 25,
+   "tilt": 0,
+   "low": 0.18,
+   "dims": {
+    "widthM": 2.84,
+    "height": 0.9300000000000002,
+    "depthM": 0.52
+   },
+   "camera": [
+    5.2,
+    4.150000000000001,
+    6.449999999999999
+   ],
+   "direct": false,
+   "open": false,
+   "draft": null,
+   "part": {
+    "id": "corner/柜台",
+    "role": "wood",
+    "color": 13797961,
+    "poly": [
+     [
+      -1.42,
+      0.18
+     ],
+     [
+      1.42,
+      0.18
+     ],
+     [
+      1.42,
+      1.11
+     ],
+     [
+      -1.42,
+      1.11
+     ]
+    ],
+    "z": [
+     -0.26,
+     0.26
+    ],
+    "origin": [
+     0,
+     0.56
+    ],
+    "yaw": 0.4363323129985824,
+    "lod": "detail",
+    "seedVal": 0.1,
+    "meta": {
+     "yawRad": 0.4363323129985824,
+     "widthM": 2.84,
+     "depthM": 0.52,
+     "height": 0.9300000000000002,
+     "baseY": 0.18,
+     "origin": [
+      0,
+      0.56
+     ]
+    }
+   },
+   "look": "night",
+   "readouts": [
+    "25°",
+    "0°"
+   ],
+   "status": "已水平旋转构件 · 可撤销",
+   "angle": "25°",
+   "gl": 0,
+   "links": [
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true
+   ]
+  },
+  "saved": {
+   "rev": 8,
+   "h": 8,
+   "n": 7,
+   "sel": "corner/柜台",
+   "rows": "11208a7d12eb17ffb933a7edc14b0e9d315d7106f45870c77e81b338777161b2",
+   "six": [
+    "a58772b6d2ab27484808b03dc1161d01c9bc7f6493e80a86a78cdb76ddaf608e",
+    "30e1a32b40c8121d444de923b87e358dd9e3937f79989308c13375a40624e80d",
+    "63688bc0eab40525a9228a94a3bfaa78da99a741364435406bc7ea8824aaed6b",
+    "b63a9e57abf52ba900e2f881957a0e32c00f089a1d06ba68859c9bf4abbea5cb",
+    "25856f95fcbccc2304cffc513645f6fccee7d9ef392b43c6f63acc821eded789",
+    "3766ca9934fce31d7ea39cc580f8e50e513c4f0a03acea5f3075bda694c567da"
+   ],
+   "yaw": 25,
+   "tilt": 0,
+   "low": 0.18,
+   "dims": {
+    "widthM": 2.84,
+    "height": 0.9300000000000002,
+    "depthM": 0.52
+   },
+   "camera": [
+    5.2,
+    4.150000000000001,
+    6.449999999999999
+   ],
+   "direct": false,
+   "open": false,
+   "draft": null,
+   "part": {
+    "id": "corner/柜台",
+    "role": "wood",
+    "color": 13797961,
+    "poly": [
+     [
+      -1.42,
+      0.18
+     ],
+     [
+      1.42,
+      0.18
+     ],
+     [
+      1.42,
+      1.11
+     ],
+     [
+      -1.42,
+      1.11
+     ]
+    ],
+    "z": [
+     -0.26,
+     0.26
+    ],
+    "origin": [
+     0,
+     0.56
+    ],
+    "yaw": 0.4363323129985824,
+    "lod": "detail",
+    "seedVal": 0.1,
+    "meta": {
+     "yawRad": 0.4363323129985824,
+     "widthM": 2.84,
+     "depthM": 0.52,
+     "height": 0.9300000000000002,
+     "baseY": 0.18,
+     "origin": [
+      0,
+      0.56
+     ]
+    }
+   },
+   "look": "night",
+   "readouts": [
+    "25°",
+    "0°"
+   ],
+   "status": "已请求下载 · 7 件，含街区和光照",
+   "angle": "25°",
+   "gl": 0,
+   "links": [
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true
+   ]
+  },
+  "undo4": {
+   "rev": 9,
+   "h": 7,
+   "n": 7,
+   "sel": "corner/柜台",
+   "rows": "5047cca4c53dc8ef12524e3d2eb4c54d27c016e4ff9c574aa421161fdb2ef63a",
+   "six": [
+    "a8285cb6159e01892934afa84a55acfbed614f69b85281468651aa5f9c4cd0b5",
+    "55ca92e1a375517f29f73bd587951627ad19c845178b2a9a7bbd6eab3ffa1f6d",
+    "63688bc0eab40525a9228a94a3bfaa78da99a741364435406bc7ea8824aaed6b",
+    "b63a9e57abf52ba900e2f881957a0e32c00f089a1d06ba68859c9bf4abbea5cb",
+    "25856f95fcbccc2304cffc513645f6fccee7d9ef392b43c6f63acc821eded789",
+    "3766ca9934fce31d7ea39cc580f8e50e513c4f0a03acea5f3075bda694c567da"
+   ],
+   "yaw": 0,
+   "tilt": 0,
+   "low": 0.18,
+   "dims": {
+    "widthM": 2.84,
+    "height": 0.9300000000000002,
+    "depthM": 0.52
+   },
+   "camera": [
+    5.2,
+    4.150000000000001,
+    6.449999999999999
+   ],
+   "direct": false,
+   "open": false,
+   "draft": null,
+   "part": {
+    "id": "corner/柜台",
+    "role": "wood",
+    "color": 13797961,
+    "poly": [
+     [
+      -1.42,
+      0.18
+     ],
+     [
+      1.42,
+      0.18
+     ],
+     [
+      1.42,
+      1.11
+     ],
+     [
+      -1.42,
+      1.11
+     ]
+    ],
+    "z": [
+     -0.26,
+     0.26
+    ],
+    "origin": [
+     0,
+     0.56
+    ],
+    "yaw": 0,
+    "lod": "detail",
+    "seedVal": 0.1,
+    "meta": {
+     "yawRad": 0,
+     "widthM": 2.84,
+     "depthM": 0.52,
+     "height": 0.9300000000000002,
+     "baseY": 0.18,
+     "origin": [
+      0,
+      0.56
+     ]
+    }
+   },
+   "look": "night",
+   "readouts": [
+    "0°",
+    "0°"
+   ],
+   "status": "已撤销上一步",
+   "angle": "25°",
+   "gl": 0,
+   "links": [
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true
+   ]
+  },
+  "beforeTilt": {
+   "rev": 9,
+   "h": 7,
+   "n": 7,
+   "sel": "corner/柜台",
+   "rows": "5047cca4c53dc8ef12524e3d2eb4c54d27c016e4ff9c574aa421161fdb2ef63a",
+   "six": [
+    "a8285cb6159e01892934afa84a55acfbed614f69b85281468651aa5f9c4cd0b5",
+    "55ca92e1a375517f29f73bd587951627ad19c845178b2a9a7bbd6eab3ffa1f6d",
+    "63688bc0eab40525a9228a94a3bfaa78da99a741364435406bc7ea8824aaed6b",
+    "b63a9e57abf52ba900e2f881957a0e32c00f089a1d06ba68859c9bf4abbea5cb",
+    "25856f95fcbccc2304cffc513645f6fccee7d9ef392b43c6f63acc821eded789",
+    "3766ca9934fce31d7ea39cc580f8e50e513c4f0a03acea5f3075bda694c567da"
+   ],
+   "yaw": 0,
+   "tilt": 0,
+   "low": 0.18,
+   "dims": {
+    "widthM": 2.84,
+    "height": 0.9300000000000002,
+    "depthM": 0.52
+   },
+   "camera": [
+    5.2,
+    4.150000000000001,
+    6.449999999999999
+   ],
+   "direct": false,
+   "open": false,
+   "draft": null,
+   "part": {
+    "id": "corner/柜台",
+    "role": "wood",
+    "color": 13797961,
+    "poly": [
+     [
+      -1.42,
+      0.18
+     ],
+     [
+      1.42,
+      0.18
+     ],
+     [
+      1.42,
+      1.11
+     ],
+     [
+      -1.42,
+      1.11
+     ]
+    ],
+    "z": [
+     -0.26,
+     0.26
+    ],
+    "origin": [
+     0,
+     0.56
+    ],
+    "yaw": 0,
+    "lod": "detail",
+    "seedVal": 0.1,
+    "meta": {
+     "yawRad": 0,
+     "widthM": 2.84,
+     "depthM": 0.52,
+     "height": 0.9300000000000002,
+     "baseY": 0.18,
+     "origin": [
+      0,
+      0.56
+     ]
+    }
+   },
+   "look": "night",
+   "readouts": [
+    "0°",
+    "0°"
+   ],
+   "status": "已撤销上一步",
+   "angle": "25°",
+   "gl": 0,
+   "links": [
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true
+   ]
+  },
+  "tiltDraft": {
+   "rev": 9,
+   "h": 7,
+   "n": 7,
+   "sel": "corner/柜台",
+   "rows": "5047cca4c53dc8ef12524e3d2eb4c54d27c016e4ff9c574aa421161fdb2ef63a",
+   "six": [
+    "a8285cb6159e01892934afa84a55acfbed614f69b85281468651aa5f9c4cd0b5",
+    "55ca92e1a375517f29f73bd587951627ad19c845178b2a9a7bbd6eab3ffa1f6d",
+    "63688bc0eab40525a9228a94a3bfaa78da99a741364435406bc7ea8824aaed6b",
+    "b63a9e57abf52ba900e2f881957a0e32c00f089a1d06ba68859c9bf4abbea5cb",
+    "25856f95fcbccc2304cffc513645f6fccee7d9ef392b43c6f63acc821eded789",
+    "3766ca9934fce31d7ea39cc580f8e50e513c4f0a03acea5f3075bda694c567da"
+   ],
+   "yaw": 0,
+   "tilt": 0,
+   "low": 0.18,
+   "dims": {
+    "widthM": 2.84,
+    "height": 0.9300000000000002,
+    "depthM": 0.52
+   },
+   "camera": [
+    5.2,
+    4.150000000000001,
+    6.449999999999999
+   ],
+   "direct": true,
+   "open": true,
+   "draft": {
+    "id": "corner/柜台",
+    "role": "wood",
+    "color": 13797961,
+    "poly": [
+     [
+      -1.1753241548695543,
+      0.18
+     ],
+     [
+      1.493402888162426,
+      1.151337207044898
+     ],
+     [
+      1.1753241548695543,
+      2.025251344375793
+     ],
+     [
+      -1.493402888162426,
+      1.053914137330895
+     ]
+    ],
+    "z": [
+     -0.26,
+     0.26
+    ],
+    "origin": [
+     0,
+     0.56
+    ],
+    "yaw": 0,
+    "lod": "detail",
+    "seedVal": 0.1,
+    "meta": {
+     "yawRad": 0,
+     "widthM": 2.84,
+     "depthM": 0.52,
+     "height": 0.9300000000000002,
+     "baseY": 0.18,
+     "origin": [
+      0,
+      0.56
+     ]
+    }
+   },
+   "part": {
+    "id": "corner/柜台",
+    "role": "wood",
+    "color": 13797961,
+    "poly": [
+     [
+      -1.42,
+      0.18
+     ],
+     [
+      1.42,
+      0.18
+     ],
+     [
+      1.42,
+      1.11
+     ],
+     [
+      -1.42,
+      1.11
+     ]
+    ],
+    "z": [
+     -0.26,
+     0.26
+    ],
+    "origin": [
+     0,
+     0.56
+    ],
+    "yaw": 0,
+    "lod": "detail",
+    "seedVal": 0.1,
+    "meta": {
+     "yawRad": 0,
+     "widthM": 2.84,
+     "depthM": 0.52,
+     "height": 0.9300000000000002,
+     "baseY": 0.18,
+     "origin": [
+      0,
+      0.56
+     ]
+    }
+   },
+   "look": "night",
+   "readouts": [
+    "0°",
+    "20°"
+   ],
+   "status": "上下拖动倾斜 · 松手应用，轻点微调",
+   "angle": "20°",
+   "gl": 0,
+   "links": [
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true
+   ]
+  },
+  "tilt": {
+   "rev": 10,
+   "h": 8,
+   "n": 7,
+   "sel": "corner/柜台",
+   "rows": "a62bfe707a20cefc763dcb0edad8b81a2af71a2cd79fedff9000fee0cf75ea5e",
+   "six": [
+    "3299d4016423ce8fa96aad13772c214cc03b34a29c6b538b03463d1bb5b4fa82",
+    "905da3b804ccf7187faefea2db87a4a6513d9e71329c1d14d3041c8e435229bf",
+    "63688bc0eab40525a9228a94a3bfaa78da99a741364435406bc7ea8824aaed6b",
+    "b63a9e57abf52ba900e2f881957a0e32c00f089a1d06ba68859c9bf4abbea5cb",
+    "25856f95fcbccc2304cffc513645f6fccee7d9ef392b43c6f63acc821eded789",
+    "3766ca9934fce31d7ea39cc580f8e50e513c4f0a03acea5f3075bda694c567da"
+   ],
+   "yaw": 0,
+   "tilt": 20,
+   "low": 0.18,
+   "dims": {
+    "widthM": 2.84,
+    "height": 0.93,
+    "depthM": 0.52
+   },
+   "camera": [
+    5.2,
+    4.150000000000001,
+    6.449999999999999
+   ],
+   "direct": false,
+   "open": false,
+   "draft": null,
+   "part": {
+    "id": "corner/柜台",
+    "role": "wood",
+    "color": 13797961,
+    "poly": [
+     [
+      -1.1753241548695543,
+      0.18
+     ],
+     [
+      1.493402888162426,
+      1.151337207044898
+     ],
+     [
+      1.1753241548695543,
+      2.025251344375793
+     ],
+     [
+      -1.493402888162426,
+      1.053914137330895
+     ]
+    ],
+    "z": [
+     -0.26,
+     0.26
+    ],
+    "origin": [
+     0,
+     0.56
+    ],
+    "yaw": 0,
+    "lod": "detail",
+    "seedVal": 0.1,
+    "meta": {
+     "yawRad": 0,
+     "widthM": 2.84,
+     "depthM": 0.52,
+     "height": 0.9300000000000002,
+     "baseY": 0.18,
+     "origin": [
+      0,
+      0.56
+     ]
+    }
+   },
+   "look": "night",
+   "readouts": [
+    "0°",
+    "20°"
+   ],
+   "status": "已倾斜构件 · 可撤销",
+   "angle": "20°",
+   "gl": 0,
+   "links": [
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true
+   ]
+  },
+  "undo8": {
+   "rev": 11,
+   "h": 7,
+   "n": 7,
+   "sel": "corner/柜台",
+   "rows": "5047cca4c53dc8ef12524e3d2eb4c54d27c016e4ff9c574aa421161fdb2ef63a",
+   "six": [
+    "a8285cb6159e01892934afa84a55acfbed614f69b85281468651aa5f9c4cd0b5",
+    "55ca92e1a375517f29f73bd587951627ad19c845178b2a9a7bbd6eab3ffa1f6d",
+    "63688bc0eab40525a9228a94a3bfaa78da99a741364435406bc7ea8824aaed6b",
+    "b63a9e57abf52ba900e2f881957a0e32c00f089a1d06ba68859c9bf4abbea5cb",
+    "25856f95fcbccc2304cffc513645f6fccee7d9ef392b43c6f63acc821eded789",
+    "3766ca9934fce31d7ea39cc580f8e50e513c4f0a03acea5f3075bda694c567da"
+   ],
+   "yaw": 0,
+   "tilt": 0,
+   "low": 0.18,
+   "dims": {
+    "widthM": 2.84,
+    "height": 0.9300000000000002,
+    "depthM": 0.52
+   },
+   "camera": [
+    5.2,
+    4.150000000000001,
+    6.449999999999999
+   ],
+   "direct": false,
+   "open": false,
+   "draft": null,
+   "part": {
+    "id": "corner/柜台",
+    "role": "wood",
+    "color": 13797961,
+    "poly": [
+     [
+      -1.42,
+      0.18
+     ],
+     [
+      1.42,
+      0.18
+     ],
+     [
+      1.42,
+      1.11
+     ],
+     [
+      -1.42,
+      1.11
+     ]
+    ],
+    "z": [
+     -0.26,
+     0.26
+    ],
+    "origin": [
+     0,
+     0.56
+    ],
+    "yaw": 0,
+    "lod": "detail",
+    "seedVal": 0.1,
+    "meta": {
+     "yawRad": 0,
+     "widthM": 2.84,
+     "depthM": 0.52,
+     "height": 0.9300000000000002,
+     "baseY": 0.18,
+     "origin": [
+      0,
+      0.56
+     ]
+    }
+   },
+   "look": "night",
+   "readouts": [
+    "0°",
+    "0°"
+   ],
+   "status": "已撤销上一步",
+   "angle": "20°",
+   "gl": 0,
+   "links": [
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true
+   ]
+  },
+  "baseTap": {
+   "rev": 11,
+   "h": 7,
+   "n": 7,
+   "sel": "corner/柜台",
+   "rows": "5047cca4c53dc8ef12524e3d2eb4c54d27c016e4ff9c574aa421161fdb2ef63a",
+   "six": [
+    "a8285cb6159e01892934afa84a55acfbed614f69b85281468651aa5f9c4cd0b5",
+    "55ca92e1a375517f29f73bd587951627ad19c845178b2a9a7bbd6eab3ffa1f6d",
+    "63688bc0eab40525a9228a94a3bfaa78da99a741364435406bc7ea8824aaed6b",
+    "b63a9e57abf52ba900e2f881957a0e32c00f089a1d06ba68859c9bf4abbea5cb",
+    "25856f95fcbccc2304cffc513645f6fccee7d9ef392b43c6f63acc821eded789",
+    "3766ca9934fce31d7ea39cc580f8e50e513c4f0a03acea5f3075bda694c567da"
+   ],
+   "yaw": 0,
+   "tilt": 0,
+   "low": 0.18,
+   "dims": {
+    "widthM": 2.84,
+    "height": 0.9300000000000002,
+    "depthM": 0.52
+   },
+   "camera": [
+    5.2,
+    4.150000000000001,
+    6.449999999999999
+   ],
+   "direct": false,
+   "open": false,
+   "draft": null,
+   "part": {
+    "id": "corner/柜台",
+    "role": "wood",
+    "color": 13797961,
+    "poly": [
+     [
+      -1.42,
+      0.18
+     ],
+     [
+      1.42,
+      0.18
+     ],
+     [
+      1.42,
+      1.11
+     ],
+     [
+      -1.42,
+      1.11
+     ]
+    ],
+    "z": [
+     -0.26,
+     0.26
+    ],
+    "origin": [
+     0,
+     0.56
+    ],
+    "yaw": 0,
+    "lod": "detail",
+    "seedVal": 0.1,
+    "meta": {
+     "yawRad": 0,
+     "widthM": 2.84,
+     "depthM": 0.52,
+     "height": 0.9300000000000002,
+     "baseY": 0.18,
+     "origin": [
+      0,
+      0.56
+     ]
+    }
+   },
+   "look": "night",
+   "readouts": [
+    "0°",
+    "0°"
+   ],
+   "status": "已撤销上一步",
+   "angle": "20°",
+   "gl": 0,
+   "links": [
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true
+   ]
+  },
+  "tap": {
+   "rev": 11,
+   "h": 7,
+   "n": 7,
+   "sel": "corner/柜台",
+   "rows": "5047cca4c53dc8ef12524e3d2eb4c54d27c016e4ff9c574aa421161fdb2ef63a",
+   "six": [
+    "a8285cb6159e01892934afa84a55acfbed614f69b85281468651aa5f9c4cd0b5",
+    "55ca92e1a375517f29f73bd587951627ad19c845178b2a9a7bbd6eab3ffa1f6d",
+    "63688bc0eab40525a9228a94a3bfaa78da99a741364435406bc7ea8824aaed6b",
+    "b63a9e57abf52ba900e2f881957a0e32c00f089a1d06ba68859c9bf4abbea5cb",
+    "25856f95fcbccc2304cffc513645f6fccee7d9ef392b43c6f63acc821eded789",
+    "3766ca9934fce31d7ea39cc580f8e50e513c4f0a03acea5f3075bda694c567da"
+   ],
+   "yaw": 0,
+   "tilt": 0,
+   "low": 0.18,
+   "dims": {
+    "widthM": 2.84,
+    "height": 0.9300000000000002,
+    "depthM": 0.52
+   },
+   "camera": [
+    5.2,
+    4.150000000000001,
+    6.449999999999999
+   ],
+   "direct": false,
+   "open": true,
+   "draft": null,
+   "part": {
+    "id": "corner/柜台",
+    "role": "wood",
+    "color": 13797961,
+    "poly": [
+     [
+      -1.42,
+      0.18
+     ],
+     [
+      1.42,
+      0.18
+     ],
+     [
+      1.42,
+      1.11
+     ],
+     [
+      -1.42,
+      1.11
+     ]
+    ],
+    "z": [
+     -0.26,
+     0.26
+    ],
+    "origin": [
+     0,
+     0.56
+    ],
+    "yaw": 0,
+    "lod": "detail",
+    "seedVal": 0.1,
+    "meta": {
+     "yawRad": 0,
+     "widthM": 2.84,
+     "depthM": 0.52,
+     "height": 0.9300000000000002,
+     "baseY": 0.18,
+     "origin": [
+      0,
+      0.56
+     ]
+    }
+   },
+   "look": "night",
+   "readouts": [
+    "0°",
+    "0°"
+   ],
+   "status": "精确角度 · 点应用旋转确认一次",
+   "angle": "0°",
+   "gl": 0,
+   "links": [
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true
+   ]
+  },
+  "plus": {
+   "rev": 11,
+   "h": 7,
+   "n": 7,
+   "sel": "corner/柜台",
+   "rows": "5047cca4c53dc8ef12524e3d2eb4c54d27c016e4ff9c574aa421161fdb2ef63a",
+   "six": [
+    "a8285cb6159e01892934afa84a55acfbed614f69b85281468651aa5f9c4cd0b5",
+    "55ca92e1a375517f29f73bd587951627ad19c845178b2a9a7bbd6eab3ffa1f6d",
+    "63688bc0eab40525a9228a94a3bfaa78da99a741364435406bc7ea8824aaed6b",
+    "b63a9e57abf52ba900e2f881957a0e32c00f089a1d06ba68859c9bf4abbea5cb",
+    "25856f95fcbccc2304cffc513645f6fccee7d9ef392b43c6f63acc821eded789",
+    "3766ca9934fce31d7ea39cc580f8e50e513c4f0a03acea5f3075bda694c567da"
+   ],
+   "yaw": 0,
+   "tilt": 0,
+   "low": 0.18,
+   "dims": {
+    "widthM": 2.84,
+    "height": 0.9300000000000002,
+    "depthM": 0.52
+   },
+   "camera": [
+    5.2,
+    4.150000000000001,
+    6.449999999999999
+   ],
+   "direct": false,
+   "open": true,
+   "draft": {
+    "id": "corner/柜台",
+    "role": "wood",
+    "color": 13797961,
+    "poly": [
+     [
+      -1.42,
+      0.18
+     ],
+     [
+      1.42,
+      0.18
+     ],
+     [
+      1.42,
+      1.11
+     ],
+     [
+      -1.42,
+      1.11
+     ]
+    ],
+    "z": [
+     -0.26,
+     0.26
+    ],
+    "origin": [
+     0,
+     0.56
+    ],
+    "yaw": 0.2617993877991494,
+    "lod": "detail",
+    "seedVal": 0.1,
+    "meta": {
+     "yawRad": 0.2617993877991494,
+     "widthM": 2.84,
+     "depthM": 0.52,
+     "height": 0.9300000000000002,
+     "baseY": 0.18,
+     "origin": [
+      0,
+      0.56
+     ]
+    }
+   },
+   "part": {
+    "id": "corner/柜台",
+    "role": "wood",
+    "color": 13797961,
+    "poly": [
+     [
+      -1.42,
+      0.18
+     ],
+     [
+      1.42,
+      0.18
+     ],
+     [
+      1.42,
+      1.11
+     ],
+     [
+      -1.42,
+      1.11
+     ]
+    ],
+    "z": [
+     -0.26,
+     0.26
+    ],
+    "origin": [
+     0,
+     0.56
+    ],
+    "yaw": 0,
+    "lod": "detail",
+    "seedVal": 0.1,
+    "meta": {
+     "yawRad": 0,
+     "widthM": 2.84,
+     "depthM": 0.52,
+     "height": 0.9300000000000002,
+     "baseY": 0.18,
+     "origin": [
+      0,
+      0.56
+     ]
+    }
+   },
+   "look": "night",
+   "readouts": [
+    "15°",
+    "0°"
+   ],
+   "status": "精确角度 · 点应用旋转确认一次",
+   "angle": "15°",
+   "gl": 0,
+   "links": [
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true
+   ]
+  },
+  "cancel": {
+   "rev": 11,
+   "h": 7,
+   "n": 7,
+   "sel": "corner/柜台",
+   "rows": "5047cca4c53dc8ef12524e3d2eb4c54d27c016e4ff9c574aa421161fdb2ef63a",
+   "six": [
+    "a8285cb6159e01892934afa84a55acfbed614f69b85281468651aa5f9c4cd0b5",
+    "55ca92e1a375517f29f73bd587951627ad19c845178b2a9a7bbd6eab3ffa1f6d",
+    "63688bc0eab40525a9228a94a3bfaa78da99a741364435406bc7ea8824aaed6b",
+    "b63a9e57abf52ba900e2f881957a0e32c00f089a1d06ba68859c9bf4abbea5cb",
+    "25856f95fcbccc2304cffc513645f6fccee7d9ef392b43c6f63acc821eded789",
+    "3766ca9934fce31d7ea39cc580f8e50e513c4f0a03acea5f3075bda694c567da"
+   ],
+   "yaw": 0,
+   "tilt": 0,
+   "low": 0.18,
+   "dims": {
+    "widthM": 2.84,
+    "height": 0.9300000000000002,
+    "depthM": 0.52
+   },
+   "camera": [
+    5.2,
+    4.150000000000001,
+    6.449999999999999
+   ],
+   "direct": false,
+   "open": false,
+   "draft": null,
+   "part": {
+    "id": "corner/柜台",
+    "role": "wood",
+    "color": 13797961,
+    "poly": [
+     [
+      -1.42,
+      0.18
+     ],
+     [
+      1.42,
+      0.18
+     ],
+     [
+      1.42,
+      1.11
+     ],
+     [
+      -1.42,
+      1.11
+     ]
+    ],
+    "z": [
+     -0.26,
+     0.26
+    ],
+    "origin": [
+     0,
+     0.56
+    ],
+    "yaw": 0,
+    "lod": "detail",
+    "seedVal": 0.1,
+    "meta": {
+     "yawRad": 0,
+     "widthM": 2.84,
+     "depthM": 0.52,
+     "height": 0.9300000000000002,
+     "baseY": 0.18,
+     "origin": [
+      0,
+      0.56
+     ]
+    }
+   },
+   "look": "night",
+   "readouts": [
+    "0°",
+    "0°"
+   ],
+   "status": "已取消旋转",
+   "angle": "15°",
+   "gl": 0,
+   "links": [
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true
+   ]
+  },
+  "aborted": {
+   "rev": 11,
+   "h": 7,
+   "n": 7,
+   "sel": "corner/柜台",
+   "rows": "5047cca4c53dc8ef12524e3d2eb4c54d27c016e4ff9c574aa421161fdb2ef63a",
+   "six": [
+    "a8285cb6159e01892934afa84a55acfbed614f69b85281468651aa5f9c4cd0b5",
+    "55ca92e1a375517f29f73bd587951627ad19c845178b2a9a7bbd6eab3ffa1f6d",
+    "63688bc0eab40525a9228a94a3bfaa78da99a741364435406bc7ea8824aaed6b",
+    "b63a9e57abf52ba900e2f881957a0e32c00f089a1d06ba68859c9bf4abbea5cb",
+    "25856f95fcbccc2304cffc513645f6fccee7d9ef392b43c6f63acc821eded789",
+    "3766ca9934fce31d7ea39cc580f8e50e513c4f0a03acea5f3075bda694c567da"
+   ],
+   "yaw": 0,
+   "tilt": 0,
+   "low": 0.18,
+   "dims": {
+    "widthM": 2.84,
+    "height": 0.9300000000000002,
+    "depthM": 0.52
+   },
+   "camera": [
+    5.2,
+    4.150000000000001,
+    6.449999999999999
+   ],
+   "direct": false,
+   "open": false,
+   "draft": null,
+   "part": {
+    "id": "corner/柜台",
+    "role": "wood",
+    "color": 13797961,
+    "poly": [
+     [
+      -1.42,
+      0.18
+     ],
+     [
+      1.42,
+      0.18
+     ],
+     [
+      1.42,
+      1.11
+     ],
+     [
+      -1.42,
+      1.11
+     ]
+    ],
+    "z": [
+     -0.26,
+     0.26
+    ],
+    "origin": [
+     0,
+     0.56
+    ],
+    "yaw": 0,
+    "lod": "detail",
+    "seedVal": 0.1,
+    "meta": {
+     "yawRad": 0,
+     "widthM": 2.84,
+     "depthM": 0.52,
+     "height": 0.9300000000000002,
+     "baseY": 0.18,
+     "origin": [
+      0,
+      0.56
+     ]
+    }
+   },
+   "look": "night",
+   "readouts": [
+    "0°",
+    "0°"
+   ],
+   "status": "已取消旋转",
+   "angle": "-28°",
+   "gl": 0,
+   "links": [
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true
+   ]
+  },
+  "wrongAxis": {
+   "rev": 11,
+   "h": 7,
+   "n": 7,
+   "sel": "corner/柜台",
+   "rows": "5047cca4c53dc8ef12524e3d2eb4c54d27c016e4ff9c574aa421161fdb2ef63a",
+   "six": [
+    "a8285cb6159e01892934afa84a55acfbed614f69b85281468651aa5f9c4cd0b5",
+    "55ca92e1a375517f29f73bd587951627ad19c845178b2a9a7bbd6eab3ffa1f6d",
+    "63688bc0eab40525a9228a94a3bfaa78da99a741364435406bc7ea8824aaed6b",
+    "b63a9e57abf52ba900e2f881957a0e32c00f089a1d06ba68859c9bf4abbea5cb",
+    "25856f95fcbccc2304cffc513645f6fccee7d9ef392b43c6f63acc821eded789",
+    "3766ca9934fce31d7ea39cc580f8e50e513c4f0a03acea5f3075bda694c567da"
+   ],
+   "yaw": 0,
+   "tilt": 0,
+   "low": 0.18,
+   "dims": {
+    "widthM": 2.84,
+    "height": 0.9300000000000002,
+    "depthM": 0.52
+   },
+   "camera": [
+    5.2,
+    4.150000000000001,
+    6.449999999999999
+   ],
+   "direct": false,
+   "open": false,
+   "draft": null,
+   "part": {
+    "id": "corner/柜台",
+    "role": "wood",
+    "color": 13797961,
+    "poly": [
+     [
+      -1.42,
+      0.18
+     ],
+     [
+      1.42,
+      0.18
+     ],
+     [
+      1.42,
+      1.11
+     ],
+     [
+      -1.42,
+      1.11
+     ]
+    ],
+    "z": [
+     -0.26,
+     0.26
+    ],
+    "origin": [
+     0,
+     0.56
+    ],
+    "yaw": 0,
+    "lod": "detail",
+    "seedVal": 0.1,
+    "meta": {
+     "yawRad": 0,
+     "widthM": 2.84,
+     "depthM": 0.52,
+     "height": 0.9300000000000002,
+     "baseY": 0.18,
+     "origin": [
+      0,
+      0.56
+     ]
+    }
+   },
+   "look": "night",
+   "readouts": [
+    "0°",
+    "0°"
+   ],
+   "status": "角度未变",
+   "angle": "0°",
+   "gl": 0,
+   "links": [
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true
+   ]
+  },
+  "return": {
+   "rev": 11,
+   "h": 7,
+   "n": 7,
+   "sel": "corner/柜台",
+   "rows": "5047cca4c53dc8ef12524e3d2eb4c54d27c016e4ff9c574aa421161fdb2ef63a",
+   "six": [
+    "a8285cb6159e01892934afa84a55acfbed614f69b85281468651aa5f9c4cd0b5",
+    "55ca92e1a375517f29f73bd587951627ad19c845178b2a9a7bbd6eab3ffa1f6d",
+    "63688bc0eab40525a9228a94a3bfaa78da99a741364435406bc7ea8824aaed6b",
+    "b63a9e57abf52ba900e2f881957a0e32c00f089a1d06ba68859c9bf4abbea5cb",
+    "25856f95fcbccc2304cffc513645f6fccee7d9ef392b43c6f63acc821eded789",
+    "3766ca9934fce31d7ea39cc580f8e50e513c4f0a03acea5f3075bda694c567da"
+   ],
+   "yaw": 0,
+   "tilt": 0,
+   "low": 0.18,
+   "dims": {
+    "widthM": 2.84,
+    "height": 0.9300000000000002,
+    "depthM": 0.52
+   },
+   "camera": [
+    5.2,
+    4.150000000000001,
+    6.449999999999999
+   ],
+   "direct": false,
+   "open": false,
+   "draft": null,
+   "part": {
+    "id": "corner/柜台",
+    "role": "wood",
+    "color": 13797961,
+    "poly": [
+     [
+      -1.42,
+      0.18
+     ],
+     [
+      1.42,
+      0.18
+     ],
+     [
+      1.42,
+      1.11
+     ],
+     [
+      -1.42,
+      1.11
+     ]
+    ],
+    "z": [
+     -0.26,
+     0.26
+    ],
+    "origin": [
+     0,
+     0.56
+    ],
+    "yaw": 0,
+    "lod": "detail",
+    "seedVal": 0.1,
+    "meta": {
+     "yawRad": 0,
+     "widthM": 2.84,
+     "depthM": 0.52,
+     "height": 0.9300000000000002,
+     "baseY": 0.18,
+     "origin": [
+      0,
+      0.56
+     ]
+    }
+   },
+   "look": "night",
+   "readouts": [
+    "0°",
+    "0°"
+   ],
+   "status": "角度未变",
+   "angle": "0°",
+   "gl": 0,
+   "links": [
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true
+   ]
+  },
+  "right": {
+   "rev": 11,
+   "h": 7,
+   "n": 7,
+   "sel": "corner/柜台",
+   "rows": "5047cca4c53dc8ef12524e3d2eb4c54d27c016e4ff9c574aa421161fdb2ef63a",
+   "six": [
+    "a8285cb6159e01892934afa84a55acfbed614f69b85281468651aa5f9c4cd0b5",
+    "55ca92e1a375517f29f73bd587951627ad19c845178b2a9a7bbd6eab3ffa1f6d",
+    "63688bc0eab40525a9228a94a3bfaa78da99a741364435406bc7ea8824aaed6b",
+    "b63a9e57abf52ba900e2f881957a0e32c00f089a1d06ba68859c9bf4abbea5cb",
+    "25856f95fcbccc2304cffc513645f6fccee7d9ef392b43c6f63acc821eded789",
+    "3766ca9934fce31d7ea39cc580f8e50e513c4f0a03acea5f3075bda694c567da"
+   ],
+   "yaw": 0,
+   "tilt": 0,
+   "low": 0.18,
+   "dims": {
+    "widthM": 2.84,
+    "height": 0.9300000000000002,
+    "depthM": 0.52
+   },
+   "camera": [
+    5.2,
+    4.150000000000001,
+    6.449999999999999
+   ],
+   "direct": false,
+   "open": false,
+   "draft": null,
+   "part": {
+    "id": "corner/柜台",
+    "role": "wood",
+    "color": 13797961,
+    "poly": [
+     [
+      -1.42,
+      0.18
+     ],
+     [
+      1.42,
+      0.18
+     ],
+     [
+      1.42,
+      1.11
+     ],
+     [
+      -1.42,
+      1.11
+     ]
+    ],
+    "z": [
+     -0.26,
+     0.26
+    ],
+    "origin": [
+     0,
+     0.56
+    ],
+    "yaw": 0,
+    "lod": "detail",
+    "seedVal": 0.1,
+    "meta": {
+     "yawRad": 0,
+     "widthM": 2.84,
+     "depthM": 0.52,
+     "height": 0.9300000000000002,
+     "baseY": 0.18,
+     "origin": [
+      0,
+      0.56
+     ]
+    }
+   },
+   "look": "night",
+   "readouts": [
+    "0°",
+    "0°"
+   ],
+   "status": "角度未变",
+   "angle": "0°",
+   "gl": 0,
+   "links": [
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true
+   ]
+  },
+  "deleteHeld": {
+   "rev": 11,
+   "h": 7,
+   "n": 7,
+   "sel": "corner/柜台",
+   "rows": "5047cca4c53dc8ef12524e3d2eb4c54d27c016e4ff9c574aa421161fdb2ef63a",
+   "six": [
+    "a8285cb6159e01892934afa84a55acfbed614f69b85281468651aa5f9c4cd0b5",
+    "55ca92e1a375517f29f73bd587951627ad19c845178b2a9a7bbd6eab3ffa1f6d",
+    "63688bc0eab40525a9228a94a3bfaa78da99a741364435406bc7ea8824aaed6b",
+    "b63a9e57abf52ba900e2f881957a0e32c00f089a1d06ba68859c9bf4abbea5cb",
+    "25856f95fcbccc2304cffc513645f6fccee7d9ef392b43c6f63acc821eded789",
+    "3766ca9934fce31d7ea39cc580f8e50e513c4f0a03acea5f3075bda694c567da"
+   ],
+   "yaw": 0,
+   "tilt": 0,
+   "low": 0.18,
+   "dims": {
+    "widthM": 2.84,
+    "height": 0.9300000000000002,
+    "depthM": 0.52
+   },
+   "camera": [
+    5.2,
+    4.150000000000001,
+    6.449999999999999
+   ],
+   "direct": true,
+   "open": true,
+   "draft": {
+    "id": "corner/柜台",
+    "role": "wood",
+    "color": 13797961,
+    "poly": [
+     [
+      -1.42,
+      0.18
+     ],
+     [
+      1.42,
+      0.18
+     ],
+     [
+      1.42,
+      1.11
+     ],
+     [
+      -1.42,
+      1.11
+     ]
+    ],
+    "z": [
+     -0.26,
+     0.26
+    ],
+    "origin": [
+     0,
+     0.56
+    ],
+    "yaw": 0.19198621771937624,
+    "lod": "detail",
+    "seedVal": 0.1,
+    "meta": {
+     "yawRad": 0.19198621771937624,
+     "widthM": 2.84,
+     "depthM": 0.52,
+     "height": 0.9300000000000002,
+     "baseY": 0.18,
+     "origin": [
+      0,
+      0.56
+     ]
+    }
+   },
+   "part": {
+    "id": "corner/柜台",
+    "role": "wood",
+    "color": 13797961,
+    "poly": [
+     [
+      -1.42,
+      0.18
+     ],
+     [
+      1.42,
+      0.18
+     ],
+     [
+      1.42,
+      1.11
+     ],
+     [
+      -1.42,
+      1.11
+     ]
+    ],
+    "z": [
+     -0.26,
+     0.26
+    ],
+    "origin": [
+     0,
+     0.56
+    ],
+    "yaw": 0,
+    "lod": "detail",
+    "seedVal": 0.1,
+    "meta": {
+     "yawRad": 0,
+     "widthM": 2.84,
+     "depthM": 0.52,
+     "height": 0.9300000000000002,
+     "baseY": 0.18,
+     "origin": [
+      0,
+      0.56
+     ]
+    }
+   },
+   "look": "night",
+   "readouts": [
+    "11°",
+    "0°"
+   ],
+   "status": "左右拖动旋转 · 松手应用，轻点微调",
+   "angle": "11°",
+   "gl": 0,
+   "links": [
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true
+   ]
+  },
+  "wasdHeld": {
+   "rev": 11,
+   "h": 7,
+   "n": 7,
+   "sel": "corner/柜台",
+   "rows": "5047cca4c53dc8ef12524e3d2eb4c54d27c016e4ff9c574aa421161fdb2ef63a",
+   "six": [
+    "a8285cb6159e01892934afa84a55acfbed614f69b85281468651aa5f9c4cd0b5",
+    "55ca92e1a375517f29f73bd587951627ad19c845178b2a9a7bbd6eab3ffa1f6d",
+    "63688bc0eab40525a9228a94a3bfaa78da99a741364435406bc7ea8824aaed6b",
+    "b63a9e57abf52ba900e2f881957a0e32c00f089a1d06ba68859c9bf4abbea5cb",
+    "25856f95fcbccc2304cffc513645f6fccee7d9ef392b43c6f63acc821eded789",
+    "3766ca9934fce31d7ea39cc580f8e50e513c4f0a03acea5f3075bda694c567da"
+   ],
+   "yaw": 0,
+   "tilt": 0,
+   "low": 0.18,
+   "dims": {
+    "widthM": 2.84,
+    "height": 0.9300000000000002,
+    "depthM": 0.52
+   },
+   "camera": [
+    5.2,
+    4.150000000000001,
+    6.449999999999999
+   ],
+   "direct": true,
+   "open": true,
+   "draft": {
+    "id": "corner/柜台",
+    "role": "wood",
+    "color": 13797961,
+    "poly": [
+     [
+      -1.42,
+      0.18
+     ],
+     [
+      1.42,
+      0.18
+     ],
+     [
+      1.42,
+      1.11
+     ],
+     [
+      -1.42,
+      1.11
+     ]
+    ],
+    "z": [
+     -0.26,
+     0.26
+    ],
+    "origin": [
+     0,
+     0.56
+    ],
+    "yaw": 0.19198621771937624,
+    "lod": "detail",
+    "seedVal": 0.1,
+    "meta": {
+     "yawRad": 0.19198621771937624,
+     "widthM": 2.84,
+     "depthM": 0.52,
+     "height": 0.9300000000000002,
+     "baseY": 0.18,
+     "origin": [
+      0,
+      0.56
+     ]
+    }
+   },
+   "part": {
+    "id": "corner/柜台",
+    "role": "wood",
+    "color": 13797961,
+    "poly": [
+     [
+      -1.42,
+      0.18
+     ],
+     [
+      1.42,
+      0.18
+     ],
+     [
+      1.42,
+      1.11
+     ],
+     [
+      -1.42,
+      1.11
+     ]
+    ],
+    "z": [
+     -0.26,
+     0.26
+    ],
+    "origin": [
+     0,
+     0.56
+    ],
+    "yaw": 0,
+    "lod": "detail",
+    "seedVal": 0.1,
+    "meta": {
+     "yawRad": 0,
+     "widthM": 2.84,
+     "depthM": 0.52,
+     "height": 0.9300000000000002,
+     "baseY": 0.18,
+     "origin": [
+      0,
+      0.56
+     ]
+    }
+   },
+   "look": "night",
+   "readouts": [
+    "11°",
+    "0°"
+   ],
+   "status": "左右拖动旋转 · 松手应用，轻点微调",
+   "angle": "11°",
+   "gl": 0,
+   "links": [
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true
+   ]
+  },
+  "fast": {
+   "rev": 12,
+   "h": 8,
+   "n": 7,
+   "sel": "corner/柜台",
+   "rows": "c89b7d6e61c4bf2cfba4b0ca2e7c13b1a38e103934b06bf639bc408e59ad3b66",
+   "six": [
+    "1102b9097abccd84f3b611f6e9c622bfbcd65854f12fd1ff00c1d136894237ab",
+    "cf924143a86df7a71c175aebec2ad3fcd1af7077db67c67aa6f911a6995f611c",
+    "63688bc0eab40525a9228a94a3bfaa78da99a741364435406bc7ea8824aaed6b",
+    "b63a9e57abf52ba900e2f881957a0e32c00f089a1d06ba68859c9bf4abbea5cb",
+    "25856f95fcbccc2304cffc513645f6fccee7d9ef392b43c6f63acc821eded789",
+    "3766ca9934fce31d7ea39cc580f8e50e513c4f0a03acea5f3075bda694c567da"
+   ],
+   "yaw": 34,
+   "tilt": 0,
+   "low": 0.18,
+   "dims": {
+    "widthM": 2.84,
+    "height": 0.9300000000000002,
+    "depthM": 0.52
+   },
+   "camera": [
+    5.2,
+    4.150000000000001,
+    6.449999999999999
+   ],
+   "direct": false,
+   "open": false,
+   "draft": null,
+   "part": {
+    "id": "corner/柜台",
+    "role": "wood",
+    "color": 13797961,
+    "poly": [
+     [
+      -1.42,
+      0.18
+     ],
+     [
+      1.42,
+      0.18
+     ],
+     [
+      1.42,
+      1.11
+     ],
+     [
+      -1.42,
+      1.11
+     ]
+    ],
+    "z": [
+     -0.26,
+     0.26
+    ],
+    "origin": [
+     0,
+     0.56
+    ],
+    "yaw": 0.5934119456780721,
+    "lod": "detail",
+    "seedVal": 0.1,
+    "meta": {
+     "yawRad": 0.5934119456780721,
+     "widthM": 2.84,
+     "depthM": 0.52,
+     "height": 0.9300000000000002,
+     "baseY": 0.18,
+     "origin": [
+      0,
+      0.56
+     ]
+    }
+   },
+   "look": "night",
+   "readouts": [
+    "34°",
+    "0°"
+   ],
+   "status": "已水平旋转构件 · 可撤销",
+   "angle": "34°",
+   "gl": 0,
+   "links": [
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true
+   ]
+  },
+  "undo20": {
+   "rev": 13,
+   "h": 7,
+   "n": 7,
+   "sel": "corner/柜台",
+   "rows": "5047cca4c53dc8ef12524e3d2eb4c54d27c016e4ff9c574aa421161fdb2ef63a",
+   "six": [
+    "a8285cb6159e01892934afa84a55acfbed614f69b85281468651aa5f9c4cd0b5",
+    "55ca92e1a375517f29f73bd587951627ad19c845178b2a9a7bbd6eab3ffa1f6d",
+    "63688bc0eab40525a9228a94a3bfaa78da99a741364435406bc7ea8824aaed6b",
+    "b63a9e57abf52ba900e2f881957a0e32c00f089a1d06ba68859c9bf4abbea5cb",
+    "25856f95fcbccc2304cffc513645f6fccee7d9ef392b43c6f63acc821eded789",
+    "3766ca9934fce31d7ea39cc580f8e50e513c4f0a03acea5f3075bda694c567da"
+   ],
+   "yaw": 0,
+   "tilt": 0,
+   "low": 0.18,
+   "dims": {
+    "widthM": 2.84,
+    "height": 0.9300000000000002,
+    "depthM": 0.52
+   },
+   "camera": [
+    5.2,
+    4.150000000000001,
+    6.449999999999999
+   ],
+   "direct": false,
+   "open": false,
+   "draft": null,
+   "part": {
+    "id": "corner/柜台",
+    "role": "wood",
+    "color": 13797961,
+    "poly": [
+     [
+      -1.42,
+      0.18
+     ],
+     [
+      1.42,
+      0.18
+     ],
+     [
+      1.42,
+      1.11
+     ],
+     [
+      -1.42,
+      1.11
+     ]
+    ],
+    "z": [
+     -0.26,
+     0.26
+    ],
+    "origin": [
+     0,
+     0.56
+    ],
+    "yaw": 0,
+    "lod": "detail",
+    "seedVal": 0.1,
+    "meta": {
+     "yawRad": 0,
+     "widthM": 2.84,
+     "depthM": 0.52,
+     "height": 0.9300000000000002,
+     "baseY": 0.18,
+     "origin": [
+      0,
+      0.56
+     ]
+    }
+   },
+   "look": "night",
+   "readouts": [
+    "0°",
+    "0°"
+   ],
+   "status": "已撤销上一步",
+   "angle": "34°",
+   "gl": 0,
+   "links": [
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true
+   ]
+  },
+  "beforeRemove": {
+   "rev": 13,
+   "h": 7,
+   "n": 7,
+   "sel": "corner/柜台",
+   "rows": "5047cca4c53dc8ef12524e3d2eb4c54d27c016e4ff9c574aa421161fdb2ef63a",
+   "six": [
+    "a8285cb6159e01892934afa84a55acfbed614f69b85281468651aa5f9c4cd0b5",
+    "55ca92e1a375517f29f73bd587951627ad19c845178b2a9a7bbd6eab3ffa1f6d",
+    "63688bc0eab40525a9228a94a3bfaa78da99a741364435406bc7ea8824aaed6b",
+    "b63a9e57abf52ba900e2f881957a0e32c00f089a1d06ba68859c9bf4abbea5cb",
+    "25856f95fcbccc2304cffc513645f6fccee7d9ef392b43c6f63acc821eded789",
+    "3766ca9934fce31d7ea39cc580f8e50e513c4f0a03acea5f3075bda694c567da"
+   ],
+   "yaw": 0,
+   "tilt": 0,
+   "low": 0.18,
+   "dims": {
+    "widthM": 2.84,
+    "height": 0.9300000000000002,
+    "depthM": 0.52
+   },
+   "camera": [
+    5.2,
+    4.150000000000001,
+    6.449999999999999
+   ],
+   "direct": false,
+   "open": false,
+   "draft": null,
+   "part": {
+    "id": "corner/柜台",
+    "role": "wood",
+    "color": 13797961,
+    "poly": [
+     [
+      -1.42,
+      0.18
+     ],
+     [
+      1.42,
+      0.18
+     ],
+     [
+      1.42,
+      1.11
+     ],
+     [
+      -1.42,
+      1.11
+     ]
+    ],
+    "z": [
+     -0.26,
+     0.26
+    ],
+    "origin": [
+     0,
+     0.56
+    ],
+    "yaw": 0,
+    "lod": "detail",
+    "seedVal": 0.1,
+    "meta": {
+     "yawRad": 0,
+     "widthM": 2.84,
+     "depthM": 0.52,
+     "height": 0.9300000000000002,
+     "baseY": 0.18,
+     "origin": [
+      0,
+      0.56
+     ]
+    }
+   },
+   "look": "night",
+   "readouts": [
+    "0°",
+    "0°"
+   ],
+   "status": "已撤销上一步",
+   "angle": "34°",
+   "gl": 0,
+   "links": [
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true
+   ]
+  },
+  "miss": {
+   "rev": 13,
+   "h": 7,
+   "n": 7,
+   "sel": "corner/柜台",
+   "rows": "5047cca4c53dc8ef12524e3d2eb4c54d27c016e4ff9c574aa421161fdb2ef63a",
+   "six": [
+    "a8285cb6159e01892934afa84a55acfbed614f69b85281468651aa5f9c4cd0b5",
+    "55ca92e1a375517f29f73bd587951627ad19c845178b2a9a7bbd6eab3ffa1f6d",
+    "63688bc0eab40525a9228a94a3bfaa78da99a741364435406bc7ea8824aaed6b",
+    "b63a9e57abf52ba900e2f881957a0e32c00f089a1d06ba68859c9bf4abbea5cb",
+    "25856f95fcbccc2304cffc513645f6fccee7d9ef392b43c6f63acc821eded789",
+    "3766ca9934fce31d7ea39cc580f8e50e513c4f0a03acea5f3075bda694c567da"
+   ],
+   "yaw": 0,
+   "tilt": 0,
+   "low": 0.18,
+   "dims": {
+    "widthM": 2.84,
+    "height": 0.9300000000000002,
+    "depthM": 0.52
+   },
+   "camera": [
+    5.2,
+    4.150000000000001,
+    6.449999999999999
+   ],
+   "direct": false,
+   "open": false,
+   "draft": null,
+   "part": {
+    "id": "corner/柜台",
+    "role": "wood",
+    "color": 13797961,
+    "poly": [
+     [
+      -1.42,
+      0.18
+     ],
+     [
+      1.42,
+      0.18
+     ],
+     [
+      1.42,
+      1.11
+     ],
+     [
+      -1.42,
+      1.11
+     ]
+    ],
+    "z": [
+     -0.26,
+     0.26
+    ],
+    "origin": [
+     0,
+     0.56
+    ],
+    "yaw": 0,
+    "lod": "detail",
+    "seedVal": 0.1,
+    "meta": {
+     "yawRad": 0,
+     "widthM": 2.84,
+     "depthM": 0.52,
+     "height": 0.9300000000000002,
+     "baseY": 0.18,
+     "origin": [
+      0,
+      0.56
+     ]
+    }
+   },
+   "look": "night",
+   "readouts": [
+    "0°",
+    "0°"
+   ],
+   "status": "已撤销上一步",
+   "angle": "34°",
+   "gl": 0,
+   "links": [
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true
+   ]
+  },
+  "removed": {
+   "rev": 14,
+   "h": 8,
+   "n": 6,
+   "sel": "corner/背板",
+   "rows": "1074349c917434d257697248b959c9200848050bf786b57bd38208425d3a7417",
+   "six": [
+    "276144fd10d350653106c4657a089ac206c20f267b528223e4f52022335ed681",
+    "912c0a5f9d381234a0313ca496c26907fcf9dcfdca851018a910cc3f0d039744",
+    "c4ef585ef57a6b8f92fbac62fee5f91767ae43d7208b3bfa324d120bdddef94d",
+    "034b0958c866fb9cdff3236baf72592eeaf5be4b934fe136147deb5ec9d2559f",
+    "7e1fe4a1bbc8071059bdd0c602b1a32ac0247ba8e26afc4a74b110b7b8e2c35f",
+    "609d071889b8ec8712ee5f6dff39071f5ece6e133a13405fce587371f933c431"
+   ],
+   "yaw": 0,
+   "tilt": 0,
+   "low": 0.18,
+   "dims": {
+    "widthM": 3.2,
+    "height": 2.45,
+    "depthM": 0.16
+   },
+   "camera": [
+    5.2,
+    4.150000000000001,
+    6.449999999999999
+   ],
+   "direct": false,
+   "open": false,
+   "draft": null,
+   "part": {
+    "id": "corner/背板",
+    "role": "metal",
+    "color": 2653306,
+    "poly": [
+     [
+      -1.6,
+      0.18
+     ],
+     [
+      1.6,
+      0.18
+     ],
+     [
+      1.6,
+      2.6300000000000003
+     ],
+     [
+      -1.6,
+      2.6300000000000003
+     ]
+    ],
+    "z": [
+     -0.08,
+     0.08
+    ],
+    "origin": [
+     0,
+     -0.95
+    ],
+    "yaw": 0,
+    "lod": "detail",
+    "seedVal": 0.1,
+    "meta": {
+     "yawRad": 0,
+     "widthM": 3.2,
+     "depthM": 0.16,
+     "height": 2.45,
+     "baseY": 0.18,
+     "origin": [
+      0,
+      -0.95
+     ]
+    }
+   },
+   "look": "night",
+   "readouts": [
+    "0°",
+    "0°"
+   ],
+   "status": "已拆除构件 · 可撤销",
+   "angle": "34°",
+   "gl": 0,
+   "links": [
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true
+   ]
+  },
+  "undo24": {
+   "rev": 15,
+   "h": 7,
+   "n": 7,
+   "sel": "corner/柜台",
+   "rows": "5047cca4c53dc8ef12524e3d2eb4c54d27c016e4ff9c574aa421161fdb2ef63a",
+   "six": [
+    "a8285cb6159e01892934afa84a55acfbed614f69b85281468651aa5f9c4cd0b5",
+    "55ca92e1a375517f29f73bd587951627ad19c845178b2a9a7bbd6eab3ffa1f6d",
+    "63688bc0eab40525a9228a94a3bfaa78da99a741364435406bc7ea8824aaed6b",
+    "b63a9e57abf52ba900e2f881957a0e32c00f089a1d06ba68859c9bf4abbea5cb",
+    "25856f95fcbccc2304cffc513645f6fccee7d9ef392b43c6f63acc821eded789",
+    "3766ca9934fce31d7ea39cc580f8e50e513c4f0a03acea5f3075bda694c567da"
+   ],
+   "yaw": 0,
+   "tilt": 0,
+   "low": 0.18,
+   "dims": {
+    "widthM": 2.84,
+    "height": 0.9300000000000002,
+    "depthM": 0.52
+   },
+   "camera": [
+    5.2,
+    4.150000000000001,
+    6.449999999999999
+   ],
+   "direct": false,
+   "open": false,
+   "draft": null,
+   "part": {
+    "id": "corner/柜台",
+    "role": "wood",
+    "color": 13797961,
+    "poly": [
+     [
+      -1.42,
+      0.18
+     ],
+     [
+      1.42,
+      0.18
+     ],
+     [
+      1.42,
+      1.11
+     ],
+     [
+      -1.42,
+      1.11
+     ]
+    ],
+    "z": [
+     -0.26,
+     0.26
+    ],
+    "origin": [
+     0,
+     0.56
+    ],
+    "yaw": 0,
+    "lod": "detail",
+    "seedVal": 0.1,
+    "meta": {
+     "yawRad": 0,
+     "widthM": 2.84,
+     "depthM": 0.52,
+     "height": 0.9300000000000002,
+     "baseY": 0.18,
+     "origin": [
+      0,
+      0.56
+     ]
+    }
+   },
+   "look": "night",
+   "readouts": [
+    "0°",
+    "0°"
+   ],
+   "status": "已撤销上一步",
+   "angle": "34°",
+   "gl": 0,
+   "links": [
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true
+   ]
+  },
+  "beforeSize": {
+   "rev": 15,
+   "h": 7,
+   "n": 7,
+   "sel": "corner/柜台",
+   "rows": "5047cca4c53dc8ef12524e3d2eb4c54d27c016e4ff9c574aa421161fdb2ef63a",
+   "six": [
+    "a8285cb6159e01892934afa84a55acfbed614f69b85281468651aa5f9c4cd0b5",
+    "55ca92e1a375517f29f73bd587951627ad19c845178b2a9a7bbd6eab3ffa1f6d",
+    "63688bc0eab40525a9228a94a3bfaa78da99a741364435406bc7ea8824aaed6b",
+    "b63a9e57abf52ba900e2f881957a0e32c00f089a1d06ba68859c9bf4abbea5cb",
+    "25856f95fcbccc2304cffc513645f6fccee7d9ef392b43c6f63acc821eded789",
+    "3766ca9934fce31d7ea39cc580f8e50e513c4f0a03acea5f3075bda694c567da"
+   ],
+   "yaw": 0,
+   "tilt": 0,
+   "low": 0.18,
+   "dims": {
+    "widthM": 2.84,
+    "height": 0.9300000000000002,
+    "depthM": 0.52
+   },
+   "camera": [
+    5.2,
+    4.150000000000001,
+    6.449999999999999
+   ],
+   "direct": false,
+   "open": false,
+   "draft": null,
+   "part": {
+    "id": "corner/柜台",
+    "role": "wood",
+    "color": 13797961,
+    "poly": [
+     [
+      -1.42,
+      0.18
+     ],
+     [
+      1.42,
+      0.18
+     ],
+     [
+      1.42,
+      1.11
+     ],
+     [
+      -1.42,
+      1.11
+     ]
+    ],
+    "z": [
+     -0.26,
+     0.26
+    ],
+    "origin": [
+     0,
+     0.56
+    ],
+    "yaw": 0,
+    "lod": "detail",
+    "seedVal": 0.1,
+    "meta": {
+     "yawRad": 0,
+     "widthM": 2.84,
+     "depthM": 0.52,
+     "height": 0.9300000000000002,
+     "baseY": 0.18,
+     "origin": [
+      0,
+      0.56
+     ]
+    }
+   },
+   "look": "night",
+   "readouts": [
+    "0°",
+    "0°"
+   ],
+   "status": "已撤销上一步",
+   "angle": "34°",
+   "gl": 0,
+   "links": [
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true
+   ]
+  },
+  "invalid": {
+   "rev": 15,
+   "h": 7,
+   "n": 7,
+   "sel": "corner/柜台",
+   "rows": "5047cca4c53dc8ef12524e3d2eb4c54d27c016e4ff9c574aa421161fdb2ef63a",
+   "six": [
+    "a8285cb6159e01892934afa84a55acfbed614f69b85281468651aa5f9c4cd0b5",
+    "55ca92e1a375517f29f73bd587951627ad19c845178b2a9a7bbd6eab3ffa1f6d",
+    "63688bc0eab40525a9228a94a3bfaa78da99a741364435406bc7ea8824aaed6b",
+    "b63a9e57abf52ba900e2f881957a0e32c00f089a1d06ba68859c9bf4abbea5cb",
+    "25856f95fcbccc2304cffc513645f6fccee7d9ef392b43c6f63acc821eded789",
+    "3766ca9934fce31d7ea39cc580f8e50e513c4f0a03acea5f3075bda694c567da"
+   ],
+   "yaw": 0,
+   "tilt": 0,
+   "low": 0.18,
+   "dims": {
+    "widthM": 2.84,
+    "height": 0.9300000000000002,
+    "depthM": 0.52
+   },
+   "camera": [
+    5.2,
+    4.150000000000001,
+    6.449999999999999
+   ],
+   "direct": false,
+   "open": false,
+   "draft": null,
+   "part": {
+    "id": "corner/柜台",
+    "role": "wood",
+    "color": 13797961,
+    "poly": [
+     [
+      -1.42,
+      0.18
+     ],
+     [
+      1.42,
+      0.18
+     ],
+     [
+      1.42,
+      1.11
+     ],
+     [
+      -1.42,
+      1.11
+     ]
+    ],
+    "z": [
+     -0.26,
+     0.26
+    ],
+    "origin": [
+     0,
+     0.56
+    ],
+    "yaw": 0,
+    "lod": "detail",
+    "seedVal": 0.1,
+    "meta": {
+     "yawRad": 0,
+     "widthM": 2.84,
+     "depthM": 0.52,
+     "height": 0.9300000000000002,
+     "baseY": 0.18,
+     "origin": [
+      0,
+      0.56
+     ]
+    }
+   },
+   "look": "night",
+   "readouts": [
+    "0°",
+    "0°"
+   ],
+   "status": "请输入大于 0 且不超过 1000 米的十进制数。",
+   "angle": "34°",
+   "gl": 0,
+   "links": [
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true
+   ]
+  },
+  "newSize": {
+   "rev": 16,
+   "h": 8,
+   "n": 7,
+   "sel": "corner/柜台",
+   "rows": "94b6e68bb7493438ba7b11d1be378491c30fecd8bc661858262c6e91e04daa62",
+   "six": [
+    "90c7b838785530b59863486146f68426c8b68ca6599f116f6b76d2f8bd6a171c",
+    "55ca92e1a375517f29f73bd587951627ad19c845178b2a9a7bbd6eab3ffa1f6d",
+    "ddfc7f1601a411c320eda002e008b236f64bc4361c3eab3646263ae361ad4506",
+    "b63a9e57abf52ba900e2f881957a0e32c00f089a1d06ba68859c9bf4abbea5cb",
+    "25856f95fcbccc2304cffc513645f6fccee7d9ef392b43c6f63acc821eded789",
+    "3766ca9934fce31d7ea39cc580f8e50e513c4f0a03acea5f3075bda694c567da"
+   ],
+   "yaw": 0,
+   "tilt": 0,
+   "low": 0.18,
+   "dims": {
+    "widthM": 2.07,
+    "height": 0.9300000000000002,
+    "depthM": 0.52
+   },
+   "camera": [
+    5.2,
+    4.150000000000001,
+    6.449999999999999
+   ],
+   "direct": false,
+   "open": false,
+   "draft": null,
+   "part": {
+    "id": "corner/柜台",
+    "role": "wood",
+    "color": 13797961,
+    "poly": [
+     [
+      -1.035,
+      0.18
+     ],
+     [
+      1.035,
+      0.18
+     ],
+     [
+      1.035,
+      1.11
+     ],
+     [
+      -1.035,
+      1.11
+     ]
+    ],
+    "z": [
+     -0.26,
+     0.26
+    ],
+    "origin": [
+     0,
+     0.56
+    ],
+    "yaw": 0,
+    "lod": "detail",
+    "seedVal": 0.1,
+    "meta": {
+     "yawRad": 0,
+     "widthM": 2.07,
+     "depthM": 0.52,
+     "height": 0.9300000000000002,
+     "baseY": 0.18,
+     "origin": [
+      0,
+      0.56
+     ]
+    }
+   },
+   "look": "night",
+   "readouts": [
+    "0°",
+    "0°"
+   ],
+   "status": "宽度已更新 · 2.07 米",
+   "angle": "34°",
+   "gl": 0,
+   "links": [
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true
+   ]
+  },
+  "undo28": {
+   "rev": 17,
+   "h": 7,
+   "n": 7,
+   "sel": "corner/柜台",
+   "rows": "5047cca4c53dc8ef12524e3d2eb4c54d27c016e4ff9c574aa421161fdb2ef63a",
+   "six": [
+    "a8285cb6159e01892934afa84a55acfbed614f69b85281468651aa5f9c4cd0b5",
+    "55ca92e1a375517f29f73bd587951627ad19c845178b2a9a7bbd6eab3ffa1f6d",
+    "63688bc0eab40525a9228a94a3bfaa78da99a741364435406bc7ea8824aaed6b",
+    "b63a9e57abf52ba900e2f881957a0e32c00f089a1d06ba68859c9bf4abbea5cb",
+    "25856f95fcbccc2304cffc513645f6fccee7d9ef392b43c6f63acc821eded789",
+    "3766ca9934fce31d7ea39cc580f8e50e513c4f0a03acea5f3075bda694c567da"
+   ],
+   "yaw": 0,
+   "tilt": 0,
+   "low": 0.18,
+   "dims": {
+    "widthM": 2.84,
+    "height": 0.9300000000000002,
+    "depthM": 0.52
+   },
+   "camera": [
+    5.2,
+    4.150000000000001,
+    6.449999999999999
+   ],
+   "direct": false,
+   "open": false,
+   "draft": null,
+   "part": {
+    "id": "corner/柜台",
+    "role": "wood",
+    "color": 13797961,
+    "poly": [
+     [
+      -1.42,
+      0.18
+     ],
+     [
+      1.42,
+      0.18
+     ],
+     [
+      1.42,
+      1.11
+     ],
+     [
+      -1.42,
+      1.11
+     ]
+    ],
+    "z": [
+     -0.26,
+     0.26
+    ],
+    "origin": [
+     0,
+     0.56
+    ],
+    "yaw": 0,
+    "lod": "detail",
+    "seedVal": 0.1,
+    "meta": {
+     "yawRad": 0,
+     "widthM": 2.84,
+     "depthM": 0.52,
+     "height": 0.9300000000000002,
+     "baseY": 0.18,
+     "origin": [
+      0,
+      0.56
+     ]
+    }
+   },
+   "look": "night",
+   "readouts": [
+    "0°",
+    "0°"
+   ],
+   "status": "已撤销上一步",
+   "angle": "34°",
+   "gl": 0,
+   "links": [
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true
+   ]
+  },
+  "beforeDraw": {
+   "rev": 17,
+   "h": 7,
+   "n": 7,
+   "sel": "corner/柜台",
+   "rows": "5047cca4c53dc8ef12524e3d2eb4c54d27c016e4ff9c574aa421161fdb2ef63a",
+   "six": [
+    "a8285cb6159e01892934afa84a55acfbed614f69b85281468651aa5f9c4cd0b5",
+    "55ca92e1a375517f29f73bd587951627ad19c845178b2a9a7bbd6eab3ffa1f6d",
+    "63688bc0eab40525a9228a94a3bfaa78da99a741364435406bc7ea8824aaed6b",
+    "b63a9e57abf52ba900e2f881957a0e32c00f089a1d06ba68859c9bf4abbea5cb",
+    "25856f95fcbccc2304cffc513645f6fccee7d9ef392b43c6f63acc821eded789",
+    "3766ca9934fce31d7ea39cc580f8e50e513c4f0a03acea5f3075bda694c567da"
+   ],
+   "yaw": 0,
+   "tilt": 0,
+   "low": 0.18,
+   "dims": {
+    "widthM": 2.84,
+    "height": 0.9300000000000002,
+    "depthM": 0.52
+   },
+   "camera": [
+    5.2,
+    4.150000000000001,
+    6.449999999999999
+   ],
+   "direct": false,
+   "open": false,
+   "draft": null,
+   "part": {
+    "id": "corner/柜台",
+    "role": "wood",
+    "color": 13797961,
+    "poly": [
+     [
+      -1.42,
+      0.18
+     ],
+     [
+      1.42,
+      0.18
+     ],
+     [
+      1.42,
+      1.11
+     ],
+     [
+      -1.42,
+      1.11
+     ]
+    ],
+    "z": [
+     -0.26,
+     0.26
+    ],
+    "origin": [
+     0,
+     0.56
+    ],
+    "yaw": 0,
+    "lod": "detail",
+    "seedVal": 0.1,
+    "meta": {
+     "yawRad": 0,
+     "widthM": 2.84,
+     "depthM": 0.52,
+     "height": 0.9300000000000002,
+     "baseY": 0.18,
+     "origin": [
+      0,
+      0.56
+     ]
+    }
+   },
+   "look": "night",
+   "readouts": [
+    "0°",
+    "0°"
+   ],
+   "status": "已撤销上一步",
+   "angle": "34°",
+   "gl": 0,
+   "links": [
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true
+   ]
+  },
+  "path": {
+   "rev": 17,
+   "h": 7,
+   "n": 7,
+   "sel": "corner/柜台",
+   "rows": "5047cca4c53dc8ef12524e3d2eb4c54d27c016e4ff9c574aa421161fdb2ef63a",
+   "six": [
+    "a8285cb6159e01892934afa84a55acfbed614f69b85281468651aa5f9c4cd0b5",
+    "55ca92e1a375517f29f73bd587951627ad19c845178b2a9a7bbd6eab3ffa1f6d",
+    "63688bc0eab40525a9228a94a3bfaa78da99a741364435406bc7ea8824aaed6b",
+    "b63a9e57abf52ba900e2f881957a0e32c00f089a1d06ba68859c9bf4abbea5cb",
+    "25856f95fcbccc2304cffc513645f6fccee7d9ef392b43c6f63acc821eded789",
+    "3766ca9934fce31d7ea39cc580f8e50e513c4f0a03acea5f3075bda694c567da"
+   ],
+   "yaw": 0,
+   "tilt": 0,
+   "low": 0.18,
+   "dims": {
+    "widthM": 2.84,
+    "height": 0.9300000000000002,
+    "depthM": 0.52
+   },
+   "camera": [
+    5.2,
+    4.150000000000001,
+    6.449999999999999
+   ],
+   "direct": false,
+   "open": false,
+   "draft": null,
+   "part": {
+    "id": "corner/柜台",
+    "role": "wood",
+    "color": 13797961,
+    "poly": [
+     [
+      -1.42,
+      0.18
+     ],
+     [
+      1.42,
+      0.18
+     ],
+     [
+      1.42,
+      1.11
+     ],
+     [
+      -1.42,
+      1.11
+     ]
+    ],
+    "z": [
+     -0.26,
+     0.26
+    ],
+    "origin": [
+     0,
+     0.56
+    ],
+    "yaw": 0,
+    "lod": "detail",
+    "seedVal": 0.1,
+    "meta": {
+     "yawRad": 0,
+     "widthM": 2.84,
+     "depthM": 0.52,
+     "height": 0.9300000000000002,
+     "baseY": 0.18,
+     "origin": [
+      0,
+      0.56
+     ]
+    }
+   },
+   "look": "night",
+   "readouts": [
+    "0°",
+    "0°"
+   ],
+   "status": "按住拖出墙线 · WASD 同时移动视角 · 松开建造 · Esc 取消",
+   "angle": "34°",
+   "gl": 0,
+   "links": [
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true
+   ]
+  },
+  "blueprint": {
+   "rev": 17,
+   "h": 7,
+   "n": 7,
+   "sel": "corner/柜台",
+   "rows": "5047cca4c53dc8ef12524e3d2eb4c54d27c016e4ff9c574aa421161fdb2ef63a",
+   "six": [
+    "a8285cb6159e01892934afa84a55acfbed614f69b85281468651aa5f9c4cd0b5",
+    "55ca92e1a375517f29f73bd587951627ad19c845178b2a9a7bbd6eab3ffa1f6d",
+    "63688bc0eab40525a9228a94a3bfaa78da99a741364435406bc7ea8824aaed6b",
+    "b63a9e57abf52ba900e2f881957a0e32c00f089a1d06ba68859c9bf4abbea5cb",
+    "25856f95fcbccc2304cffc513645f6fccee7d9ef392b43c6f63acc821eded789",
+    "3766ca9934fce31d7ea39cc580f8e50e513c4f0a03acea5f3075bda694c567da"
+   ],
+   "yaw": 0,
+   "tilt": 0,
+   "low": 0.18,
+   "dims": {
+    "widthM": 2.84,
+    "height": 0.9300000000000002,
+    "depthM": 0.52
+   },
+   "camera": [
+    5.2,
+    4.150000000000001,
+    6.449999999999999
+   ],
+   "direct": false,
+   "open": false,
+   "draft": null,
+   "part": {
+    "id": "corner/柜台",
+    "role": "wood",
+    "color": 13797961,
+    "poly": [
+     [
+      -1.42,
+      0.18
+     ],
+     [
+      1.42,
+      0.18
+     ],
+     [
+      1.42,
+      1.11
+     ],
+     [
+      -1.42,
+      1.11
+     ]
+    ],
+    "z": [
+     -0.26,
+     0.26
+    ],
+    "origin": [
+     0,
+     0.56
+    ],
+    "yaw": 0,
+    "lod": "detail",
+    "seedVal": 0.1,
+    "meta": {
+     "yawRad": 0,
+     "widthM": 2.84,
+     "depthM": 0.52,
+     "height": 0.9300000000000002,
+     "baseY": 0.18,
+     "origin": [
+      0,
+      0.56
+     ]
+    }
+   },
+   "look": "night",
+   "readouts": [
+    "0°",
+    "0°"
+   ],
+   "status": "移动鼠标预览立柱 · 点击放置 · Esc 退出",
+   "angle": "34°",
+   "gl": 0,
+   "links": [
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true
+   ]
+  }
+ },
+ "rects": {
+  "selected": {
+   "rows": [
+    {
+     "name": "⚙ 街区与存档",
+     "x": 1141.359375,
+     "y": 16,
+     "w": 120.640625,
+     "h": 44,
+     "hit": true,
+     "disabled": false
+    },
+    {
+     "name": "精确尺寸",
+     "x": 16,
+     "y": 77,
+     "w": 78.015625,
+     "h": 44,
+     "hit": true,
+     "disabled": false
+    },
+    {
+     "name": "selected-move",
+     "x": 635.640625,
+     "y": 360.921875,
+     "w": 63,
+     "h": 44,
+     "hit": true,
+     "disabled": false
+    },
+    {
+     "name": "selected-rotate",
+     "x": 703.640625,
+     "y": 360.921875,
+     "w": 134.09375,
+     "h": 44,
+     "hit": true,
+     "disabled": false
+    },
+    {
+     "name": "selected-tilt",
+     "x": 842.734375,
+     "y": 360.921875,
+     "w": 112.09375,
+     "h": 44,
+     "hit": true,
+     "disabled": false
+    },
+    {
+     "name": "selected-remove",
+     "x": 959.828125,
+     "y": 360.921875,
+     "w": 63,
+     "h": 44,
+     "hit": true,
+     "disabled": false
+    },
+    {
+     "name": "handle-x",
+     "x": 660.484375,
+     "y": 486.734375,
+     "w": 47,
+     "h": 44,
+     "hit": true,
+     "disabled": false
+    },
+    {
+     "name": "handle-y",
+     "x": 565.15625,
+     "y": 412.21875,
+     "w": 47,
+     "h": 44,
+     "hit": true,
+     "disabled": false
+    },
+    {
+     "name": "handle-z",
+     "x": 546.671875,
+     "y": 486.96875,
+     "w": 47,
+     "h": 44,
+     "hit": true,
+     "disabled": false
+    },
+    {
+     "name": "select-mode",
+     "x": 464.21875,
+     "y": 632.609375,
+     "w": 44,
+     "h": 47.390625,
+     "hit": true,
+     "disabled": false
+    },
+    {
+     "name": "add",
+     "x": 523.21875,
+     "y": 632.609375,
+     "w": 44,
+     "h": 47.390625,
+     "hit": true,
+     "disabled": false
+    },
+    {
+     "name": "add-slab",
+     "x": 570.21875,
+     "y": 632.609375,
+     "w": 45.546875,
+     "h": 47.390625,
+     "hit": true,
+     "disabled": false
+    },
+    {
+     "name": "add-post",
+     "x": 618.765625,
+     "y": 632.609375,
+     "w": 44,
+     "h": 47.390625,
+     "hit": true,
+     "disabled": false
+    },
+    {
+     "name": "add-beam",
+     "x": 665.765625,
+     "y": 632.609375,
+     "w": 44,
+     "h": 47.390625,
+     "hit": true,
+     "disabled": false
+    },
+    {
+     "name": "add-glass",
+     "x": 712.765625,
+     "y": 632.609375,
+     "w": 44,
+     "h": 47.390625,
+     "hit": true,
+     "disabled": false
+    },
+    {
+     "name": "undo",
+     "x": 771.765625,
+     "y": 632.609375,
+     "w": 44,
+     "h": 47.390625,
+     "hit": true,
+     "disabled": true
+    },
+    {
+     "name": "原木",
+     "x": 472,
+     "y": 684,
+     "w": 58,
+     "h": 44,
+     "hit": true,
+     "disabled": false
+    },
+    {
+     "name": "陶砖",
+     "x": 534,
+     "y": 684,
+     "w": 58,
+     "h": 44,
+     "hit": true,
+     "disabled": false
+    },
+    {
+     "name": "金属",
+     "x": 596,
+     "y": 684,
+     "w": 58,
+     "h": 44,
+     "hit": true,
+     "disabled": false
+    },
+    {
+     "name": "水泥",
+     "x": 658,
+     "y": 684,
+     "w": 58,
+     "h": 44,
+     "hit": true,
+     "disabled": false
+    },
+    {
+     "name": "玻璃",
+     "x": 720,
+     "y": 684,
+     "w": 58,
+     "h": 44,
+     "hit": true,
+     "disabled": false
+    },
+    {
+     "name": "draw-path",
+     "x": 782,
+     "y": 684,
+     "w": 52,
+     "h": 44,
+     "hit": true,
+     "disabled": false
+    },
+    {
+     "name": "construction-select",
+     "x": 495,
+     "y": 736,
+     "w": 87,
+     "h": 44,
+     "hit": true,
+     "disabled": false
+    },
+    {
+     "name": "rotate",
+     "x": 587,
+     "y": 736,
+     "w": 52,
+     "h": 44,
+     "hit": true,
+     "disabled": false
+    },
+    {
+     "name": "tilt",
+     "x": 644,
+     "y": 736,
+     "w": 52,
+     "h": 44,
+     "hit": true,
+     "disabled": false
+    },
+    {
+     "name": "move-selected",
+     "x": 701,
+     "y": 736,
+     "w": 52,
+     "h": 44,
+     "hit": true,
+     "disabled": false
+    },
+    {
+     "name": "remove-selected",
+     "x": 758,
+     "y": 736,
+     "w": 52,
+     "h": 44,
+     "hit": true,
+     "disabled": false
+    }
+   ],
+   "faults": []
+  },
+  "menu": {
+   "rows": [
+    {
+     "name": "⚙ 街区与存档",
+     "x": 1141.359375,
+     "y": 16,
+     "w": 120.640625,
+     "h": 44,
+     "hit": true,
+     "disabled": false
+    },
+    {
+     "name": "save-work",
+     "x": 985,
+     "y": 81,
+     "w": 128,
+     "h": 44,
+     "hit": true,
+     "disabled": false
+    },
+    {
+     "name": "load-work",
+     "x": 1121,
+     "y": 81,
+     "w": 128,
+     "h": 44,
+     "hit": true,
+     "disabled": false
+    },
+    {
+     "name": "lighting",
+     "x": 1021,
+     "y": 160.390625,
+     "w": 228,
+     "h": 44,
+     "hit": true,
+     "disabled": false
+    },
+    {
+     "name": "seed",
+     "x": 1018,
+     "y": 213.390625,
+     "w": 86,
+     "h": 44,
+     "hit": true,
+     "disabled": false
+    },
+    {
+     "name": "生成",
+     "x": 1109,
+     "y": 213.390625,
+     "w": 54,
+     "h": 44,
+     "hit": true,
+     "disabled": false
+    },
+    {
+     "name": "sound",
+     "x": 985,
+     "y": 266.390625,
+     "w": 96,
+     "h": 44,
+     "hit": true,
+     "disabled": false
+    },
+    {
+     "name": "material-sound",
+     "x": 1089,
+     "y": 266.390625,
+     "w": 110,
+     "h": 44,
+     "hit": true,
+     "disabled": false
+    },
+    {
+     "name": "street",
+     "x": 985,
+     "y": 361.046875,
+     "w": 264,
+     "h": 44,
+     "hit": true,
+     "disabled": false
+    },
+    {
+     "name": "home",
+     "x": 985,
+     "y": 414.046875,
+     "w": 264,
+     "h": 44,
+     "hit": true,
+     "disabled": false
+    },
+    {
+     "name": "精确尺寸",
+     "x": 16,
+     "y": 77,
+     "w": 78.015625,
+     "h": 44,
+     "hit": true,
+     "disabled": false
+    },
+    {
+     "name": "selected-move",
+     "x": 188.640625,
+     "y": 360.921875,
+     "w": 63,
+     "h": 44,
+     "hit": true,
+     "disabled": false
+    },
+    {
+     "name": "selected-rotate",
+     "x": 256.640625,
+     "y": 360.921875,
+     "w": 134.09375,
+     "h": 44,
+     "hit": true,
+     "disabled": false
+    },
+    {
+     "name": "selected-tilt",
+     "x": 395.734375,
+     "y": 360.921875,
+     "w": 112.09375,
+     "h": 44,
+     "hit": true,
+     "disabled": false
+    },
+    {
+     "name": "selected-remove",
+     "x": 512.828125,
+     "y": 360.921875,
+     "w": 63,
+     "h": 44,
+     "hit": true,
+     "disabled": false
+    },
+    {
+     "name": "handle-x",
+     "x": 715.3125,
+     "y": 471.296875,
+     "w": 47,
+     "h": 44,
+     "hit": true,
+     "disabled": false
+    },
+    {
+     "name": "handle-y",
+     "x": 596.96875,
+     "y": 414.0625,
+     "w": 47,
+     "h": 44,
+     "hit": true,
+     "disabled": false
+    },
+    {
+     "name": "handle-z",
+     "x": 556.15625,
+     "y": 489.21875,
+     "w": 47,
+     "h": 44,
+     "hit": true,
+     "disabled": false
+    },
+    {
+     "name": "select-mode",
+     "x": 464.21875,
+     "y": 632.609375,
+     "w": 44,
+     "h": 47.390625,
+     "hit": true,
+     "disabled": false
+    },
+    {
+     "name": "add",
+     "x": 523.21875,
+     "y": 632.609375,
+     "w": 44,
+     "h": 47.390625,
+     "hit": true,
+     "disabled": false
+    },
+    {
+     "name": "add-slab",
+     "x": 570.21875,
+     "y": 632.609375,
+     "w": 45.546875,
+     "h": 47.390625,
+     "hit": true,
+     "disabled": false
+    },
+    {
+     "name": "add-post",
+     "x": 618.765625,
+     "y": 632.609375,
+     "w": 44,
+     "h": 47.390625,
+     "hit": true,
+     "disabled": false
+    },
+    {
+     "name": "add-beam",
+     "x": 665.765625,
+     "y": 632.609375,
+     "w": 44,
+     "h": 47.390625,
+     "hit": true,
+     "disabled": false
+    },
+    {
+     "name": "add-glass",
+     "x": 712.765625,
+     "y": 632.609375,
+     "w": 44,
+     "h": 47.390625,
+     "hit": true,
+     "disabled": false
+    },
+    {
+     "name": "undo",
+     "x": 771.765625,
+     "y": 632.609375,
+     "w": 44,
+     "h": 47.390625,
+     "hit": true,
+     "disabled": false
+    },
+    {
+     "name": "原木",
+     "x": 472,
+     "y": 684,
+     "w": 58,
+     "h": 44,
+     "hit": true,
+     "disabled": false
+    },
+    {
+     "name": "陶砖",
+     "x": 534,
+     "y": 684,
+     "w": 58,
+     "h": 44,
+     "hit": true,
+     "disabled": false
+    },
+    {
+     "name": "金属",
+     "x": 596,
+     "y": 684,
+     "w": 58,
+     "h": 44,
+     "hit": true,
+     "disabled": false
+    },
+    {
+     "name": "水泥",
+     "x": 658,
+     "y": 684,
+     "w": 58,
+     "h": 44,
+     "hit": true,
+     "disabled": false
+    },
+    {
+     "name": "玻璃",
+     "x": 720,
+     "y": 684,
+     "w": 58,
+     "h": 44,
+     "hit": true,
+     "disabled": false
+    },
+    {
+     "name": "draw-path",
+     "x": 782,
+     "y": 684,
+     "w": 52,
+     "h": 44,
+     "hit": true,
+     "disabled": false
+    },
+    {
+     "name": "construction-select",
+     "x": 495,
+     "y": 736,
+     "w": 87,
+     "h": 44,
+     "hit": true,
+     "disabled": false
+    },
+    {
+     "name": "rotate",
+     "x": 587,
+     "y": 736,
+     "w": 52,
+     "h": 44,
+     "hit": true,
+     "disabled": false
+    },
+    {
+     "name": "tilt",
+     "x": 644,
+     "y": 736,
+     "w": 52,
+     "h": 44,
+     "hit": true,
+     "disabled": false
+    },
+    {
+     "name": "move-selected",
+     "x": 701,
+     "y": 736,
+     "w": 52,
+     "h": 44,
+     "hit": true,
+     "disabled": false
+    },
+    {
+     "name": "remove-selected",
+     "x": 758,
+     "y": 736,
+     "w": 52,
+     "h": 44,
+     "hit": true,
+     "disabled": false
+    }
+   ],
+   "faults": []
+  },
+  "fine": {
+   "rows": [
+    {
+     "name": "⚙ 街区与存档",
+     "x": 1141.359375,
+     "y": 16,
+     "w": 120.640625,
+     "h": 44,
+     "hit": true,
+     "disabled": false
+    },
+    {
+     "name": "精确尺寸",
+     "x": 16,
+     "y": 77,
+     "w": 78.015625,
+     "h": 44,
+     "hit": true,
+     "disabled": false
+    },
+    {
+     "name": "selected-move",
+     "x": 635.640625,
+     "y": 266.921875,
+     "w": 63,
+     "h": 44,
+     "hit": true,
+     "disabled": true
+    },
+    {
+     "name": "selected-rotate",
+     "x": 703.640625,
+     "y": 266.921875,
+     "w": 134.09375,
+     "h": 44,
+     "hit": true,
+     "disabled": true
+    },
+    {
+     "name": "selected-tilt",
+     "x": 842.734375,
+     "y": 266.921875,
+     "w": 112.09375,
+     "h": 44,
+     "hit": true,
+     "disabled": true
+    },
+    {
+     "name": "selected-remove",
+     "x": 959.828125,
+     "y": 266.921875,
+     "w": 63,
+     "h": 44,
+     "hit": true,
+     "disabled": true
+    },
+    {
+     "name": "handle-x",
+     "x": 660.484375,
+     "y": 486.734375,
+     "w": 47,
+     "h": 44,
+     "hit": true,
+     "disabled": true
+    },
+    {
+     "name": "handle-y",
+     "x": 565.15625,
+     "y": 484.21875,
+     "w": 47,
+     "h": 44,
+     "hit": true,
+     "disabled": true
+    },
+    {
+     "name": "handle-z",
+     "x": 426.578125,
+     "y": 437.21875,
+     "w": 47,
+     "h": 44,
+     "hit": true,
+     "disabled": true
+    },
+    {
+     "name": "select-mode",
+     "x": 464.21875,
+     "y": 632.609375,
+     "w": 44,
+     "h": 47.390625,
+     "hit": true,
+     "disabled": false
+    },
+    {
+     "name": "add",
+     "x": 523.21875,
+     "y": 632.609375,
+     "w": 44,
+     "h": 47.390625,
+     "hit": true,
+     "disabled": false
+    },
+    {
+     "name": "add-slab",
+     "x": 570.21875,
+     "y": 632.609375,
+     "w": 45.546875,
+     "h": 47.390625,
+     "hit": true,
+     "disabled": false
+    },
+    {
+     "name": "add-post",
+     "x": 618.765625,
+     "y": 632.609375,
+     "w": 44,
+     "h": 47.390625,
+     "hit": true,
+     "disabled": false
+    },
+    {
+     "name": "add-beam",
+     "x": 665.765625,
+     "y": 632.609375,
+     "w": 44,
+     "h": 47.390625,
+     "hit": true,
+     "disabled": false
+    },
+    {
+     "name": "add-glass",
+     "x": 712.765625,
+     "y": 632.609375,
+     "w": 44,
+     "h": 47.390625,
+     "hit": true,
+     "disabled": false
+    },
+    {
+     "name": "undo",
+     "x": 771.765625,
+     "y": 632.609375,
+     "w": 44,
+     "h": 47.390625,
+     "hit": true,
+     "disabled": true
+    },
+    {
+     "name": "原木",
+     "x": 472,
+     "y": 684,
+     "w": 58,
+     "h": 44,
+     "hit": true,
+     "disabled": false
+    },
+    {
+     "name": "陶砖",
+     "x": 534,
+     "y": 684,
+     "w": 58,
+     "h": 44,
+     "hit": true,
+     "disabled": false
+    },
+    {
+     "name": "金属",
+     "x": 596,
+     "y": 684,
+     "w": 58,
+     "h": 44,
+     "hit": true,
+     "disabled": false
+    },
+    {
+     "name": "水泥",
+     "x": 658,
+     "y": 684,
+     "w": 58,
+     "h": 44,
+     "hit": true,
+     "disabled": false
+    },
+    {
+     "name": "玻璃",
+     "x": 720,
+     "y": 684,
+     "w": 58,
+     "h": 44,
+     "hit": true,
+     "disabled": false
+    },
+    {
+     "name": "draw-path",
+     "x": 782,
+     "y": 684,
+     "w": 52,
+     "h": 44,
+     "hit": true,
+     "disabled": false
+    },
+    {
+     "name": "construction-select",
+     "x": 495,
+     "y": 736,
+     "w": 87,
+     "h": 44,
+     "hit": true,
+     "disabled": false
+    },
+    {
+     "name": "rotate",
+     "x": 587,
+     "y": 736,
+     "w": 52,
+     "h": 44,
+     "hit": true,
+     "disabled": false
+    },
+    {
+     "name": "tilt",
+     "x": 644,
+     "y": 736,
+     "w": 52,
+     "h": 44,
+     "hit": true,
+     "disabled": false
+    },
+    {
+     "name": "move-selected",
+     "x": 701,
+     "y": 736,
+     "w": 52,
+     "h": 44,
+     "hit": true,
+     "disabled": true
+    },
+    {
+     "name": "remove-selected",
+     "x": 758,
+     "y": 736,
+     "w": 52,
+     "h": 44,
+     "hit": true,
+     "disabled": true
+    },
+    {
+     "name": "rotate-minus",
+     "x": 493.84375,
+     "y": 368,
+     "w": 50.28125,
+     "h": 44,
+     "hit": true,
+     "disabled": false
+    },
+    {
+     "name": "rotation-angle",
+     "x": 552.125,
+     "y": 368,
+     "w": 180,
+     "h": 44,
+     "hit": true,
+     "disabled": false
+    },
+    {
+     "name": "rotate-plus",
+     "x": 736.125,
+     "y": 368,
+     "w": 50.03125,
+     "h": 44,
+     "hit": true,
+     "disabled": false
+    },
+    {
+     "name": "rotation-cancel",
+     "x": 493.84375,
+     "y": 420,
+     "w": 48,
+     "h": 44,
+     "hit": true,
+     "disabled": false
+    },
+    {
+     "name": "rotation-apply",
+     "x": 710.15625,
+     "y": 420,
+     "w": 76,
+     "h": 44,
+     "hit": true,
+     "disabled": true
+    }
+   ],
+   "faults": []
+  },
+  "advanced": {
+   "rows": [
+    {
+     "name": "⚙ 街区与存档",
+     "x": 1141.359375,
+     "y": 16,
+     "w": 120.640625,
+     "h": 44,
+     "hit": true,
+     "disabled": false
+    },
+    {
+     "name": "精确尺寸",
+     "x": 16,
+     "y": 77,
+     "w": 78.015625,
+     "h": 44,
+     "hit": true,
+     "disabled": false
+    },
+    {
+     "name": "parts",
+     "x": 29,
+     "y": 167.796875,
+     "w": 174,
+     "h": 44,
+     "hit": true,
+     "disabled": false
+    },
+    {
+     "name": "surface-finish-select",
+     "x": 29,
+     "y": 246.59375,
+     "w": 174,
+     "h": 44,
+     "hit": true,
+     "disabled": false
+    },
+    {
+     "name": "surface-color-input",
+     "x": 92.125,
+     "y": 299.59375,
+     "w": 48,
+     "h": 44,
+     "hit": true,
+     "disabled": false
+    },
+    {
+     "name": "widthM",
+     "x": 72,
+     "y": 358.59375,
+     "w": 82,
+     "h": 44,
+     "hit": true,
+     "disabled": false
+    },
+    {
+     "name": "应用",
+     "x": 159,
+     "y": 358.59375,
+     "w": 44,
+     "h": 44,
+     "hit": true,
+     "disabled": false
+    },
+    {
+     "name": "height",
+     "x": 72,
+     "y": 408.59375,
+     "w": 82,
+     "h": 44,
+     "hit": true,
+     "disabled": false
+    },
+    {
+     "name": "应用",
+     "x": 159,
+     "y": 408.59375,
+     "w": 44,
+     "h": 44,
+     "hit": true,
+     "disabled": false
+    },
+    {
+     "name": "depthM",
+     "x": 72,
+     "y": 458.59375,
+     "w": 82,
+     "h": 44,
+     "hit": true,
+     "disabled": false
+    },
+    {
+     "name": "应用",
+     "x": 159,
+     "y": 458.59375,
+     "w": 44,
+     "h": 44,
+     "hit": true,
+     "disabled": false
+    },
+    {
+     "name": "selected-move",
+     "x": 635.640625,
+     "y": 360.921875,
+     "w": 63,
+     "h": 44,
+     "hit": true,
+     "disabled": false
+    },
+    {
+     "name": "selected-rotate",
+     "x": 703.640625,
+     "y": 360.921875,
+     "w": 134.09375,
+     "h": 44,
+     "hit": true,
+     "disabled": false
+    },
+    {
+     "name": "selected-tilt",
+     "x": 842.734375,
+     "y": 360.921875,
+     "w": 112.09375,
+     "h": 44,
+     "hit": true,
+     "disabled": false
+    },
+    {
+     "name": "selected-remove",
+     "x": 959.828125,
+     "y": 360.921875,
+     "w": 63,
+     "h": 44,
+     "hit": true,
+     "disabled": false
+    },
+    {
+     "name": "handle-x",
+     "x": 660.484375,
+     "y": 486.734375,
+     "w": 47,
+     "h": 44,
+     "hit": true,
+     "disabled": false
+    },
+    {
+     "name": "handle-y",
+     "x": 565.15625,
+     "y": 412.21875,
+     "w": 47,
+     "h": 44,
+     "hit": true,
+     "disabled": false
+    },
+    {
+     "name": "handle-z",
+     "x": 546.671875,
+     "y": 486.96875,
+     "w": 47,
+     "h": 44,
+     "hit": true,
+     "disabled": false
+    },
+    {
+     "name": "select-mode",
+     "x": 464.21875,
+     "y": 632.609375,
+     "w": 44,
+     "h": 47.390625,
+     "hit": true,
+     "disabled": false
+    },
+    {
+     "name": "add",
+     "x": 523.21875,
+     "y": 632.609375,
+     "w": 44,
+     "h": 47.390625,
+     "hit": true,
+     "disabled": false
+    },
+    {
+     "name": "add-slab",
+     "x": 570.21875,
+     "y": 632.609375,
+     "w": 45.546875,
+     "h": 47.390625,
+     "hit": true,
+     "disabled": false
+    },
+    {
+     "name": "add-post",
+     "x": 618.765625,
+     "y": 632.609375,
+     "w": 44,
+     "h": 47.390625,
+     "hit": true,
+     "disabled": false
+    },
+    {
+     "name": "add-beam",
+     "x": 665.765625,
+     "y": 632.609375,
+     "w": 44,
+     "h": 47.390625,
+     "hit": true,
+     "disabled": false
+    },
+    {
+     "name": "add-glass",
+     "x": 712.765625,
+     "y": 632.609375,
+     "w": 44,
+     "h": 47.390625,
+     "hit": true,
+     "disabled": false
+    },
+    {
+     "name": "undo",
+     "x": 771.765625,
+     "y": 632.609375,
+     "w": 44,
+     "h": 47.390625,
+     "hit": true,
+     "disabled": true
+    },
+    {
+     "name": "原木",
+     "x": 472,
+     "y": 684,
+     "w": 58,
+     "h": 44,
+     "hit": true,
+     "disabled": false
+    },
+    {
+     "name": "陶砖",
+     "x": 534,
+     "y": 684,
+     "w": 58,
+     "h": 44,
+     "hit": true,
+     "disabled": false
+    },
+    {
+     "name": "金属",
+     "x": 596,
+     "y": 684,
+     "w": 58,
+     "h": 44,
+     "hit": true,
+     "disabled": false
+    },
+    {
+     "name": "水泥",
+     "x": 658,
+     "y": 684,
+     "w": 58,
+     "h": 44,
+     "hit": true,
+     "disabled": false
+    },
+    {
+     "name": "玻璃",
+     "x": 720,
+     "y": 684,
+     "w": 58,
+     "h": 44,
+     "hit": true,
+     "disabled": false
+    },
+    {
+     "name": "draw-path",
+     "x": 782,
+     "y": 684,
+     "w": 52,
+     "h": 44,
+     "hit": true,
+     "disabled": false
+    },
+    {
+     "name": "construction-select",
+     "x": 495,
+     "y": 736,
+     "w": 87,
+     "h": 44,
+     "hit": true,
+     "disabled": false
+    },
+    {
+     "name": "rotate",
+     "x": 587,
+     "y": 736,
+     "w": 52,
+     "h": 44,
+     "hit": true,
+     "disabled": false
+    },
+    {
+     "name": "tilt",
+     "x": 644,
+     "y": 736,
+     "w": 52,
+     "h": 44,
+     "hit": true,
+     "disabled": false
+    },
+    {
+     "name": "move-selected",
+     "x": 701,
+     "y": 736,
+     "w": 52,
+     "h": 44,
+     "hit": true,
+     "disabled": false
+    },
+    {
+     "name": "remove-selected",
+     "x": 758,
+     "y": 736,
+     "w": 52,
+     "h": 44,
+     "hit": true,
+     "disabled": false
+    }
+   ],
+   "faults": []
+  },
+  "path": {
+   "rows": [
+    {
+     "name": "⚙ 街区与存档",
+     "x": 1141.359375,
+     "y": 16,
+     "w": 120.640625,
+     "h": 44,
+     "hit": true,
+     "disabled": false
+    },
+    {
+     "name": "精确尺寸",
+     "x": 16,
+     "y": 77,
+     "w": 78.015625,
+     "h": 44,
+     "hit": true,
+     "disabled": false
+    },
+    {
+     "name": "select-mode",
+     "x": 464.21875,
+     "y": 632.609375,
+     "w": 44,
+     "h": 47.390625,
+     "hit": true,
+     "disabled": false
+    },
+    {
+     "name": "add",
+     "x": 523.21875,
+     "y": 632.609375,
+     "w": 44,
+     "h": 47.390625,
+     "hit": true,
+     "disabled": false
+    },
+    {
+     "name": "add-slab",
+     "x": 570.21875,
+     "y": 632.609375,
+     "w": 45.546875,
+     "h": 47.390625,
+     "hit": true,
+     "disabled": false
+    },
+    {
+     "name": "add-post",
+     "x": 618.765625,
+     "y": 632.609375,
+     "w": 44,
+     "h": 47.390625,
+     "hit": true,
+     "disabled": false
+    },
+    {
+     "name": "add-beam",
+     "x": 665.765625,
+     "y": 632.609375,
+     "w": 44,
+     "h": 47.390625,
+     "hit": true,
+     "disabled": false
+    },
+    {
+     "name": "add-glass",
+     "x": 712.765625,
+     "y": 632.609375,
+     "w": 44,
+     "h": 47.390625,
+     "hit": true,
+     "disabled": false
+    },
+    {
+     "name": "undo",
+     "x": 771.765625,
+     "y": 632.609375,
+     "w": 44,
+     "h": 47.390625,
+     "hit": true,
+     "disabled": true
+    },
+    {
+     "name": "原木",
+     "x": 472,
+     "y": 684,
+     "w": 58,
+     "h": 44,
+     "hit": true,
+     "disabled": false
+    },
+    {
+     "name": "陶砖",
+     "x": 534,
+     "y": 684,
+     "w": 58,
+     "h": 44,
+     "hit": true,
+     "disabled": false
+    },
+    {
+     "name": "金属",
+     "x": 596,
+     "y": 684,
+     "w": 58,
+     "h": 44,
+     "hit": true,
+     "disabled": false
+    },
+    {
+     "name": "水泥",
+     "x": 658,
+     "y": 684,
+     "w": 58,
+     "h": 44,
+     "hit": true,
+     "disabled": false
+    },
+    {
+     "name": "玻璃",
+     "x": 720,
+     "y": 684,
+     "w": 58,
+     "h": 44,
+     "hit": true,
+     "disabled": false
+    },
+    {
+     "name": "draw-path",
+     "x": 782,
+     "y": 684,
+     "w": 52,
+     "h": 44,
+     "hit": true,
+     "disabled": false
+    },
+    {
+     "name": "construction-select",
+     "x": 529.125,
+     "y": 736,
+     "w": 87,
+     "h": 44,
+     "hit": true,
+     "disabled": false
+    },
+    {
+     "name": "path-height",
+     "x": 635,
+     "y": 736,
+     "w": 52,
+     "h": 44,
+     "hit": true,
+     "disabled": false
+    },
+    {
+     "name": "path-depth",
+     "x": 706.875,
+     "y": 736,
+     "w": 52,
+     "h": 44,
+     "hit": true,
+     "disabled": false
+    }
+   ],
+   "faults": []
+  }
+ },
+ "browser": "158.0.8127.0",
+ "device": [
+  "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+  1280,
+  800,
+  0.3499999940395355
+ ],
+ "complete": true,
+ "events": [
+  {
+   "type": "pointermove",
+   "x": 1201.6700439453125,
+   "y": 38,
+   "id": 1,
+   "target": "SUMMARY",
+   "buttons": 0,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": false
+  },
+  {
+   "type": "pointerdown",
+   "x": 1201.6700439453125,
+   "y": 38,
+   "id": 1,
+   "target": "SUMMARY",
+   "buttons": 1,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": false
+  },
+  {
+   "type": "pointerup",
+   "x": 1201.6700439453125,
+   "y": 38,
+   "id": 1,
+   "target": "SUMMARY",
+   "buttons": 0,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": false
+  },
+  {
+   "type": "click",
+   "x": 1201,
+   "y": 38,
+   "id": 1,
+   "target": "SUMMARY",
+   "buttons": 0,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": false
+  },
+  {
+   "type": "pointermove",
+   "x": 1201.6700439453125,
+   "y": 38,
+   "id": 1,
+   "target": "SUMMARY",
+   "buttons": 0,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": false
+  },
+  {
+   "type": "pointerdown",
+   "x": 1201.6700439453125,
+   "y": 38,
+   "id": 1,
+   "target": "SUMMARY",
+   "buttons": 1,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": false
+  },
+  {
+   "type": "pointerup",
+   "x": 1201.6700439453125,
+   "y": 38,
+   "id": 1,
+   "target": "SUMMARY",
+   "buttons": 0,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": false
+  },
+  {
+   "type": "click",
+   "x": 1201,
+   "y": 38,
+   "id": 1,
+   "target": "SUMMARY",
+   "buttons": 0,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": false
+  },
+  {
+   "type": "pointermove",
+   "x": 1201.6700439453125,
+   "y": 38,
+   "id": 1,
+   "target": "SUMMARY",
+   "buttons": 0,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": false
+  },
+  {
+   "type": "pointerdown",
+   "x": 1201.6700439453125,
+   "y": 38,
+   "id": 1,
+   "target": "SUMMARY",
+   "buttons": 1,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": false
+  },
+  {
+   "type": "pointerup",
+   "x": 1201.6700439453125,
+   "y": 38,
+   "id": 1,
+   "target": "SUMMARY",
+   "buttons": 0,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": false
+  },
+  {
+   "type": "click",
+   "x": 1201,
+   "y": 38,
+   "id": 1,
+   "target": "SUMMARY",
+   "buttons": 0,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": false
+  },
+  {
+   "type": "pointermove",
+   "x": 1201.6700439453125,
+   "y": 38,
+   "id": 1,
+   "target": "SUMMARY",
+   "buttons": 0,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": false
+  },
+  {
+   "type": "pointerdown",
+   "x": 1201.6700439453125,
+   "y": 38,
+   "id": 1,
+   "target": "SUMMARY",
+   "buttons": 1,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": false
+  },
+  {
+   "type": "pointerup",
+   "x": 1201.6700439453125,
+   "y": 38,
+   "id": 1,
+   "target": "SUMMARY",
+   "buttons": 0,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": false
+  },
+  {
+   "type": "click",
+   "x": 1201,
+   "y": 38,
+   "id": 1,
+   "target": "SUMMARY",
+   "buttons": 0,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": false
+  },
+  {
+   "type": "pointermove",
+   "x": 770.6875,
+   "y": 382.921875,
+   "id": 1,
+   "target": "selected-rotate",
+   "buttons": 0,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": false
+  },
+  {
+   "type": "pointerdown",
+   "x": 770.6875,
+   "y": 382.921875,
+   "id": 1,
+   "target": "selected-rotate",
+   "buttons": 1,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": false
+  },
+  {
+   "type": "pointermove",
+   "x": 795.6875,
+   "y": 382.921875,
+   "id": 1,
+   "target": "selected-rotate",
+   "buttons": 1,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": true
+  },
+  {
+   "type": "pointerup",
+   "x": 795.6875,
+   "y": 382.921875,
+   "id": 1,
+   "target": "selected-rotate",
+   "buttons": 0,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": true
+  },
+  {
+   "type": "lostpointercapture",
+   "x": 795.6875,
+   "y": 382.921875,
+   "id": 1,
+   "target": "selected-rotate",
+   "buttons": 0,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": false
+  },
+  {
+   "type": "click",
+   "x": 795,
+   "y": 382,
+   "id": 1,
+   "target": "selected-rotate",
+   "buttons": 0,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": false
+  },
+  {
+   "type": "pointermove",
+   "x": 1201.6700439453125,
+   "y": 38,
+   "id": 1,
+   "target": "SUMMARY",
+   "buttons": 0,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": false
+  },
+  {
+   "type": "pointerdown",
+   "x": 1201.6700439453125,
+   "y": 38,
+   "id": 1,
+   "target": "SUMMARY",
+   "buttons": 1,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": false
+  },
+  {
+   "type": "pointerup",
+   "x": 1201.6700439453125,
+   "y": 38,
+   "id": 1,
+   "target": "SUMMARY",
+   "buttons": 0,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": false
+  },
+  {
+   "type": "click",
+   "x": 1201,
+   "y": 38,
+   "id": 1,
+   "target": "SUMMARY",
+   "buttons": 0,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": false
+  },
+  {
+   "type": "pointermove",
+   "x": 1049,
+   "y": 103,
+   "id": 1,
+   "target": "save-work",
+   "buttons": 0,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": false
+  },
+  {
+   "type": "pointerdown",
+   "x": 1049,
+   "y": 103,
+   "id": 1,
+   "target": "save-work",
+   "buttons": 1,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": false
+  },
+  {
+   "type": "pointerup",
+   "x": 1049,
+   "y": 103,
+   "id": 1,
+   "target": "save-work",
+   "buttons": 0,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": false
+  },
+  {
+   "type": "click",
+   "x": 1049,
+   "y": 103,
+   "id": 1,
+   "target": "save-work",
+   "buttons": 0,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": false
+  },
+  {
+   "type": "click",
+   "x": 0,
+   "y": 0,
+   "id": -1,
+   "target": "A",
+   "buttons": 0,
+   "trusted": false,
+   "ptr": "",
+   "open": false
+  },
+  {
+   "type": "pointermove",
+   "x": 1201.6700439453125,
+   "y": 38,
+   "id": 1,
+   "target": "SUMMARY",
+   "buttons": 0,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": false
+  },
+  {
+   "type": "pointerdown",
+   "x": 1201.6700439453125,
+   "y": 38,
+   "id": 1,
+   "target": "SUMMARY",
+   "buttons": 1,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": false
+  },
+  {
+   "type": "pointerup",
+   "x": 1201.6700439453125,
+   "y": 38,
+   "id": 1,
+   "target": "SUMMARY",
+   "buttons": 0,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": false
+  },
+  {
+   "type": "click",
+   "x": 1201,
+   "y": 38,
+   "id": 1,
+   "target": "SUMMARY",
+   "buttons": 0,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": false
+  },
+  {
+   "type": "pointermove",
+   "x": 793.760009765625,
+   "y": 656.2999877929688,
+   "id": 1,
+   "target": "undo",
+   "buttons": 0,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": false
+  },
+  {
+   "type": "pointerdown",
+   "x": 793.760009765625,
+   "y": 656.2999877929688,
+   "id": 1,
+   "target": "undo",
+   "buttons": 1,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": false
+  },
+  {
+   "type": "pointerup",
+   "x": 793.760009765625,
+   "y": 656.2999877929688,
+   "id": 1,
+   "target": "undo",
+   "buttons": 0,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": false
+  },
+  {
+   "type": "click",
+   "x": 793,
+   "y": 656,
+   "id": 1,
+   "target": "undo",
+   "buttons": 0,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": false
+  },
+  {
+   "type": "pointermove",
+   "x": 898.78125,
+   "y": 382.921875,
+   "id": 1,
+   "target": "selected-tilt",
+   "buttons": 0,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": false
+  },
+  {
+   "type": "pointerdown",
+   "x": 898.78125,
+   "y": 382.921875,
+   "id": 1,
+   "target": "selected-tilt",
+   "buttons": 1,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": false
+  },
+  {
+   "type": "pointermove",
+   "x": 898.78125,
+   "y": 362.921875,
+   "id": 1,
+   "target": "selected-tilt",
+   "buttons": 1,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": true
+  },
+  {
+   "type": "pointerup",
+   "x": 898.78125,
+   "y": 362.921875,
+   "id": 1,
+   "target": "selected-tilt",
+   "buttons": 0,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": true
+  },
+  {
+   "type": "lostpointercapture",
+   "x": 898.78125,
+   "y": 362.921875,
+   "id": 1,
+   "target": "selected-tilt",
+   "buttons": 0,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": false
+  },
+  {
+   "type": "click",
+   "x": 898,
+   "y": 362,
+   "id": 1,
+   "target": "selected-tilt",
+   "buttons": 0,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": false
+  },
+  {
+   "type": "pointermove",
+   "x": 793.760009765625,
+   "y": 656.2999877929688,
+   "id": 1,
+   "target": "undo",
+   "buttons": 0,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": false
+  },
+  {
+   "type": "pointerdown",
+   "x": 793.760009765625,
+   "y": 656.2999877929688,
+   "id": 1,
+   "target": "undo",
+   "buttons": 1,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": false
+  },
+  {
+   "type": "pointerup",
+   "x": 793.760009765625,
+   "y": 656.2999877929688,
+   "id": 1,
+   "target": "undo",
+   "buttons": 0,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": false
+  },
+  {
+   "type": "click",
+   "x": 793,
+   "y": 656,
+   "id": 1,
+   "target": "undo",
+   "buttons": 0,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": false
+  },
+  {
+   "type": "pointermove",
+   "x": 770.6799926757812,
+   "y": 382.9200134277344,
+   "id": 1,
+   "target": "selected-rotate",
+   "buttons": 0,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": false
+  },
+  {
+   "type": "pointerdown",
+   "x": 770.6799926757812,
+   "y": 382.9200134277344,
+   "id": 1,
+   "target": "selected-rotate",
+   "buttons": 1,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": false
+  },
+  {
+   "type": "pointerup",
+   "x": 770.6799926757812,
+   "y": 382.9200134277344,
+   "id": 1,
+   "target": "selected-rotate",
+   "buttons": 0,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": true
+  },
+  {
+   "type": "lostpointercapture",
+   "x": 770.6799926757812,
+   "y": 382.9200134277344,
+   "id": 1,
+   "target": "selected-rotate",
+   "buttons": 0,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": true
+  },
+  {
+   "type": "pointermove",
+   "x": 761.1400146484375,
+   "y": 390,
+   "id": 1,
+   "target": "rotate-plus",
+   "buttons": 0,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": true
+  },
+  {
+   "type": "pointerdown",
+   "x": 761.1400146484375,
+   "y": 390,
+   "id": 1,
+   "target": "rotate-plus",
+   "buttons": 1,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": true
+  },
+  {
+   "type": "pointerup",
+   "x": 761.1400146484375,
+   "y": 390,
+   "id": 1,
+   "target": "rotate-plus",
+   "buttons": 0,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": true
+  },
+  {
+   "type": "click",
+   "x": 761,
+   "y": 390,
+   "id": 1,
+   "target": "rotate-plus",
+   "buttons": 0,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": true
+  },
+  {
+   "type": "pointermove",
+   "x": 517.8400268554688,
+   "y": 442,
+   "id": 1,
+   "target": "rotation-cancel",
+   "buttons": 0,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": true
+  },
+  {
+   "type": "pointerdown",
+   "x": 517.8400268554688,
+   "y": 442,
+   "id": 1,
+   "target": "rotation-cancel",
+   "buttons": 1,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": true
+  },
+  {
+   "type": "pointerup",
+   "x": 517.8400268554688,
+   "y": 442,
+   "id": 1,
+   "target": "rotation-cancel",
+   "buttons": 0,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": true
+  },
+  {
+   "type": "lostpointercapture",
+   "x": 517.8400268554688,
+   "y": 442,
+   "id": 1,
+   "target": "rotation-cancel",
+   "buttons": 0,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": false
+  },
+  {
+   "type": "click",
+   "x": 517,
+   "y": 442,
+   "id": 1,
+   "target": "rotation-cancel",
+   "buttons": 0,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": false
+  },
+  {
+   "type": "pointermove",
+   "x": 770.6875,
+   "y": 382.921875,
+   "id": 1,
+   "target": "selected-rotate",
+   "buttons": 0,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": false
+  },
+  {
+   "type": "pointerdown",
+   "x": 770.6875,
+   "y": 382.921875,
+   "id": 1,
+   "target": "selected-rotate",
+   "buttons": 1,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": false
+  },
+  {
+   "type": "pointermove",
+   "x": 742.6875,
+   "y": 382.921875,
+   "id": 1,
+   "target": "selected-rotate",
+   "buttons": 1,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": true
+  },
+  {
+   "type": "lostpointercapture",
+   "x": 742.6875,
+   "y": 382.921875,
+   "id": 1,
+   "target": "selected-rotate",
+   "buttons": 1,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": false
+  },
+  {
+   "type": "pointerup",
+   "x": 742.6875,
+   "y": 382.921875,
+   "id": 1,
+   "target": "selected-rotate",
+   "buttons": 0,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": false
+  },
+  {
+   "type": "click",
+   "x": 742,
+   "y": 382,
+   "id": 1,
+   "target": "selected-rotate",
+   "buttons": 0,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": false
+  },
+  {
+   "type": "pointermove",
+   "x": 770.6875,
+   "y": 382.921875,
+   "id": 1,
+   "target": "selected-rotate",
+   "buttons": 0,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": false
+  },
+  {
+   "type": "pointerdown",
+   "x": 770.6875,
+   "y": 382.921875,
+   "id": 1,
+   "target": "selected-rotate",
+   "buttons": 1,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": false
+  },
+  {
+   "type": "pointermove",
+   "x": 770.6875,
+   "y": 406.921875,
+   "id": 1,
+   "target": "selected-rotate",
+   "buttons": 1,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": true
+  },
+  {
+   "type": "pointerup",
+   "x": 770.6875,
+   "y": 406.921875,
+   "id": 1,
+   "target": "selected-rotate",
+   "buttons": 0,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": true
+  },
+  {
+   "type": "lostpointercapture",
+   "x": 770.6875,
+   "y": 406.921875,
+   "id": 1,
+   "target": "selected-rotate",
+   "buttons": 0,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": false
+  },
+  {
+   "type": "click",
+   "x": 770,
+   "y": 406,
+   "id": 1,
+   "target": "selected-rotate",
+   "buttons": 0,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": false
+  },
+  {
+   "type": "pointermove",
+   "x": 770.6875,
+   "y": 382.921875,
+   "id": 1,
+   "target": "selected-rotate",
+   "buttons": 0,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": false
+  },
+  {
+   "type": "pointerdown",
+   "x": 770.6875,
+   "y": 382.921875,
+   "id": 1,
+   "target": "selected-rotate",
+   "buttons": 1,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": false
+  },
+  {
+   "type": "pointermove",
+   "x": 747.6875,
+   "y": 382.921875,
+   "id": 1,
+   "target": "selected-rotate",
+   "buttons": 1,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": true
+  },
+  {
+   "type": "pointermove",
+   "x": 770.6875,
+   "y": 382.921875,
+   "id": 1,
+   "target": "selected-rotate",
+   "buttons": 1,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": true
+  },
+  {
+   "type": "pointerup",
+   "x": 770.6875,
+   "y": 382.921875,
+   "id": 1,
+   "target": "selected-rotate",
+   "buttons": 0,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": true
+  },
+  {
+   "type": "lostpointercapture",
+   "x": 770.6875,
+   "y": 382.921875,
+   "id": 1,
+   "target": "selected-rotate",
+   "buttons": 0,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": false
+  },
+  {
+   "type": "click",
+   "x": 770,
+   "y": 382,
+   "id": 1,
+   "target": "selected-rotate",
+   "buttons": 0,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": false
+  },
+  {
+   "type": "pointermove",
+   "x": 770.6875,
+   "y": 382.921875,
+   "id": 1,
+   "target": "selected-rotate",
+   "buttons": 0,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": false
+  },
+  {
+   "type": "pointerdown",
+   "x": 770.6875,
+   "y": 382.921875,
+   "id": 1,
+   "target": "selected-rotate",
+   "buttons": 2,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": false
+  },
+  {
+   "type": "pointerup",
+   "x": 770.6875,
+   "y": 382.921875,
+   "id": 1,
+   "target": "selected-rotate",
+   "buttons": 0,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": false
+  },
+  {
+   "type": "pointermove",
+   "x": 770.6875,
+   "y": 382.921875,
+   "id": 1,
+   "target": "selected-rotate",
+   "buttons": 0,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": false
+  },
+  {
+   "type": "pointerdown",
+   "x": 770.6875,
+   "y": 382.921875,
+   "id": 1,
+   "target": "selected-rotate",
+   "buttons": 1,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": false
+  },
+  {
+   "type": "pointermove",
+   "x": 781.6875,
+   "y": 382.921875,
+   "id": 1,
+   "target": "selected-rotate",
+   "buttons": 1,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": true
+  },
+  {
+   "type": "pointerup",
+   "x": 804.6875,
+   "y": 382.921875,
+   "id": 1,
+   "target": "selected-rotate",
+   "buttons": 0,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": true
+  },
+  {
+   "type": "lostpointercapture",
+   "x": 804.6875,
+   "y": 382.921875,
+   "id": 1,
+   "target": "selected-rotate",
+   "buttons": 0,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": false
+  },
+  {
+   "type": "click",
+   "x": 804,
+   "y": 382,
+   "id": 1,
+   "target": "selected-rotate",
+   "buttons": 0,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": false
+  },
+  {
+   "type": "pointermove",
+   "x": 793.760009765625,
+   "y": 656.2999877929688,
+   "id": 1,
+   "target": "undo",
+   "buttons": 1,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": false
+  },
+  {
+   "type": "pointerdown",
+   "x": 793.760009765625,
+   "y": 656.2999877929688,
+   "id": 1,
+   "target": "undo",
+   "buttons": 1,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": false
+  },
+  {
+   "type": "pointerup",
+   "x": 793.760009765625,
+   "y": 656.2999877929688,
+   "id": 1,
+   "target": "undo",
+   "buttons": 0,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": false
+  },
+  {
+   "type": "click",
+   "x": 793,
+   "y": 656,
+   "id": 1,
+   "target": "undo",
+   "buttons": 0,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": false
+  },
+  {
+   "type": "pointermove",
+   "x": 991.328125,
+   "y": 382.921875,
+   "id": 1,
+   "target": "selected-remove",
+   "buttons": 0,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": false
+  },
+  {
+   "type": "pointerdown",
+   "x": 991.328125,
+   "y": 382.921875,
+   "id": 1,
+   "target": "selected-remove",
+   "buttons": 1,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": false
+  },
+  {
+   "type": "pointermove",
+   "x": 991.328125,
+   "y": 312.921875,
+   "id": 1,
+   "target": "selected-remove",
+   "buttons": 1,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": false
+  },
+  {
+   "type": "pointerup",
+   "x": 991.328125,
+   "y": 312.921875,
+   "id": 1,
+   "target": "selected-remove",
+   "buttons": 0,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": false
+  },
+  {
+   "type": "lostpointercapture",
+   "x": 991.328125,
+   "y": 312.921875,
+   "id": 1,
+   "target": "selected-remove",
+   "buttons": 0,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": false
+  },
+  {
+   "type": "click",
+   "x": 991,
+   "y": 312,
+   "id": 1,
+   "target": "selected-remove",
+   "buttons": 0,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": false
+  },
+  {
+   "type": "pointermove",
+   "x": 991.3200073242188,
+   "y": 382.9200134277344,
+   "id": 1,
+   "target": "selected-remove",
+   "buttons": 0,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": false
+  },
+  {
+   "type": "pointerdown",
+   "x": 991.3200073242188,
+   "y": 382.9200134277344,
+   "id": 1,
+   "target": "selected-remove",
+   "buttons": 1,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": false
+  },
+  {
+   "type": "pointerup",
+   "x": 991.3200073242188,
+   "y": 382.9200134277344,
+   "id": 1,
+   "target": "selected-remove",
+   "buttons": 0,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": false
+  },
+  {
+   "type": "lostpointercapture",
+   "x": 991.3200073242188,
+   "y": 382.9200134277344,
+   "id": 1,
+   "target": "selected-remove",
+   "buttons": 0,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": false
+  },
+  {
+   "type": "click",
+   "x": 991,
+   "y": 382,
+   "id": 1,
+   "target": "selected-remove",
+   "buttons": 0,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": false
+  },
+  {
+   "type": "pointermove",
+   "x": 793.760009765625,
+   "y": 656.2999877929688,
+   "id": 1,
+   "target": "undo",
+   "buttons": 0,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": false
+  },
+  {
+   "type": "pointerdown",
+   "x": 793.760009765625,
+   "y": 656.2999877929688,
+   "id": 1,
+   "target": "undo",
+   "buttons": 1,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": false
+  },
+  {
+   "type": "pointerup",
+   "x": 793.760009765625,
+   "y": 656.2999877929688,
+   "id": 1,
+   "target": "undo",
+   "buttons": 0,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": false
+  },
+  {
+   "type": "click",
+   "x": 793,
+   "y": 656,
+   "id": 1,
+   "target": "undo",
+   "buttons": 0,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": false
+  },
+  {
+   "type": "pointermove",
+   "x": 55,
+   "y": 99,
+   "id": 1,
+   "target": "SUMMARY",
+   "buttons": 0,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": false
+  },
+  {
+   "type": "pointerdown",
+   "x": 55,
+   "y": 99,
+   "id": 1,
+   "target": "SUMMARY",
+   "buttons": 1,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": false
+  },
+  {
+   "type": "pointerup",
+   "x": 55,
+   "y": 99,
+   "id": 1,
+   "target": "SUMMARY",
+   "buttons": 0,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": false
+  },
+  {
+   "type": "click",
+   "x": 55,
+   "y": 99,
+   "id": 1,
+   "target": "SUMMARY",
+   "buttons": 0,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": false
+  },
+  {
+   "type": "pointermove",
+   "x": 181,
+   "y": 380.5899963378906,
+   "id": 1,
+   "target": "BUTTON",
+   "buttons": 0,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": false
+  },
+  {
+   "type": "pointerdown",
+   "x": 181,
+   "y": 380.5899963378906,
+   "id": 1,
+   "target": "BUTTON",
+   "buttons": 1,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": false
+  },
+  {
+   "type": "pointerup",
+   "x": 181,
+   "y": 380.5899963378906,
+   "id": 1,
+   "target": "BUTTON",
+   "buttons": 0,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": false
+  },
+  {
+   "type": "click",
+   "x": 181,
+   "y": 380,
+   "id": 1,
+   "target": "BUTTON",
+   "buttons": 0,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": false
+  },
+  {
+   "type": "pointermove",
+   "x": 181,
+   "y": 380.5899963378906,
+   "id": 1,
+   "target": "BUTTON",
+   "buttons": 0,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": false
+  },
+  {
+   "type": "pointerdown",
+   "x": 181,
+   "y": 380.5899963378906,
+   "id": 1,
+   "target": "BUTTON",
+   "buttons": 1,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": false
+  },
+  {
+   "type": "pointerup",
+   "x": 181,
+   "y": 380.5899963378906,
+   "id": 1,
+   "target": "BUTTON",
+   "buttons": 0,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": false
+  },
+  {
+   "type": "click",
+   "x": 181,
+   "y": 380,
+   "id": 1,
+   "target": "BUTTON",
+   "buttons": 0,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": false
+  },
+  {
+   "type": "pointermove",
+   "x": 55,
+   "y": 99,
+   "id": 1,
+   "target": "SUMMARY",
+   "buttons": 0,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": false
+  },
+  {
+   "type": "pointerdown",
+   "x": 55,
+   "y": 99,
+   "id": 1,
+   "target": "SUMMARY",
+   "buttons": 1,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": false
+  },
+  {
+   "type": "pointerup",
+   "x": 55,
+   "y": 99,
+   "id": 1,
+   "target": "SUMMARY",
+   "buttons": 0,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": false
+  },
+  {
+   "type": "click",
+   "x": 55,
+   "y": 99,
+   "id": 1,
+   "target": "SUMMARY",
+   "buttons": 0,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": false
+  },
+  {
+   "type": "pointermove",
+   "x": 793.760009765625,
+   "y": 656.2999877929688,
+   "id": 1,
+   "target": "undo",
+   "buttons": 0,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": false
+  },
+  {
+   "type": "pointerdown",
+   "x": 793.760009765625,
+   "y": 656.2999877929688,
+   "id": 1,
+   "target": "undo",
+   "buttons": 1,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": false
+  },
+  {
+   "type": "pointerup",
+   "x": 793.760009765625,
+   "y": 656.2999877929688,
+   "id": 1,
+   "target": "undo",
+   "buttons": 0,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": false
+  },
+  {
+   "type": "click",
+   "x": 793,
+   "y": 656,
+   "id": 1,
+   "target": "undo",
+   "buttons": 0,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": false
+  },
+  {
+   "type": "pointermove",
+   "x": 808,
+   "y": 706,
+   "id": 1,
+   "target": "draw-path",
+   "buttons": 0,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": false
+  },
+  {
+   "type": "pointerdown",
+   "x": 808,
+   "y": 706,
+   "id": 1,
+   "target": "draw-path",
+   "buttons": 1,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": false
+  },
+  {
+   "type": "pointerup",
+   "x": 808,
+   "y": 706,
+   "id": 1,
+   "target": "draw-path",
+   "buttons": 0,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": false
+  },
+  {
+   "type": "click",
+   "x": 808,
+   "y": 706,
+   "id": 1,
+   "target": "draw-path",
+   "buttons": 0,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": false
+  },
+  {
+   "type": "pointermove",
+   "x": 486.2099914550781,
+   "y": 656.2999877929688,
+   "id": 1,
+   "target": "select-mode",
+   "buttons": 0,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": false
+  },
+  {
+   "type": "pointerdown",
+   "x": 486.2099914550781,
+   "y": 656.2999877929688,
+   "id": 1,
+   "target": "select-mode",
+   "buttons": 1,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": false
+  },
+  {
+   "type": "pointerup",
+   "x": 486.2099914550781,
+   "y": 656.2999877929688,
+   "id": 1,
+   "target": "select-mode",
+   "buttons": 0,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": false
+  },
+  {
+   "type": "click",
+   "x": 486,
+   "y": 656,
+   "id": 1,
+   "target": "select-mode",
+   "buttons": 0,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": false
+  },
+  {
+   "type": "pointermove",
+   "x": 640.760009765625,
+   "y": 656.2999877929688,
+   "id": 1,
+   "target": "add-post",
+   "buttons": 0,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": false
+  },
+  {
+   "type": "pointerdown",
+   "x": 640.760009765625,
+   "y": 656.2999877929688,
+   "id": 1,
+   "target": "add-post",
+   "buttons": 1,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": false
+  },
+  {
+   "type": "pointerup",
+   "x": 640.760009765625,
+   "y": 656.2999877929688,
+   "id": 1,
+   "target": "add-post",
+   "buttons": 0,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": false
+  },
+  {
+   "type": "click",
+   "x": 640,
+   "y": 656,
+   "id": 1,
+   "target": "add-post",
+   "buttons": 0,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": false
+  },
+  {
+   "type": "pointermove",
+   "x": 486.2099914550781,
+   "y": 656.2999877929688,
+   "id": 1,
+   "target": "select-mode",
+   "buttons": 0,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": false
+  },
+  {
+   "type": "pointerdown",
+   "x": 486.2099914550781,
+   "y": 656.2999877929688,
+   "id": 1,
+   "target": "select-mode",
+   "buttons": 1,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": false
+  },
+  {
+   "type": "pointerup",
+   "x": 486.2099914550781,
+   "y": 656.2999877929688,
+   "id": 1,
+   "target": "select-mode",
+   "buttons": 0,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": false
+  },
+  {
+   "type": "click",
+   "x": 486,
+   "y": 656,
+   "id": 1,
+   "target": "select-mode",
+   "buttons": 0,
+   "trusted": true,
+   "ptr": "mouse",
+   "open": false
+  }
+ ]
+}

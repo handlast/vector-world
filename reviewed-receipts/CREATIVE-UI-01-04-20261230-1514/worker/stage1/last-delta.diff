@@ -1,0 +1,26 @@
+diff --git a/tools/creative_corner/app.mjs b/tools/creative_corner/app.mjs
+index bc6d4ed..ff305fd 100644
+--- a/tools/creative_corner/app.mjs
++++ b/tools/creative_corner/app.mjs
+@@ -1401,6 +1401,21 @@ on($('draw-path'),'click',()=>{
+ // DOM-induced pointerenter is not an intent to move the world anchor.
+ on(document,'pointermove',e=>{if(e.pointerType!=='touch')lastScreenPointer={x:e.clientX,y:e.clientY};},true);
+ on(document,'pointerdown',e=>{if(e.pointerType!=='touch')lastScreenPointer={x:e.clientX,y:e.clientY};},true);
++// A touch release can reveal a different button under the finger before
++// Chromium delivers its compatibility click. Keep that click with its owner.
++// A new physical press always starts a new interaction, including rapid taps.
++let pressedTool=null;
++on(window,'pointerdown',e=>{
++  if(e.isPrimary)pressedTool=e.target.closest?.('#handles button,#touch-actions button,#tools button,#rotation-panel button');
++},true);
++on(window,'pointercancel',e=>{if(e.isPrimary)pressedTool=null;},true);
++on(window,'click',e=>{
++  if(!e.isTrusted||(!e.pointerType&&e.detail===0))return;
++  const owner=pressedTool;pressedTool=null;
++  if(owner&&!owner.contains(e.target)){
++    e.preventDefault();e.stopImmediatePropagation();
++  }
++},true);
+ // UI-01~04: click-through guard prevents toolbar/handle pointer events from leaking into canvas placement/selection.
+ for(const overlayId of ['tools','selected-rotation-tools','ghost-tools','touch-actions']){
+   const el=$(overlayId);if(!el)continue;

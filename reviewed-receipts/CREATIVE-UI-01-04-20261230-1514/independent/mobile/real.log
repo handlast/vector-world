@@ -1,0 +1,59 @@
+loading 430
+selected 27 []
+P01 controls >=44, bounds, center hits, pairwise disjoint True
+start 7 7 corner/柜台 0 0 WASD 移动视角（可同时拖绘） · 选择构件开始建造 · 点选已有构件可调整。
+yawDraft 7 7 corner/柜台 0 0 左右拖动旋转 · 松手应用，轻点微调
+P02 trusted drag and live degrees True
+N01 preview cannot write True
+yaw 8 8 corner/柜台 25 0 已水平旋转构件 · 可撤销
+P03 one release one yaw edit True
+N02 no duplicate creation or selection leak True
+N03 camera untouched True
+N04 no intrinsic size drift True
+undo3 9 7 corner/柜台 0 0 已撤销上一步
+P04 undo yaw restores all six buffers True
+beforeTilt 9 7 corner/柜台 0 0 已撤销上一步
+tiltDraft 9 7 corner/柜台 0 0 上下拖动倾斜 · 松手应用，轻点微调
+P05 live tilt angle True
+N05 tilt preview cannot write True
+tilt 10 8 corner/柜台 0 20 已倾斜构件 · 可撤销
+P06 one tilt True
+N06 tilt lowest Y invariant True
+undo7 11 7 corner/柜台 0 0 已撤销上一步
+P07 undo tilt True
+baseTap 11 7 corner/柜台 0 0 已撤销上一步
+tap 11 7 corner/柜台 0 0 精确角度 · 点应用旋转确认一次
+N07 tap opens fine edit with no write True
+fine 32 []
+P08 fine control targets True
+plus 11 7 corner/柜台 0 0 精确角度 · 点应用旋转确认一次
+N08 fine adjustment waits for apply True
+cancel 11 7 corner/柜台 0 0 已取消旋转
+N09 fine cancel exact True
+aborted 11 7 corner/柜台 0 0 已取消旋转
+N10 pointercancel or Escape discards drag True
+wrongAxis 11 7 corner/柜台 0 0 角度未变
+N11 perpendicular drag no edit True
+return 11 7 corner/柜台 0 0 角度未变
+N12 drag back to origin no history True
+multi 11 7 corner/柜台 0 0 已取消旋转
+JN multi-contact abort True
+menu 28 []
+JP menu True
+advanced 29 []
+JP advanced True
+path 18 []
+JP path True
+blueprint 22 []
+JP tools while placing True
+ghost 27 []
+JP actual touch ghost True
+ghost 11 7 corner/柜台 0 0 虚影已就绪 · 点「建造」确认
+JN preview not committed True
+JP ghost size handle present True
+sizePanel 27 []
+JP ghost sizes True
+cancelGhost 11 7 corner/柜台 0 0 已取消
+JN cancel ghost no write True
+JP real linked WebGL2 True
+JN no page errors or external requests True

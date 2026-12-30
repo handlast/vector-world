@@ -1,0 +1,11 @@
+natural_grain [257, 257, 257, 321, 257, 321] 7
+planed_varnish [259, 259, 259, 323, 259, 323] 8
+planed [261, 261, 261, 325, 261, 325] 9
+natural_grain [257, 257, 257, 321, 257, 321] 10
+startMove 7 10 false {'active': False, 'visible': False, 'samples': 0, 'points': [], 'segmentCount': 0, 'newChildren': 0, 'totalChildren': 0, 'triangles': 0, 'host': None, 'code': None, 'previewStale': False, 'captured': False} 拖动选中件 · 保持高度，不检测承重 · 再点移动取消
+release 7 11 false {'active': False, 'visible': False, 'samples': 0, 'points': [], 'segmentCount': 0, 'newChildren': 0, 'totalChildren': 0, 'triangles': 0, 'host': None, 'code': None, 'previewStale': False, 'captured': False} 已水平移动 · 可撤销
+undo 7 12 false {'active': False, 'visible': False, 'samples': 0, 'points': [], 'segmentCount': 0, 'newChildren': 0, 'totalChildren': 0, 'triangles': 0, 'host': None, 'code': None, 'previewStale': False, 'captured': False} 已撤销上一步
+panStart 7 12 true {'active': True, 'visible': True, 'samples': 2, 'points': [[-1.513564, 4.495734], [0.043452, 3.240465]], 'segmentCount': 1, 'newChildren': 50, 'totalChildren': 57, 'triangles': 600, 'host': {'kind': 'platform', 'id': 'platform', 'topY': 0.18}, 'code': None, 'previewStale': False, 'captured': True} 1 段 · 50 子件 · 松开建造
+panEnd 7 12 true {'active': True, 'visible': True, 'samples': 6, 'points': [[-1.513564, 4.495734], [0.043452, 3.240465], [-1.864808, 0.873489]], 'segmentCount': 2, 'newChildren': 120, 'totalChildren': 127, 'triangles': 1440, 'host': {'kind': 'platform', 'id': 'platform', 'topY': 0.18}, 'code': None, 'previewStale': False, 'captured': True} 2 段 · 120 子件 · 松开建造
+panRelease 9 13 true {'active': False, 'visible': False, 'samples': 0, 'points': [], 'segmentCount': 0, 'newChildren': 0, 'totalChildren': 0, 'triangles': 0, 'host': None, 'code': None, 'previewStale': False, 'captured': False} 已建造 2 段 · 可继续连绘 · 一次撤销整笔
+panUndo 7 14 false {'active': False, 'visible': False, 'samples': 0, 'points': [], 'segmentCount': 0, 'newChildren': 0, 'totalChildren': 0, 'triangles': 0, 'host': None, 'code': None, 'previewStale': False, 'captured': False} 已撤销上一步

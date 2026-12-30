@@ -1,0 +1,261 @@
+diff --git a/tools/creative_corner/app.mjs b/tools/creative_corner/app.mjs
+index ecc85cbc8725973f46f97cd0402ba049cb5271ae..ff305fd625ffad0059ded2d2e5f6c0c32202c575 100644
+--- a/tools/creative_corner/app.mjs
++++ b/tools/creative_corner/app.mjs
+@@ -403,6 +403,7 @@ function updateHandles(){
+   const fallback=[innerWidth/2,Math.max(100,innerHeight*.32)];
+   const c=center?[center.x,center.y]:fallback,t=top?[top.x,top.y]:c;
+   const fixed=['tools','menu','advanced','touch-actions','rotation-panel','preview-size-panel'].map(visibleRect).filter(Boolean);
++  fixed.push({left:0,right:innerWidth,top:$('tools').getBoundingClientRect().top-86,bottom:innerHeight});
+   const optional=['title','selection'].map(visibleRect).filter(Boolean);
+   const size=buttonFootprint(controlsBox);
+   const projected={};for(const el of handleEls)projected[el.dataset.axis]=projection(handlePoint(part,el.dataset.axis));
+@@ -441,7 +442,7 @@ function updateHandles(){
+   }else el.hidden=true;
+ }
+ // Directly manipulate the existing part's real controlled rotation draft.
+-// Releasing the handle reveals explicit Apply/Cancel; only Apply writes.
++// Drag commits on release. A tap keeps the explicit fine-angle Apply/Cancel path.
+ export function getSelectedControlsLayout(){return selectedLayout?JSON.parse(JSON.stringify(selectedLayout)):null;}
+ function releaseSelectedGesture(){
+   const g=selectedGesture;if(!g)return null;
+@@ -450,30 +451,66 @@ function releaseSelectedGesture(){
+   return g;
+ }
+ function beginSelectedGesture(e){
+-  if(!e.isPrimary||placing||rotationOpen||resizing||selectedGesture||closed)return;
++  if(!e.isTrusted||!e.isPrimary||placing||rotationOpen||resizing||selectedGesture||closed||!board.has(selected))return;
+   if(e.pointerType!=='touch'&&e.button!==0)return;
+   e.preventDefault();e.stopPropagation();finishAppearance();pointer=null;
+   const kind=e.currentTarget.id==='selected-tilt'?'tilt':'yaw',rec=board.get(selected);
+   rotationKind=kind;rotationOriginal=partRotation(rec.part,kind);rotationOpen=true;
+   selectedGesture={el:e.currentTarget,id:e.pointerId,x:e.clientX,y:e.clientY,kind,original:rotationOriginal,revision:board.revision,memberId:selected,controls:controls.enabled,moved:false};
+-  controls.enabled=false;e.currentTarget.setPointerCapture(e.pointerId);outline.visible=true;rotationUi();draw();
+-  tell(kind==='tilt'?'上下拖动预览倾斜 · 松开后应用或取消':'左右拖动预览水平旋转 · 松开后应用或取消');
++  try{e.currentTarget.setPointerCapture(e.pointerId);}catch{closeRotation(false);return;}
++  controls.enabled=false;outline.visible=true;rotationUi();updateHandles();
++  tell((kind==='tilt'?'上下拖动倾斜':'左右拖动旋转')+' · 松手应用，轻点微调');
+ }
+ function moveSelectedGesture(e){
+   const g=selectedGesture;if(!g||e.pointerId!==g.id)return;
+   e.preventDefault();e.stopPropagation();
+   if(board.revision!==g.revision||selected!==g.memberId){releaseSelectedGesture();closeRotation(false);return;}
+   const dx=e.clientX-g.x,dy=e.clientY-g.y;
+-  if(!g.moved&&Math.hypot(dx,dy)<=3)return;g.moved=true;
+-  rotatePreview(wrapAngle(Math.round((g.original+(g.kind==='tilt'?-dy:dx))*10)/10));
++  if(!g.moved&&Math.hypot(dx,dy)<=3)return;
++  g.moved=true;
++  const delta=g.kind==='tilt'?-dy:dx;
++  const angle=Math.abs(delta)<.05?g.original:wrapAngle(Math.round((g.original+delta)*10)/10);
++  if(angle===g.lastAngle)return;
++  g.lastAngle=angle;
++  rotatePreview(angle);
++}
++function cancelSelectedGesture(){
++  closeRotation(false);tell('已取消旋转');
++}
++function endSelectedGesture(e){
++  const g=selectedGesture;
++  if(!g||e.pointerId!==g.id)return;
++  if(!e.isTrusted||!e.isPrimary||e.button!==0||!g.el.hasPointerCapture(g.id)){
++    cancelSelectedGesture();return;
++  }
++  // A fast release may carry a newer coordinate than the last pointermove.
++  moveSelectedGesture(e);
++  if(!releaseSelectedGesture())return;
++  overlayExitGuard={x:e.clientX,y:e.clientY};
++  if(g.moved){
++    const unchanged=!rotationDraft&&g.lastAngle===g.original;
++    closeRotation(true);
++    if(unchanged)tell('角度未变');
++  }else{
++    rotationUi();updateHandles();tell('精确角度 · 点应用旋转确认一次');
++  }
+ }
+ for(const [id,kind] of [['selected-rotate','yaw'],['selected-tilt','tilt']]){
+-  const el=$(id);on(el,'pointerdown',beginSelectedGesture);on(el,'pointermove',moveSelectedGesture);
+-  on(el,'pointerup',e=>{if(selectedGesture?.id===e.pointerId){moveSelectedGesture(e);const g=releaseSelectedGesture();rotationUi();draw();if(g)tell(g.moved?'预览完成 · 点应用旋转确认一次，或取消':'精确角度 · 点应用旋转确认一次');}});
+-  on(el,'pointercancel',()=>{if(selectedGesture){releaseSelectedGesture();closeRotation(false);tell('已取消旋转');}});
+-  on(el,'lostpointercapture',()=>{if(selectedGesture){releaseSelectedGesture();closeRotation(false);}});
+-  on(el,'click',e=>{if(e.detail===0&&!placing&&!rotationOpen)openRotationKind(kind);});
++  const el=$(id);
++  on(el,'pointerdown',beginSelectedGesture);
++  on(el,'pointermove',moveSelectedGesture);
++  on(el,'pointerup',endSelectedGesture);
++  for(const type of ['pointercancel','lostpointercapture']){
++    on(el,type,e=>{if(selectedGesture?.id===e.pointerId)cancelSelectedGesture();});
++  }
++  on(el,'click',e=>{if(e.isTrusted&&e.detail===0&&!e.pointerType&&!placing&&!rotationOpen)openRotationKind(kind);});
+ }
++on(window,'pointerdown',e=>{
++  if(selectedGesture&&e.pointerId!==selectedGesture.id){
++    cancelSelectedGesture();e.preventDefault();e.stopImmediatePropagation();
++  }
++},true);
++on(document,'visibilitychange',()=>{if(document.hidden&&selectedGesture)cancelSelectedGesture();});
+ // On-object preview angle control. Keep it close to the actual base or top
+ // projection, never cover the pointer's placement point or the fixed toolbar.
+ function updateGhostTools(){
+@@ -1364,6 +1401,27 @@ on($('draw-path'),'click',()=>{
+ // DOM-induced pointerenter is not an intent to move the world anchor.
+ on(document,'pointermove',e=>{if(e.pointerType!=='touch')lastScreenPointer={x:e.clientX,y:e.clientY};},true);
+ on(document,'pointerdown',e=>{if(e.pointerType!=='touch')lastScreenPointer={x:e.clientX,y:e.clientY};},true);
++// A touch release can reveal a different button under the finger before
++// Chromium delivers its compatibility click. Keep that click with its owner.
++// A new physical press always starts a new interaction, including rapid taps.
++let pressedTool=null;
++on(window,'pointerdown',e=>{
++  if(e.isPrimary)pressedTool=e.target.closest?.('#handles button,#touch-actions button,#tools button,#rotation-panel button');
++},true);
++on(window,'pointercancel',e=>{if(e.isPrimary)pressedTool=null;},true);
++on(window,'click',e=>{
++  if(!e.isTrusted||(!e.pointerType&&e.detail===0))return;
++  const owner=pressedTool;pressedTool=null;
++  if(owner&&!owner.contains(e.target)){
++    e.preventDefault();e.stopImmediatePropagation();
++  }
++},true);
++// UI-01~04: click-through guard prevents toolbar/handle pointer events from leaking into canvas placement/selection.
++for(const overlayId of ['tools','selected-rotation-tools','ghost-tools','touch-actions']){
++  const el=$(overlayId);if(!el)continue;
++  on(el,'pointerdown',e=>{if(e.target!==el){pointer=null;overlayExitGuard={x:e.clientX,y:e.clientY};e.stopPropagation();}});
++  on(el,'pointerup',e=>{if(e.target!==el){pointer=null;overlayExitGuard={x:e.clientX,y:e.clientY};e.stopPropagation();}});
++}
+ on(canvas,'pointerenter',e=>{if(e.pointerType==='touch'||cameraMode||directRotation||directSize||sizePanelState||adoptedSuggestion||overlayPointer(e))return;updateHover(e);if(placing){refreshPlacement();draw();}});
+ on(canvas,'pointerdown',e=>{
+   overlayExitGuard=null;
+@@ -1383,7 +1441,7 @@ on(canvas,'pointermove',e=>{
+   refreshPlacement();draw();
+ },true);
+ // A mouse may enter the confirm button after a touch preview. Keep its anchor.
+-on(canvas,'pointerleave',e=>{if(pathMode||cameraMode||rotationOpen||directRotation||directSize||sizePanelState||adoptedSuggestion||e.relatedTarget?.closest?.('#ghost-tools,#suggest-mode,#touch-actions'))return;if(placing&&touchPlacement&&e.pointerType==='touch')return;hover=null;clearPlacement();draw();});
++on(canvas,'pointerleave',e=>{if(!placing||pathMode||cameraMode||rotationOpen||directRotation||directSize||sizePanelState||adoptedSuggestion||e.relatedTarget?.closest?.('#ghost-tools,#suggest-mode,#touch-actions'))return;if(placing&&touchPlacement&&e.pointerType==='touch')return;hover=null;clearPlacement();draw();});
+ on(canvas,'pointercancel',e=>{if(cameraMode)return;if(placing&&touchPlacement&&e.pointerType==='touch'){touchId=null;controls.enabled=true;}hover=null;pointer=null;clearPlacement();draw();});
+ on(canvas,'contextmenu',e=>e.preventDefault());
+ function commitPlacement(next){
+@@ -1433,7 +1491,7 @@ on(canvas,'pointerup',e=>{
+   if(placing&&e.pointerType==='touch'){e.preventDefault();e.stopImmediatePropagation();if(touchId===e.pointerId){touchId=null;controls.enabled=true;updateHover(e);refreshPlacement();draw();}return;}
+   const down=pointer;
+   pointer=null; updateHover(e);
+-  const click=down&&down.id===e.pointerId&&down.revision===board.revision&&down.button===e.button&&
++  const click=!overlayPointer(e)&&down&&down.id===e.pointerId&&down.revision===board.revision&&down.button===e.button&&
+     Math.hypot(e.clientX-down.x,e.clientY-down.y)<=4&&mouseOnCanvas(e);
+   if(!click){if(placing){refreshPlacement();draw();}return;}
+   if(placing){
+@@ -1468,6 +1526,17 @@ export function getCameraTarget(){return controls.target.toArray();}
+ // Window resize precedes the expensive WebGL resize/render in some mobile
+ // browsers; update screen layout immediately so no stale offscreen target.
+ on(window,'resize',()=>{selectedLayout=null;updateHandles();});
++// A menu can close without a WebGL draw. Reflow now, before the mouse
++// reaches a projected handle. Never move the hit target on canvas leave.
++function layoutTools(){
++  if(closed)return;
++  const bottom=innerHeight-$('tools').getBoundingClientRect().top;
++  document.body.style.setProperty('--dock',Math.ceil(bottom)+'px');
++  updateHandles();updateGhostTools();
++}
++const dockObserver=new ResizeObserver(layoutTools);
++dockObserver.observe($('tools'));
++for(const id of ['menu','advanced'])on($(id),'toggle',layoutTools);
+ const observer=new ResizeObserver(size);
+ observer.observe(canvas);
+ export function close() {
+@@ -1479,7 +1548,7 @@ export function close() {
+   closed=true;
+   sound.close();
+   subscription.abort();
+-  observer.disconnect();
++  dockObserver.disconnect();observer.disconnect();
+   controls.removeEventListener('change',viewChanged);
+   controls.dispose();
+   stopResize(false);
+@@ -1502,4 +1571,5 @@ size();
+ view();
+ refresh();
+ tell('WASD 移动视角（可同时拖绘） · 选择构件开始建造 · 点选已有构件可调整。');
+-setTimeout(()=>{if(status.dataset.level==='info'&&!placing&&!resizing)tell('');},6500);
++const initialHint=status.textContent;
++setTimeout(()=>{if(status.textContent===initialHint)tell('');},6500);
+diff --git a/tools/creative_corner/index.html b/tools/creative_corner/index.html
+index fcaa025e944750f3f14ae9f3794fa5188455fff7..1d1fd4720e88b908ec4a5a220f962466a436fb96 100644
+--- a/tools/creative_corner/index.html
++++ b/tools/creative_corner/index.html
+@@ -124,13 +124,62 @@ body:has(#material-note:not([hidden])) #selection{bottom:181px}body:has(#materia
+ #path-size input{padding:4px 5px;width:52px;height:32px;border-radius:8px}
+ #draw-path[aria-pressed=true]{background:#537340;color:white}
+ @media(max-width:560px){#tools .row-label{display:none}#tools #draw-path{min-width:34px}}
++/* UI-01~04: >=44px touch targets and non-overlapping responsive dock (Desktop / 430x900 / 360x740). */
++#tools .tool,#tools .label-tool,#tools #draw-path,#finish button,#selected-rotation-tools button,#ghost-tools button,#ghost-tools .preview-size,#rotation-panel button,#touch-actions button,#menu summary,#advanced summary,.handle{min-width:44px;min-height:44px}
++#tools .tool,#tools .label-tool,#tools #draw-path,#finish button{height:auto}
++#preview-size-reset{min-height:44px!important;min-width:44px}
++#construction-select,#path-size input{min-height:44px}
++#menu summary,#advanced summary{display:inline-flex;align-items:center;justify-content:center}
++#tools{max-width:calc(100vw - 12px)}
++.tool-row{flex-wrap:wrap}
++#catalog,#finish{overflow-x:auto;max-width:100%;scrollbar-width:none}
++#selected-rotation-tools{max-width:calc(100vw - 12px);flex-wrap:wrap;justify-content:center}
++@media(max-width:560px){
++  #tools{width:calc(100vw - 12px);padding:6px;gap:4px}
++  .tool-row{gap:4px;justify-content:center;flex-wrap:wrap}
++  #tools .utility-row{gap:4px;flex-wrap:wrap}
++  #tools .tool,#tools .label-tool,#tools #draw-path{min-width:44px;min-height:44px;padding:3px 4px}
++  #finish{gap:4px}
++  #finish button{min-width:44px;min-height:44px;padding:3px 6px}
++  .handle{min-width:44px;min-height:44px;width:47px;height:44px}
++  #construction-select{min-height:44px;max-width:108px}
++  #tools .sep{display:none}
++  #finish button{padding:3px;gap:3px;font-size:10px}
++  #tools .tool-row:first-child{gap:3px}
++  #catalog{gap:3px}
++  #selected-rotation-tools button{padding:4px 6px;gap:3px}
++  #selected-rotation-tools :is(#selected-rotate,#selected-tilt) svg{display:none}
++  #advanced{top:55px}
++  body:has(details[open]) :is(#handles,#rotation-panel,#preview-size-panel,#touch-actions,footer,#selection){visibility:hidden}
++  body:has(#menu[open]) #advanced{visibility:hidden}
++}
++#selected-rotation-tools,#ghost-tools{width:max-content}
++#selected-rotation-tools output{min-width:4.1em;text-align:center}
++#menu summary{display:flex;width:max-content;margin-left:auto}
++#menu,#advanced{max-width:calc(100vw - 20px)}
++#menu .surface{width:290px;max-width:100%}
++#advanced label{width:auto}
++#advanced form label{min-width:38px}
++#menu :is(input,button,select),#advanced :is(input,button,select),#rotation-angle,#preview-size-panel :is(input,button){min-height:44px;min-width:44px}
++#menu[open],#advanced[open]{max-height:calc(100dvh - var(--dock,180px) - 94px)}
++#selection,body:has(#material-note:not([hidden])) #selection{bottom:calc(var(--dock,180px) + 5px);max-width:96vw;overflow:hidden;text-overflow:ellipsis}
++footer,body:has(#material-note:not([hidden])) footer{bottom:calc(var(--dock,180px) + 34px)}
++#touch-actions,body:has(#material-note:not([hidden])) #touch-actions{bottom:calc(var(--dock,180px) + 88px)}
++@media(min-width:561px){
++  #rotation-panel,#preview-size-panel,body:has(#material-note:not([hidden])) #rotation-panel{bottom:calc(var(--dock,180px) + 150px)}
++}
++@media(max-width:380px){
++  #selected-rotation-tools button{font-size:10px;padding:4px}
++  #tools .label-tool svg{width:14px}
++  #tools .utility-row{gap:3px}
++}
+ </style>
+ <script type="importmap">{"imports":{"three":"../../web/vendor/three/build/three.module.min.js"}}</script>
+ </head>
+ <body>
+ <canvas aria-label="街角建造区，拖动观察，点击构件选中"></canvas>
+ <div id="title">街角工坊<small>VECTOR WORLD</small></div>
+-<details id="menu"><summary title="街景与视角">⚙ 街区与存档</summary><div class="surface">
++<details id="menu" name="inspector"><summary title="街景与视角">⚙ 街区与存档</summary><div class="surface">
+ <div class="lighting" id="files">
+ <button type="button" id="save-work">保存作品</button><button type="button" id="load-work">打开作品</button>
+ <input id="work-file" type="file" accept=".json,application/json" hidden>
+@@ -141,12 +190,12 @@ body:has(#material-note:not([hidden])) #selection{bottom:181px}body:has(#materia
+ <div class="lighting"><button id="sound" aria-pressed="false">声音：开启</button><button id="material-sound" aria-pressed="false">材质声音：关</button></div>
+ <small id="camera-keys-hint">WASD 移动视角（8米/秒，可同时拖绘） · 鼠标拖动旋转 · 滚轮缩放</small><button id="street">街面视角</button><button id="home">回到全景</button><p id="info"></p>
+ </div></details>
+-<details id="advanced"><summary>精确尺寸</summary><div class="surface">
++<details id="advanced" name="inspector"><summary>精确尺寸</summary><div class="surface">
+ <label for="parts">选中构件 <span id="count"></span></label><select id="parts" aria-label="选中构件"></select>
+ <label for="surface-finish-select">表面工艺</label><select id="surface-finish-select" aria-label="表面工艺"></select>
+ <label for="surface-color-input">基色／漆色 <input id="surface-color-input" type="color" aria-label="基础颜色" value="#d28a49" style="width:48px;height:30px;padding:2px;vertical-align:middle"></label>
+ <div id="sizes"></div></div></details>
+-<div id="handles" aria-label="直接建造尺寸工具"><svg id="selected-leaders" aria-hidden="true"><g id="leader-x"><line/><circle r="3"/></g><g id="leader-y"><line/><circle r="3"/></g><g id="leader-z"><line/><circle r="3"/></g><g id="leader-rotation"><line/><circle r="3"/></g></svg><div id="selected-rotation-tools" hidden aria-label="选中构件直接操作"><button id="selected-move" aria-label="移动已放置构件" title="点击进入水平移动，保持高度"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v20M2 12h20M8 6l4-4 4 4M8 18l4 4 4-4"/></svg><span>移动</span></button><button id="selected-rotate" aria-label="左右拖转已放置构件" title="左右拖动预览水平旋转；轻点精确角度"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 11a7 7 0 1 1 2 6M3 6v5h5"/></svg><span>水平拖转</span><output>0°</output></button><button id="selected-tilt" aria-label="上下倾斜已放置构件" title="上下拖动局部纵面倾斜；另一轴暂不支持"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20 20 8M6 16 3 19 6 22M18 12l3-3-3-3M12 3v6"/></svg><span>倾斜</span><output>0°</output></button><button id="selected-remove" aria-label="拆除已放置构件" title="拆除当前构件（Delete），可撤销"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6"/></svg><span>拆除</span></button></div>
++<div id="handles" aria-label="直接建造尺寸工具"><svg id="selected-leaders" aria-hidden="true"><g id="leader-x"><line/><circle r="3"/></g><g id="leader-y"><line/><circle r="3"/></g><g id="leader-z"><line/><circle r="3"/></g><g id="leader-rotation"><line/><circle r="3"/></g></svg><div id="selected-rotation-tools" hidden aria-label="选中构件直接操作"><button id="selected-move" aria-label="移动已放置构件" title="点击进入水平移动，保持高度"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v20M2 12h20M8 6l4-4 4 4M8 18l4 4 4-4"/></svg><span>移动</span></button><button id="selected-rotate" aria-label="左右拖转已放置构件" title="左右拖动，松手应用 · 轻点精确角度"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 11a7 7 0 1 1 2 6M3 6v5h5"/></svg><span>水平拖转</span><output>0°</output></button><button id="selected-tilt" aria-label="上下倾斜已放置构件" title="上下拖动倾斜，松手应用 · 轻点精确角度"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20 20 8M6 16 3 19 6 22M18 12l3-3-3-3M12 3v6"/></svg><span>倾斜</span><output>0°</output></button><button id="selected-remove" aria-label="拆除已放置构件" title="拆除当前构件（Delete），可撤销"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6"/></svg><span>拆除</span></button></div>
+ <button class="handle" id="handle-x" data-axis="x" title="拖动改变宽度" aria-label="拖动改变宽度"><svg viewBox="0 0 24 24"><path d="M3 12h18m-18 0 4-4m-4 4 4 4m14-4-4-4m4 4-4 4"/></svg><small>宽</small></button>
+ <button class="handle" id="handle-y" data-axis="y" title="拖动改变高度" aria-label="拖动改变高度"><svg viewBox="0 0 24 24"><path d="M12 3v18m0-18-4 4m4-4 4 4m-4 14-4-4m4 4 4-4"/></svg><small>高</small></button>
+ <button class="handle" id="handle-z" data-axis="z" title="拖动改变厚度" aria-label="拖动改变厚度"><svg viewBox="0 0 24 24"><path d="M5 19 19 5m-14 8v6h6m8-8V5h-6"/></svg><small>厚</small></button>
