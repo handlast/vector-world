@@ -1,0 +1,64 @@
+From dff55f9b77cc3764de969b221ee7e9101879cb6a Mon Sep 17 00:00:00 2001
+From: Vector World Worker <worker@vector-world.local>
+Date: Wed, 30 Dec 2026 13:28:47 +0000
+Subject: [PATCH 2/4] fix(stroke_fit): lock maxSingleCircleSpanRad to 380deg,
+ preserve thin parallel return knees, and flag self-intersection
+
+---
+ .../creative_corner_stroke_fit/stroke_fit.mjs  | 18 +++++++++++++++---
+ 1 file changed, 15 insertions(+), 3 deletions(-)
+
+diff --git a/tools/creative_corner_stroke_fit/stroke_fit.mjs b/tools/creative_corner_stroke_fit/stroke_fit.mjs
+index 04ce4da..e52fec6 100644
+--- a/tools/creative_corner_stroke_fit/stroke_fit.mjs
++++ b/tools/creative_corner_stroke_fit/stroke_fit.mjs
+@@ -11,6 +11,8 @@ import {
+   DEFAULT_RESAMPLE_STEP_M,
+   HARD_CLOSE_GAP_MAX_M,
+   HARD_CLOSE_GAP_RATIO,
++  HARD_MAX_SINGLE_CIRCLE_SPAN_RAD,
++  hasPolylineSelfIntersection,
+   assertFiniteOption,
+   computeArcLength,
+   dedupeAndDejitter,
+@@ -37,7 +39,7 @@ export const DEFAULT_FIT_OPTIONS = Object.freeze({
+   circleRmsRatioMax: 0.055,
+   minArcSpanRad: (35 * Math.PI) / 180,
+   minCircleSpanRad: (340 * Math.PI) / 180,
+-  maxSingleCircleSpanRad: (395 * Math.PI) / 180,
++  maxSingleCircleSpanRad: HARD_MAX_SINGLE_CIRCLE_SPAN_RAD,
+   minRadiusM: 0.20,
+   maxRadiusM: 500.0,
+   minSagittaM: 0.08,
+@@ -67,7 +69,7 @@ export function validateFitOptions(opts = {}) {
+     ['circleRmsRatioMax', 0, 1.0],
+     ['minArcSpanRad', 0, TWO_PI],
+     ['minCircleSpanRad', 0, TWO_PI],
+-    ['maxSingleCircleSpanRad', Math.PI, TWO_PI * 1.5],
++    ['maxSingleCircleSpanRad', Math.PI, HARD_MAX_SINGLE_CIRCLE_SPAN_RAD],
+     ['minSagittaM', 0, 5.0],
+     ['suggestCloseGapMaxM', 0, 5.0],
+     ['suggestCloseGapRatio', 0, 1.0],
+@@ -534,8 +536,18 @@ export function fitStroke(rawPoints, userOpts = {}) {
+       chosen.rejected = true;
+       chosen.windingTurns = Math.round(circle.windingTurns * 100) / 100;
+       chosen.absTurnRad = circle.absTurnRad;
++      if (hasPolylineSelfIntersection(chosen.points)) {
++        chosen.selfIntersecting = true;
++      }
++      reason = fbReason;
++    } else if (hasPolylineSelfIntersection(chosen.points)) {
++      chosen.rejected = true;
++      chosen.selfIntersecting = true;
++      chosen.fallbackReason = 'SELF_INTERSECTION';
++      reason = 'SELF_INTERSECTION';
++    } else {
++      reason = fbReason;
+     }
+-    reason = fbReason;
+   }
+ 
+   // Final post-condition guard: zero NaN / Infinity in exported geometry.
+-- 
+2.39.5
+

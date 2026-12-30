@@ -1,0 +1,58 @@
+VW-613 / VW-680 / H13-R7 (Night Slice I-01 / I-02) Verification Report
+Generated: 2026-12-30 (isolated local workspace; zero git push, zero main/branch changes)
+
+Remote Anchors (Read-Only Scan):
+- handlast/agent-briefs main: 32d63dcf940eaa20058dae9fc6c61c3dbfb6e666
+- handlast/vector-world main (untouched): c24d267347167d932f0bc8b84139ff7ddfd53852
+- handlast/vector-world archive/verified-tools: b9be2285fe8bf0c1e6e0f7500e2adffaa097c0a5
+- Playable FPS trial (separate, untouched): 27e92b3a65f5cc31b84a2fb2b2bb34dd2f8935aa
+
+Replay Base & Tree Verification (Exact Subset Match to R6 Independent Receipt):
+- Base commit (R1..R6 replayed cleanly): 03d356ca7d1c3c58aee1896d580dd0f94ba71fc8
+- BASE_TREE: 49c0a6b9a5fbd157ee049245c2bd43de4893e1cb (matches helium-20261230-1917-stroke-r6/INDEPENDENT.md)
+- HEAD_TREE: ceafcb29a61ac9eccc6ffd086b067e84b32c5b6f
+- REPLAY_TREE (git am): ceafcb29a61ac9eccc6ffd086b067e84b32c5b6f -> TREE_MATCH=OK
+- REV_TREE (git apply -R --index): 49c0a6b9a5fbd157ee049245c2bd43de4893e1cb -> ROUNDTRIP_INDEX_MATCH=OK
+
+Patches (4 standalone .patch files):
+1. 0001-fix-stroke_preprocess-add-HARD_MAX_SINGLE_CIRCLE_SPA.patch (6252 B)
+   SHA256: 58fce42c28dbf919bd971cb9d75dd131bc4ec51a4bfa95b90fc02d54989c9d20
+2. 0002-fix-stroke_fit-lock-maxSingleCircleSpanRad-to-380deg.patch (2437 B)
+   SHA256: e8e0d7485b6735cc30701814174e5008cc61d8dfbdbb793e4423d4af154c1a2a
+3. 0003-test-stroke_fit-add-R7-regression-suite-for-0.04.0.0.patch (7164 B)
+   SHA256: 75fbca7f66faf49c7ffd555449ef79d5b0a32b272281399d757f06595fe71371
+4. 0004-fix-stroke_preprocess-check-non-adjacent-clearance-r.patch (2607 B)
+   SHA256: baa721f18503dc66cb6877e1967de0f56359712ca65c63cef77fae4a3c5b6d1a
+
+What Was Fixed (Addressing Both R6 REVISE Items):
+1. I-01 (Thin parallel return knee preservation, 0.04..0.06m):
+   - Added CGAL-inspired local clearance topology guard to simplifyDP() relative to vertex globalIdx.
+   - When dropping vertex p would pull the simplified chord below HARD_MIN_WALL_CLEARANCE_M (0.04m)
+     against any non-adjacent segment while p itself maintains >= 0.04m clearance, p is retained.
+   - Sparse [0,0]->[5,0]->[3,z]->[1,z] for z = 0.04, 0.045, 0.05, 0.055, 0.06, 0.07, 0.08m now preserves
+     all 4 vertices including knee [3,z], invariant under rotation (37/90/135 deg) and mirror (-z).
+   - Normal jittered straight lines still simplify cleanly to 2 vertices.
+2. I-02 (Unified 380deg hard cap & self-intersection rejection):
+   - Added HARD_MAX_SINGLE_CIRCLE_SPAN_RAD = (380 * Math.PI) / 180 in stroke_preprocess.mjs.
+   - Locked DEFAULT_FIT_OPTIONS.maxSingleCircleSpanRad and validateFitOptions upper bound to 380deg.
+     Overriding with 3*PI, 395deg, or 381deg throws INVALID_CONFIG_OPTION.
+   - Default 390/395/400/420/450/540/720deg all reject uniformly across fitStroke (rejected=true),
+     sampleFittedGeometry (FIT_REJECTED, even with allowRejected=true), and planBrickWallBudget (FIT_REJECTED).
+   - Added hasPolylineSelfIntersection(points); bowtie [[0,0],[4,4],[0,4],[4,0]] is rejected with
+     reason='SELF_INTERSECTION', selfIntersecting=true across fit, sample, and budget.
+   - Preserves reason='MULTI_LOOP_DETECTED' on multi-loop arcs for R4 test compatibility.
+
+Direct Verification Evidence (Node.js v18.20.4, ms timings):
+- stroke_r7.test.mjs: 8/8 PASS, 0 FAIL, duration_ms=328.008619
+  - H13-R7-ABLATION: kneesPreserved=5, deg390Rejected=true, spanCapBlocked=true, bowtieReason=SELF_INTERSECTION, elapsedMs=17.426
+- stroke_fit.test.mjs + stroke_r5.test.mjs + stroke_r6.test.mjs: 39/39 PASS, 0 FAIL, duration_ms=1037.071309
+
+Honest WAIT_INPUT / Out-of-Scope Boundaries:
+- Full live consumer tests (stroke_r3.test.mjs, stroke_r4.test.mjs, extra.mjs) require the private
+  64199076/b80bae644/27e92b3a modules (manualVectorPartPort.mjs, manualPartTransaction.mjs,
+  material_panel_family.mjs, framed_panel_family.mjs, gesture.mjs) not present on public GitHub branches.
+  They were executed with minimal stubs purely to verify pure CPU stroke_preprocess/retraction/fit logic;
+  real brick counts, ManualPartTransactionPort commit/rollback, live 256/1024 inventory, real browser
+  pointer input, and hardware GPU/WebGL2 screenshots are WAIT_INPUT pending Sol independent replay.
+- Other active Night P012 slices (I-03..I-18) depend on the 27e92b3a/b80bae644 working tree or A/B owners.
+- Excluded/paused tasks untouched: VW-088, VW-100..103, VW-039, VW-017/031/032/037/053/059.

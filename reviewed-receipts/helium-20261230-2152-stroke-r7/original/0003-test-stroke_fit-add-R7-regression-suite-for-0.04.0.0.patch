@@ -1,0 +1,157 @@
+From 4790ff2ec1d7ead58c8823046f3b211b106857aa Mon Sep 17 00:00:00 2001
+From: Vector World Worker <worker@vector-world.local>
+Date: Wed, 30 Dec 2026 13:29:06 +0000
+Subject: [PATCH 3/4] test(stroke_fit): add R7 regression suite for 0.04..0.08m
+ knee preservation, 380deg cap, and bowtie rejection
+
+---
+ .../stroke_r7.test.mjs                        | 137 ++++++++++++++++++
+ 1 file changed, 137 insertions(+)
+ create mode 100644 tools/creative_corner_stroke_fit/stroke_r7.test.mjs
+
+diff --git a/tools/creative_corner_stroke_fit/stroke_r7.test.mjs b/tools/creative_corner_stroke_fit/stroke_r7.test.mjs
+new file mode 100644
+index 0000000..ce1f773
+--- /dev/null
++++ b/tools/creative_corner_stroke_fit/stroke_r7.test.mjs
+@@ -0,0 +1,137 @@
++// VW-613 / VW-680 / H13-R7 (I-01 / I-02) regression tests.
++// Covers: thin parallel return knee preservation (0.04..0.08m), rotation/mirror invariance,
++// non-spurious collinear/jittered line simplification, 380deg hard span cap, uniform rejection
++// across fit/sample/budget for 390..720deg, and bowtie SELF_INTERSECTION rejection.
++import assert from 'node:assert/strict';
++import test from 'node:test';
++import { fitStroke, sampleFittedGeometry } from './stroke_fit.mjs';
++import { planBrickWallBudget } from './stroke_budget.mjs';
++import { createStrokeSession, pushStrokeSample } from './stroke_retraction.mjs';
++import { HARD_MAX_SINGLE_CIRCLE_SPAN_RAD, hasPolylineSelfIntersection, simplifyDP } from './stroke_preprocess.mjs';
++
++function makeArc(cx, cz, r, a0, a1, n = 64) {
++  return Array.from({ length: n + 1 }, (_, i) => {
++    const a = a0 + ((a1 - a0) * i) / n;
++    return [cx + r * Math.cos(a), cz + r * Math.sin(a)];
++  });
++}
++
++function rotatePts(pts, rad) {
++  const c = Math.cos(rad);
++  const s = Math.sin(rad);
++  return pts.map(([x, z]) => [x * c - z * s, x * s + z * c]);
++}
++
++function mirrorZ(pts) {
++  return pts.map(([x, z]) => [x, -z]);
++}
++
++test('R7-P01: sparse thin parallel returns 0.04..0.08m preserve all 4 vertices including knee [3,z]', () => {
++  for (const z of [0.04, 0.045, 0.05, 0.055, 0.06, 0.07, 0.08]) {
++    const pts = [[0, 0], [5, 0], [3, z], [1, z]];
++    const s = createStrokeSession();
++    const actions = pts.map((p) => pushStrokeSample(s, p).action);
++    assert.equal(actions.includes('retract'), false, `unexpected retract at z=${z}`);
++    assert.equal(s.activePoints.length, 4, `expected 4 active points at z=${z}`);
++    const sampled = sampleFittedGeometry(s.lastFit);
++    assert.equal(sampled.length, 4, `expected 4 sampled vertices at z=${z}, got ${sampled.length}`);
++    assert.ok(Math.abs(sampled[2][0] - 3) < 1e-6 && Math.abs(sampled[2][1] - z) < 1e-6, `knee [3,${z}] drifted`);
++    assert.ok(Math.abs(sampled[3][0] - 1) < 1e-6 && Math.abs(sampled[3][1] - z) < 1e-6, `end [1,${z}] drifted`);
++  }
++});
++
++test('R7-P02: thin-wall return knee preservation is invariant under rotation and mirror', () => {
++  const base = [[0, 0], [5, 0], [3, 0.04], [1, 0.04]];
++  const variants = [
++    rotatePts(base, (37 * Math.PI) / 180),
++    rotatePts(base, Math.PI / 2),
++    rotatePts(base, (135 * Math.PI) / 180),
++    mirrorZ(base),
++  ];
++  for (let i = 0; i < variants.length; i++) {
++    const out = simplifyDP(variants[i], 0.03);
++    assert.equal(out.length, 4, `variant ${i} lost knee vertex: got ${out.length}`);
++  }
++});
++
++test('R7-P03: normal jittered straight line still simplifies cleanly to 2 vertices', () => {
++  const line = [
++    [0, 0],
++    [1, 0.008],
++    [2, -0.007],
++    [3, 0.005],
++    [4, -0.006],
++    [5, 0],
++  ];
++  const out = simplifyDP(line, 0.03);
++  assert.equal(out.length, 2, `expected straight line to simplify to 2 pts, got ${out.length}`);
++});
++
++test('R7-P04: hasPolylineSelfIntersection returns false on simple open and closed quads', () => {
++  assert.equal(hasPolylineSelfIntersection([[0, 0], [5, 0], [3, 0.04], [1, 0.04]]), false);
++  assert.equal(hasPolylineSelfIntersection([[0, 0], [4, 0], [4, 4], [0, 4], [0, 0]]), false);
++  assert.equal(hasPolylineSelfIntersection([[0, 0], [4, 4], [0, 4], [4, 0]]), true);
++});
++
++test('R7-N01: maxSingleCircleSpanRad above HARD_MAX_SINGLE_CIRCLE_SPAN_RAD (380deg) throws INVALID_CONFIG_OPTION', () => {
++  const arc400 = makeArc(0, 0, 2, 0, (400 * Math.PI) / 180, 48);
++  for (const span of [3 * Math.PI, (395 * Math.PI) / 180, (381 * Math.PI) / 180]) {
++    assert.throws(
++      () => fitStroke(arc400, { maxSingleCircleSpanRad: span }),
++      (e) => e.code === 'INVALID_CONFIG_OPTION',
++      `expected INVALID_CONFIG_OPTION for span=${span}`
++    );
++  }
++  assert.equal(HARD_MAX_SINGLE_CIRCLE_SPAN_RAD, (380 * Math.PI) / 180);
++});
++
++test('R7-N02: default 390/395/400/420/450/540/720deg all uniformly rejected across fit, sample, and budget', () => {
++  for (const deg of [390, 395, 400, 420, 450, 540, 720]) {
++    const arc = makeArc(0, 0, 2, 0, (deg * Math.PI) / 180, 100);
++    const fit = fitStroke(arc);
++    assert.equal(fit.geometry.rejected, true, `expected rejected=true at ${deg}deg`);
++    assert.throws(() => sampleFittedGeometry(fit), (e) => e.code === 'FIT_REJECTED');
++    assert.throws(() => sampleFittedGeometry(fit, { allowRejected: true }), (e) => e.code === 'FIT_REJECTED');
++    assert.throws(() => planBrickWallBudget(fit), (e) => e.code === 'FIT_REJECTED');
++    assert.throws(() => planBrickWallBudget(fit, { allowRejected: true }), (e) => e.code === 'FIT_REJECTED');
++  }
++});
++
++test('R7-N03: self-intersecting bowtie polyline rejected with SELF_INTERSECTION across fit, sample, and budget', () => {
++  const bowtie = [[0, 0], [4, 4], [0, 4], [4, 0]];
++  const fit = fitStroke(bowtie);
++  assert.equal(fit.geometry.rejected, true);
++  assert.equal(fit.geometry.selfIntersecting, true);
++  assert.equal(fit.reason, 'SELF_INTERSECTION');
++  assert.throws(() => sampleFittedGeometry(fit), (e) => e.code === 'FIT_REJECTED');
++  assert.throws(() => planBrickWallBudget(fit), (e) => e.code === 'FIT_REJECTED');
++});
++
++test('R7-ABLATION: all R6 counterexamples resolved in single pass (ms timing)', () => {
++  const t0 = performance.now();
++  let kneesPreserved = 0;
++  for (const z of [0.04, 0.045, 0.05, 0.055, 0.06]) {
++    const s = createStrokeSession();
++    for (const p of [[0, 0], [5, 0], [3, z], [1, z]]) pushStrokeSample(s, p);
++    if (sampleFittedGeometry(s.lastFit).length === 4) kneesPreserved++;
++  }
++  const f390 = fitStroke(makeArc(0, 0, 2, 0, (390 * Math.PI) / 180, 100));
++  let spanCapBlocked = false;
++  try { fitStroke(makeArc(0, 0, 2, 0, (400 * Math.PI) / 180, 48), { maxSingleCircleSpanRad: 3 * Math.PI }); }
++  catch (e) { spanCapBlocked = e.code === 'INVALID_CONFIG_OPTION'; }
++  const bowtie = fitStroke([[0, 0], [4, 4], [0, 4], [4, 0]]);
++  const elapsedMs = performance.now() - t0;
++
++  assert.equal(kneesPreserved, 5);
++  assert.equal(f390.geometry.rejected, true);
++  assert.equal(spanCapBlocked, true);
++  assert.equal(bowtie.reason, 'SELF_INTERSECTION');
++  console.log(JSON.stringify({
++    suite: 'H13-R7-ABLATION',
++    kneesPreserved,
++    deg390Rejected: f390.geometry.rejected,
++    spanCapBlocked,
++    bowtieReason: bowtie.reason,
++    elapsedMs: Number(elapsedMs.toFixed(3)),
++  }));
++});
+-- 
+2.39.5
+

@@ -1,0 +1,147 @@
+From b0a5acf1a203107c7f55e66a018f1e9b4163f0dd Mon Sep 17 00:00:00 2001
+From: Vector World Worker <worker@vector-world.local>
+Date: Wed, 30 Dec 2026 13:28:32 +0000
+Subject: [PATCH 1/4] fix(stroke_preprocess): add
+ HARD_MAX_SINGLE_CIRCLE_SPAN_RAD (380deg), hasPolylineSelfIntersection, and
+ thin-wall clearance guard in simplifyDP
+
+---
+ .../stroke_preprocess.mjs                     | 99 ++++++++++++++++++-
+ 1 file changed, 94 insertions(+), 5 deletions(-)
+
+diff --git a/tools/creative_corner_stroke_fit/stroke_preprocess.mjs b/tools/creative_corner_stroke_fit/stroke_preprocess.mjs
+index 62e808d..67decf2 100644
+--- a/tools/creative_corner_stroke_fit/stroke_preprocess.mjs
++++ b/tools/creative_corner_stroke_fit/stroke_preprocess.mjs
+@@ -18,6 +18,10 @@ export const HARD_MIN_RADIUS_M = 0.20;
+ export const HARD_MAX_RADIUS_M = 500.0;
+ export const HARD_MIN_STROKE_LEN_M = 0.01;
+ export const HARD_MAX_RAW_SAMPLES = 16384;
++// Non-overridable single-circle span cap (R7): 380deg allows slightly over-drawn closed circles
++// while blocking 390deg+ self-overlapping multi-loops across both fit, sample, and budget.
++export const HARD_MAX_SINGLE_CIRCLE_SPAN_RAD = (380 * Math.PI) / 180;
++export const HARD_MIN_WALL_CLEARANCE_M = 0.04;
+ 
+ export function makeStrokeError(code, message, detail = {}) {
+   const err = new Error(message || code);
+@@ -223,27 +227,112 @@ export function resampleByArcLength(points, stepM = DEFAULT_RESAMPLE_STEP_M, opt
+   return out;
+ }
+ 
+-export function simplifyDP(points, tolM = 0.03) {
++function segOrient(a, b, c) {
++  return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
++}
++
++function onSeg(a, b, c, eps = 1e-9) {
++  return (
++    c[0] >= Math.min(a[0], b[0]) - eps &&
++    c[0] <= Math.max(a[0], b[0]) + eps &&
++    c[1] >= Math.min(a[1], b[1]) - eps &&
++    c[1] <= Math.max(a[1], b[1]) + eps
++  );
++}
++
++export function hasPolylineSelfIntersection(points, eps = 1e-9) {
++  const n = points.length;
++  if (n < 4) return false;
++  const closed = dist2D(points[0], points[n - 1]) <= 1e-6;
++  for (let i = 0; i < n - 1; i++) {
++    for (let j = i + 2; j < n - 1; j++) {
++      if (closed && i === 0 && j === n - 2) continue;
++      const a = points[i];
++      const b = points[i + 1];
++      const c = points[j];
++      const d = points[j + 1];
++      const o1 = segOrient(a, b, c);
++      const o2 = segOrient(a, b, d);
++      const o3 = segOrient(c, d, a);
++      const o4 = segOrient(c, d, b);
++      if (((o1 > eps && o2 < -eps) || (o1 < -eps && o2 > eps)) && ((o3 > eps && o4 < -eps) || (o3 < -eps && o4 > eps))) {
++        return true;
++      }
++      if (Math.abs(o1) <= eps && onSeg(a, b, c, eps)) return true;
++      if (Math.abs(o2) <= eps && onSeg(a, b, d, eps)) return true;
++      if (Math.abs(o3) <= eps && onSeg(c, d, a, eps)) return true;
++      if (Math.abs(o4) <= eps && onSeg(c, d, b, eps)) return true;
++    }
++  }
++  return false;
++}
++
++function minDistToNonAdjacentSegs(pt, allPoints, selfStartIdx, selfEndIdx) {
++  let best = Infinity;
++  for (let i = 0; i < allPoints.length - 1; i++) {
++    // Skip segments inside or directly adjacent to [selfStartIdx, selfEndIdx].
++    if (i >= selfStartIdx - 1 && i <= selfEndIdx) continue;
++    const d = perpDistToSegment(pt, allPoints[i], allPoints[i + 1]);
++    if (d < best) best = d;
++  }
++  return best;
++}
++
++function simplifyDPRec(points, tolM, allPoints, startIdx, endIdx, wallClearanceM) {
+   if (points.length <= 2) return points.map((p) => [p[0], p[1]]);
+   let maxD = -1;
+   let idx = -1;
++  let clearanceViolationIdx = -1;
++  let maxViolation = -1;
+   const first = points[0];
+   const last = points[points.length - 1];
++  const chordLen = dist2D(first, last);
++
+   for (let i = 1; i < points.length - 1; i++) {
+-    const d = perpDistToSegment(points[i], first, last);
++    const p = points[i];
++    const d = perpDistToSegment(p, first, last);
+     if (d > maxD) {
+       maxD = d;
+       idx = i;
+     }
++    // Topology-preserving thin-wall return guard (CGAL-inspired local clearance):
++    // If dropping vertex p would pull the simplified chord closer than wallClearanceM
++    // to any non-adjacent earlier/later leg while p itself preserves >= wallClearanceM,
++    // keep p so narrow parallel return knees (e.g. 0.04..0.06m) are never collapsed.
++    if (wallClearanceM > 0 && d > 1e-4 && chordLen > 1e-6 && allPoints.length >= 4) {
++      const origClear = minDistToNonAdjacentSegs(p, allPoints, startIdx, endIdx);
++      if (origClear >= wallClearanceM - 1e-6 && Number.isFinite(origClear)) {
++        const dx = last[0] - first[0];
++        const dz = last[1] - first[1];
++        const t = Math.max(0, Math.min(1, ((p[0] - first[0]) * dx + (p[1] - first[1]) * dz) / (chordLen * chordLen)));
++        const proj = [first[0] + t * dx, first[1] + t * dz];
++        const newClear = minDistToNonAdjacentSegs(proj, allPoints, startIdx, endIdx);
++        if (newClear < wallClearanceM - 1e-6 && newClear < origClear - 1e-4) {
++          const drop = origClear - newClear;
++          if (drop > maxViolation) {
++            maxViolation = drop;
++            clearanceViolationIdx = i;
++          }
++        }
++      }
++    }
+   }
+-  if (maxD > tolM && idx > 0) {
+-    const left = simplifyDP(points.slice(0, idx + 1), tolM);
+-    const right = simplifyDP(points.slice(idx), tolM);
++
++  const splitIdx = maxD > tolM && idx > 0 ? idx : clearanceViolationIdx;
++  if (splitIdx > 0) {
++    const midGlobal = startIdx + splitIdx;
++    const left = simplifyDPRec(points.slice(0, splitIdx + 1), tolM, allPoints, startIdx, midGlobal, wallClearanceM);
++    const right = simplifyDPRec(points.slice(splitIdx), tolM, allPoints, midGlobal, endIdx, wallClearanceM);
+     return left.slice(0, -1).concat(right);
+   }
+   return [[first[0], first[1]], [last[0], last[1]]];
+ }
+ 
++export function simplifyDP(points, tolM = 0.03, { preserveWallClearanceM = HARD_MIN_WALL_CLEARANCE_M } = {}) {
++  if (points.length <= 2) return points.map((p) => [p[0], p[1]]);
++  return simplifyDPRec(points, tolM, points, 0, points.length - 1, preserveWallClearanceM);
++}
++
+ export function measureClosure(points, opts = {}) {
+   if (points.length < 2) {
+     return { gapM: Infinity, arcLengthM: 0, ratio: Infinity, isClosedCandidate: false };
+-- 
+2.39.5
+

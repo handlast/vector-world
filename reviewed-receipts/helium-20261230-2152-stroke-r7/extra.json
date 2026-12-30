@@ -1,0 +1,464 @@
+[
+  {
+    "z": 0.04,
+    "actions": [
+      "start",
+      "append",
+      "append",
+      "append"
+    ],
+    "hint": true,
+    "active": [
+      [
+        0,
+        0
+      ],
+      [
+        5,
+        0
+      ],
+      [
+        3,
+        0.04
+      ],
+      [
+        1,
+        0.04
+      ]
+    ],
+    "fitted": [
+      [
+        0,
+        0
+      ],
+      [
+        5,
+        0
+      ],
+      [
+        3,
+        0.04
+      ],
+      [
+        1,
+        0.04
+      ]
+    ],
+    "actual": {
+      "children": 3,
+      "tri": 36,
+      "rev": 1
+    },
+    "raw": {
+      "children": 3,
+      "tri": 36,
+      "rev": 1
+    }
+  },
+  {
+    "z": 0.045,
+    "actions": [
+      "start",
+      "append",
+      "append",
+      "append"
+    ],
+    "hint": true,
+    "active": [
+      [
+        0,
+        0
+      ],
+      [
+        5,
+        0
+      ],
+      [
+        3,
+        0.045
+      ],
+      [
+        1,
+        0.045
+      ]
+    ],
+    "fitted": [
+      [
+        0,
+        0
+      ],
+      [
+        5,
+        0
+      ],
+      [
+        3,
+        0.045
+      ],
+      [
+        1,
+        0.045
+      ]
+    ],
+    "actual": {
+      "children": 3,
+      "tri": 36,
+      "rev": 1
+    },
+    "raw": {
+      "children": 3,
+      "tri": 36,
+      "rev": 1
+    }
+  },
+  {
+    "z": 0.05,
+    "actions": [
+      "start",
+      "append",
+      "append",
+      "append"
+    ],
+    "hint": true,
+    "active": [
+      [
+        0,
+        0
+      ],
+      [
+        5,
+        0
+      ],
+      [
+        3,
+        0.05
+      ],
+      [
+        1,
+        0.05
+      ]
+    ],
+    "fitted": [
+      [
+        0,
+        0
+      ],
+      [
+        5,
+        0
+      ],
+      [
+        3,
+        0.05
+      ],
+      [
+        1,
+        0.05
+      ]
+    ],
+    "actual": {
+      "children": 3,
+      "tri": 36,
+      "rev": 1
+    },
+    "raw": {
+      "children": 3,
+      "tri": 36,
+      "rev": 1
+    }
+  },
+  {
+    "z": 0.055,
+    "actions": [
+      "start",
+      "append",
+      "append",
+      "append"
+    ],
+    "hint": true,
+    "active": [
+      [
+        0,
+        0
+      ],
+      [
+        5,
+        0
+      ],
+      [
+        3,
+        0.055
+      ],
+      [
+        1,
+        0.055
+      ]
+    ],
+    "fitted": [
+      [
+        0,
+        0
+      ],
+      [
+        5,
+        0
+      ],
+      [
+        3,
+        0.055
+      ],
+      [
+        1,
+        0.055
+      ]
+    ],
+    "actual": {
+      "children": 3,
+      "tri": 36,
+      "rev": 1
+    },
+    "raw": {
+      "children": 3,
+      "tri": 36,
+      "rev": 1
+    }
+  },
+  {
+    "z": 0.06,
+    "actions": [
+      "start",
+      "append",
+      "append",
+      "append"
+    ],
+    "hint": true,
+    "active": [
+      [
+        0,
+        0
+      ],
+      [
+        5,
+        0
+      ],
+      [
+        3,
+        0.06
+      ],
+      [
+        1,
+        0.06
+      ]
+    ],
+    "fitted": [
+      [
+        0,
+        0
+      ],
+      [
+        5,
+        0
+      ],
+      [
+        3,
+        0.06
+      ],
+      [
+        1,
+        0.06
+      ]
+    ],
+    "actual": {
+      "children": 3,
+      "tri": 36,
+      "rev": 1
+    },
+    "raw": {
+      "children": 3,
+      "tri": 36,
+      "rev": 1
+    }
+  },
+  {
+    "z": 0.07,
+    "actions": [
+      "start",
+      "append",
+      "append",
+      "append"
+    ],
+    "hint": true,
+    "active": [
+      [
+        0,
+        0
+      ],
+      [
+        5,
+        0
+      ],
+      [
+        3,
+        0.07
+      ],
+      [
+        1,
+        0.07
+      ]
+    ],
+    "fitted": [
+      [
+        0,
+        0
+      ],
+      [
+        5,
+        0
+      ],
+      [
+        3,
+        0.07
+      ],
+      [
+        1,
+        0.07
+      ]
+    ],
+    "actual": {
+      "children": 3,
+      "tri": 36,
+      "rev": 1
+    },
+    "raw": {
+      "children": 3,
+      "tri": 36,
+      "rev": 1
+    }
+  },
+  {
+    "z": 0.08,
+    "actions": [
+      "start",
+      "append",
+      "append",
+      "append"
+    ],
+    "hint": true,
+    "active": [
+      [
+        0,
+        0
+      ],
+      [
+        5,
+        0
+      ],
+      [
+        3,
+        0.08
+      ],
+      [
+        1,
+        0.08
+      ]
+    ],
+    "fitted": [
+      [
+        0,
+        0
+      ],
+      [
+        5,
+        0
+      ],
+      [
+        3,
+        0.08
+      ],
+      [
+        1,
+        0.08
+      ]
+    ],
+    "actual": {
+      "children": 3,
+      "tri": 36,
+      "rev": 1
+    },
+    "raw": {
+      "children": 3,
+      "tri": 36,
+      "rev": 1
+    }
+  },
+  {
+    "span": 390,
+    "override": false,
+    "kind": "polyline",
+    "reason": "MULTI_LOOP_DETECTED",
+    "reject": true,
+    "sample": "FIT_REJECTED",
+    "budget": "FIT_REJECTED"
+  },
+  {
+    "span": 390,
+    "override": true,
+    "error": "INVALID_CONFIG_OPTION"
+  },
+  {
+    "span": 395,
+    "override": false,
+    "kind": "polyline",
+    "reason": "MULTI_LOOP_DETECTED",
+    "reject": true,
+    "sample": "FIT_REJECTED",
+    "budget": "FIT_REJECTED"
+  },
+  {
+    "span": 395,
+    "override": true,
+    "error": "INVALID_CONFIG_OPTION"
+  },
+  {
+    "span": 400,
+    "override": false,
+    "kind": "polyline",
+    "reason": "MULTI_LOOP_DETECTED",
+    "reject": true,
+    "sample": "FIT_REJECTED",
+    "budget": "FIT_REJECTED"
+  },
+  {
+    "span": 400,
+    "override": true,
+    "error": "INVALID_CONFIG_OPTION"
+  },
+  {
+    "span": 420,
+    "override": false,
+    "kind": "polyline",
+    "reason": "MULTI_LOOP_DETECTED",
+    "reject": true,
+    "sample": "FIT_REJECTED",
+    "budget": "FIT_REJECTED"
+  },
+  {
+    "span": 420,
+    "override": true,
+    "error": "INVALID_CONFIG_OPTION"
+  },
+  {
+    "span": 450,
+    "override": false,
+    "kind": "polyline",
+    "reason": "MULTI_LOOP_DETECTED",
+    "reject": true,
+    "sample": "FIT_REJECTED",
+    "budget": "FIT_REJECTED"
+  },
+  {
+    "span": 450,
+    "override": true,
+    "error": "INVALID_CONFIG_OPTION"
+  }
+]
