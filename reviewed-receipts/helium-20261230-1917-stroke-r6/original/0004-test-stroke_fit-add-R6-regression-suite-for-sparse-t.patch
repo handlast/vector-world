@@ -1,0 +1,157 @@
+From 844dc9ef11d37d89864284d8e49f7e424516524a Mon Sep 17 00:00:00 2001
+From: Vector World Worker <worker@vector-world.local>
+Date: Wed, 30 Dec 2026 11:14:12 +0000
+Subject: [PATCH 4/4] test(stroke_fit): add R6 regression suite for sparse thin
+ returns, guard cap, 400deg and allowRejected lock
+
+---
+ .../stroke_r3.test.mjs                        |   2 +-
+ .../stroke_r5.test.mjs                        |   4 +-
+ .../stroke_r6.test.mjs                        | 107 ++++++++++++++++++
+ 3 files changed, 110 insertions(+), 3 deletions(-)
+ create mode 100644 tools/creative_corner_stroke_fit/stroke_r6.test.mjs
+
+diff --git a/tools/creative_corner_stroke_fit/stroke_r3.test.mjs b/tools/creative_corner_stroke_fit/stroke_r3.test.mjs
+index e4b74b8..bb0c4e2 100644
+--- a/tools/creative_corner_stroke_fit/stroke_r3.test.mjs
++++ b/tools/creative_corner_stroke_fit/stroke_r3.test.mjs
+@@ -170,7 +170,7 @@ test('R3-P05: fast single-jump drag-back 5m -> 3m on 2-point coarse wall trims a
+ });
+ 
+ test('R3-P06: fast single-jump drag-back 5m -> 3m on multi-point wall trims accurately to ~3.0m', () => {
+-  const session = createStrokeSession();
++  const session = createStrokeSession({ intent: 'retract' });
+   for (let x = 0; x <= 5; x += 1) pushStrokeSample(session, [x, 0]);
+   const r = pushStrokeSample(session, [3.0, 0.05]);
+   assert.equal(r.action, 'retract');
+diff --git a/tools/creative_corner_stroke_fit/stroke_r5.test.mjs b/tools/creative_corner_stroke_fit/stroke_r5.test.mjs
+index d249360..1f846c5 100644
+--- a/tools/creative_corner_stroke_fit/stroke_r5.test.mjs
++++ b/tools/creative_corner_stroke_fit/stroke_r5.test.mjs
+@@ -66,8 +66,8 @@ test('R5-P04: explicit intent=retract allows offset retraction inside corridorM'
+   assert.equal(r.action, 'retract');
+ });
+ 
+-test('R5-P05: fast single-jump 5m->3.0,0.05 still retracts accurately to ~3.0m in auto mode', () => {
+-  const session = createStrokeSession();
++test('R5-P05: fast single-jump 5m->3.0,0.05 retracts accurately to ~3.0m with explicit intent=retract', () => {
++  const session = createStrokeSession({ intent: 'retract' });
+   for (let x = 0; x <= 5; x += 1) pushStrokeSample(session, [x, 0]);
+   const r = pushStrokeSample(session, [3.0, 0.05]);
+   assert.equal(r.action, 'retract');
+diff --git a/tools/creative_corner_stroke_fit/stroke_r6.test.mjs b/tools/creative_corner_stroke_fit/stroke_r6.test.mjs
+new file mode 100644
+index 0000000..a5d46ca
+--- /dev/null
++++ b/tools/creative_corner_stroke_fit/stroke_r6.test.mjs
+@@ -0,0 +1,107 @@
++// VW-613 / VW-680 / H13-R6 regression & ablation suite.
++// Directly covers every independent review counterexample from R5 (helium-20261230-1835-stroke-r5):
++// 1. Sparse long-step thin parallel returns [0,0]->[5,0]->[3,z]->[1,z] (z=0.05/0.08/0.10/0.12m)
++//    trigger 0 false retracts in auto mode, preserve exact endpoints, and emit ambiguousRetractSuggested.
++// 2. thinWallLateralGuardM=0.5 rejected (hard upper bound 0.04m).
++// 3. allowRejected=true CANNOT bypass FIT_REJECTED in sampleFittedGeometry or planBrickWallBudget.
++// 4. 400deg over-rotated circle is now uniformly rejected across fit, sample, and budget.
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import { performance } from 'node:perf_hooks';
++
++import { fitStroke, sampleFittedGeometry } from './stroke_fit.mjs';
++import { createStrokeSession, pushStrokeSample, getStrokeSessionSnapshot } from './stroke_retraction.mjs';
++import { planBrickWallBudget } from './stroke_budget.mjs';
++
++function makeArc(cx, cz, r, startRad, endRad, count) {
++  const pts = [];
++  for (let i = 0; i < count; i++) {
++    const t = i / (count - 1);
++    const a = startRad + (endRad - startRad) * t;
++    pts.push([cx + r * Math.cos(a), cz + r * Math.sin(a)]);
++  }
++  return pts;
++}
++
++function dist(a, b) {
++  return Math.hypot(b[0] - a[0], b[1] - a[1]);
++}
++
++test('R6-P01: sparse long-step thin parallel returns [0,0]->[5,0]->[3,z]->[1,z] preserve all 4 points in auto mode', () => {
++  for (const z of [0.05, 0.08, 0.10, 0.12]) {
++    const pts = [[0, 0], [5, 0], [3, z], [1, z]];
++    const session = createStrokeSession();
++    const results = pts.map((p) => pushStrokeSample(session, p));
++    const actions = results.map((r) => r.action);
++    const snap = getStrokeSessionSnapshot(session);
++    assert.equal(actions.includes('retract'), false, `unexpected retract at z=${z}: ${actions.join(',')}`);
++    assert.equal(results.some((r) => r.ambiguousRetractSuggested === true), true, `missing ambiguity hint at z=${z}`);
++    assert.equal(snap.activeCount, 4, `z=${z}`);
++    assert.equal(snap.lastFit.kind, 'polyline', `z=${z}`);
++    const end = snap.lastFit.geometry.points[snap.lastFit.geometry.points.length - 1];
++    assert.ok(dist(end, [1, z]) < 1e-6, `z=${z} endpoint drift=${dist(end, [1, z])}`);
++  }
++});
++
++test('R6-P02: true collinear sparse/dense 0->5->3 still retracts in auto mode to exact 3.0m', () => {
++  for (const pts of [
++    [[0, 0], [5, 0], [3, 0]],
++    [[0, 0], [1, 0], [2, 0], [3, 0], [4, 0], [5, 0], [3, 0]],
++  ]) {
++    const session = createStrokeSession();
++    const actions = pts.map((p) => pushStrokeSample(session, p).action);
++    const snap = getStrokeSessionSnapshot(session);
++    assert.equal(actions[actions.length - 1], 'retract');
++    assert.ok(dist(snap.lastFit.geometry.end, [3, 0]) < 1e-6);
++  }
++});
++
++test('R6-N01: thinWallLateralGuardM > 0.04 (e.g. 0.5) rejected with INVALID_CONFIG_OPTION', () => {
++  assert.throws(
++    () => createStrokeSession({ thinWallLateralGuardM: 0.5 }),
++    (e) => e.code === 'INVALID_CONFIG_OPTION',
++  );
++  const session = createStrokeSession();
++  pushStrokeSample(session, [0, 0]);
++  pushStrokeSample(session, [5, 0]);
++  session.options.thinWallLateralGuardM = 0.5;
++  assert.throws(
++    () => pushStrokeSample(session, [4, 0.08]),
++    (e) => e.code === 'INVALID_CONFIG_OPTION',
++  );
++  assert.equal(session.activePoints.length, 2);
++});
++
++test('R6-N02: allowRejected=true CANNOT bypass FIT_REJECTED in sampleFittedGeometry or planBrickWallBudget (400..720deg)', () => {
++  for (const deg of [400, 410, 450, 540, 720]) {
++    const pts = makeArc(0, 0, 2, 0, (deg * Math.PI) / 180, Math.max(48, Math.round(deg / 6)));
++    const fit = fitStroke(pts);
++    assert.equal(fit.geometry.rejected, true, `expected rejected=true at ${deg}deg`);
++    assert.throws(() => sampleFittedGeometry(fit, { allowRejected: true }), (e) => e.code === 'FIT_REJECTED');
++    assert.throws(() => planBrickWallBudget(fit, { allowRejected: true }), (e) => e.code === 'FIT_REJECTED');
++  }
++});
++
++test('R6-ABLATION: all R5 counterexamples resolved in single pass (ms timing)', () => {
++  const t0 = performance.now();
++  let sparseOk = 0;
++  for (const z of [0.05, 0.08, 0.10, 0.12]) {
++    const s = createStrokeSession();
++    for (const p of [[0, 0], [5, 0], [3, z], [1, z]]) pushStrokeSample(s, p);
++    if (s.activePoints.length === 4 && s.retractedCount === 0) sparseOk++;
++  }
++  const f400 = fitStroke(makeArc(0, 0, 2, 0, (400 * Math.PI) / 180, 64));
++  let bypassBlocked = false;
++  try { planBrickWallBudget(f400, { allowRejected: true }); } catch (e) { bypassBlocked = e.code === 'FIT_REJECTED'; }
++  const elapsedMs = performance.now() - t0;
++
++  assert.equal(sparseOk, 4);
++  assert.equal(bypassBlocked, true);
++  console.log(JSON.stringify({
++    suite: 'H13-R6-ABLATION',
++    sparseLongStepPassed: sparseOk,
++    deg400Rejected: f400.geometry.rejected,
++    allowRejectedBypassBlocked: bypassBlocked,
++    elapsedMs: Number(elapsedMs.toFixed(3)),
++  }));
++});
+-- 
+2.39.5
+

@@ -1,0 +1,81 @@
+From 60eff9dcbd63c72a45b9b1ddde4ed43320ae6e45 Mon Sep 17 00:00:00 2001
+From: Vector World Worker <worker@vector-world.local>
+Date: Wed, 30 Dec 2026 11:13:58 +0000
+Subject: [PATCH 1/4] fix(stroke_retraction): drop step-length heuristic for
+ sparse thin returns and cap thinWallLateralGuardM at 0.04m
+
+---
+ .../stroke_retraction.mjs                     | 28 ++++++++++++-------
+ 1 file changed, 18 insertions(+), 10 deletions(-)
+
+diff --git a/tools/creative_corner_stroke_fit/stroke_retraction.mjs b/tools/creative_corner_stroke_fit/stroke_retraction.mjs
+index 3683353..d8c481a 100644
+--- a/tools/creative_corner_stroke_fit/stroke_retraction.mjs
++++ b/tools/creative_corner_stroke_fit/stroke_retraction.mjs
+@@ -33,8 +33,8 @@ export const DEFAULT_RETRACT_OPTIONS = Object.freeze({
+   minRetractSegCos: -0.70,
+   // Thinnest legal wood wall is 0.04m; short parallel backward steps offset >= 0.04m
+   // (e.g. [0,0]->[5,0]->[4,0.05]->[3,0.05]->[2,0.05]) are preserved instead of retracted.
++  // Hard upper bound for thin-wall lateral guard in auto mode (0.04m = thinnest legal wood wall).
+   thinWallLateralGuardM: 0.04,
+-  minSnapJumpForOffsetRetractM: 1.5,
+   intent: 'auto',
+   maxHistoryDepth: 512,
+   maxAbsCoordM: HARD_MAX_ABS_COORD_M,
+@@ -53,8 +53,7 @@ function validateRetractOptions(opts) {
+   assertFiniteOption('minRetractSegCos', opts.minRetractSegCos ?? -0.70, -1.0, -0.25);
+   assertFiniteOption('maxHistoryDepth', opts.maxHistoryDepth, 2, 4096, { integer: true });
+   assertFiniteOption('maxAbsCoordM', opts.maxAbsCoordM ?? HARD_MAX_ABS_COORD_M, 0, HARD_MAX_ABS_COORD_M, { minInclusive: false });
+-  assertFiniteOption('thinWallLateralGuardM', opts.thinWallLateralGuardM ?? 0.04, 0, 0.5);
+-  assertFiniteOption('minSnapJumpForOffsetRetractM', opts.minSnapJumpForOffsetRetractM ?? 1.5, 0.05, 50.0);
++  assertFiniteOption('thinWallLateralGuardM', opts.thinWallLateralGuardM ?? 0.04, 0, 0.04);
+   if (opts.intent !== undefined && !['auto', 'retract', 'freeform'].includes(opts.intent)) {
+     throw makeStrokeError('INVALID_CONFIG_OPTION', `Invalid intent option: ${opts.intent}`, { intent: opts.intent });
+   }
+@@ -242,8 +241,8 @@ export function pushStrokeSample(session, samplePt) {
+     : 1;
+ 
+   const intent = session.options.intent ?? 'auto';
+-  const thinGuardM = session.options.thinWallLateralGuardM ?? 0.04;
+-  const minSnapJumpM = session.options.minSnapJumpForOffsetRetractM ?? 1.5;
++  const thinGuardM = Math.min(session.options.thinWallLateralGuardM ?? 0.04, 0.04);
++  let ambiguousRetractSuggested = false;
+   if (intent !== 'freeform' && moveCos <= backwardCosThreshold && active.length >= 2) {
+     const prefix = computePrefixArcLengths(active);
+     const totalArc = prefix[prefix.length - 1];
+@@ -269,10 +268,14 @@ export function pushStrokeSample(session, samplePt) {
+       // so fast collinear jumps like 5m->3m across multiple segments still retract).
+       const perpLast = Math.abs((last[0] - a[0]) * (b[1] - a[1]) - (last[1] - a[1]) * (b[0] - a[0])) / segLen;
+       if (perpLast > corridorM) continue;
+-      // Preserve legal thin-wall narrow parallel return lanes (e.g. z=0.05..0.12m) in auto mode:
+-      // only allow offset retraction (0.04m..0.12m) on a single large snap-back jump (>=1.5m),
+-      // or when the caller explicitly selects intent='retract'.
+-      if (intent === 'auto' && proj.distM >= thinGuardM && stepDist < minSnapJumpM) continue;
++      // R6: NEVER infer retraction intent from pointer step length in auto mode!
++      // Any backward step laterally offset >= thinGuardM (0.04m) preserves the raw path
++      // (both short-step and sparse long-step parallel returns) and flags ambiguousRetractSuggested
++      // so UI can offer an explicit retract action. Use intent='retract' to retract offset moves.
++      if (intent === 'auto' && proj.distM >= thinGuardM) {
++        ambiguousRetractSuggested = true;
++        continue;
++      }
+       if (!bestHit || proj.distM < bestHit.distM - 1e-6) {
+         bestHit = { segIdx: i, proj, projArc };
+       }
+@@ -324,7 +327,12 @@ export function pushStrokeSample(session, samplePt) {
+     throw err;
+   }
+   session.snapshots.push({ activeLen: active.length, prevKind: prevKindBefore, event: 'append' });
+-  return { action: 'append', trimmedPoints: 0, snapshot: getStrokeSessionSnapshot(session) };
++  return {
++    action: 'append',
++    trimmedPoints: 0,
++    ...(ambiguousRetractSuggested ? { ambiguousRetractSuggested: true } : {}),
++    snapshot: getStrokeSessionSnapshot(session),
++  };
+ }
+ 
+ // Explicit deterministic retraction to an anchor index (e.g. keyboard/UI step-back).
+-- 
+2.39.5
+

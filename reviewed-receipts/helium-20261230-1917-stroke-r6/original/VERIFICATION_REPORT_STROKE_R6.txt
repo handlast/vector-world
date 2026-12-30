@@ -1,0 +1,49 @@
+Vector World VW-613 / VW-680 / H13-R6 Verification Report
+=========================================================
+Date: 2026-12-30
+Track: P0 REVISE — Drop Step-Length Heuristic for Sparse Thin Returns, Cap Guard at 0.04m, Lock allowRejected & 400deg
+
+1. Anchors & Scope
+------------------
+- handlast/agent-briefs main: a16ffe31a9215b4d1089b6f36f7bc2970d9acb30
+- handlast/vector-world main (untouched): c24d267347167d932f0bc8b84139ff7ddfd53852
+- handlast/vector-world archive/verified-tools: 70cbca7b93622cf82588e7b30bc76803bbb8ee25
+- Sol/Helium R5 review receipt: https://github.com/handlast/vector-world/blob/ab1cc20aae64e9610ce69c1bc155f5672ff0441b/reviewed-receipts/helium-20261230-1835-stroke-r5/INDEPENDENT.md
+- Playable FPS handfeel narrow trial (cloud Sol Standard, separate): 27e92b3a65f5cc31b84a2fb2b2bb34dd2f8935aa
+- Base commit (R5): 902c51a958e59044d3713adb69e6342864d5f8cd
+- Base tree: a39b4919c15a4d95925439baa4d18ee84bb7fa2b
+- Candidate commit (R6): 844dc9ef11d37d89864284d8e49f7e424516524a
+- Candidate tree: e793117ae87418110a528d88b771ee95dfe2efcd
+
+2. Summary of Fixes (All R5 REVISE Counterexamples Addressed)
+--------------------------------------------------------------
+1. Sparse long-step thin parallel returns ([0,0]->[5,0]->[3,z]->[1,z], z=0.05/0.08/0.10/0.12m):
+   - Removed the 1.5m stepDist heuristic from auto mode in stroke_retraction.mjs.
+   - Any backward step laterally offset >= 0.04m in auto mode now preserves the raw path (0 false retracts, exact endpoint [1, z]) and returns ambiguousRetractSuggested: true so UI can offer explicit retraction.
+   - Collinear sparse/dense 0->5->3 (z=0) still retracts automatically to exact 3.0m; explicit intent='retract' handles offset snap-back (e.g. 5m->3.0,0.05).
+2. Hard upper bound on thinWallLateralGuardM:
+   - Capped thinWallLateralGuardM to [0, 0.04] in validateRetractOptions (0.5 rejected atomically with INVALID_CONFIG_OPTION).
+3. Unconditional FIT_REJECTED & unified 400deg multi-loop gate:
+   - Removed allowRejected bypass from both sampleFittedGeometry (stroke_fit.mjs) and planBrickWallBudget (stroke_budget.mjs).
+   - Tightened maxSingleCircleSpanRad from 410deg to 395deg so 400/410/450/540/720deg traces are uniformly rejected with FIT_REJECTED across fit, sample, and budget (even if allowRejected: true is passed).
+
+3. Standalone Patch Manifest (4 files, 14889 B total; zero .zip/.mjs/merged patches)
+-----------------------------------------------------------------------------------
+1. 0001-fix-stroke_retraction-drop-step-length-heuristic-for.patch | 4610 B | SHA256: 8e055401f585a626283f841b3017f7d332471f09b6998ce85038b3ac2ce9ea49
+2. 0002-fix-stroke_fit-tighten-multi-loop-span-to-395deg-and.patch | 1538 B | SHA256: 3bc64cc0a0096cd34dd65a8b95389d8ff3ad0e21d0a14929e058b37cc9106592
+3. 0003-fix-stroke_budget-remove-allowRejected-bypass-so-rej.patch | 1193 B | SHA256: 9ebc7782ac3b2013c103a6ad093e98b44afcc24f29a29db77732792d6bd0f402
+4. 0004-test-stroke_fit-add-R6-regression-suite-for-sparse-t.patch | 7548 B | SHA256: 17f5d41f838cd9cbec3605589d86c070f4257e3123e8ac5d8648123710e2e5d2
+
+4. Verification Gate Results
+----------------------------
+- Test command: node --loader ./tools/vw138_three_loader.mjs --test tools/creative_corner_stroke_fit/*.test.mjs
+- Result: 103/103 PASS, 0 FAIL, 0 SKIP
+- Total duration: 2666.93 ms (strictly in ms)
+- Clean git am replay (/tmp/vw_stroke_r6_replay): REPLAY_TREE=e793117ae87418110a528d88b771ee95dfe2efcd -> TREE_MATCH=OK
+- Reverse git apply -R --index roundtrip: RT_TREE=a39b4919c15a4d95925439baa4d18ee84bb7fa2b -> ROUNDTRIP_INDEX_MATCH=OK
+- Hard constraints: zero git push, zero new remote branches/PRs, zero edits to main/engine/world_game.py/index.html/app.mjs.
+
+5. Status & Honest Boundaries (WAIT_INPUT / Excluded)
+-----------------------------------------------------
+- Live board inventory/preview budget, real browser pointer events, FPSP-07/08 collision/terrain adaptation, Track A/B art assets, and hardware GPU/WebGL2 screenshots remain WAIT_INPUT.
+- Excluded/paused untouched: VW-088, VW-100-103, VW-039, VW-017/031/032/037/053/059.

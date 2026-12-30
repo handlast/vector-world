@@ -1,0 +1,26 @@
+From 151fb01bc5cfaad293c8104fff9a7ad43f8f350b Mon Sep 17 00:00:00 2001
+From: Vector World Worker <worker@vector-world.local>
+Date: Wed, 30 Dec 2026 11:14:12 +0000
+Subject: [PATCH 3/4] fix(stroke_budget): remove allowRejected bypass so
+ rejected multi-loops always fail budget
+
+---
+ tools/creative_corner_stroke_fit/stroke_budget.mjs | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/tools/creative_corner_stroke_fit/stroke_budget.mjs b/tools/creative_corner_stroke_fit/stroke_budget.mjs
+index d967aff..c2df1f4 100644
+--- a/tools/creative_corner_stroke_fit/stroke_budget.mjs
++++ b/tools/creative_corner_stroke_fit/stroke_budget.mjs
+@@ -145,7 +145,7 @@ export function planBrickWallBudget(fitResult, userOpts = {}) {
+   if (!g || typeof g.kind !== 'string') {
+     throw makeStrokeError('INVALID_FIT_RESULT', 'Expected a fitStroke result with geometry');
+   }
+-  if (g.rejected === true && userOpts.allowRejected !== true) {
++  if (g.rejected === true) {
+     throw makeStrokeError('FIT_REJECTED', `Cannot budget rejected stroke fit (${fitResult.reason || 'REJECTED'})`, {
+       reason: fitResult.reason ?? 'REJECTED',
+       windingTurns: g.windingTurns ?? null,
+-- 
+2.39.5
+
