@@ -1,0 +1,369 @@
+From 487b65eaa78340abbd46de1e9f5a9cf6df1b29d2 Mon Sep 17 00:00:00 2001
+From: Vector World H11 Agent <agent@vector-world.local>
+Date: Wed, 30 Dec 2026 04:47:04 +0000
+Subject: [PATCH 1/6] h11: add unified roof source contract, budget gate, and
+ persistence checksum
+
+---
+ .../roof_source_contract.mjs                  | 349 ++++++++++++++++++
+ 1 file changed, 349 insertions(+)
+ create mode 100644 tools/creative_corner_h11/roof_source_contract.mjs
+
+diff --git a/tools/creative_corner_h11/roof_source_contract.mjs b/tools/creative_corner_h11/roof_source_contract.mjs
+new file mode 100644
+index 0000000..032a286
+--- /dev/null
++++ b/tools/creative_corner_h11/roof_source_contract.mjs
+@@ -0,0 +1,349 @@
++// H11 Prerequisite 1: Unified Roof Source Field Contract, Validation, Budget & Persistence
++// Eliminates UNKNOWN_FIELD:roof migration gap without adding a second ledger.
++// Strictly preserves free_roof vs explicit opt-in attach_wall_top semantics.
++import crypto from 'node:crypto';
++import { CITY_ROLE_SEM } from '../../web/tw-buildings/city/palette.mjs';
++
++export const H11_SCHEMA_VERSION = 'h11.roof.v1';
++
++export const ALLOWED_ROOF_STYLES = new Set(['flat', 'gable', 'shed']);
++export const ALLOWED_RIDGE_AXES = new Set(['x', 'z']);
++export const ALLOWED_ATTACHMENT_MODES = new Set(['free_roof', 'attach_wall_top']);
++export const ALLOWED_FOOTPRINT_KINDS = new Set(['rectangle', 'l_shape']);
++export const ALLOWED_LODS = new Set(['macro', 'meso', 'micro', 'trim', 'hero']);
++
++export const ROOF_SOURCE_FIELDS = new Set([
++  'id',
++  'kind',
++  'floorIndex',
++  'role',
++  'color',
++  'lod',
++  'origin',
++  'yawRad',
++  'baseY',
++  'spanX',
++  'spanZ',
++  'overhangM',
++  'thicknessM',
++  'style',
++  'pitchDeg',
++  'ridgeAxis',
++  'footprintKind',
++  'wallIds',
++  'attachedWallIds',
++  'attachmentMode',
++  'elevationOffsetM',
++  'gableInfill',
++  'autoFollow',
++  'originAnchor',
++  'eaveY',
++  'material',
++  'construction',
++  'wingFootprints',
++]);
++
++export const DEFAULT_BUDGET = Object.freeze({
++  maxTris: 4096,
++  maxRoofParts: 64,
++  maxSpanM: 200,
++  minSpanM: 0.2,
++  maxOverhangM: 3.0,
++  minThicknessM: 0.04,
++  maxThicknessM: 1.5,
++  minPitchDeg: 5,
++  maxPitchDeg: 65,
++});
++
++const finite = (v) => typeof v === 'number' && Number.isFinite(v);
++
++export function deepFreezeClone(obj) {
++  if (obj === null || typeof obj !== 'object') return obj;
++  if (Array.isArray(obj)) {
++    return Object.freeze(obj.map((v) => deepFreezeClone(v)));
++  }
++  const out = {};
++  for (const [k, v] of Object.entries(obj)) {
++    out[k] = deepFreezeClone(v);
++  }
++  return Object.freeze(out);
++}
++
++/**
++ * Legacy strict validator replica (matches candidate 754fd behavior) for ablation comparison.
++ */
++export function validateLegacyManualSpec(rawSpec) {
++  const LEGACY_CREATE_FIELDS = new Set([
++    'id', 'role', 'color', 'origin', 'widthM', 'height', 'depthM',
++    'yawRad', 'lod', 'baseY', 'seedVal', 'tiltRad', 'construction',
++  ]);
++  if (!rawSpec || typeof rawSpec !== 'object' || Array.isArray(rawSpec)) {
++    throw new Error('INVALID_SPEC_OBJECT');
++  }
++  for (const key of Object.keys(rawSpec)) {
++    if (!LEGACY_CREATE_FIELDS.has(key)) {
++      throw new Error(`UNKNOWN_FIELD:${key}`);
++    }
++  }
++  return true;
++}
++
++/**
++ * Unified H11 roof source field validator.
++ * Rejects unknown fields, non-finite numbers, invalid modes, and cross-floor mismatches.
++ */
++export function validateRoofSourceSpec(rawSpec, { wallsById = null, budget = DEFAULT_BUDGET } = {}) {
++  if (!rawSpec || typeof rawSpec !== 'object' || Array.isArray(rawSpec)) {
++    throw new Error('INVALID_ROOF_SPEC');
++  }
++  for (const key of Object.keys(rawSpec)) {
++    if (!ROOF_SOURCE_FIELDS.has(key)) {
++      throw new Error(`UNKNOWN_FIELD:${key}`);
++    }
++  }
++
++  const id = rawSpec.id;
++  if (typeof id !== 'string' || id.trim().length === 0) {
++    throw new Error('INVALID_ID');
++  }
++  const kind = rawSpec.kind ?? 'roof';
++  if (kind !== 'roof') {
++    throw new Error(`INVALID_PART_KIND:${String(kind)}`);
++  }
++
++  const floorIndex = rawSpec.floorIndex ?? 0;
++  if (!Number.isInteger(floorIndex) || floorIndex < -4 || floorIndex > 64) {
++    throw new Error(`INVALID_FLOOR_INDEX:${String(floorIndex)}`);
++  }
++
++  const role = rawSpec.role ?? 'tile';
++  if (!Object.prototype.hasOwnProperty.call(CITY_ROLE_SEM, role)) {
++    throw new Error(`UNKNOWN_ROLE:${String(role)}`);
++  }
++
++  const lod = rawSpec.lod ?? 'macro';
++  if (!ALLOWED_LODS.has(lod)) {
++    throw new Error(`UNKNOWN_LOD:${String(lod)}`);
++  }
++
++  const color = rawSpec.color ?? 0xdc6041;
++  if (!Number.isInteger(color) || color < 0 || color > 0xffffff) {
++    throw new Error(`INVALID_COLOR:${String(color)}`);
++  }
++
++  if (!Array.isArray(rawSpec.origin) || rawSpec.origin.length !== 2 || !finite(rawSpec.origin[0]) || !finite(rawSpec.origin[1])) {
++    throw new Error('INVALID_ORIGIN_2D');
++  }
++
++  const yawRad = rawSpec.yawRad ?? 0;
++  if (!finite(yawRad)) {
++    throw new Error(`NON_FINITE_INPUT:yawRad=${String(yawRad)}`);
++  }
++
++  const baseY = rawSpec.baseY ?? 0;
++  if (!finite(baseY) || Math.abs(baseY) > 500) {
++    throw new Error(`INVALID_BASE_Y:${String(baseY)}`);
++  }
++
++  const style = rawSpec.style ?? 'flat';
++  if (!ALLOWED_ROOF_STYLES.has(style)) {
++    throw new Error(`INVALID_ROOF_STYLE:${String(style)}`);
++  }
++
++  const pitchDeg = style === 'flat' ? 0 : (rawSpec.pitchDeg ?? 28);
++  if (!finite(pitchDeg) || (style !== 'flat' && (pitchDeg < budget.minPitchDeg || pitchDeg > budget.maxPitchDeg))) {
++    throw new Error(`INVALID_ROOF_PITCH:${String(pitchDeg)}`);
++  }
++
++  const overhangM = rawSpec.overhangM ?? 0.35;
++  if (!finite(overhangM) || overhangM < 0 || overhangM > budget.maxOverhangM) {
++    throw new Error(`INVALID_ROOF_OVERHANG:${String(overhangM)}`);
++  }
++
++  const thicknessM = rawSpec.thicknessM ?? 0.16;
++  if (!finite(thicknessM) || thicknessM < budget.minThicknessM || thicknessM > budget.maxThicknessM) {
++    throw new Error(`INVALID_ROOF_THICKNESS:${String(thicknessM)}`);
++  }
++
++  const ridgeAxis = rawSpec.ridgeAxis ?? 'z';
++  if (!ALLOWED_RIDGE_AXES.has(ridgeAxis)) {
++    throw new Error(`INVALID_RIDGE_AXIS:${String(ridgeAxis)}`);
++  }
++
++  const spanX = rawSpec.spanX;
++  const spanZ = rawSpec.spanZ;
++  if (!finite(spanX) || !finite(spanZ) || spanX < budget.minSpanM || spanZ < budget.minSpanM || spanX > budget.maxSpanM || spanZ > budget.maxSpanM) {
++    throw new Error('INVALID_ROOF_SPAN');
++  }
++
++  const footprintKind = rawSpec.footprintKind ?? 'rectangle';
++  if (!ALLOWED_FOOTPRINT_KINDS.has(footprintKind)) {
++    throw new Error(`UNSUPPORTED_ROOF_FOOTPRINT:${String(footprintKind)}`);
++  }
++
++  // Default is always free_roof: never force walls to attach silently.
++  const attachmentMode = rawSpec.attachmentMode ?? 'free_roof';
++  if (!ALLOWED_ATTACHMENT_MODES.has(attachmentMode)) {
++    throw new Error(`INVALID_ATTACHMENT_MODE:${String(attachmentMode)}`);
++  }
++
++  const elevationOffsetM = rawSpec.elevationOffsetM ?? 0;
++  if (!finite(elevationOffsetM) || Math.abs(elevationOffsetM) > 100) {
++    throw new Error(`INVALID_ROOF_ELEVATION:${String(elevationOffsetM)}`);
++  }
++
++  const wallIds = Array.isArray(rawSpec.wallIds) ? [...rawSpec.wallIds] : [];
++  if (wallIds.some((w) => typeof w !== 'string' || w.trim().length === 0)) {
++    throw new Error('INVALID_WALL_IDS');
++  }
++  const uniqueWallIds = [...new Set(wallIds)];
++  if (uniqueWallIds.length !== wallIds.length) {
++    throw new Error('DUPLICATE_WALL_ID');
++  }
++
++  const attachedWallIds = Array.isArray(rawSpec.attachedWallIds)
++    ? [...new Set(rawSpec.attachedWallIds)]
++    : (attachmentMode === 'attach_wall_top' ? [...uniqueWallIds] : []);
++  if (attachedWallIds.some((w) => typeof w !== 'string' || !uniqueWallIds.includes(w))) {
++    throw new Error('ATTACHED_WALL_NOT_IN_LOOP');
++  }
++
++  if (wallsById) {
++    for (const wid of uniqueWallIds) {
++      const w = wallsById.get(wid);
++      if (!w) {
++        throw new Error(`MISSING_WALL_REF:${wid}`);
++      }
++      const wFloor = w.floorIndex ?? 0;
++      if (wFloor !== floorIndex) {
++        throw new Error(`CROSS_FLOOR_HOST_MISMATCH:${wid}:wallFloor=${wFloor}:roofFloor=${floorIndex}`);
++      }
++    }
++  }
++
++  const eaveY = finite(rawSpec.eaveY) ? rawSpec.eaveY : baseY;
++  const compilerBoundary = style === 'flat'
++    ? (footprintKind === 'l_shape' ? 'FLAT_L_PRISM_SUPPORTED' : 'EXACT_FLAT_PRISM_SUPPORTED')
++    : 'SLOPED_ROOF_VISUAL_WAIT_INPUT';
++
++  const normalized = {
++    id,
++    kind,
++    floorIndex,
++    role,
++    color,
++    lod,
++    origin: [rawSpec.origin[0], rawSpec.origin[1]],
++    yawRad,
++    baseY,
++    eaveY,
++    spanX,
++    spanZ,
++    overhangM,
++    thicknessM,
++    style,
++    pitchDeg,
++    ridgeAxis,
++    footprintKind,
++    wallIds: uniqueWallIds,
++    attachedWallIds,
++    attachmentMode,
++    elevationOffsetM,
++    gableInfill: rawSpec.gableInfill !== false,
++    autoFollow: rawSpec.autoFollow !== false,
++    originAnchor: Array.isArray(rawSpec.originAnchor) && rawSpec.originAnchor.length === 2
++      ? [rawSpec.originAnchor[0], rawSpec.originAnchor[1]]
++      : [rawSpec.origin[0], rawSpec.origin[1]],
++    material: typeof rawSpec.material === 'string' ? rawSpec.material : role,
++    construction: rawSpec.construction ?? 'roof',
++    wingFootprints: Array.isArray(rawSpec.wingFootprints) ? rawSpec.wingFootprints : null,
++    compilerBoundary,
++  };
++
++  return deepFreezeClone(normalized);
++}
++
++/**
++ * Deterministic triangle & part budget estimate for a roof spec.
++ */
++export function estimateRoofBudget(roofSpec, budget = DEFAULT_BUDGET) {
++  const wingCount = Array.isArray(roofSpec.wingFootprints) && roofSpec.wingFootprints.length > 0
++    ? roofSpec.wingFootprints.length
++    : (roofSpec.footprintKind === 'l_shape' ? 2 : 1);
++  // Flat prism = 12 tris per wing; gable = 2 * 12 + optional gable infill (2 * 8) = 40 tris per wing
++  const trisPerWing = roofSpec.style === 'flat' ? 12 : (roofSpec.style === 'shed' ? 16 : 40);
++  const partsPerWing = roofSpec.style === 'flat' ? 1 : (roofSpec.style === 'shed' ? 2 : 4);
++  const estimatedTris = wingCount * trisPerWing;
++  const estimatedParts = wingCount * partsPerWing;
++
++  if (estimatedTris > budget.maxTris) {
++    throw new Error(`ROOF_TRI_BUDGET_EXCEEDED:${estimatedTris}>${budget.maxTris}`);
++  }
++  if (estimatedParts > budget.maxRoofParts) {
++    throw new Error(`ROOF_PART_BUDGET_EXCEEDED:${estimatedParts}>${budget.maxRoofParts}`);
++  }
++
++  return Object.freeze({
++    wingCount,
++    estimatedTris,
++    estimatedParts,
++    maxTris: budget.maxTris,
++    maxRoofParts: budget.maxRoofParts,
++    withinBudget: true,
++  });
++}
++
++function stableStringify(value) {
++  if (value === null || typeof value !== 'object') return JSON.stringify(value);
++  if (Array.isArray(value)) return '[' + value.map(stableStringify).join(',') + ']';
++  const keys = Object.keys(value).sort();
++  return '{' + keys.map((k) => JSON.stringify(k) + ':' + stableStringify(value[k])).join(',') + '}';
++}
++
++export function computeLedgerChecksum(payload) {
++  return crypto.createHash('sha256').update(stableStringify(payload)).digest('hex');
++}
++
++export function serializeLedgerSnapshot(snapshot) {
++  const body = {
++    schemaVersion: H11_SCHEMA_VERSION,
++    revision: snapshot.revision,
++    walls: snapshot.walls,
++    roofs: snapshot.roofs,
++    historyLength: snapshot.historyLength ?? 0,
++  };
++  return JSON.stringify({
++    ...body,
++    checksum: computeLedgerChecksum(body),
++  }, null, 2);
++}
++
++export function deserializeLedgerSnapshot(jsonText, { budget = DEFAULT_BUDGET } = {}) {
++  let parsed;
++  try {
++    parsed = JSON.parse(jsonText);
++  } catch (err) {
++    throw new Error(`INVALID_PERSISTENCE_JSON:${err.message}`);
++  }
++  if (!parsed || parsed.schemaVersion !== H11_SCHEMA_VERSION) {
++    throw new Error(`UNSUPPORTED_SCHEMA_VERSION:${String(parsed?.schemaVersion)}`);
++  }
++  const { checksum, ...body } = parsed;
++  const expected = computeLedgerChecksum(body);
++  if (typeof checksum !== 'string' || checksum !== expected) {
++    throw new Error('LEDGER_CHECKSUM_MISMATCH');
++  }
++  if (!Array.isArray(body.walls) || !Array.isArray(body.roofs)) {
++    throw new Error('CORRUPTED_LEDGER_COLLECTIONS');
++  }
++  const wallsById = new Map(body.walls.map((w) => [w.id, w]));
++  const validatedRoofs = body.roofs.map((r) => validateRoofSourceSpec(r, { wallsById, budget }));
++  return Object.freeze({
++    schemaVersion: body.schemaVersion,
++    revision: body.revision,
++    walls: deepFreezeClone(body.walls),
++    roofs: deepFreezeClone(validatedRoofs),
++    historyLength: body.historyLength ?? 0,
++    checksum,
++  });
++}
+-- 
+2.39.5
+

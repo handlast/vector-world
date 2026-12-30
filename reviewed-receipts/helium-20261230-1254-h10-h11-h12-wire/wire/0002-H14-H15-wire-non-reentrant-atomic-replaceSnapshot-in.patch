@@ -1,0 +1,103 @@
+From fa3da5c9fea629a15457dcabe81adadad0b41881 Mon Sep 17 00:00:00 2001
+From: Gemini B33-WIRE <xingceshenglun@dotmail.com>
+Date: Wed, 30 Dec 2026 04:47:24 +0000
+Subject: [PATCH 2/5] H14/H15: wire non-reentrant atomic replaceSnapshot into
+ real ManualPartTransactionPort
+
+---
+ research/vw_636/manualPartTransaction.mjs | 79 +++++++++++++++++++++++
+ 1 file changed, 79 insertions(+)
+
+diff --git a/research/vw_636/manualPartTransaction.mjs b/research/vw_636/manualPartTransaction.mjs
+index 1774e00..1687a01 100644
+--- a/research/vw_636/manualPartTransaction.mjs
++++ b/research/vw_636/manualPartTransaction.mjs
+@@ -321,6 +321,85 @@ export class ManualPartTransactionPort {
+     return this.undo(opts);
+   }
+ 
++  // B33-WIRE (H14/H15/H9): Atomic full-board snapshot replacement guarded by the
++  // same non-reentrant #prepare() gate and single authoritative ledger.
++  replaceSnapshot(records, opts = {}) {
++    const { nextInstances, nextGeneration, nextRevision } = this.#prepare(() => {
++      this.#check(opts);
++      if (!Array.isArray(records)) throw new Error('RECORDS_MUST_BE_ARRAY');
++      const seen = new Set();
++      const staged = new Map();
++      let maxGen = 0;
++      let maxVer = 0;
++      for (const raw of records) {
++        assertPlainObject(raw, 'INVALID_RECORD');
++        this.#ledger._assertScoped(raw.id, 'instanceId');
++        if (seen.has(raw.id)) throw new Error(`DUPLICATE_INSTANCE_ID:${raw.id}`);
++        seen.add(raw.id);
++        if (typeof raw.sourceId !== 'string' || !raw.sourceId.trim()) {
++          throw new Error(`INVALID_SOURCE_ID:${raw.id}`);
++        }
++        if (!Number.isSafeInteger(raw.generation) || raw.generation < 1) {
++          throw new Error(`INVALID_GENERATION:${raw.id}`);
++        }
++        if (!Number.isSafeInteger(raw.version) || raw.version < 1) {
++          throw new Error(`INVALID_VERSION:${raw.id}`);
++        }
++        const validatedPart = validateManualPartState(deepFreezeClone(raw.part), { owner: 'vw636_replace_snapshot' });
++        if (validatedPart.id !== raw.id) {
++          throw new Error(`INSTANCE_ID_MUTATION:expected=${raw.id} got=${String(validatedPart.id)}`);
++        }
++        const frozenRec = deepFreezeClone({
++          id: raw.id,
++          sourceId: raw.sourceId,
++          part: validatedPart,
++          generation: raw.generation,
++          version: raw.version,
++        });
++        staged.set(raw.id, frozenRec);
++        if (raw.generation > maxGen) maxGen = raw.generation;
++        if (raw.version > maxVer) maxVer = raw.version;
++      }
++      if (opts.preValidate !== undefined) {
++        if (typeof opts.preValidate !== 'function') throw new Error('INVALID_PRE_VALIDATE');
++        const frozenSnapshot = deepFreezeClone({
++          hostScope: this.hostScope,
++          revision: this.revision,
++          records: [...staged.values()],
++        });
++        const ok = opts.preValidate(frozenSnapshot);
++        if (this.#reentered) throw new Error('REENTRANT_EDIT');
++        if (ok === false) throw new Error('PRE_VALIDATE_REJECTED');
++      }
++      return {
++        nextInstances: staged,
++        nextGeneration: maxGen,
++        nextRevision: Math.max(this.revision + 1, maxVer),
++      };
++    });
++    // Atomic swap only after synchronous validation and non-reentrant preValidate succeed.
++    const prevInstances = this.#ledger._instances;
++    const prevHistory = this.#ledger._history;
++    const prevRetired = this.#ledger._retiredInstanceIds;
++    const prevGeneration = this.#ledger._generation;
++    const prevRevision = this.#ledger.revision;
++    try {
++      this.#ledger._instances = nextInstances;
++      this.#ledger._history = [];
++      this.#ledger._retiredInstanceIds = new Set();
++      this.#ledger._generation = nextGeneration;
++      this.#ledger.revision = nextRevision;
++    } catch (err) {
++      this.#ledger._instances = prevInstances;
++      this.#ledger._history = prevHistory;
++      this.#ledger._retiredInstanceIds = prevRetired;
++      this.#ledger._generation = prevGeneration;
++      this.#ledger.revision = prevRevision;
++      throw err;
++    }
++    return { revision: this.#ledger.revision, count: nextInstances.size };
++  }
++
+   bake({ keyColors = null } = {}) {
+     return bakeSector(this.list().map(rec => rec.part), { keyColors, owner: this.hostScope });
+   }
+-- 
+2.39.5
+

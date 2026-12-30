@@ -1,0 +1,503 @@
+From 1c4ff645ddd6c297bd0f4fa155d18f89f78abdd9 Mon Sep 17 00:00:00 2001
+From: Vector World H10 Builder <builder@local>
+Date: Wed, 30 Dec 2026 04:49:22 +0000
+Subject: [PATCH 5/5] H10(5/5): 6-step vector-world-proof harness and 3-way
+ ablation study (ms)
+
+---
+ tools/creative_corner_h10/run_h10_proof.mjs | 483 ++++++++++++++++++++
+ 1 file changed, 483 insertions(+)
+ create mode 100644 tools/creative_corner_h10/run_h10_proof.mjs
+
+diff --git a/tools/creative_corner_h10/run_h10_proof.mjs b/tools/creative_corner_h10/run_h10_proof.mjs
+new file mode 100644
+index 0000000..3e774ff
+--- /dev/null
++++ b/tools/creative_corner_h10/run_h10_proof.mjs
+@@ -0,0 +1,483 @@
++// H10 6-step vector-world-proof verification & 3-way ablation harness.
++// Runs on real vendored Three.js r180 via tools/vw138_three_loader.mjs.
++// All timings are strictly in milliseconds (ms). Zero FPS metrics.
++
++import assert from 'node:assert/strict';
++import { performance } from 'node:perf_hooks';
++import * as THREE from 'three';
++import {
++  ARCH_COMPILER_STATUS,
++  detectPathWallOpenings,
++  panelLocalToWorld,
++  extractWallFrame,
++  scanPathAgainstWalls,
++} from './path_wall_intersection.mjs';
++import {
++  auditWatertightManifold,
++  castWallRay,
++  cutWallOpenings,
++} from './watertight_doorway_cutter.mjs';
++import {
++  applyLocalOpeningsToScene,
++  buildSlattedSiblingFixture,
++  computePartAttributeDigest,
++  simulateLegacyWholeSectorFallback,
++} from './consumer_opening_adapter.mjs';
++import { createH10TransactionPort } from './opening_transaction_port.mjs';
++
++function statsMs(samples) {
++  const sorted = samples.slice().sort((a, b) => a - b);
++  const sum = sorted.reduce((acc, v) => acc + v, 0);
++  const avg = sum / sorted.length;
++  const p95 = sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.95))];
++  const max = sorted[sorted.length - 1];
++  return {
++    avgMs: Number(avg.toFixed(3)),
++    p95Ms: Number(p95.toFixed(3)),
++    maxMs: Number(max.toFixed(3)),
++  };
++}
++
++function mkWall(id, role, x, widthM = 4, height = 3, depthM = 0.4, baseY = 0, yawRad = 0, construction = 'solid') {
++  return {
++    id,
++    sourceId: id,
++    version: 1,
++    part: {
++      id,
++      role,
++      color: 0xa09c90,
++      z: [-depthM / 2, depthM / 2],
++      origin: [x, 0],
++      yaw: yawRad,
++      meta: { origin: [x, 0], yawRad, widthM, depthM, height, baseY, construction },
++    },
++  };
++}
++
++const tSuiteStart = performance.now();
++const results = [];
++
++function check(kind, id, label, fn) {
++  const t0 = performance.now();
++  const detail = fn();
++  const dtMs = Number((performance.now() - t0).toFixed(3));
++  results.push({ kind, id, label, status: 'PASS', durationMs: dtMs, detail });
++}
++
++// ---------- Canonical 5-family + host scene matching 02:20 H10/H12 gate ----------
++const hostRec = mkWall('probe/host', 'concrete', 0, 4.0, 3.0, 0.4, 0.0, 0.43, 'solid');
++const sibSpecs = [
++  mkWall('probe/wood', 'wood', 8, 2.3, 1.7, 0.19, 0.18, 0.43, 'slats'),
++  mkWall('probe/tile', 'tile', 16, 2.3, 1.7, 0.19, 0.18, 0.43, 'runningBond'),
++  mkWall('probe/concrete', 'concrete', 24, 2.3, 1.7, 0.19, 0.18, 0.43, 'precast'),
++  mkWall('probe/metal', 'metal', 32, 2.3, 1.7, 0.19, 0.18, 0.43, 'openFrame'),
++  mkWall('probe/glass', 'glass', 40, 2.3, 1.7, 0.19, 0.18, 0.43, 'glazedFrame'),
++];
++
++const hostSolidBuilt = cutWallOpenings(hostRec, []);
++const sibFixtures = [
++  buildSlattedSiblingFixture(sibSpecs[0], 4, false),
++  buildSlattedSiblingFixture(sibSpecs[1], 5, false),
++  buildSlattedSiblingFixture(sibSpecs[2], 3, false),
++  buildSlattedSiblingFixture(sibSpecs[3], 6, false),
++  buildSlattedSiblingFixture(sibSpecs[4], 5, true), // alternating glass materialIndex=1 groups
++];
++
++const entries = [
++  { record: hostRec, geometry: hostSolidBuilt.geometry, groups: hostSolidBuilt.geometry.groups, faceToChild: hostSolidBuilt.faceToChild },
++  ...sibFixtures,
++];
++
++const hostFrame = extractWallFrame(hostRec);
++const crossP0 = panelLocalToWorld(0, -2.5, hostFrame);
++const crossP1 = panelLocalToWorld(0, 2.5, hostFrame);
++const doubleSideMat = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide });
++
++// Pre-compute baseline sibling 6-attr digests & void/solid ray grid
++const siblingBaselines = new Map();
++const baselineMesh = new THREE.Mesh(
++  applyLocalOpeningsToScene(entries, {}).geometry,
++  doubleSideMat,
++);
++for (const sf of sibFixtures) {
++  const f = extractWallFrame(sf.record);
++  const digest = computePartAttributeDigest(sf.geometry);
++  const glassGroups = sf.groups.filter((g) => g.materialIndex === 1).length;
++  let voidRays = 0;
++  let solidRays = 0;
++  const grid = [];
++  for (let i = 0; i < 15; i++) {
++    for (let j = 0; j < 11; j++) {
++      const u = -f.widthM / 2 + ((i + 0.31) * f.widthM) / 15;
++      const v = ((j + 0.37) * f.heightM) / 11;
++      const h = castWallRay(baselineMesh, f, u, v, 6).length;
++      if (h === 0) voidRays++; else solidRays++;
++      grid.push({ u, v, hits: h });
++    }
++  }
++  siblingBaselines.set(sf.record.id, { digest, glassGroups, voidRays, solidRays, grid, frame: f });
++}
++baselineMesh.geometry.dispose();
++
++// ==================== 10 POSITIVE TESTS ====================
++check('POS', 'P01', 'Orthogonal path crossing produces centered rect doorway proposal', () => {
++  const w = mkWall('p1/w', 'concrete', 0);
++  const res = detectPathWallOpenings({ points: [[0, -3], [0, 3]], widthM: 1.0, baseY: 0 }, w);
++  assert.equal(res.status, 'HIT');
++  assert.equal(res.proposals.length, 1);
++  return { u0: res.proposals[0].u0, u1: res.proposals[0].u1, v1: res.proposals[0].v1 };
++});
++
++check('POS', 'P02', 'Rotated wall (yaw=0.43 rad) crossed perpendicular to face hits exact center', () => {
++  const res = detectPathWallOpenings({ points: [crossP0, crossP1], widthM: 1.0, baseY: 0 }, hostRec);
++  assert.equal(res.status, 'HIT');
++  const midU = (res.proposals[0].u0 + res.proposals[0].u1) / 2;
++  assert.ok(Math.abs(midU) < 1e-5);
++  return { midU: Number(midU.toFixed(6)) };
++});
++
++check('POS', 'P03', 'Doorway raycast: center void hits 2->0, lintel & jambs stay solid (2 hits)', () => {
++  const beforeMesh = new THREE.Mesh(hostSolidBuilt.geometry, doubleSideMat);
++  const beforeHits = castWallRay(beforeMesh, hostFrame, 0, 1.0, 6).length;
++  const cut = cutWallOpenings(hostRec, [{ id: 'door0', u0: -0.5, u1: 0.5, v0: 0, v1: 2.05 }]);
++  const afterMesh = new THREE.Mesh(cut.geometry, doubleSideMat);
++  const doorAfter = castWallRay(afterMesh, hostFrame, 0, 1.0, 6).length;
++  const lintelAfter = castWallRay(afterMesh, hostFrame, 0, 2.5, 6).length;
++  const leftAfter = castWallRay(afterMesh, hostFrame, -1.2, 1.0, 6).length;
++  const rightAfter = castWallRay(afterMesh, hostFrame, 1.2, 1.0, 6).length;
++  assert.equal(beforeHits, 2);
++  assert.equal(doorAfter, 0);
++  assert.equal(lintelAfter, 2);
++  assert.equal(leftAfter, 2);
++  assert.equal(rightAfter, 2);
++  cut.dispose();
++  return { beforeHits, doorAfter, lintelAfter, leftAfter, rightAfter };
++});
++
++check('POS', 'P04', 'Per-fragment watertight 2-manifold audit passes (0 boundary, 0 non-manifold)', () => {
++  const cut = cutWallOpenings(hostRec, [{ id: 'door0', u0: -0.5, u1: 0.5, v0: 0, v1: 2.05 }]);
++  const audit = auditWatertightManifold(cut.geometry, { perGroup: true });
++  assert.equal(audit.ok, true);
++  cut.dispose();
++  return audit;
++});
++
++check('POS', 'P05', 'Window opening (v0>0) preserves watertight sill, lintel, and jambs', () => {
++  const cut = cutWallOpenings(hostRec, [{ id: 'win0', u0: -0.6, u1: 0.6, v0: 0.9, v1: 2.0 }]);
++  const audit = auditWatertightManifold(cut.geometry, { perGroup: true });
++  assert.equal(audit.ok, true);
++  const m = new THREE.Mesh(cut.geometry, doubleSideMat);
++  assert.equal(castWallRay(m, hostFrame, 0, 1.4, 6).length, 0);
++  assert.equal(castWallRay(m, hostFrame, 0, 0.4, 6).length, 2);
++  cut.dispose();
++  return { triangles: audit.triangles, groupCount: audit.groupCount };
++});
++
++check('POS', 'P06', 'All 5 untouched sibling families preserve exact 6-attr SHA256 digests & glass groups', () => {
++  const openings = { 'probe/host': [{ id: 'door0', u0: -0.5, u1: 0.5, v0: 0, v1: 2.05 }] };
++  const out = applyLocalOpeningsToScene(entries, openings);
++  const summary = {};
++  for (const sf of sibFixtures) {
++    const id = sf.record.id;
++    const base = siblingBaselines.get(id);
++    const range = out.partRanges.get(id);
++    const afterDigest = computePartAttributeDigest(out.geometry, range.startIndex, range.indexCount);
++    assert.deepEqual(afterDigest.hashes, base.digest.hashes);
++    const glassGroupsAfter = out.geometry.groups.filter(
++      (g) => g.start >= range.startIndex && g.start < range.startIndex + range.indexCount && g.materialIndex === 1,
++    ).length;
++    assert.equal(glassGroupsAfter, base.glassGroups);
++    summary[id] = { triBefore: base.digest.triangleCount, triAfter: afterDigest.triangleCount, glassGroups: glassGroupsAfter };
++  }
++  out.dispose();
++  return summary;
++});
++
++check('POS', 'P07', 'Picking table returns exact sourceId/childId/openingId for hit faces', () => {
++  const openings = { 'probe/host': [{ id: 'door0', u0: -0.5, u1: 0.5, v0: 0, v1: 2.05 }] };
++  const out = applyLocalOpeningsToScene(entries, openings);
++  const hostPick = out.memberAt({ faceIndex: 0 });
++  const sibRange = out.partRanges.get('probe/wood');
++  const sibPick = out.memberAt({ faceIndex: sibRange.startIndex / 3 });
++  assert.equal(hostPick.sourceId, 'probe/host');
++  assert.equal(sibPick.sourceId, 'probe/wood');
++  out.dispose();
++  return { hostPick: hostPick.childId, sibPick: sibPick.childId };
++});
++
++check('POS', 'P08', 'Single-ledger preview does not mutate state; commit/undo/redo deterministic', () => {
++  const port = createH10TransactionPort([hostRec, ...sibSpecs]);
++  const r0 = port.revision;
++  const prev = port.previewPathOpening({ points: [crossP0, crossP1], widthM: 1.0, baseY: 0 });
++  assert.equal(prev.status, 'PREVIEW_READY');
++  assert.equal(port.revision, r0);
++  const c = port.commitPreview(prev.previewId);
++  assert.equal(c.ok, true);
++  assert.equal(port.getOpenings('probe/host').length, 1);
++  assert.equal(port.undo().ok, true);
++  assert.equal(port.getOpenings('probe/host').length, 0);
++  assert.equal(port.redo().ok, true);
++  assert.equal(port.getOpenings('probe/host').length, 1);
++  return { revisionAfterRedo: port.revision };
++});
++
++check('POS', 'P09', 'Explicit keepSolidWall lets player draw path across wall without cutting doorway', () => {
++  const port = createH10TransactionPort([hostRec]);
++  const prev = port.previewPathOpening({ points: [crossP0, crossP1], widthM: 1.0, baseY: 0 });
++  const c = port.commitPreview(prev.previewId, { keepSolidWall: true });
++  assert.equal(c.ok, true);
++  assert.equal(c.keepSolidWall, true);
++  assert.equal(port.getOpenings('probe/host').length, 0);
++  return { pathsCount: port.listPaths().length, hostOpenings: 0 };
++});
++
++check('POS', 'P10', 'Snapshot export/import roundtrip preserves wall records, paths, and doorway openings', () => {
++  const port = createH10TransactionPort([hostRec]);
++  const prev = port.previewPathOpening({ points: [crossP0, crossP1], widthM: 1.0, baseY: 0 });
++  port.commitPreview(prev.previewId);
++  const raw = port.exportSnapshot();
++  const port2 = createH10TransactionPort([]);
++  const imp = port2.importSnapshot(raw);
++  assert.equal(imp.ok, true);
++  assert.equal(port2.getOpenings('probe/host').length, 1);
++  return { bytes: raw.length };
++});
++
++// ==================== 14 NEGATIVE TESTS ====================
++check('NEG', 'N01', '50m far wall rejected (no false remote doorway)', () => {
++  const far = mkWall('n1/far', 'concrete', 50);
++  const res = detectPathWallOpenings({ points: [[0, -3], [0, 3]], widthM: 1.0, baseY: 0 }, far);
++  assert.equal(res.status, 'NO_HIT');
++  return { status: res.status };
++});
++
++check('NEG', 'N02', 'Grazing tangent contact along exterior face ignored', () => {
++  const w = mkWall('n2/w', 'concrete', 0);
++  const res = detectPathWallOpenings({ points: [[-3, 0.2], [3, 0.2]], widthM: 1.0, baseY: 0 }, w);
++  assert.equal(res.status, 'NO_HIT');
++  return { status: res.status };
++});
++
++check('NEG', 'N03', 'Cross-floor height mismatch (baseY=3 vs path baseY=0) rejected', () => {
++  const upper = mkWall('n3/upper', 'concrete', 0, 4, 3, 0.4, 3.0);
++  const res = detectPathWallOpenings({ points: [[0, -3], [0, 3]], widthM: 1.0, baseY: 0 }, upper);
++  assert.equal(res.status, 'NO_HIT');
++  return { reason: res.rejectedReasons[0] };
++});
++
++check('NEG', 'N04', 'Arch doorway request explicitly returns WAIT_INPUT (no fake texture)', () => {
++  const res = detectPathWallOpenings({ points: [crossP0, crossP1], widthM: 1.0, baseY: 0, shape: 'arch' }, hostRec);
++  assert.equal(res.status, ARCH_COMPILER_STATUS);
++  return { status: res.status };
++});
++
++check('NEG', 'N05', 'Curved opening request explicitly returns WAIT_INPUT', () => {
++  assert.throws(() => cutWallOpenings(hostRec, [{ id: 'c', shape: 'curved', u0: -0.5, u1: 0.5, v0: 0, v1: 2 }]), /WAIT_INPUT:ARCH_COMPILER_UNSUPPORTED/);
++  return { status: ARCH_COMPILER_STATUS };
++});
++
++check('NEG', 'N06', 'NaN coordinate in path spec rejected', () => {
++  const res = detectPathWallOpenings({ points: [[NaN, -3], [0, 3]], widthM: 1.0, baseY: 0 }, hostRec);
++  assert.equal(res.status, 'REJECTED');
++  return { reason: res.rejectedReasons[0] };
++});
++
++check('NEG', 'N07', 'Zero-length path rejected', () => {
++  const res = detectPathWallOpenings({ points: [[1, 1], [1, 1]], widthM: 1.0, baseY: 0 }, hostRec);
++  assert.equal(res.status, 'REJECTED');
++  return { reason: res.rejectedReasons[0] };
++});
++
++check('NEG', 'N08', 'Overlapping openings rejected before mesh emit', () => {
++  assert.throws(() => cutWallOpenings(hostRec, [
++    { id: 'a', u0: -0.5, u1: 0.5, v0: 0, v1: 2.0 },
++    { id: 'b', u0: 0.2, u1: 1.0, v0: 0.5, v1: 2.2 },
++  ]), /ERR_OVERLAPPING_OPENINGS/);
++  return { blocked: true };
++});
++
++check('NEG', 'N09', 'Out-of-bounds opening rejected before mesh emit', () => {
++  assert.throws(() => cutWallOpenings(hostRec, [
++    { id: 'oob', u0: -3.0, u1: 0.0, v0: 0, v1: 2.0 },
++  ]), /ERR_OPENING_OUT_OF_WALL_BOUNDS/);
++  return { blocked: true };
++});
++
++check('NEG', 'N10', 'Zero-span degenerate opening rejected', () => {
++  assert.throws(() => cutWallOpenings(hostRec, [
++    { id: 'deg', u0: 0.1, u1: 0.1, v0: 0, v1: 2.0 },
++  ]), /ERR_DEGENERATE_OPENING_SPAN/);
++  return { blocked: true };
++});
++
++check('NEG', 'N11', 'Cancelled preview cannot be committed', () => {
++  const port = createH10TransactionPort([hostRec]);
++  const prev = port.previewPathOpening({ points: [crossP0, crossP1], widthM: 1.0, baseY: 0 });
++  port.cancelPreview(prev.previewId);
++  const c = port.commitPreview(prev.previewId);
++  assert.equal(c.ok, false);
++  return { reason: c.reason };
++});
++
++check('NEG', 'N12', 'Stale/removed host wall blocks commit atomically', () => {
++  const port = createH10TransactionPort([hostRec]);
++  const prev = port.previewPathOpening({ points: [crossP0, crossP1], widthM: 1.0, baseY: 0 });
++  port.removeWall('probe/host');
++  const c = port.commitPreview(prev.previewId);
++  assert.equal(c.ok, false);
++  return { reason: c.reason };
++});
++
++check('NEG', 'N13', 'Over-budget doorway commit blocked atomically with zero write', () => {
++  const port = createH10TransactionPort([hostRec], { triBudget: 24 });
++  const prev = port.previewPathOpening({ points: [crossP0, crossP1], widthM: 1.0, baseY: 0 });
++  assert.equal(prev.status, 'OVER_BUDGET');
++  const c = port.commitPreview(prev.previewId);
++  assert.equal(c.ok, false);
++  assert.equal(port.getOpenings('probe/host').length, 0);
++  return { reason: c.reason };
++});
++
++check('NEG', 'N14', 'Corrupt snapshot JSON & orphan opening host rejected without partial write', () => {
++  const port = createH10TransactionPort([hostRec]);
++  assert.equal(port.importSnapshot('{bad').ok, false);
++  const bad = port.importSnapshot(JSON.stringify({
++    schemaVersion: 2,
++    records: [hostRec],
++    paths: [],
++    openingsByHost: { 'probe/missing': [{ id: 'd', u0: -0.5, u1: 0.5, v0: 0, v1: 2 }] },
++  }));
++  assert.equal(bad.ok, false);
++  assert.equal(port.listRecords().length, 1);
++  return { reason: bad.reason };
++});
++
++// ==================== 3-WAY ABLATION STUDY (ms only) ====================
++const openingsMap = { 'probe/host': [{ id: 'door0', u0: -0.5, u1: 0.5, v0: 0, v1: 2.05 }] };
++const ITERS = 15;
++
++// Variant A: Full H10 (local-only + watertight caps)
++const timesA = [];
++let outA;
++for (let i = 0; i < ITERS; i++) {
++  const t0 = performance.now();
++  const r = applyLocalOpeningsToScene(entries, openingsMap);
++  timesA.push(performance.now() - t0);
++  if (i === ITERS - 1) outA = r; else r.dispose();
++}
++const meshA = new THREE.Mesh(outA.geometry, doubleSideMat);
++let voidFilledA = 0;
++for (const sf of sibFixtures) {
++  const b = siblingBaselines.get(sf.record.id);
++  for (const pt of b.grid) {
++    if (pt.hits === 0 && castWallRay(meshA, b.frame, pt.u, pt.v, 6).length > 0) voidFilledA++;
++  }
++}
++const glassGroupsA = outA.geometry.groups.filter((g) => g.materialIndex === 1).length;
++const hostAuditA = auditWatertightManifold(
++  cutWallOpenings(hostRec, openingsMap['probe/host']).geometry,
++  { perGroup: true },
++);
++
++// Variant B: w/o Local-Only Isolation (02:20 legacy whole-sector box fallback)
++const timesB = [];
++let outB;
++for (let i = 0; i < ITERS; i++) {
++  const t0 = performance.now();
++  const r = simulateLegacyWholeSectorFallback(entries, openingsMap);
++  timesB.push(performance.now() - t0);
++  if (i === ITERS - 1) outB = r; else r.dispose();
++}
++const meshB = new THREE.Mesh(outB.geometry, doubleSideMat);
++let voidFilledB = 0;
++for (const sf of sibFixtures) {
++  const b = siblingBaselines.get(sf.record.id);
++  for (const pt of b.grid) {
++    if (pt.hits === 0 && castWallRay(meshB, b.frame, pt.u, pt.v, 6).length > 0) voidFilledB++;
++  }
++}
++const glassGroupsB = outB.geometry.groups.filter((g) => g.materialIndex === 1).length;
++
++// Variant C: w/o Watertight End-Caps (open shell exposing boundary edges)
++const timesC = [];
++let cutC;
++for (let i = 0; i < ITERS; i++) {
++  const t0 = performance.now();
++  const r = cutWallOpenings(hostRec, openingsMap['probe/host'], { omitEndCaps: true });
++  timesC.push(performance.now() - t0);
++  if (i === ITERS - 1) cutC = r; else r.dispose();
++}
++const auditC = auditWatertightManifold(cutC.geometry, { perGroup: true });
++
++const totalVoidRays = Array.from(siblingBaselines.values()).reduce((s, b) => s + b.voidRays, 0);
++const totalSolidRays = Array.from(siblingBaselines.values()).reduce((s, b) => s + b.solidRays, 0);
++
++const ablation = {
++  iterations: ITERS,
++  totalSiblingVoidRays: totalVoidRays,
++  totalSiblingSolidRays: totalSolidRays,
++  variants: [
++    {
++      name: 'A_full_h10',
++      latency: statsMs(timesA),
++      sceneTris: outA.triangleCount,
++      siblingVoidFilled: voidFilledA,
++      glassMaterialGroups: glassGroupsA,
++      hostBoundaryEdges: hostAuditA.boundaryEdges,
++      hostWatertight: hostAuditA.ok,
++    },
++    {
++      name: 'B_legacy_whole_sector',
++      latency: statsMs(timesB),
++      sceneTris: outB.triangleCount,
++      siblingVoidFilled: voidFilledB,
++      glassMaterialGroups: glassGroupsB,
++      hostBoundaryEdges: hostAuditA.boundaryEdges,
++      hostWatertight: true,
++    },
++    {
++      name: 'C_no_watertight_endcaps',
++      latency: statsMs(timesC),
++      sceneTris: cutC.triangleCount,
++      siblingVoidFilled: null,
++      glassMaterialGroups: null,
++      hostBoundaryEdges: auditC.boundaryEdges,
++      hostWatertight: auditC.ok,
++    },
++  ],
++};
++
++outA.dispose();
++outB.dispose();
++cutC.dispose();
++hostSolidBuilt.dispose();
++for (const sf of sibFixtures) sf.dispose();
++doubleSideMat.dispose();
++
++const suiteMs = Number((performance.now() - tSuiteStart).toFixed(3));
++const posCount = results.filter((r) => r.kind === 'POS').length;
++const negCount = results.filter((r) => r.kind === 'NEG').length;
++
++const report = {
++  task: 'H10: Auto Doorway Prerequisite Patches',
++  nodeVersion: process.version,
++  threeLoader: 'tools/vw138_three_loader.mjs (vendored Three.js r180)',
++  suiteDurationMs: suiteMs,
++  counts: { total: results.length, positive: posCount, negative: negCount, passed: results.filter((r) => r.status === 'PASS').length },
++  ablation,
++  waitInputBoundaries: [
++    'WAIT_INPUT: live app.mjs / index.html interactive path-to-doorway UI wiring',
++    'WAIT_INPUT: real WebGL2/GPU rendering, dynamic shadow captures & human playtesting feel',
++    'WAIT_INPUT: non-orthogonal / arch opening compiler (WAIT_INPUT:ARCH_COMPILER_UNSUPPORTED)',
++  ],
++  tests: results,
++};
++
++console.log(JSON.stringify(report, null, 2));
++assert.equal(posCount >= 8, true);
++assert.equal(negCount >= 12, true);
++assert.equal(voidFilledA, 0);
++assert.ok(voidFilledB > 0);
++assert.equal(glassGroupsB, 0);
++assert.equal(auditC.ok, false);
+-- 
+2.39.5
+

@@ -1,0 +1,491 @@
+From 4b71a239f8a85de1cd95b73879c01a6522acf860 Mon Sep 17 00:00:00 2001
+From: Vector World H10 Builder <builder@local>
+Date: Wed, 30 Dec 2026 04:48:43 +0000
+Subject: [PATCH 4/5] H10(4/5): single-ledger preview/commit/undo/budget/save
+ transaction port
+
+---
+ .../opening_transaction_port.mjs              | 351 ++++++++++++++++++
+ .../opening_transaction_port.test.mjs         | 112 ++++++
+ 2 files changed, 463 insertions(+)
+ create mode 100644 tools/creative_corner_h10/opening_transaction_port.mjs
+ create mode 100644 tools/creative_corner_h10/opening_transaction_port.test.mjs
+
+diff --git a/tools/creative_corner_h10/opening_transaction_port.mjs b/tools/creative_corner_h10/opening_transaction_port.mjs
+new file mode 100644
+index 0000000..4e4300f
+--- /dev/null
++++ b/tools/creative_corner_h10/opening_transaction_port.mjs
+@@ -0,0 +1,351 @@
++// H10 (VW-617/657/658 + H14 single ledger): Preview/commit/cancel/undo/redo/budget/save port.
++// Never creates a second ledger: every wall record, opening list, and path record lives
++// in one atomic versioned transaction store compatible with ManualPartTransactionPort.
++
++import crypto from 'node:crypto';
++import { scanPathAgainstWalls, extractWallFrame } from './path_wall_intersection.mjs';
++import { validateOpenings } from './watertight_doorway_cutter.mjs';
++
++const CANONICAL_ROLES = new Set(['wood', 'tile', 'concrete', 'metal', 'glass']);
++const DEFAULT_TRI_BUDGET = 25000;
++
++function clone(v) {
++  return JSON.parse(JSON.stringify(v));
++}
++
++function hashState(obj) {
++  return crypto.createHash('sha256').update(JSON.stringify(obj)).digest('hex').slice(0, 16);
++}
++
++/**
++ * Estimate added triangles for a list of rectangular openings on a single wall.
++ * A solid wall box has 12 tris; each non-overlapping rectangular cut produces
++ * up to 3 extra closed boxes (at most +36 tris per opening conservatively).
++ */
++export function estimateOpeningDeltaTris(existingOpeningsCount, newOpeningsCount) {
++  const before = existingOpeningsCount === 0 ? 12 : 12 + existingOpeningsCount * 36;
++  const after = newOpeningsCount === 0 ? 12 : 12 + newOpeningsCount * 36;
++  return Math.max(0, after - before);
++}
++
++export function createH10TransactionPort(initialRecords = [], options = {}) {
++  const triBudget = typeof options.triBudget === 'number' && options.triBudget > 0
++    ? options.triBudget
++    : DEFAULT_TRI_BUDGET;
++
++  let records = new Map();
++  let paths = new Map();
++  let openingsByHost = new Map();
++  let revision = 1;
++  let historyHead = 'genesis';
++  let undoStack = [];
++  let redoStack = [];
++  let pendingPreviews = new Map();
++  let previewSeq = 1;
++  let pathSeq = 1;
++
++  for (const rec of initialRecords) {
++    const id = rec?.id ?? rec?.part?.id;
++    if (!id) throw new Error('ERR_INIT_RECORD_MISSING_ID');
++    records.set(id, clone(rec));
++    if (Array.isArray(rec.openings) && rec.openings.length > 0) {
++      openingsByHost.set(id, clone(rec.openings));
++    }
++  }
++
++  function snapshotState() {
++    return {
++      records: clone(Array.from(records.values())),
++      paths: clone(Array.from(paths.values())),
++      openingsByHost: clone(Object.fromEntries(openingsByHost.entries())),
++      revision,
++      historyHead,
++    };
++  }
++
++  function computeEstimatedTotalTris() {
++    let total = 0;
++    for (const [id] of records.entries()) {
++      const ops = openingsByHost.get(id) ?? [];
++      total += ops.length === 0 ? 12 : 12 + ops.length * 36;
++    }
++    return total;
++  }
++
++  function pushUndo() {
++    undoStack.push(snapshotState());
++    redoStack = [];
++  }
++
++  function applySnapshotInternal(snap) {
++    records = new Map(snap.records.map((r) => [r.id, clone(r)]));
++    paths = new Map(snap.paths.map((p) => [p.id, clone(p)]));
++    openingsByHost = new Map(Object.entries(snap.openingsByHost).map(([k, v]) => [k, clone(v)]));
++    revision = snap.revision;
++    historyHead = snap.historyHead;
++    pendingPreviews.clear();
++  }
++
++  return {
++    get revision() { return revision; },
++    get historyHead() { return historyHead; },
++    get triBudget() { return triBudget; },
++
++    listRecords() {
++      return clone(Array.from(records.values()));
++    },
++
++    listPaths() {
++      return clone(Array.from(paths.values()));
++    },
++
++    getOpenings(hostId) {
++      return clone(openingsByHost.get(hostId) ?? []);
++    },
++
++    getAllOpenings() {
++      return clone(Object.fromEntries(openingsByHost.entries()));
++    },
++
++    estimatedTris() {
++      return computeEstimatedTotalTris();
++    },
++
++    /**
++     * Non-mutating preview of a drawn path against current wall records.
++     * Leaves records, revision, and historyHead strictly unchanged.
++     */
++    previewPathOpening(pathSpec) {
++      const wallList = Array.from(records.values());
++      const scan = scanPathAgainstWalls(pathSpec, wallList);
++      if (scan.waitInput.length > 0) {
++        return { status: scan.waitInput[0].status, previewId: null, hits: [], waitInput: scan.waitInput, rejected: scan.rejected };
++      }
++
++      const hostVersions = {};
++      const proposedByHost = {};
++      let deltaTris = 0;
++
++      for (const hit of scan.hits) {
++        const host = records.get(hit.hostId);
++        const existing = openingsByHost.get(hit.hostId) ?? [];
++        const merged = [...existing, ...hit.proposals];
++        // Validate non-overlapping & in-bounds before accepting preview
++        try {
++          const frame = extractWallFrame(host);
++          validateOpenings(frame, merged);
++        } catch (e) {
++          return {
++            status: 'REJECTED',
++            previewId: null,
++            hits: [],
++            rejected: [{ hostId: hit.hostId, reason: e.message }],
++          };
++        }
++        hostVersions[hit.hostId] = host.version ?? 1;
++        proposedByHost[hit.hostId] = hit.proposals;
++        deltaTris += estimateOpeningDeltaTris(existing.length, merged.length);
++      }
++
++      const currentTris = computeEstimatedTotalTris();
++      const withinBudget = currentTris + deltaTris <= triBudget;
++      const previewId = `prev_${previewSeq++}`;
++      pendingPreviews.set(previewId, {
++        previewId,
++        pathSpec: clone(pathSpec),
++        proposedByHost: clone(proposedByHost),
++        hostVersions,
++        deltaTris,
++        withinBudget,
++        baseRevision: revision,
++      });
++
++      return {
++        status: !withinBudget ? 'OVER_BUDGET' : (scan.hits.length > 0 ? 'PREVIEW_READY' : 'NO_DOORWAY'),
++        previewId,
++        proposedByHost: clone(proposedByHost),
++        untouchedIds: scan.untouchedIds,
++        deltaTris,
++        estimatedTotalTris: currentTris + deltaTris,
++        withinBudget,
++        keepSolidWall: Boolean(pathSpec.keepSolidWall),
++      };
++    },
++
++    /**
++     * Cancel / move path away before commit: removes preview without mutating scene state.
++     */
++    cancelPreview(previewId) {
++      return pendingPreviews.delete(previewId);
++    },
++
++    /**
++     * Remove a host wall (used for testing stale-host invalidation during commit).
++     */
++    removeWall(hostId) {
++      if (!records.has(hostId)) return false;
++      pushUndo();
++      records.delete(hostId);
++      openingsByHost.delete(hostId);
++      pendingPreviews.clear();
++      revision++;
++      historyHead = hashState({ revision, action: 'removeWall', hostId });
++      return true;
++    },
++
++    /**
++     * Commit a previously created preview atomically into the single ledger.
++     * Supports `override.keepSolidWall = true` so the player can explicitly keep a solid wall.
++     */
++    commitPreview(previewId, override = {}) {
++      const prev = pendingPreviews.get(previewId);
++      if (!prev) {
++        return { ok: false, reason: 'ERR_PREVIEW_NOT_FOUND' };
++      }
++
++      const keepSolidWall = override.keepSolidWall !== undefined
++        ? Boolean(override.keepSolidWall)
++        : Boolean(prev.pathSpec.keepSolidWall);
++
++      // Verify host existence and version consistency (atomic check before any write).
++      if (!keepSolidWall) {
++        for (const [hostId, expectedVer] of Object.entries(prev.hostVersions)) {
++          const rec = records.get(hostId);
++          if (!rec) {
++            pendingPreviews.delete(previewId);
++            return { ok: false, reason: `ERR_HOST_REMOVED:${hostId}` };
++          }
++          if ((rec.version ?? 1) !== expectedVer) {
++            pendingPreviews.delete(previewId);
++            return { ok: false, reason: `ERR_HOST_STALE_VERSION:${hostId}` };
++          }
++        }
++        if (!prev.withinBudget) {
++          pendingPreviews.delete(previewId);
++          return { ok: false, reason: `ERR_TRIANGLE_BUDGET_EXCEEDED:${triBudget}` };
++        }
++      }
++
++      pushUndo();
++      const pathId = `path_${pathSeq++}`;
++      const committedHostIds = [];
++
++      if (!keepSolidWall) {
++        for (const [hostId, newOps] of Object.entries(prev.proposedByHost)) {
++          const existing = openingsByHost.get(hostId) ?? [];
++          openingsByHost.set(hostId, [...existing, ...clone(newOps)]);
++          const rec = records.get(hostId);
++          rec.version = (rec.version ?? 1) + 1;
++          committedHostIds.push(hostId);
++        }
++      }
++
++      paths.set(pathId, {
++        id: pathId,
++        points: clone(prev.pathSpec.points),
++        widthM: prev.pathSpec.widthM ?? 1.0,
++        baseY: prev.pathSpec.baseY ?? 0,
++        keepSolidWall,
++        hostIds: committedHostIds,
++      });
++
++      pendingPreviews.delete(previewId);
++      revision++;
++      historyHead = hashState({ revision, pathId, committedHostIds, keepSolidWall });
++
++      return {
++        ok: true,
++        pathId,
++        revision,
++        historyHead,
++        committedHostIds,
++        keepSolidWall,
++      };
++    },
++
++    undo() {
++      if (undoStack.length === 0) return { ok: false, reason: 'ERR_NOTHING_TO_UNDO' };
++      redoStack.push(snapshotState());
++      const prev = undoStack.pop();
++      applySnapshotInternal(prev);
++      return { ok: true, revision, historyHead };
++    },
++
++    redo() {
++      if (redoStack.length === 0) return { ok: false, reason: 'ERR_NOTHING_TO_REDO' };
++      undoStack.push(snapshotState());
++      const next = redoStack.pop();
++      applySnapshotInternal(next);
++      return { ok: true, revision, historyHead };
++    },
++
++    exportSnapshot() {
++      return JSON.stringify({
++        schemaVersion: 2,
++        feature: 'h10-auto-doorway',
++        revision,
++        historyHead,
++        records: this.listRecords(),
++        paths: this.listPaths(),
++        openingsByHost: this.getAllOpenings(),
++      });
++    },
++
++    importSnapshot(rawJson) {
++      let data;
++      try {
++        data = typeof rawJson === 'string' ? JSON.parse(rawJson) : rawJson;
++      } catch {
++        return { ok: false, reason: 'ERR_INVALID_JSON' };
++      }
++      if (!data || typeof data !== 'object' || data.schemaVersion !== 2) {
++        return { ok: false, reason: 'ERR_UNSUPPORTED_SCHEMA_VERSION' };
++      }
++      if (!Array.isArray(data.records) || !Array.isArray(data.paths) || typeof data.openingsByHost !== 'object' || data.openingsByHost === null) {
++        return { ok: false, reason: 'ERR_MISSING_SNAPSHOT_FIELDS' };
++      }
++
++      const seenIds = new Set();
++      const nextRecords = [];
++      for (const r of data.records) {
++        const id = r?.id ?? r?.part?.id;
++        if (typeof id !== 'string' || id.length === 0 || seenIds.has(id)) {
++          return { ok: false, reason: 'ERR_INVALID_OR_DUPLICATE_RECORD_ID' };
++        }
++        const role = r?.part?.role;
++        if (!CANONICAL_ROLES.has(role)) {
++          return { ok: false, reason: `ERR_INVALID_ROLE:${role}` };
++        }
++        try {
++          extractWallFrame(r);
++        } catch (e) {
++          return { ok: false, reason: e.message };
++        }
++        seenIds.add(id);
++        nextRecords.push(clone(r));
++      }
++
++      // Validate openings against their target host frames before mutating store.
++      for (const [hostId, ops] of Object.entries(data.openingsByHost)) {
++        const host = nextRecords.find((r) => r.id === hostId);
++        if (!host) return { ok: false, reason: `ERR_ORPHAN_OPENING_HOST:${hostId}` };
++        try {
++          validateOpenings(extractWallFrame(host), ops);
++        } catch (e) {
++          return { ok: false, reason: e.message };
++        }
++      }
++
++      pushUndo();
++      applySnapshotInternal({
++        records: nextRecords,
++        paths: clone(data.paths),
++        openingsByHost: clone(data.openingsByHost),
++        revision: Number.isInteger(data.revision) ? data.revision : revision + 1,
++        historyHead: typeof data.historyHead === 'string' ? data.historyHead : hashState({ imported: true }),
++      });
++
++      return { ok: true, revision, historyHead, recordCount: nextRecords.length };
++    },
++  };
++}
+diff --git a/tools/creative_corner_h10/opening_transaction_port.test.mjs b/tools/creative_corner_h10/opening_transaction_port.test.mjs
+new file mode 100644
+index 0000000..f3df8a7
+--- /dev/null
++++ b/tools/creative_corner_h10/opening_transaction_port.test.mjs
+@@ -0,0 +1,112 @@
++import assert from 'node:assert/strict';
++import { createH10TransactionPort } from './opening_transaction_port.mjs';
++
++const mkWall = (id, x = 0, baseY = 0) => ({
++  id,
++  sourceId: id,
++  version: 1,
++  part: {
++    id,
++    role: 'concrete',
++    color: 0xa09c90,
++    z: [-0.2, 0.2],
++    origin: [x, 0],
++    yaw: 0,
++    meta: { origin: [x, 0], yawRad: 0, widthM: 4.0, depthM: 0.4, height: 3.0, baseY, construction: 'solid' },
++  },
++});
++
++// Positive 1: Preview does not mutate state; commit cuts opening in single ledger
++{
++  const port = createH10TransactionPort([mkWall('w/0'), mkWall('w/far', 50)]);
++  const rev0 = port.revision;
++  const head0 = port.historyHead;
++
++  const prev = port.previewPathOpening({ points: [[0, -3], [0, 3]], widthM: 1.0, baseY: 0 });
++  assert.equal(prev.status, 'PREVIEW_READY');
++  assert.equal(port.revision, rev0);
++  assert.equal(port.historyHead, head0);
++  assert.equal(port.getOpenings('w/0').length, 0);
++
++  const commit = port.commitPreview(prev.previewId);
++  assert.equal(commit.ok, true);
++  assert.deepEqual(commit.committedHostIds, ['w/0']);
++  assert.equal(port.getOpenings('w/0').length, 1);
++  assert.equal(port.getOpenings('w/far').length, 0);
++
++  // Undo restores solid wall; Redo reapplies doorway
++  assert.equal(port.undo().ok, true);
++  assert.equal(port.getOpenings('w/0').length, 0);
++  assert.equal(port.redo().ok, true);
++  assert.equal(port.getOpenings('w/0').length, 1);
++}
++
++// Positive 2: Explicit keepSolidWall commits path without cutting doorway
++{
++  const port = createH10TransactionPort([mkWall('w/0')]);
++  const prev = port.previewPathOpening({ points: [[0, -3], [0, 3]], widthM: 1.0, baseY: 0 });
++  assert.equal(prev.status, 'PREVIEW_READY');
++  const commit = port.commitPreview(prev.previewId, { keepSolidWall: true });
++  assert.equal(commit.ok, true);
++  assert.equal(commit.keepSolidWall, true);
++  assert.equal(port.getOpenings('w/0').length, 0);
++  assert.equal(port.listPaths().length, 1);
++}
++
++// Positive 3: Cancel preview leaves zero side effects
++{
++  const port = createH10TransactionPort([mkWall('w/0')]);
++  const prev = port.previewPathOpening({ points: [[0, -3], [0, 3]], widthM: 1.0, baseY: 0 });
++  assert.equal(port.cancelPreview(prev.previewId), true);
++  assert.equal(port.commitPreview(prev.previewId).ok, false);
++  assert.equal(port.revision, 1);
++}
++
++// Positive 4: Save/load roundtrip preserves openings and paths
++{
++  const port = createH10TransactionPort([mkWall('w/0')]);
++  const prev = port.previewPathOpening({ points: [[0, -3], [0, 3]], widthM: 1.0, baseY: 0 });
++  port.commitPreview(prev.previewId);
++  const raw = port.exportSnapshot();
++
++  const port2 = createH10TransactionPort([]);
++  const imp = port2.importSnapshot(raw);
++  assert.equal(imp.ok, true);
++  assert.equal(port2.getOpenings('w/0').length, 1);
++  assert.equal(port2.listPaths().length, 1);
++}
++
++// Negative 1: Host removed before commit rejected atomically
++{
++  const port = createH10TransactionPort([mkWall('w/0')]);
++  const prev = port.previewPathOpening({ points: [[0, -3], [0, 3]], widthM: 1.0, baseY: 0 });
++  port.removeWall('w/0');
++  const commit = port.commitPreview(prev.previewId);
++  assert.equal(commit.ok, false);
++}
++
++// Negative 2: Over-budget doorway commit rejected atomically with zero write
++{
++  const port = createH10TransactionPort([mkWall('w/0')], { triBudget: 20 });
++  const prev = port.previewPathOpening({ points: [[0, -3], [0, 3]], widthM: 1.0, baseY: 0 });
++  assert.equal(prev.status, 'OVER_BUDGET');
++  const commit = port.commitPreview(prev.previewId);
++  assert.equal(commit.ok, false);
++  assert.match(commit.reason, /ERR_TRIANGLE_BUDGET_EXCEEDED/);
++  assert.equal(port.getOpenings('w/0').length, 0);
++}
++
++// Negative 3: Corrupt import JSON & orphan opening host rejected without partial write
++{
++  const port = createH10TransactionPort([mkWall('w/0')]);
++  assert.equal(port.importSnapshot('{bad json').ok, false);
++  assert.equal(port.importSnapshot(JSON.stringify({
++    schemaVersion: 2,
++    records: [mkWall('w/0')],
++    paths: [],
++    openingsByHost: { 'w/ghost': [{ id: 'd', u0: -0.5, u1: 0.5, v0: 0, v1: 2 }] },
++  })).ok, false);
++  assert.equal(port.listRecords().length, 1);
++}
++
++console.log('opening_transaction_port.test.mjs: PASS (4 pos + 3 neg)');
+-- 
+2.39.5
+

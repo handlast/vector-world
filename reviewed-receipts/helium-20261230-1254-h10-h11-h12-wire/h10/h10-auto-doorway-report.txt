@@ -1,0 +1,99 @@
+======================================================================
+Vector World — H10: Auto Doorway Prerequisite Patches Verification
+Task ID: H10 (existing, VW-177/617/653/657/658/621/671; no new ID)
+======================================================================
+
+1. BASELINE & RED-LINE AUDIT
+  agent-briefs main (observed HEAD): 2fce30e37ea877ec472c80ea5449991ea8247e65 (includes 2d5dad0)
+  vector-world main (read-only):     c24d267347167d932f0bc8b84139ff7ddfd53852
+  vector-world base tree:            031f1e56c44b5c59385326641c1f3e8a7841e388
+  archive/verified-tools (observed): d9bfd882f614ce33da657a49c1dec0d79f36ee5b (includes b9fd125)
+  Target branch (local only):        h10/auto-doorway-prereq @ 1c4ff645ddd6c297bd0f4fa155d18f89f78abdd9
+  Target tree:                       f58814506f2788e76124f324eae1b392ea4768a1
+  git am clean replay tree:          f58814506f2788e76124f324eae1b392ea4768a1 (TREE_MATCH=OK)
+  git apply -R --index reverse tree: 031f1e56c44b5c59385326641c1f3e8a7841e388 (ROUNDTRIP_INDEX_MATCH=OK)
+  Red lines: zero git push, zero PR/remote branch, main untouched, engine/world_game.py untouched.
+
+2. PATCH MANIFEST (5 standalone .patch files + this .txt report; zero .zip/.mjs/merged patch)
+  ccfb2e64c402e1788c50dc2e3c770c53ea2486176b85b21e5c077581c3030ee5   18953 B  0001-H10-1-5-path-wall-intersection-detection-and-opening.patch
+  92e08f7d80d5cdd58dd5964bcf01e378887eaf80e08a27e5b5071eff91ed1656   20735 B  0002-H10-2-5-watertight-2-manifold-rectangular-doorway-cu.patch
+  9c788a662c2e1550dcbcaab1febec622b6a78c28b387c14f1b0459049471412d   15844 B  0003-H10-3-5-local-only-consumer-safe-opening-adapter-pre.patch
+  6f8f8fedb214cf1c34530ba302ec937d02631b33b832f27dff04ed766c67bb2a   17492 B  0004-H10-4-5-single-ledger-preview-commit-undo-budget-sav.patch
+  12a30d39c8220dbd7d24580c81ec702ef53182ab962443fc6fca138f1a5961a0   20905 B  0005-H10-5-5-6-step-vector-world-proof-harness-and-3-way-.patch
+
+3. 6-STEP VECTOR-WORLD-PROOF GATE STATUS
+  Step 1 Define Result:   PASS — Path crossing wall auto-previews rectangular doorway, cuts only host wall,
+                                 keeps untouched 5-family siblings bit-identical, allows keepSolidWall/undo.
+  Step 2 Reproduce State: PASS — Re-verified 02:20 legacy whole-sector diagnostic (siblings -> 12 tris,
+                                 void rays filled, glass materialIndex=1 groups -> 0).
+  Step 3 Reuse Existing:  PASS — Reused VW-177/653 panel-local yaw & Liang-Barsky clip math,
+                                 actual-record-fixture.json schema, and vendored Three.js r180 loader.
+  Step 4 Guard Errors:    PASS — Added per-fragment half-edge watertightness audit, 6-attr SHA256 digest
+                                 verification, budget cap, stale-host check, and WAIT_INPUT arch guard.
+  Step 5 Retest Same Cond:PASS — 24/24 PASS (10 positive + 14 negative), suite duration: 157.012 ms.
+  Step 6 Evidence Status:
+    - Path-wall intersection & grazing/floor/far guards:   PASS
+    - Watertight 2-manifold rectangular cutter & raycasts: PASS
+    - Local-only consumer adapter (5-family + glass):      PASS
+    - Single-ledger preview/commit/undo/budget/save:       PASS
+    - Live app.mjs / index.html interactive UI wiring:     WAIT_INPUT (not wired in this prereq pack)
+    - Real WebGL2/GPU frames, shadows & human playtest:    WAIT_INPUT (headless Node v18.20.4 only)
+    - Non-orthogonal / arch doorway compiler:              WAIT_INPUT (WAIT_INPUT:ARCH_COMPILER_UNSUPPORTED)
+
+4. 3-WAY ABLATION STUDY (15 iterations, identical scene/ray grid, ms only)
+  Variant                  | avgMs | p95Ms | maxMs | sceneTris | voidFilled | glassGroups | hostBoundaryEdges | watertight
+  A_full_h10               | 1.039 | 2.743 | 2.743 |       744 |          0 |           6 |                 0 | True
+  B_legacy_whole_sector    | 0.368 | 0.815 | 0.815 |        96 |        189 |           0 |                 0 | True
+  C_no_watertight_endcaps  | 0.132 | 1.132 | 1.132 |        12 |       None |        None |                24 | False
+  Total sibling void rays checked: 189
+  Total sibling solid rays checked: 636
+
+5. TEST RESULTS (24/24 PASS; 10 POS + 14 NEG; suite 157.012 ms)
+  [PASS] P01 (POS)  0.776 ms — Orthogonal path crossing produces centered rect doorway proposal
+         evidence: {"u0": -0.5, "u1": 0.5, "v1": 2.05}
+  [PASS] P02 (POS)  0.146 ms — Rotated wall (yaw=0.43 rad) crossed perpendicular to face hits exact center
+         evidence: {"midU": 0}
+  [PASS] P03 (POS)  0.404 ms — Doorway raycast: center void hits 2->0, lintel & jambs stay solid (2 hits)
+         evidence: {"beforeHits": 2, "doorAfter": 0, "lintelAfter": 2, "leftAfter": 2, "rightAfter": 2}
+  [PASS] P04 (POS)  1.543 ms — Per-fragment watertight 2-manifold audit passes (0 boundary, 0 non-manifold)
+         evidence: {"ok": true, "triangles": 36, "boundaryEdges": 0, "nonManifoldEdges": 0, "signedVolume": 3.980000039631409, "missingAttrs": [], "nonFiniteCount": 0, "groupError": null, "groupCount": 3}
+  [PASS] P05 (POS)  1.081 ms — Window opening (v0>0) preserves watertight sill, lintel, and jambs
+         evidence: {"triangles": 48, "groupCount": 4}
+  [PASS] P06 (POS)  3.572 ms — All 5 untouched sibling families preserve exact 6-attr SHA256 digests & glass groups
+         evidence: {"probe/wood": {"triBefore": 120, "triAfter": 120, "glassGroups": 0}, "probe/tile": {"triBefore": 156, "triAfter": 156, "glassGroups": 0}, "probe/concrete": {"triBefore": 84, "triAfter": 84, "glassGroups": 0}, "probe/metal": {"triBefore": 192, "triAfter": 192, "glassGroups": 0}, "probe/glass": {"triBefore": 156, "triAfter": 156, "glassGroups": 6}}
+  [PASS] P07 (POS)  1.594 ms — Picking table returns exact sourceId/childId/openingId for hit faces
+         evidence: {"hostPick": "probe/host:pier_0", "sibPick": "probe/wood:pier_0"}
+  [PASS] P08 (POS)  1.792 ms — Single-ledger preview does not mutate state; commit/undo/redo deterministic
+         evidence: {"revisionAfterRedo": 2}
+  [PASS] P09 (POS)  0.457 ms — Explicit keepSolidWall lets player draw path across wall without cutting doorway
+         evidence: {"pathsCount": 1, "hostOpenings": 0}
+  [PASS] P10 (POS)  0.630 ms — Snapshot export/import roundtrip preserves wall records, paths, and doorway openings
+         evidence: {"bytes": 795}
+  [PASS] N01 (NEG)  0.064 ms — 50m far wall rejected (no false remote doorway)
+         evidence: {"status": "NO_HIT"}
+  [PASS] N02 (NEG)  0.041 ms — Grazing tangent contact along exterior face ignored
+         evidence: {"status": "NO_HIT"}
+  [PASS] N03 (NEG)  0.045 ms — Cross-floor height mismatch (baseY=3 vs path baseY=0) rejected
+         evidence: {"reason": "FLOOR_HEIGHT_MISMATCH:3.000m"}
+  [PASS] N04 (NEG)  0.040 ms — Arch doorway request explicitly returns WAIT_INPUT (no fake texture)
+         evidence: {"status": "WAIT_INPUT:ARCH_COMPILER_UNSUPPORTED"}
+  [PASS] N05 (NEG)  0.411 ms — Curved opening request explicitly returns WAIT_INPUT
+         evidence: {"status": "WAIT_INPUT:ARCH_COMPILER_UNSUPPORTED"}
+  [PASS] N06 (NEG)  0.057 ms — NaN coordinate in path spec rejected
+         evidence: {"reason": "ERR_NON_FINITE_PATH_X"}
+  [PASS] N07 (NEG)  0.025 ms — Zero-length path rejected
+         evidence: {"reason": "ERR_ZERO_LENGTH_PATH"}
+  [PASS] N08 (NEG)  0.092 ms — Overlapping openings rejected before mesh emit
+         evidence: {"blocked": true}
+  [PASS] N09 (NEG)  0.059 ms — Out-of-bounds opening rejected before mesh emit
+         evidence: {"blocked": true}
+  [PASS] N10 (NEG)  0.038 ms — Zero-span degenerate opening rejected
+         evidence: {"blocked": true}
+  [PASS] N11 (NEG)  0.160 ms — Cancelled preview cannot be committed
+         evidence: {"reason": "ERR_PREVIEW_NOT_FOUND"}
+  [PASS] N12 (NEG)  0.177 ms — Stale/removed host wall blocks commit atomically
+         evidence: {"reason": "ERR_PREVIEW_NOT_FOUND"}
+  [PASS] N13 (NEG)  0.133 ms — Over-budget doorway commit blocked atomically with zero write
+         evidence: {"reason": "ERR_TRIANGLE_BUDGET_EXCEEDED:24"}
+  [PASS] N14 (NEG)  0.148 ms — Corrupt snapshot JSON & orphan opening host rejected without partial write
+         evidence: {"reason": "ERR_ORPHAN_OPENING_HOST:probe/missing"}

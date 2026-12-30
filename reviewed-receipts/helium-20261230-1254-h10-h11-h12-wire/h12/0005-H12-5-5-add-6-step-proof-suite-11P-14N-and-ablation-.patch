@@ -1,0 +1,509 @@
+From 44a938e022fffec3d0ec1ad09bb4c6fbc6d74b6f Mon Sep 17 00:00:00 2001
+From: H12 Verifier <h12-verifier@local>
+Date: Wed, 30 Dec 2026 04:47:36 +0000
+Subject: [PATCH 5/5] H12(5/5): add 6-step proof suite (11P+14N) and ablation
+ benchmark
+
+---
+ tools/creative_h12_smart_combo/verify_h12.mjs | 489 ++++++++++++++++++
+ 1 file changed, 489 insertions(+)
+ create mode 100644 tools/creative_h12_smart_combo/verify_h12.mjs
+
+diff --git a/tools/creative_h12_smart_combo/verify_h12.mjs b/tools/creative_h12_smart_combo/verify_h12.mjs
+new file mode 100644
+index 0000000..f8050f7
+--- /dev/null
++++ b/tools/creative_h12_smart_combo/verify_h12.mjs
+@@ -0,0 +1,489 @@
++// H12 6-Step vector-world-proof Verification Suite + Ablation Study
++// Run with:
++//   node --no-warnings --experimental-loader ./tools/vw138_three_loader.mjs ./tools/creative_h12_smart_combo/verify_h12.mjs
++// Strictly reports timings in ms (NO FPS). Uses real vendored Three.js r180 & city/bake.mjs.
++
++import assert from 'node:assert/strict';
++import { planDistrict } from '../../web/tw-buildings/city/district.mjs';
++import { generateBuilding } from '../../web/tw-buildings/city/grammar.mjs';
++import {
++  DEFAULT_STYLE_GRAMMARS,
++  validatePartSet,
++  normalizePart,
++  generateSeededGrowthSlots,
++} from './part_combo_schema.mjs';
++import {
++  analyzeSupportGraph,
++  solveCornerSeams,
++  deriveVegetationSuppressionFootprints,
++  deriveNaiveAABBSuppression,
++  findSnapCandidates,
++} from './support_and_seam_solver.mjs';
++import { ComboTransactionLedger } from './combo_transaction_ledger.mjs';
++import { bakeAndAuditCombo, raycastProbe } from './real_three_adapter.mjs';
++
++const results = { positive: [], negative: [] };
++
++function runTest(bucket, id, name, fn) {
++  const t0 = performance.now();
++  try {
++    const detail = fn();
++    const ms = Number((performance.now() - t0).toFixed(3));
++    results[bucket].push({ id, name, status: 'PASS', ms, detail: detail ?? null });
++  } catch (err) {
++    const ms = Number((performance.now() - t0).toFixed(3));
++    results[bucket].push({ id, name, status: 'FAIL', ms, error: err.message });
++  }
++}
++
++function makeWall({ id, x = 0, z = 0, yaw = 0, width = 4, baseY = 0, height = 2.4, thickness = 0.2, role = 'cladding', color = 0xd8cec0, floor = 0, extra = {} }) {
++  const hw = width * 0.5;
++  const ht = thickness * 0.5;
++  return {
++    id,
++    role,
++    color,
++    origin: [x, z],
++    yaw,
++    poly: [[-hw, baseY], [hw, baseY], [hw, baseY + height], [-hw, baseY + height]],
++    z: [-ht, ht],
++    lod: 'macro',
++    emis: 0,
++    room: 0,
++    seedVal: null,
++    floor,
++    ...extra,
++  };
++}
++
++function makeSlab({ id, x = 0, z = 0, width = 4, depth = 4, baseY = 0, thickness = 0.2, floor = 0, extra = {} }) {
++  const hw = width * 0.5;
++  const hd = depth * 0.5;
++  return {
++    id,
++    role: 'slab',
++    color: 0x9b958e,
++    origin: [x, z],
++    yaw: 0,
++    poly: [[-hw, baseY], [hw, baseY], [hw, baseY + thickness], [-hw, baseY + thickness]],
++    z: [-hd, hd],
++    lod: 'macro',
++    emis: 0,
++    room: 0,
++    seedVal: null,
++    floor,
++    ...extra,
++  };
++}
++
++function makeColumn({ id, x = 0, z = 0, width = 0.25, depth = 0.25, baseY = 0, height = 2.4, floor = 0, extra = {} }) {
++  const hw = width * 0.5;
++  const hd = depth * 0.5;
++  return {
++    id,
++    role: 'wood',
++    color: 0x7c5438,
++    origin: [x, z],
++    yaw: 0,
++    poly: [[-hw, baseY], [hw, baseY], [hw, baseY + height], [-hw, baseY + height]],
++    z: [-hd, hd],
++    lod: 'macro',
++    emis: 0,
++    room: 0,
++    seedVal: null,
++    floor,
++    ...extra,
++  };
++}
++
++const suiteStart = performance.now();
++
++// Load real repository fixture (planDistrict(11, 2).lots[0] -> generateBuilding)
++const district = planDistrict(11, 2);
++const realBuilding = generateBuilding(district.lots[0], 11);
++
++// =========================================================================
++// POSITIVE TESTS (11 >= 8 required)
++// =========================================================================
++
++runTest('positive', 'P01', 'Normalize real vector-world generateBuilding parts into H12 schema', () => {
++  const val = validatePartSet(realBuilding.parts, { maxSpanM: 60 });
++  assert.equal(val.ok, true, `Errors: ${JSON.stringify(val.errors)}`);
++  assert.equal(val.parts.length, realBuilding.parts.length);
++  return { realPartCount: val.parts.length };
++});
++
++runTest('positive', 'P02', 'Cross-style grammar reuse shares identical parts across Dai & Japanese grammars', () => {
++  const wall = normalizePart(makeWall({ id: 'w_shared', width: 3.6, height: 2.4 })).part;
++  const dai = generateSeededGrowthSlots(wall, DEFAULT_STYLE_GRAMMARS.dai_timber, 11);
++  const jp = generateSeededGrowthSlots(wall, DEFAULT_STYLE_GRAMMARS.japanese_machiya, 11);
++  assert.equal(dai.styleId, 'dai_timber');
++  assert.equal(jp.styleId, 'japanese_machiya');
++  assert.ok(dai.countX !== jp.countX, 'Different style modules must yield different bay counts');
++  return { daiSlots: dai.totalSlots, jpSlots: jp.totalSlots };
++});
++
++runTest('positive', 'P03', 'Seeded wall growth keeps existing sub-element IDs & tint shifts stable on width drag', () => {
++  const w4 = normalizePart(makeWall({ id: 'w_drag', width: 4.0, height: 2.4 })).part;
++  const w6 = normalizePart(makeWall({ id: 'w_drag', width: 6.0, height: 2.4 })).part;
++  const s4 = generateSeededGrowthSlots(w4, DEFAULT_STYLE_GRAMMARS.dai_timber, 11);
++  const s6 = generateSeededGrowthSlots(w6, DEFAULT_STYLE_GRAMMARS.dai_timber, 11);
++  assert.ok(s6.totalSlots > s4.totalSlots);
++  const map6 = new Map(s6.slots.map((s) => [s.slotId, s]));
++  for (const slot of s4.slots) {
++    const match = map6.get(slot.slotId);
++    assert.ok(match, `Missing preserved slot ${slot.slotId}`);
++    assert.equal(match.tintShift, slot.tintShift);
++    assert.equal(match.roughnessShift, slot.roughnessShift);
++  }
++  return { oldSlots: s4.totalSlots, newSlots: s6.totalSlots, preserved: s4.totalSlots };
++});
++
++runTest('positive', 'P04', 'Auto-support validates grounded wall -> slab -> upper column load transfer', () => {
++  const parts = validatePartSet([
++    makeWall({ id: 'w_g1', x: 0, z: 0, width: 4, baseY: 0, height: 2.4, floor: 0 }),
++    makeSlab({ id: 's_1', x: 0, z: 0, width: 4, depth: 4, baseY: 2.4, thickness: 0.2, floor: 1 }),
++    makeColumn({ id: 'c_2', x: 0, z: 0, baseY: 2.6, height: 2.4, floor: 1 }),
++  ]).parts;
++  const sg = analyzeSupportGraph(parts, { groundY: 0 });
++  assert.equal(sg.summary.grounded, 1);
++  assert.equal(sg.summary.supported, 2);
++  assert.equal(sg.summary.unsupported, 0);
++  return sg.summary;
++});
++
++runTest('positive', 'P05', 'Corner seam solver detects 90-degree L-corner & emits valid joint suggestion', () => {
++  const parts = validatePartSet([
++    makeWall({ id: 'w_a', x: 0, z: 0, yaw: 0, width: 4 }),
++    makeWall({ id: 'w_b', x: 2, z: 2, yaw: Math.PI / 2, width: 4 }),
++  ]).parts;
++  const seams = solveCornerSeams(parts, { grammar: DEFAULT_STYLE_GRAMMARS.dai_timber });
++  assert.equal(seams.count, 1);
++  assert.equal(seams.suggestions[0].kind, 'L_CORNER_90');
++  assert.equal(seams.suggestions[0].sourceIds.length, 2);
++  return { kind: seams.suggestions[0].kind, angleDeg: seams.suggestions[0].angleDeg, residualM: seams.suggestions[0].residualM };
++});
++
++runTest('positive', 'P06', 'Corner seam solver handles 30-degree acute corner cleanly', () => {
++  const yaw = (30 * Math.PI) / 180;
++  const hw = 2;
++  const parts = validatePartSet([
++    makeWall({ id: 'w_c1', x: 0, z: 0, yaw: 0, width: 4 }),
++    makeWall({ id: 'w_c2', x: hw + hw * Math.cos(yaw), z: hw * Math.sin(yaw), yaw, width: 4 }),
++  ]).parts;
++  const seams = solveCornerSeams(parts, { grammar: DEFAULT_STYLE_GRAMMARS.japanese_machiya });
++  assert.equal(seams.count, 1);
++  assert.equal(seams.suggestions[0].kind, 'ACUTE_CORNER');
++  return { kind: seams.suggestions[0].kind, angleDeg: seams.suggestions[0].angleDeg };
++});
++
++runTest('positive', 'P07', 'H12/H15 Anno 117/JCGT: floating bridge & upper floor do NOT suppress ground grass', () => {
++  const parts = validatePartSet([
++    makeSlab({ id: 's_ground', x: 0, z: 0, width: 2, depth: 2, baseY: 0, thickness: 0.2, floor: 0 }),
++    makeSlab({ id: 's_bridge', x: 6, z: 0, width: 4, depth: 2, baseY: 2.8, thickness: 0.2, floor: 1, extra: { isBridge: true } }),
++  ]).parts;
++  const sg = analyzeSupportGraph(parts, { groundY: 0 });
++  const veg = deriveVegetationSuppressionFootprints(parts, sg);
++  assert.equal(veg.footprintCount, 1);
++  assert.equal(veg.footprints[0].partId, 's_ground');
++  assert.equal(veg.suppressedCellCount, 4);
++  return { footprints: veg.footprintCount, suppressedCells: veg.suppressedCellCount };
++});
++
++runTest('positive', 'P08', 'H12/H15 reference-counted grass footprints survive removing one overlapping part', () => {
++  const ledger = new ComboTransactionLedger({
++    initialParts: [
++      makeSlab({ id: 'pad_a', x: 0, z: 0, width: 2, depth: 2, baseY: 0 }),
++      makeSlab({ id: 'pad_b', x: 1, z: 0, width: 2, depth: 2, baseY: 0 }),
++    ],
++  });
++  const p1 = ledger.getValidatedParts();
++  const veg1 = deriveVegetationSuppressionFootprints(p1, analyzeSupportGraph(p1));
++  assert.equal(veg1.cellRefCounts['0,0'], 2, 'Overlapping cell must have refCount 2');
++  ledger.deletePart('pad_a');
++  const p2 = ledger.getValidatedParts();
++  const veg2 = deriveVegetationSuppressionFootprints(p2, analyzeSupportGraph(p2));
++  assert.equal(veg2.cellRefCounts['0,0'], 1, 'Removing pad_a must keep overlapping cell suppressed via pad_b');
++  return { before: veg1.cellRefCounts['0,0'], after: veg2.cellRefCounts['0,0'] };
++});
++
++runTest('positive', 'P09', 'VW-637/638: confirmed link moves coupled wall; unlinked touching wall stays put', () => {
++  const ledger = new ComboTransactionLedger({
++    initialParts: [
++      makeWall({ id: 'w1', x: 0, z: 0, width: 4 }),
++      makeWall({ id: 'w2', x: 4, z: 0, width: 4 }),
++      makeWall({ id: 'w3_unlinked', x: 8, z: 0, width: 4 }),
++    ],
++  });
++  const snap = findSnapCandidates(ledger.getValidatedParts());
++  assert.ok(snap.every((c) => c.persistent === false));
++  const linkRes = ledger.confirmLink({ aId: 'w1', bId: 'w2', portA: 'end_1', portB: 'end_0', confirmedByUser: true });
++  assert.equal(linkRes.ok, true);
++  const moveRes = ledger.translatePart('w1', 1.5, 0);
++  assert.equal(moveRes.ok, true);
++  assert.deepEqual(moveRes.movedIds.sort(), ['w1', 'w2']);
++  const after = ledger.snapshot();
++  assert.equal(after.parts.w3_unlinked.origin[0], 8);
++  return { movedIds: moveRes.movedIds, unlinkedX: after.parts.w3_unlinked.origin[0] };
++});
++
++runTest('positive', 'P10', 'Atomic undo/redo restores exact snapshot & preserves explicit overrides', () => {
++  const ledger = new ComboTransactionLedger({
++    initialParts: [makeWall({ id: 'w_keep', x: 0, z: 0, width: 4, color: 0x112233 })],
++  });
++  ledger.setExplicitOverride('w_keep', { color: 0xaabbcc });
++  const snapBefore = ledger.snapshot();
++  const rsz = ledger.resizeWallWidth('w_keep', 6.0, { anchor: 'left' });
++  assert.equal(rsz.ok, true);
++  assert.equal(ledger.snapshot().parts.w_keep.color, 0xaabbcc, 'Override must persist across resize');
++  assert.equal(ledger.undo().ok, true);
++  assert.deepEqual(ledger.snapshot(), snapBefore);
++  assert.equal(ledger.redo().ok, true);
++  assert.equal(ledger.getValidatedParts()[0].metrics.widthM, 6.0);
++  return { colorPreserved: '0xaabbcc', undoExact: true };
++});
++
++runTest('positive', 'P11', 'Real Three.js r180 bakeSector + Raycaster hit/miss on L-corner with seam joint', () => {
++  const rawParts = [
++    makeWall({ id: 'w_l1', x: 0, z: 0, yaw: 0, width: 4, baseY: 0, height: 2.4, thickness: 0.2 }),
++    makeWall({ id: 'w_l2', x: 2, z: 2, yaw: Math.PI / 2, width: 4, baseY: 0, height: 2.4, thickness: 0.2 }),
++  ];
++  const norm = validatePartSet(rawParts).parts;
++  const seams = solveCornerSeams(norm);
++  const combined = [...rawParts, ...seams.suggestions.map((s) => s.part)];
++  const audit = bakeAndAuditCombo(combined, { keyColors: realBuilding.paletteColors });
++  assert.equal(audit.threeRevision, '180');
++  assert.equal(audit.allFinite, true);
++  assert.equal(audit.triangleCount, 36); // 2 walls + 1 corner joint = 3 * 12 tri
++
++  const hitWall = raycastProbe(audit.baked, [0, 1.2, -3], [0, 0, 1]);
++  const hitCorner = raycastProbe(audit.baked, [2, 1.2, -3], [0, 0, 1]);
++  const missGap = raycastProbe(audit.baked, [5, 1.2, -3], [0, 0, 1]);
++  assert.ok(hitWall.hitCount >= 2, 'Ray through wall center must hit front+back faces');
++  assert.ok(hitCorner.hitCount >= 2, 'Ray through L-corner joint must hit solid geometry');
++  assert.equal(missGap.hitCount, 0, 'Ray in open space outside corner must miss');
++  return { threeRev: audit.threeRevision, bakeMs: audit.bakeMs, tris: audit.triangleCount, hitWall: hitWall.hitCount, hitCorner: hitCorner.hitCount, missGap: missGap.hitCount };
++});
++
++// =========================================================================
++// NEGATIVE / COUNTEREXAMPLE TESTS (14 >= 12 required)
++// =========================================================================
++
++runTest('negative', 'N01', 'Reject NaN coordinate in part origin', () => {
++  const res = normalizePart(makeWall({ id: 'bad_nan', x: NaN }));
++  assert.equal(res.ok, false);
++  assert.equal(res.code, 'INVALID_ORIGIN');
++  return res;
++});
++
++runTest('negative', 'N02', 'Reject Infinity / 1e308 overflow coordinate (B25P-21/23 guard)', () => {
++  const res1 = normalizePart(makeWall({ id: 'bad_inf', z: Infinity }));
++  const res2 = normalizePart(makeWall({ id: 'bad_big', x: 1e308 }));
++  assert.equal(res1.ok, false);
++  assert.equal(res2.ok, false);
++  return { inf: res1.code, big: res2.code };
++});
++
++runTest('negative', 'N03', 'Reject degenerate z extent (z0 >= z1)', () => {
++  const p = makeWall({ id: 'bad_z' });
++  p.z = [0.2, 0.2];
++  const res = normalizePart(p);
++  assert.equal(res.ok, false);
++  assert.equal(res.code, 'DEGENERATE_Z_EXTENT');
++  return res;
++});
++
++runTest('negative', 'N04', 'Reject empty or zero-area polygon', () => {
++  const p = makeWall({ id: 'bad_poly' });
++  p.poly = [[0, 0], [1, 1], [2, 2]];
++  const res = normalizePart(p);
++  assert.equal(res.ok, false);
++  assert.equal(res.code, 'ZERO_AREA_POLYGON');
++  return res;
++});
++
++runTest('negative', 'N05', 'Reject duplicate part ID in part set', () => {
++  const res = validatePartSet([makeWall({ id: 'dup' }), makeWall({ id: 'dup', x: 5 })]);
++  assert.equal(res.ok, false);
++  assert.equal(res.errors[0].code, 'DUPLICATE_PART_ID');
++  return res.errors[0];
++});
++
++runTest('negative', 'N06', 'Reject 50m misprojection span out of local combo bounds', () => {
++  const res = normalizePart(makeWall({ id: 'far_50m', width: 52 }), { maxSpanM: 40 });
++  assert.equal(res.ok, false);
++  assert.equal(res.code, 'SPAN_OUT_OF_RANGE');
++  return res;
++});
++
++runTest('negative', 'N07', 'Reject unknown part role', () => {
++  const res = normalizePart(makeWall({ id: 'bad_role', role: 'spaceship_hull' }));
++  assert.equal(res.ok, false);
++  assert.equal(res.code, 'UNKNOWN_PART_ROLE');
++  return res;
++});
++
++runTest('negative', 'N08', 'VW-637: Reject unconfirmed proximity snap as persistent link', () => {
++  const ledger = new ComboTransactionLedger({
++    initialParts: [makeWall({ id: 's1', x: 0 }), makeWall({ id: 's2', x: 4 })],
++  });
++  const res = ledger.confirmLink({ aId: 's1', bId: 's2', confirmedByUser: false });
++  assert.equal(res.ok, false);
++  assert.equal(res.code, 'UNCONFIRMED_SNAP_REJECTED');
++  return res;
++});
++
++runTest('negative', 'N09', 'VW-637: Reject cross-floor horizontal link', () => {
++  const ledger = new ComboTransactionLedger({
++    initialParts: [
++      makeWall({ id: 'f0', floor: 0, baseY: 0 }),
++      makeWall({ id: 'f1', floor: 1, baseY: 3.0 }),
++    ],
++  });
++  const res = ledger.confirmLink({ aId: 'f0', bId: 'f1', relationType: 'abut_parallel', confirmedByUser: true });
++  assert.equal(res.ok, false);
++  assert.equal(res.code, 'CROSS_FLOOR_LINK_REJECTED');
++  return res;
++});
++
++runTest('negative', 'N10', 'VW-637: Reject link referencing deleted/missing host ID', () => {
++  const ledger = new ComboTransactionLedger({
++    initialParts: [makeWall({ id: 'alive' })],
++  });
++  const res = ledger.confirmLink({ aId: 'alive', bId: 'ghost_deleted', confirmedByUser: true });
++  assert.equal(res.ok, false);
++  assert.equal(res.code, 'STALE_OR_MISSING_HOST');
++  return res;
++});
++
++runTest('negative', 'N11', 'Flag unsupported floating slab as UNSUPPORTED_WARNING (no silent snap)', () => {
++  const parts = validatePartSet([makeSlab({ id: 'float_bad', baseY: 3.2, floor: 1 })]).parts;
++  const sg = analyzeSupportGraph(parts, { groundY: 0 });
++  assert.equal(sg.summary.unsupported, 1);
++  assert.equal(sg.nodes[0].status, 'UNSUPPORTED_WARNING');
++  assert.equal(sg.nodes[0].suppressesGroundGrass, false);
++  return sg.nodes[0];
++});
++
++runTest('negative', 'N12', 'Budget exceeded (maxParts / maxTriangles) rolls back with zero write', () => {
++  const ledger = new ComboTransactionLedger({
++    budget: { maxParts: 2, maxTriangles: 24, maxLinks: 10 },
++    initialParts: [makeWall({ id: 'b1' }), makeWall({ id: 'b2', x: 5 })],
++  });
++  const vBefore = ledger.version;
++  const res = ledger.commitParts([makeWall({ id: 'b3', x: 10 })]);
++  assert.equal(res.ok, false);
++  assert.equal(res.code, 'BUDGET_MAX_PARTS');
++  assert.equal(ledger.version, vBefore);
++  assert.equal(Object.keys(ledger.snapshot().parts).length, 2);
++  return res;
++});
++
++runTest('negative', 'N13', 'B25P-24: Block reentrant commit inside preValidate without corrupting version', () => {
++  const ledger = new ComboTransactionLedger({
++    initialParts: [makeWall({ id: 'r1' })],
++  });
++  const vBefore = ledger.version;
++  let innerRes = null;
++  const outerRes = ledger.commitParts([makeWall({ id: 'r2', x: 4 })], {
++    preValidate: () => {
++      innerRes = ledger.commitParts([makeWall({ id: 'r_evil', x: 8 })]);
++      return true;
++    },
++  });
++  assert.equal(outerRes.ok, true);
++  assert.equal(innerRes.ok, false);
++  assert.equal(innerRes.code, 'REENTRANT_COMMIT_BLOCKED');
++  assert.equal(ledger.version, vBefore + 1);
++  assert.equal(ledger.snapshot().parts.r_evil, undefined);
++  return { outerVersion: ledger.version, innerCode: innerRes.code };
++});
++
++runTest('negative', 'N14', 'H12/H15: Preview draft never suppresses ground grass or mutates ledger version', () => {
++  const ledger = new ComboTransactionLedger({
++    initialParts: [makeSlab({ id: 'real_pad', x: 0, z: 0, width: 2, depth: 2, baseY: 0 })],
++  });
++  const vBefore = ledger.version;
++  const prevRes = ledger.setPreviewDraft([makeSlab({ id: 'ghost_pad', x: 10, z: 10, width: 4, depth: 4, baseY: 0, extra: { isPreview: true } })]);
++  assert.equal(prevRes.ok, true);
++  assert.equal(ledger.version, vBefore);
++  const committed = ledger.getValidatedParts();
++  const veg = deriveVegetationSuppressionFootprints(committed, analyzeSupportGraph(committed));
++  assert.equal(veg.footprintCount, 1);
++  assert.equal(veg.footprints[0].partId, 'real_pad');
++  return { version: ledger.version, footprintCount: veg.footprintCount };
++});
++
++// =========================================================================
++// ABLATION STUDY (Same seed=11, identical fixture, timings in ms ONLY)
++// =========================================================================
++const ablationParts = validatePartSet([
++  makeWall({ id: 'ab_w1', x: 0, z: 0, yaw: 0, width: 4, baseY: 0, height: 2.4 }),
++  makeWall({ id: 'ab_w2', x: 2, z: 2, yaw: Math.PI / 2, width: 4, baseY: 0, height: 2.4 }),
++  makeWall({ id: 'ab_w3', x: 6, z: 0, yaw: 0, width: 4, baseY: 0, height: 2.4 }),
++  makeSlab({ id: 'ab_s2', x: 1, z: 1, width: 3, depth: 3, baseY: 2.6, thickness: 0.2, floor: 1, extra: { intentionalFloat: true } }),
++]).parts;
++
++function bench(fn) {
++  const t0 = performance.now();
++  const out = fn();
++  return { ms: Number((performance.now() - t0).toFixed(3)), out };
++}
++
++const abFull = bench(() => {
++  const sg = analyzeSupportGraph(ablationParts);
++  const seams = solveCornerSeams(ablationParts);
++  const veg = deriveVegetationSuppressionFootprints(ablationParts, sg);
++  const ledger = new ComboTransactionLedger({ initialParts: ablationParts.map((p) => ({ id: p.id, role: p.role, color: p.color, origin: p.origin, yaw: p.yaw, poly: p.poly, z: p.z, lod: p.lod, floor: p.floor, intentionalFloat: p.intentionalFloat })) });
++  const moved = ledger.translatePart('ab_w1', 1, 0);
++  return { jointCount: seams.count, suppressedCells: veg.suppressedCellCount, coupledMoved: moved.movedIds.length };
++});
++
++const abNoCorner = bench(() => {
++  const sg = analyzeSupportGraph(ablationParts);
++  const veg = deriveVegetationSuppressionFootprints(ablationParts, sg);
++  return { jointCount: 0, suppressedCells: veg.suppressedCellCount, coupledMoved: 1 };
++});
++
++const abNaiveGrass = bench(() => {
++  const seams = solveCornerSeams(ablationParts);
++  const naive = deriveNaiveAABBSuppression(ablationParts);
++  return { jointCount: seams.count, suppressedCells: naive.suppressedCellCount, coupledMoved: 1 };
++});
++
++const abAutoBond = bench(() => {
++  const sg = analyzeSupportGraph(ablationParts);
++  const seams = solveCornerSeams(ablationParts);
++  const veg = deriveVegetationSuppressionFootprints(ablationParts, sg);
++  // Simulated auto-bond couples all touching walls without explicit user confirmation
++  const autoCoupled = findSnapCandidates(ablationParts).length + 1;
++  return { jointCount: seams.count, suppressedCells: veg.suppressedCellCount, coupledMoved: autoCoupled };
++});
++
++const suiteMs = Number((performance.now() - suiteStart).toFixed(3));
++const posPass = results.positive.filter((r) => r.status === 'PASS').length;
++const negPass = results.negative.filter((r) => r.status === 'PASS').length;
++
++const report = {
++  suite: 'H12 Smart Part Combination Prerequisite',
++  nodeVersion: process.version,
++  totalPositive: results.positive.length,
++  positivePassed: posPass,
++  totalNegative: results.negative.length,
++  negativePassed: negPass,
++  totalPassed: posPass + negPass,
++  totalTests: results.positive.length + results.negative.length,
++  suiteMs,
++  results,
++  ablation: [
++    { variant: 'Full H12 (Ours)', ms: abFull.ms, ...abFull.out, note: 'Corner seam + explicit links + contact-only grass suppression' },
++    { variant: 'w/o Corner Seam Solver', ms: abNoCorner.ms, ...abNoCorner.out, note: 'Leaves 90-deg L-corner unadapted (0 joint suggestions)' },
++    { variant: 'w/o Explicit Link Separation (auto-bond)', ms: abAutoBond.ms, ...abAutoBond.out, note: 'Over-couples touching walls unintentionally' },
++    { variant: 'w/o Ground-Contact Filter (naive AABB)', ms: abNaiveGrass.ms, ...abNaiveGrass.out, note: 'Falsely suppresses grass under floating upper floor/bridge' },
++  ],
++};
++
++console.log(JSON.stringify(report, null, 2));
++if (posPass !== results.positive.length || negPass !== results.negative.length) {
++  process.exit(1);
++}
+-- 
+2.39.5
+

@@ -1,0 +1,86 @@
+================================================================================
+[B33-WIRE] PERSISTENCE (H14/H15) & BEVEL (H1/H3/B25P-02~05) REAL INTEGRATION
+6-Step vector-world-proof Verification Report
+Generated: 2026-12-29 (America/Los_Angeles)
+Environment: Node v18.20.4 + vendored Three.js r180 (tools/vw138_three_loader.mjs)
+Timings: ALL reported in ms (strictly zero FPS claims)
+================================================================================
+
+1. REMOTE BASELINES VERIFIED (READ-ONLY — ZERO PUSH, ZERO PR, MAIN UNTOUCHED)
+- handlast/agent-briefs main HEAD: 2fce30e37ea877ec472c80ea5449991ea8247e65
+  (also checked 2d5dad0f29696a37f4c681ad1292097021fbf123, bd0ea02, c49cf66, eee0a2b)
+- handlast/vector-world main HEAD: c24d267347167d932f0bc8b84139ff7ddfd53852
+  (tree 031f1e56c44b5c59385326641c1f3e8a7841e388 — UNTOUCHED)
+- handlast/vector-world archive/verified-tools HEAD: d9bfd882f614ce33da657a49c1dec0d79f36ee5b
+  (also verified b9fd125fc4a39f949ca88abc2ae95be01e99ce29 & B31 fixture e186b6a)
+- Exact reconstructed candidate source tree (CREATIVE-MATERIAL-REALISM-1-exact):
+  5dd4c1943d799a302a314c49ae98295d1d745831 (verified via SHA256SUMS + full.patch SHA256)
+- engine/world_game.py: UNTOUCHED
+
+2. REAL INTEGRATION CALL CHAINS (NO STANDALONE MOCK MODULES)
+- H14/H15 Persistence:
+  exportBoardState(board, { district })
+    -> board.list() [real ManualPartTransactionPort]
+    -> validateScenePacket() [validateManualPartState + constructionOf + manualTiltFrame + deriveCreativeParts]
+    -> canonical schemaVersion: 2 JSON (preserves optional district.{seed,type})
+  importBoardState(board, jsonText, { expectedRevision, preValidate })
+    -> validateScenePacket() [rejects unknown recipe, bad tilt poly, dup/cross-scope ID, __proto__, non-finite]
+    -> real bakeCreativeParts() preflight + finite/index checks + geometry.dispose()
+    -> board.replaceSnapshot(records, { expectedRevision, preValidate })
+       [guarded by ManualPartTransactionPort.#prepare() non-reentrant gate + deepFreezeClone]
+       [on ANY failure, original records / revision / historyDepth / 6-buffer SHA remain 100% untouched]
+
+- H1/H3/B25P-02~05 Bevel:
+  bakeCreativeParts(parts, { owner, legacyManualUv, bevel = null })
+    -> bevel === null or bevel.widthM === 0: EXACT original baked object & 6 TypedArray refs (===)
+    -> bevel.widthM > 0: applyOptInBevelToBaked(result, bevel)
+       -> groups triangles by real baked.childAt({ faceIndex })
+       -> skips glass & non-slat parts (preserves hasGlass groups)
+       -> buildChamferedChildBuffers() [clean-room exact convex half-space plane-clipping in dynamic child AABB]
+       -> propagates discrete aSem (roleId, seed, flags, faceKind 193/129) & aCol from representative source face (NO interpolation)
+       -> projects continuous local UV onto face plane
+       -> enforces lockedEdges[] (top_front etc.)
+       -> auditBakedTopologyAndAttributes() [CGAL 6.2.1 inspection-only welded adjacency, un-welded render buffers, rejects NaN/empty UV/negative index/degenerate tri/unpaired edge/orientation conflict/non-positive volume]
+       -> checkRealMeshTriangleBudget() [computed strictly from real indices.length / 3]
+
+3. 6-STEP vector-world-proof GATE STATUS
+Step 1 (Define Outcome): PASS
+  Real persistence round-trip & atomic failure rollback; real 2-manifold wood slat chamfer with zero-bevel passthrough, locked edges, discrete attribute propagation, and strict topology/budget checks.
+Step 2 (Reproduce Baseline): PASS
+  Reproduced B33 counterexamples from d9bfd88/2fce30e (unknown recipe/bad tilt poly passing validator, reentrant commit mutating ledger, zero-bevel rebuilding 4/6 buffers, audit passing NaN aSem/empty UV/reversed triangle, 30m height producing 12 unpaired edges).
+Step 3 (Reuse Existing Implementations): PASS
+  Reused real ManualPartTransactionPort, validateManualPartState, bakeCreativeParts, constructionOf, manualTiltFrame, and vendored Three.js r180.
+Step 4 (Intercept Errors at Root Cause): PASS
+  24 targeted integration tests added (10 positive + 14 negative) directly against real candidate modules and byte-identical B31 actual-record-fixture.json.
+Step 5 (Same-Condition Retest & Ablation, ms only): PASS
+  Command: node --experimental-loader ./tools/vw138_three_loader.mjs --test tools/creative_corner/b33_real_integration.test.mjs
+  Result: 24/24 PASS (0 fail, 0 skipped), suite duration: 1453.172 ms
+  Ablation timings (ms only, zero FPS):
+    - importPreflightAndAtomicCommit (1596 tri B31 fixture): 130.367 ms
+    - exportBoardState (2403 B w/ district seed/type): 36.115 ms
+    - fixtureBakeBaseline (5-material tilted, 1596 tri): 28.251 ms
+    - slat 1.7m baseline bake (12 tri): 0.241 ms
+    - slat 1.7m zero-bevel passthrough (same ref === true): 0.426 ms
+    - slat 1.7m positive bevel (60 tri, 0 deg/0 unpaired/0 conflict): 7.588 ms
+    - slat 30m positive bevel (60 tri, 0 deg/0 unpaired/0 conflict): 5.638 ms
+  B31 fixture SHA-256 (byte-identical): 34702035a4cc4167abb6c1dd4870cf52f1e4c9b5a4787210596ec9bc5359b2a6
+Step 6 (Evidence-Based Delivery & WAIT_INPUT Boundaries):
+  - CPU/Source/Real Three.js r180 integration: PASS
+  - Clean patch replay & reverse round-trip: PASS
+  - Browser UI save/reload buttons, real WebGL2 GPU frames, dynamic shadows, human playtest feel: WAIT_INPUT (not executed in headless Node environment)
+  - H4 real renderer frame capture: WAIT_INPUT (out of scope for this B33-WIRE persistence/bevel rework)
+
+4. PATCH REPLAY & TREE SHA VERIFICATION
+- Base tree (reconstructed 5dd4c194): 5dd4c1943d799a302a314c49ae98295d1d745831
+- Forward git am tree (5 standalone patches): af9025a3e4f1cae49e809788abef844e3ca2d5ed (FORWARD_TREE_MATCH=OK)
+- Reverse git apply -R --index tree: 5dd4c1943d799a302a314c49ae98295d1d745831 (ROUNDTRIP_INDEX_MATCH=OK)
+- Re-apply forward git apply --index tree: af9025a3e4f1cae49e809788abef844e3ca2d5ed (REAPPLY_TREE_MATCH=OK)
+
+5. STANDALONE PATCH MANIFEST (5 PATCHES, ZERO .zip / ZERO MERGED / ZERO .mjs)
+61c095aec4d033ce0cb6ef01e65f5cb49ca1f84052189a32283d6572908f9607  11743 B  0001-H14-H15-add-atomic-scene-persistence-adapter-wired-t.patch
+4bd013e905c19a78614d33b4cddfded1f87528ce06489075b850bdc4ff3f9ad5   4343 B  0002-H14-H15-wire-non-reentrant-atomic-replaceSnapshot-in.patch
+2ece88be5b263ecab5dd1bb9f50d84feb129c1d31fb685ec3e46a195f8bfe61c  26516 B  0003-H1-H3-B25P-02-05-add-real-2-manifold-chamfer-adapter.patch
+e87983ced81e968e1ee46f531083df94f9281c14ffc4160dcbe8f12ae015c327   2694 B  0004-H1-H3-B25P-02-05-wire-opt-in-bevel-hook-into-real-ba.patch
+807a334f9be462760a23563ae0528d7a5535e963999e0f0df13e78b2ceac3fa0  26071 B  0005-B33-WIRE-add-real-candidate-B31-fixture-and-24-test-.patch
+Total patch bytes: 71367 B (< 25 MB limit)
+================================================================================

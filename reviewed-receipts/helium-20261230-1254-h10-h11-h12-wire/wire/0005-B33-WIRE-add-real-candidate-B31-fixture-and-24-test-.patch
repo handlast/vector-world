@@ -1,0 +1,744 @@
+From 4ee29918e0349afc18c62ce2a7c56891e228feb8 Mon Sep 17 00:00:00 2001
+From: Gemini B33-WIRE <xingceshenglun@dotmail.com>
+Date: Wed, 30 Dec 2026 04:49:26 +0000
+Subject: [PATCH 5/5] B33-WIRE: add real candidate B31 fixture and 24-test
+ integration suite (10 POS + 14 NEG)
+
+---
+ .../b33_real_integration.test.mjs             | 451 ++++++++++++++++++
+ .../fixtures/actual-record-fixture.json       | 265 ++++++++++
+ 2 files changed, 716 insertions(+)
+ create mode 100644 tools/creative_corner/b33_real_integration.test.mjs
+ create mode 100644 tools/creative_corner/fixtures/actual-record-fixture.json
+
+diff --git a/tools/creative_corner/b33_real_integration.test.mjs b/tools/creative_corner/b33_real_integration.test.mjs
+new file mode 100644
+index 0000000..46978c3
+--- /dev/null
++++ b/tools/creative_corner/b33_real_integration.test.mjs
+@@ -0,0 +1,451 @@
++// B33-WIRE real integration verification suite (Node 18+ via vw138_three_loader.mjs).
++// Covers H14/H15 atomic persistence + H1/H3/B25P-02~05 2-manifold chamfer wired
++// directly to real ManualPartTransactionPort, bakeCreativeParts, and Three.js r180.
++import assert from 'node:assert/strict';
++import fs from 'node:fs';
++import { createHash } from 'node:crypto';
++import { performance } from 'node:perf_hooks';
++import { test } from 'node:test';
++
++import { ManualPartTransactionPort } from '../../research/vw_636/manualPartTransaction.mjs';
++import { bakeCreativeParts, deriveCreativeParts } from './creative_material_consumer.mjs';
++import {
++  exportBoardState,
++  importBoardState,
++  validateScenePacket,
++} from './scene_persistence_adapter.mjs';
++import {
++  applyOptInBevelToBaked,
++  auditBakedTopologyAndAttributes,
++  buildChamferedChildBuffers,
++  checkRealMeshTriangleBudget,
++  countRayHits,
++} from './bevel_consumer_adapter.mjs';
++
++const FIXTURE_PATH = new URL('./fixtures/actual-record-fixture.json', import.meta.url);
++const FIXTURE_RAW = fs.readFileSync(FIXTURE_PATH, 'utf8');
++const FIXTURE = JSON.parse(FIXTURE_RAW);
++
++function bufSha(arr) {
++  return createHash('sha256')
++    .update(Buffer.from(arr.buffer, arr.byteOffset, arr.byteLength))
++    .digest('hex');
++}
++
++function sixHashes(g) {
++  return {
++    position: bufSha(g.attributes.position.array),
++    normal: bufSha(g.attributes.normal.array),
++    aUv: bufSha(g.attributes.aUv.array),
++    aCol: bufSha(g.attributes.aCol.array),
++    aSem: bufSha(g.attributes.aSem.array),
++    index: bufSha(g.index.array),
++  };
++}
++
++function makeBoardWithFixture() {
++  const board = new ManualPartTransactionPort('probe');
++  const res = importBoardState(board, FIXTURE_RAW);
++  assert.equal(res.ok, true, JSON.stringify(res));
++  assert.equal(res.committed, true);
++  return board;
++}
++
++function makeWoodSlatBoard(height = 1.7) {
++  const board = new ManualPartTransactionPort('probe');
++  board.create({
++    id: 'probe/wood',
++    role: 'wood',
++    construction: 'slats',
++    color: 0xa09c90,
++    origin: [0, 0],
++    widthM: 2.3,
++    height,
++    depthM: 0.19,
++    baseY: 0.18,
++    yawRad: 0,
++    lod: 'detail',
++  });
++  return board;
++}
++
++// ============================================================
++// POSITIVE TESTS (10)
++// ============================================================
++
++test('POS-01 [H14/H15]: real B31 5-material tilted fixture validates & round-trips 1596 tri with exact 6-buffer SHA', () => {
++  const t0 = performance.now();
++  const check = validateScenePacket(FIXTURE, { expectedHostScope: 'probe' });
++  assert.equal(check.ok, true, JSON.stringify(check.errors));
++
++  const board = makeBoardWithFixture();
++  const before = bakeCreativeParts(board.list().map(r => r.part), { owner: 'probe' });
++  assert.equal(before.geometry.index.count / 3, 1596);
++  const beforeHashes = sixHashes(before.geometry);
++
++  const exported = exportBoardState(board, { district: { seed: 4201, type: 'forest_cottage' } });
++  assert.equal(exported.ok, true);
++  const parsed = JSON.parse(exported.json);
++  assert.deepEqual(parsed.district, { seed: 4201, type: 'forest_cottage' });
++
++  const reloaded = new ManualPartTransactionPort('probe');
++  const imported = importBoardState(reloaded, exported.json);
++  assert.equal(imported.ok, true);
++  assert.equal(imported.committed, true);
++  assert.equal(imported.preflightTriangles, 1596);
++  assert.deepEqual(imported.district, { seed: 4201, type: 'forest_cottage' });
++
++  const after = bakeCreativeParts(reloaded.list().map(r => r.part), { owner: 'probe' });
++  assert.equal(after.geometry.index.count / 3, 1596);
++  assert.deepEqual(sixHashes(after.geometry), beforeHashes);
++  assert.deepEqual(reloaded.list(), board.list());
++
++  before.geometry.dispose();
++  after.geometry.dispose();
++  const elapsedMs = performance.now() - t0;
++  assert.ok(elapsedMs >= 0);
++});
++
++test('POS-02 [H14/H15]: legacy packet without district metadata still imports cleanly', () => {
++  const board = new ManualPartTransactionPort('probe');
++  const res = importBoardState(board, FIXTURE_RAW);
++  assert.equal(res.ok, true);
++  assert.equal(res.district, null);
++  assert.equal(board.list().length, 5);
++});
++
++test('POS-03 [H14/H15]: atomic replaceSnapshot preserves single ledger & updates revision monotonically', () => {
++  const board = makeBoardWithFixture();
++  const revBefore = board.revision;
++  const exp = exportBoardState(board);
++  const res = importBoardState(board, exp.json, { expectedRevision: revBefore });
++  assert.equal(res.ok, true);
++  assert.ok(board.revision > revBefore);
++  assert.equal(board.historyDepth, 0);
++  assert.equal(board.list().length, 5);
++});
++
++test('POS-04 [H1/H3]: zero-bevel passthrough returns exact original baked object and all 6 TypedArray refs (===)', () => {
++  const board = makeWoodSlatBoard(1.7);
++  const parts = board.list().map(r => r.part);
++  const base = bakeCreativeParts(parts, { owner: 'probe' });
++  const zeroDirect = applyOptInBevelToBaked(base, { widthM: 0 });
++  assert.equal(zeroDirect, base);
++  assert.equal(zeroDirect.geometry.attributes.position.array, base.geometry.attributes.position.array);
++  assert.equal(zeroDirect.geometry.attributes.normal.array, base.geometry.attributes.normal.array);
++  assert.equal(zeroDirect.geometry.attributes.aUv.array, base.geometry.attributes.aUv.array);
++  assert.equal(zeroDirect.geometry.attributes.aCol.array, base.geometry.attributes.aCol.array);
++  assert.equal(zeroDirect.geometry.attributes.aSem.array, base.geometry.attributes.aSem.array);
++  assert.equal(zeroDirect.geometry.index.array, base.geometry.index.array);
++  base.geometry.dispose();
++});
++
++test('POS-05 [H1/H3]: omitted bevel option leaves bakeCreativeParts 100% identical to baseline', () => {
++  const board = makeWoodSlatBoard(1.7);
++  const parts = board.list().map(r => r.part);
++  const a = bakeCreativeParts(parts, { owner: 'probe' });
++  const b = bakeCreativeParts(parts, { owner: 'probe', bevel: null });
++  assert.deepEqual(sixHashes(a.geometry), sixHashes(b.geometry));
++  assert.equal(a.geometry.attributes.color, a.geometry.attributes.aCol);
++  assert.equal(b.geometry.attributes.color, b.geometry.attributes.aCol);
++  a.geometry.dispose();
++  b.geometry.dispose();
++});
++
++test('POS-06 [H1/H3]: real wood slat positive chamfer is watertight 2-manifold with zero degenerate/unpaired/conflicts', () => {
++  const board = makeWoodSlatBoard(1.7);
++  const child = deriveCreativeParts(board.list()[0].part)[0];
++  const baked = bakeCreativeParts([child.part], { owner: 'probe' });
++  const baseTris = baked.geometry.index.count / 3;
++  assert.equal(baseTris, 12);
++
++  const beveled = applyOptInBevelToBaked(baked, { widthM: 0.015 });
++  const audit = auditBakedTopologyAndAttributes(beveled.geometry, { checkClosedManifold: true });
++  assert.equal(audit.ok, true, JSON.stringify(audit));
++  assert.equal(audit.degenerateTris, 0);
++  assert.equal(audit.nonManifoldEdges, 0);
++  assert.equal(audit.orientationConflicts, 0);
++  assert.ok(audit.signedVolume > 0);
++  assert.ok(audit.realTriCount > baseTris);
++  assert.equal(beveled.bevelApplied, true);
++  assert.equal(beveled.geometry.attributes.color, beveled.geometry.attributes.aCol);
++  assert.equal(beveled.memberAt({ faceIndex: 0 }), child.part.id);
++  beveled.geometry.dispose();
++});
++
++test('POS-07 [H1/H3]: lockedEdges=[top_front] preserves top-front edge geometry under raycast while cutting unlocked edges', () => {
++  const board = makeWoodSlatBoard(1.7);
++  const child = deriveCreativeParts(board.list()[0].part)[0];
++  const base = bakeCreativeParts([child.part], { owner: 'probe' });
++  base.geometry.computeBoundingBox();
++  const { min, max } = base.geometry.boundingBox;
++  const cx = (min.x + max.x) * 0.5;
++  const cy = (min.y + max.y) * 0.5;
++  const cz = (min.z + max.z) * 0.5;
++  const sourceProps = {
++    bounds: { min: [min.x, min.y, min.z], max: [max.x, max.y, max.z] },
++    byFace: new Map(),
++    fallback: { sourceFaceId: 'front', aCol: [0.6, 0.5, 0.4], aSem: [13, 0.420833945274353, 0, 129], uv0: [0, 0], p0: [min.x, min.y, max.z] },
++  };
++  const unlocked = buildChamferedChildBuffers(sourceProps, { widthM: 0.02, lockedEdges: [] });
++  const locked = buildChamferedChildBuffers(sourceProps, { widthM: 0.02, lockedEdges: ['top_front'] });
++
++  const topFrontRayOrigin = [max.x + 0.5, max.y - 0.001, max.z - 0.001];
++  const centerRayOrigin = [cx + 0.003, cy + 0.007, max.z + 0.5];
++  assert.equal(countRayHits(unlocked, topFrontRayOrigin, [-1, 0, 0]), 0);
++  assert.ok(countRayHits(locked, topFrontRayOrigin, [-1, 0, 0]) >= 2);
++  assert.equal(countRayHits(unlocked, centerRayOrigin, [0, 0, -1]), 2);
++  assert.equal(countRayHits(locked, centerRayOrigin, [0, 0, -1]), 2);
++  assert.notEqual(bufSha(unlocked.positions), bufSha(locked.positions));
++  void cz;
++  base.geometry.dispose();
++});
++
++test('POS-08 [H1/H3]: tall 30m wood slat bevel uses dynamic bounds (0 unpaired edges, 0 degenerate tris)', () => {
++  const board = makeWoodSlatBoard(30);
++  const child = deriveCreativeParts(board.list()[0].part)[0];
++  const baked = bakeCreativeParts([child.part], { owner: 'probe' });
++  const beveled = applyOptInBevelToBaked(baked, { widthM: 0.015 });
++  const audit = auditBakedTopologyAndAttributes(beveled.geometry, { checkClosedManifold: true });
++  assert.equal(audit.ok, true, JSON.stringify(audit));
++  assert.equal(audit.nonManifoldEdges, 0);
++  assert.equal(audit.degenerateTris, 0);
++  assert.equal(audit.orientationConflicts, 0);
++  beveled.geometry.dispose();
++});
++
++test('POS-09 [H1/H3]: discrete aSem roleId, seed, and end-grain (193 vs 129) survive bevel without interpolation', () => {
++  const board = makeWoodSlatBoard(1.7);
++  const child = deriveCreativeParts(board.list()[0].part)[0];
++  const baked = bakeCreativeParts([child.part], { owner: 'probe' });
++  const origSem = baked.geometry.attributes.aSem;
++  const role0 = origSem.getX(0);
++  const seed0 = origSem.getY(0);
++  const beveled = applyOptInBevelToBaked(baked, { widthM: 0.015 });
++  const bSem = beveled.geometry.attributes.aSem.array;
++  const seenKinds = new Set();
++  for (let i = 0; i < bSem.length; i += 4) {
++    assert.equal(bSem[i], role0);
++    assert.equal(bSem[i + 1], seed0);
++    seenKinds.add(bSem[i + 3]);
++  }
++  assert.ok(seenKinds.has(129) || seenKinds.has(193));
++  assert.ok(beveled.bevelProvenance.some(p => p.isChamfer));
++  assert.ok(beveled.bevelProvenance.every(p => p.sourceFaceId));
++  beveled.geometry.dispose();
++});
++
++test('POS-10 [H1/H3]: glass & non-slat fixture parts stay untouched and preserve hasGlass material groups', () => {
++  const board = makeBoardWithFixture();
++  const parts = board.list().map(r => r.part);
++  const base = bakeCreativeParts(parts, { owner: 'probe' });
++  assert.equal(base.hasGlass, true);
++  const baseGroups = JSON.stringify(base.geometry.groups);
++  const baseGroupCount = base.geometry.groups.length;
++  const beveled = bakeCreativeParts(parts, { owner: 'probe', bevel: { widthM: 0.01 } });
++  assert.equal(beveled.hasGlass, true);
++  assert.equal(beveled.geometry.groups.length, baseGroupCount);
++  assert.notEqual(baseGroups, '[]');
++  base.geometry.dispose();
++  beveled.geometry.dispose();
++});
++
++// ============================================================
++// NEGATIVE TESTS (14)
++// ============================================================
++
++test('NEG-01 [H14/H15]: unknown meta.construction rejected BEFORE commit; original board untouched', () => {
++  const board = makeBoardWithFixture();
++  const beforeJson = exportBoardState(board).json;
++  const beforeRev = board.revision;
++  const bad = structuredClone(FIXTURE);
++  bad.records[0].part.meta.construction = 'not-a-real-recipe';
++  const res = importBoardState(board, JSON.stringify(bad));
++  assert.equal(res.ok, false);
++  assert.equal(res.committed, false);
++  assert.ok(res.errors.some(e => e.includes('UNKNOWN_CONSTRUCTION')));
++  assert.equal(board.revision, beforeRev);
++  assert.equal(exportBoardState(board).json, beforeJson);
++});
++
++test('NEG-02 [H14/H15]: invalid self-intersecting tilt poly rejected BEFORE commit; original board untouched', () => {
++  const board = makeBoardWithFixture();
++  const beforeRev = board.revision;
++  const bad = structuredClone(FIXTURE);
++  bad.records[0].part.poly = [[0, 0], [2, 0], [0, 2], [3, 2], [0, 3]];
++  const res = importBoardState(board, JSON.stringify(bad));
++  assert.equal(res.ok, false);
++  assert.equal(res.committed, false);
++  assert.equal(board.revision, beforeRev);
++});
++
++test('NEG-03 [H14/H15]: duplicate record ID rejected atomically', () => {
++  const board = makeBoardWithFixture();
++  const bad = structuredClone(FIXTURE);
++  bad.records[1].id = bad.records[0].id;
++  bad.records[1].part.id = bad.records[0].id;
++  const res = importBoardState(board, JSON.stringify(bad));
++  assert.equal(res.ok, false);
++  assert.ok(res.errors.some(e => e.includes('DUPLICATE_RECORD_ID')));
++});
++
++test('NEG-04 [H14/H15]: cross-host scope ID rejected atomically', () => {
++  const board = makeBoardWithFixture();
++  const bad = structuredClone(FIXTURE);
++  bad.records[0].id = 'other_host/p0';
++  bad.records[0].part.id = 'other_host/p0';
++  const res = importBoardState(board, JSON.stringify(bad));
++  assert.equal(res.ok, false);
++  assert.ok(res.errors.some(e => e.includes('CROSS_SCOPE_ID')));
++});
++
++test('NEG-05 [H14/H15]: unsupported schemaVersion rejected', () => {
++  const bad = { ...FIXTURE, schemaVersion: 99 };
++  const check = validateScenePacket(bad);
++  assert.equal(check.ok, false);
++  assert.ok(check.errors.some(e => e.includes('UNSUPPORTED_SCHEMA_VERSION')));
++});
++
++test('NEG-06 [H14/H15]: prototype-pollution key rejected', () => {
++  const badText = '{"schemaVersion":2,"records":[],"__proto__":{"polluted":true}}';
++  const board = makeBoardWithFixture();
++  const res = importBoardState(board, badText);
++  assert.equal(res.ok, false);
++  assert.ok(res.errors.some(e => e.includes('FORBIDDEN_KEY')));
++});
++
++test('NEG-07 [H14/H15]: malformed JSON rejected without mutating board', () => {
++  const board = makeBoardWithFixture();
++  const beforeRev = board.revision;
++  const res = importBoardState(board, '{bad json');
++  assert.equal(res.ok, false);
++  assert.equal(board.revision, beforeRev);
++});
++
++test('NEG-08 [H14/H9]: preValidate snapshot mutation throws and aborts commit', () => {
++  const board = makeBoardWithFixture();
++  const beforeRev = board.revision;
++  const exp = exportBoardState(board);
++  const res = importBoardState(board, exp.json, {
++    preValidate(snap) {
++      snap.revision = -999;
++      return true;
++    },
++  });
++  assert.equal(res.ok, false);
++  assert.equal(res.committed, false);
++  assert.equal(board.revision, beforeRev);
++});
++
++test('NEG-09 [H14/H9]: reentrant board.create inside preValidate is blocked with ZERO side effects', () => {
++  const board = makeBoardWithFixture();
++  const beforeRev = board.revision;
++  const beforeCount = board.list().length;
++  const beforeHist = board.historyDepth;
++  const exp = exportBoardState(board);
++  const res = importBoardState(board, exp.json, {
++    preValidate() {
++      board.create({
++        id: 'probe/evil',
++        role: 'wood',
++        construction: 'solid',
++        color: 0xffffff,
++        origin: [0, 0],
++        widthM: 1,
++        height: 1,
++        depthM: 0.2,
++        baseY: 0,
++        yawRad: 0,
++        lod: 'detail',
++      });
++      return true;
++    },
++  });
++  assert.equal(res.ok, false);
++  assert.equal(res.committed, false);
++  assert.ok(res.errors.some(e => e.includes('REENTRANT_EDIT')));
++  assert.equal(board.revision, beforeRev);
++  assert.equal(board.list().length, beforeCount);
++  assert.equal(board.historyDepth, beforeHist);
++  assert.equal(board.has('probe/evil'), false);
++});
++
++test('NEG-10 [H1/H3]: audit rejects aSem containing NaN and empty UVs', () => {
++  const board = makeWoodSlatBoard(1.7);
++  const child = deriveCreativeParts(board.list()[0].part)[0];
++  const baked = bakeCreativeParts([child.part], { owner: 'probe' });
++  const badMesh = {
++    positions: baked.geometry.attributes.position.array,
++    normals: baked.geometry.attributes.normal.array,
++    uvs: new Float32Array(0),
++    aCol: baked.geometry.attributes.aCol.array,
++    aSem: new Float32Array([NaN]),
++    indices: baked.geometry.index.array,
++  };
++  const audit = auditBakedTopologyAndAttributes(badMesh);
++  assert.equal(audit.ok, false);
++  assert.ok(audit.errors.some(e => e.includes('UV_LENGTH_MISMATCH')));
++  assert.ok(audit.errors.some(e => e.includes('ASEM_LENGTH_MISMATCH')));
++  assert.ok(audit.errors.some(e => e.includes('NON_FINITE_ASEM')));
++  baked.geometry.dispose();
++});
++
++test('NEG-11 [H1/H3]: audit rejects single reversed triangle via ORIENTATION_CONFLICTS', () => {
++  const board = makeWoodSlatBoard(1.7);
++  const child = deriveCreativeParts(board.list()[0].part)[0];
++  const baked = bakeCreativeParts([child.part], { owner: 'probe' });
++  const beveled = applyOptInBevelToBaked(baked, { widthM: 0.015 });
++  const reversedIdx = new Uint32Array(beveled.geometry.index.array);
++  [reversedIdx[0], reversedIdx[1]] = [reversedIdx[1], reversedIdx[0]];
++  const audit = auditBakedTopologyAndAttributes({
++    positions: beveled.geometry.attributes.position.array,
++    normals: beveled.geometry.attributes.normal.array,
++    uvs: beveled.geometry.attributes.aUv.array,
++    aCol: beveled.geometry.attributes.aCol.array,
++    aSem: beveled.geometry.attributes.aSem.array,
++    indices: reversedIdx,
++  });
++  assert.equal(audit.ok, false);
++  assert.ok(audit.orientationConflicts > 0);
++  beveled.geometry.dispose();
++});
++
++test('NEG-12 [H1/H3]: audit rejects negative / out-of-bounds index', () => {
++  const board = makeWoodSlatBoard(1.7);
++  const child = deriveCreativeParts(board.list()[0].part)[0];
++  const baked = bakeCreativeParts([child.part], { owner: 'probe' });
++  const badIdx = new Int32Array(baked.geometry.index.array);
++  badIdx[0] = -1;
++  const audit = auditBakedTopologyAndAttributes({
++    positions: baked.geometry.attributes.position.array,
++    normals: baked.geometry.attributes.normal.array,
++    uvs: baked.geometry.attributes.aUv.array,
++    aCol: baked.geometry.attributes.aCol.array,
++    aSem: baked.geometry.attributes.aSem.array,
++    indices: badIdx,
++  });
++  assert.equal(audit.ok, false);
++  assert.ok(audit.errors.some(e => e.includes('INVALID_INDEX')));
++  baked.geometry.dispose();
++});
++
++test('NEG-13 [H1/H3]: bevelWidth exceeding safe child dimension limit throws', () => {
++  const board = makeWoodSlatBoard(1.7);
++  const child = deriveCreativeParts(board.list()[0].part)[0];
++  const baked = bakeCreativeParts([child.part], { owner: 'probe' });
++  assert.throws(() => applyOptInBevelToBaked(baked, { widthM: 0.2 }), /BEVEL_WIDTH_EXCEEDS_LIMIT/);
++  baked.geometry.dispose();
++});
++
++test('NEG-14 [H1/H3]: real index-derived triangle budget rejects (realTriCount - 1)', () => {
++  const board = makeWoodSlatBoard(1.7);
++  const child = deriveCreativeParts(board.list()[0].part)[0];
++  const baked = bakeCreativeParts([child.part], { owner: 'probe' });
++  const beveled = applyOptInBevelToBaked(baked, { widthM: 0.015 });
++  const realTris = beveled.geometry.index.count / 3;
++  const check = checkRealMeshTriangleBudget(beveled.geometry, realTris - 1);
++  assert.equal(check.ok, false);
++  assert.equal(check.realTriCount, realTris);
++  assert.ok(check.errors.includes('TRI_BUDGET_EXCEEDED'));
++  beveled.geometry.dispose();
++});
+diff --git a/tools/creative_corner/fixtures/actual-record-fixture.json b/tools/creative_corner/fixtures/actual-record-fixture.json
+new file mode 100644
+index 0000000..2f97530
+--- /dev/null
++++ b/tools/creative_corner/fixtures/actual-record-fixture.json
+@@ -0,0 +1,265 @@
++{
++  "schemaVersion": 2,
++  "records": [
++    {
++      "id": "probe/p0",
++      "sourceId": "probe/p0",
++      "part": {
++        "id": "probe/p0",
++        "role": "wood",
++        "color": 10066329,
++        "poly": [
++          [
++            -1.15,
++            3
++          ],
++          [
++            1.133459862463892,
++            3.2753380767645144
++          ],
++          [
++            0.9299491100727292,
++            4.963112757716087
++          ],
++          [
++            -1.353510752391163,
++            4.687774680951573
++          ]
++        ],
++        "z": [
++          -0.095,
++          0.095
++        ],
++        "origin": [
++          0,
++          2
++        ],
++        "yaw": 0.43,
++        "lod": "detail",
++        "seedVal": 0.1,
++        "meta": {
++          "yawRad": 0.43,
++          "widthM": 2.2999999999999994,
++          "depthM": 0.19,
++          "height": 1.7,
++          "baseY": 3,
++          "origin": [
++            0,
++            2
++          ],
++          "construction": "slats"
++        }
++      },
++      "generation": 1,
++      "version": 1
++    },
++    {
++      "id": "probe/p1",
++      "sourceId": "probe/p1",
++      "part": {
++        "id": "probe/p1",
++        "role": "tile",
++        "color": 10066329,
++        "poly": [
++          [
++            -1.15,
++            3
++          ],
++          [
++            1.133459862463892,
++            3.2753380767645144
++          ],
++          [
++            0.9299491100727292,
++            4.963112757716087
++          ],
++          [
++            -1.353510752391163,
++            4.687774680951573
++          ]
++        ],
++        "z": [
++          -0.095,
++          0.095
++        ],
++        "origin": [
++          4,
++          2
++        ],
++        "yaw": 0.43,
++        "lod": "detail",
++        "seedVal": 0.1,
++        "meta": {
++          "yawRad": 0.43,
++          "widthM": 2.2999999999999994,
++          "depthM": 0.19,
++          "height": 1.7,
++          "baseY": 3,
++          "origin": [
++            4,
++            2
++          ],
++          "construction": "runningBond"
++        }
++      },
++      "generation": 2,
++      "version": 2
++    },
++    {
++      "id": "probe/p2",
++      "sourceId": "probe/p2",
++      "part": {
++        "id": "probe/p2",
++        "role": "concrete",
++        "color": 10066329,
++        "poly": [
++          [
++            -1.15,
++            3
++          ],
++          [
++            1.133459862463892,
++            3.2753380767645144
++          ],
++          [
++            0.9299491100727292,
++            4.963112757716087
++          ],
++          [
++            -1.353510752391163,
++            4.687774680951573
++          ]
++        ],
++        "z": [
++          -0.095,
++          0.095
++        ],
++        "origin": [
++          8,
++          2
++        ],
++        "yaw": 0.43,
++        "lod": "detail",
++        "seedVal": 0.1,
++        "meta": {
++          "yawRad": 0.43,
++          "widthM": 2.2999999999999994,
++          "depthM": 0.19,
++          "height": 1.7,
++          "baseY": 3,
++          "origin": [
++            8,
++            2
++          ],
++          "construction": "precast"
++        }
++      },
++      "generation": 3,
++      "version": 3
++    },
++    {
++      "id": "probe/p3",
++      "sourceId": "probe/p3",
++      "part": {
++        "id": "probe/p3",
++        "role": "metal",
++        "color": 10066329,
++        "poly": [
++          [
++            -1.15,
++            3
++          ],
++          [
++            1.133459862463892,
++            3.2753380767645144
++          ],
++          [
++            0.9299491100727292,
++            4.963112757716087
++          ],
++          [
++            -1.353510752391163,
++            4.687774680951573
++          ]
++        ],
++        "z": [
++          -0.095,
++          0.095
++        ],
++        "origin": [
++          12,
++          2
++        ],
++        "yaw": 0.43,
++        "lod": "detail",
++        "seedVal": 0.1,
++        "meta": {
++          "yawRad": 0.43,
++          "widthM": 2.2999999999999994,
++          "depthM": 0.19,
++          "height": 1.7,
++          "baseY": 3,
++          "origin": [
++            12,
++            2
++          ],
++          "construction": "openFrame"
++        }
++      },
++      "generation": 4,
++      "version": 4
++    },
++    {
++      "id": "probe/p4",
++      "sourceId": "probe/p4",
++      "part": {
++        "id": "probe/p4",
++        "role": "glass",
++        "color": 10066329,
++        "poly": [
++          [
++            -1.15,
++            3
++          ],
++          [
++            1.133459862463892,
++            3.2753380767645144
++          ],
++          [
++            0.9299491100727292,
++            4.963112757716087
++          ],
++          [
++            -1.353510752391163,
++            4.687774680951573
++          ]
++        ],
++        "z": [
++          -0.095,
++          0.095
++        ],
++        "origin": [
++          16,
++          2
++        ],
++        "yaw": 0.43,
++        "lod": "detail",
++        "seedVal": 0.1,
++        "meta": {
++          "yawRad": 0.43,
++          "widthM": 2.2999999999999994,
++          "depthM": 0.19,
++          "height": 1.7,
++          "baseY": 3,
++          "origin": [
++            16,
++            2
++          ],
++          "construction": "glazedFrame"
++        }
++      },
++      "generation": 5,
++      "version": 5
++    }
++  ]
++}
+-- 
+2.39.5
+

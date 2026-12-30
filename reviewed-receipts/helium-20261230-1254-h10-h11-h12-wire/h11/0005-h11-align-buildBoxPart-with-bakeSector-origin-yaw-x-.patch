@@ -1,0 +1,71 @@
+From 1c1742419b89a684a549a10086a4ee42347eebf7 Mon Sep 17 00:00:00 2001
+From: Vector World H11 Agent <agent@vector-world.local>
+Date: Wed, 30 Dec 2026 04:48:08 +0000
+Subject: [PATCH 5/6] h11: align buildBoxPart with bakeSector origin/yaw/(x,y)
+ poly/z contract
+
+---
+ .../roof_junction_analyzer.mjs                | 32 +++++++++----------
+ 1 file changed, 15 insertions(+), 17 deletions(-)
+
+diff --git a/tools/creative_corner_h11/roof_junction_analyzer.mjs b/tools/creative_corner_h11/roof_junction_analyzer.mjs
+index b0294c5..011e7c0 100644
+--- a/tools/creative_corner_h11/roof_junction_analyzer.mjs
++++ b/tools/creative_corner_h11/roof_junction_analyzer.mjs
+@@ -327,31 +327,28 @@ export function detectWallLoop2D(walls, { topToleranceM = 0.01 } = {}) {
+ }
+ 
+ /**
+- * Build a real bakeSector-compiled flat prism part for a wall or roof slab.
++ * Build a real bakeSector-compiled flat prism part matching bake.mjs contract:
++ *   v(a, z) = [ox + cos(yaw)*a[0] + sin(yaw)*z, a[1], oz - sin(yaw)*a[0] + cos(yaw)*z]
++ * so poly is in local (X, Y) plane and z is [localZMin, localZMax].
+  */
+-export function buildBoxPart({ id, center, yawRad = 0, widthM, depthM, baseY, height, role = 'concrete', lod = 'macro' }) {
+-  const axes = yawAxesXZ(yawRad);
++export function buildBoxPart({ id, center, yawRad = 0, widthM, depthM, baseY, height, role = 'concrete', color = 0xd8d3c8, lod = 'macro' }) {
+   const hx = widthM * 0.5;
+   const hz = depthM * 0.5;
+-  // Local corners in CCW order on XZ plane
+-  const local = [
+-    [-hx, -hz],
+-    [hx, -hz],
+-    [hx, hz],
+-    [-hx, hz],
++  const poly = [
++    [-hx, baseY],
++    [hx, baseY],
++    [hx, baseY + height],
++    [-hx, baseY + height],
+   ];
+-  const poly = local.map(([lx, lz]) => [
+-    center[0] + axes[0][0] * lx + axes[1][0] * lz,
+-    center[1] + axes[0][1] * lx + axes[1][1] * lz,
+-  ]);
+-  // Ensure CCW winding for bakeSector
+-  if (signedArea2D(poly) < 0) poly.reverse();
+   return {
+     id,
+     role,
+-    lod,
++    color,
++    lod: lod === 'detail' ? 'detail' : 'macro',
++    origin: [center[0], center[1]],
++    yaw: yawRad,
+     poly,
+-    z: [baseY, baseY + height],
++    z: [-hz, hz],
+   };
+ }
+ 
+@@ -368,6 +365,7 @@ export function buildRoofSlabPart(roofSpec) {
+     baseY: roofSpec.baseY,
+     height: roofSpec.thicknessM,
+     role: roofSpec.role,
++    color: roofSpec.color ?? 0xdc6041,
+     lod: roofSpec.lod,
+   });
+ }
+-- 
+2.39.5
+

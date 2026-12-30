@@ -1,0 +1,87 @@
+From 0bdb203416bf7208c167db5bf9eb167edfa07b76 Mon Sep 17 00:00:00 2001
+From: H12 Verifier <h12-verifier@local>
+Date: Wed, 30 Dec 2026 04:47:36 +0000
+Subject: [PATCH 4/5] H12(4/5): add real Three.js r180 bakeSector and Raycaster
+ probe adapter
+
+---
+ .../real_three_adapter.mjs                    | 67 +++++++++++++++++++
+ 1 file changed, 67 insertions(+)
+ create mode 100644 tools/creative_h12_smart_combo/real_three_adapter.mjs
+
+diff --git a/tools/creative_h12_smart_combo/real_three_adapter.mjs b/tools/creative_h12_smart_combo/real_three_adapter.mjs
+new file mode 100644
+index 0000000..0d7410c
+--- /dev/null
++++ b/tools/creative_h12_smart_combo/real_three_adapter.mjs
+@@ -0,0 +1,67 @@
++// H12 Prerequisite — Real Vendored Three.js r180 Geometry & Raycaster Evidence Adapter
++// Consumes the repository's authoritative web/tw-buildings/city/bake.mjs (bakeSector) directly.
++// Requires Node invoked with: --experimental-loader ./tools/vw138_three_loader.mjs
++
++import * as THREE from 'three';
++import { bakeSector } from '../../web/tw-buildings/city/bake.mjs';
++
++export function bakeAndAuditCombo(parts, { keyColors = null, owner = 'h12_smart_combo' } = {}) {
++  const t0 = performance.now();
++  const baked = bakeSector(parts, { keyColors, owner });
++  const bakeMs = performance.now() - t0;
++
++  const geom = baked.geometry;
++  const attrs = ['position', 'normal', 'aCol', 'aUv', 'aSem'];
++  const attrAudit = {};
++  let allFinite = true;
++
++  for (const name of attrs) {
++    const attr = geom.getAttribute(name);
++    if (!attr) {
++      attrAudit[name] = { present: false, count: 0, finite: false };
++      allFinite = false;
++      continue;
++    }
++    let finite = true;
++    for (let i = 0; i < attr.array.length; i += 1) {
++      if (!Number.isFinite(attr.array[i])) {
++        finite = false;
++        allFinite = false;
++        break;
++      }
++    }
++    attrAudit[name] = { present: true, count: attr.count, itemSize: attr.itemSize, finite };
++  }
++
++  const indexCount = geom.index ? geom.index.count : 0;
++  const triangleCount = indexCount / 3;
++
++  return {
++    baked,
++    threeRevision: THREE.REVISION,
++    bakeMs: Number(bakeMs.toFixed(3)),
++    triangleCount,
++    vertexCount: geom.getAttribute('position')?.count || 0,
++    allFinite,
++    attrAudit,
++  };
++}
++
++// Fire a real THREE.Raycaster ray against baked DoubleSide mesh and return hit count & hit distances.
++export function raycastProbe(baked, originVec3, dirVec3) {
++  const mat = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide });
++  const mesh = new THREE.Mesh(baked.geometry, mat);
++  mesh.updateMatrixWorld(true);
++
++  const origin = new THREE.Vector3(originVec3[0], originVec3[1], originVec3[2]);
++  const dir = new THREE.Vector3(dirVec3[0], dirVec3[1], dirVec3[2]).normalize();
++  const raycaster = new THREE.Raycaster(origin, dir);
++  const hits = raycaster.intersectObject(mesh, false);
++
++  mat.dispose();
++  return {
++    hitCount: hits.length,
++    distances: hits.map((h) => Number(h.distance.toFixed(4))),
++    faceIndices: hits.map((h) => h.faceIndex),
++  };
++}
+-- 
+2.39.5
+

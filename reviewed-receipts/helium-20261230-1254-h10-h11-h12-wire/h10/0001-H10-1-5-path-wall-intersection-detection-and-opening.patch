@@ -1,0 +1,553 @@
+From 1c597cf6477b38476301a183e3d57b85810af088 Mon Sep 17 00:00:00 2001
+From: Vector World H10 Builder <builder@local>
+Date: Wed, 30 Dec 2026 04:46:48 +0000
+Subject: [PATCH 1/5] H10(1/5): path-wall intersection detection and opening
+ proposals
+
+---
+ .../path_wall_intersection.mjs                | 382 ++++++++++++++++++
+ .../path_wall_intersection.test.mjs           | 143 +++++++
+ 2 files changed, 525 insertions(+)
+ create mode 100644 tools/creative_corner_h10/path_wall_intersection.mjs
+ create mode 100644 tools/creative_corner_h10/path_wall_intersection.test.mjs
+
+diff --git a/tools/creative_corner_h10/path_wall_intersection.mjs b/tools/creative_corner_h10/path_wall_intersection.mjs
+new file mode 100644
+index 0000000..4501099
+--- /dev/null
++++ b/tools/creative_corner_h10/path_wall_intersection.mjs
+@@ -0,0 +1,382 @@
++// H10 (VW-177/653/617): Path-to-wall intersection detection and rectangular opening proposal.
++// Reuses the exact panel-local yaw transform & Liang-Barsky clip math from archived VW-177/653.
++// Non-orthogonal / arch requests explicitly return WAIT_INPUT (never faked with transparent texture).
++// Pure computation: never mutates the host wall record.
++
++export const EPS = 1e-6;
++export const HARD_MAX_COORD_ABS = 1_000_000;
++export const ARCH_COMPILER_STATUS = 'WAIT_INPUT:ARCH_COMPILER_UNSUPPORTED';
++export const DEFAULT_DOOR_HEIGHT_M = 2.05;
++export const DEFAULT_MIN_JAMB_M = 0.25;
++export const DEFAULT_MAX_FLOOR_DELTA_M = 0.25;
++
++function assertFinite(v, code) {
++  if (typeof v !== 'number' || !Number.isFinite(v) || Math.abs(v) > HARD_MAX_COORD_ABS) {
++    throw new Error(code);
++  }
++}
++
++/**
++ * Extract canonical wall frame from a real ManualPartTransactionPort record or plain part spec.
++ * Aligns with `actual-record-fixture.json` (`part.meta.{yawRad,widthM,depthM,height,baseY,origin}`).
++ */
++export function extractWallFrame(record) {
++  const part = record?.part ?? record;
++  if (!part || typeof part !== 'object') throw new Error('ERR_INVALID_WALL_RECORD');
++  const id = record?.id ?? part.id;
++  if (typeof id !== 'string' || id.length === 0) throw new Error('ERR_MISSING_WALL_ID');
++
++  const meta = part.meta ?? {};
++  const origin = Array.isArray(meta.origin) ? meta.origin : part.origin;
++  if (!Array.isArray(origin) || origin.length < 2) throw new Error('ERR_INVALID_WALL_ORIGIN');
++  const ox = origin[0];
++  const oz = origin[1];
++  assertFinite(ox, 'ERR_NON_FINITE_ORIGIN_X');
++  assertFinite(oz, 'ERR_NON_FINITE_ORIGIN_Z');
++
++  const widthM = meta.widthM ?? part.widthM;
++  const depthM = meta.depthM ?? part.depthM ?? (Array.isArray(part.z) ? part.z[1] - part.z[0] : undefined);
++  const heightM = meta.height ?? part.height;
++  const baseY = meta.baseY ?? part.baseY ?? 0;
++  const yawRad = meta.yawRad ?? part.yaw ?? part.yawRad ?? 0;
++
++  assertFinite(widthM, 'ERR_INVALID_WALL_WIDTH');
++  assertFinite(depthM, 'ERR_INVALID_WALL_DEPTH');
++  assertFinite(heightM, 'ERR_INVALID_WALL_HEIGHT');
++  assertFinite(baseY, 'ERR_INVALID_WALL_BASE_Y');
++  assertFinite(yawRad, 'ERR_INVALID_WALL_YAW');
++
++  if (widthM <= EPS || depthM <= EPS || heightM <= EPS) {
++    throw new Error('ERR_DEGENERATE_WALL_DIMENSIONS');
++  }
++
++  const zMin = Array.isArray(part.z) ? part.z[0] : -depthM / 2;
++  const zMax = Array.isArray(part.z) ? part.z[1] : depthM / 2;
++  assertFinite(zMin, 'ERR_INVALID_WALL_ZMIN');
++  assertFinite(zMax, 'ERR_INVALID_WALL_ZMAX');
++
++  return {
++    id,
++    sourceId: record?.sourceId ?? part.id ?? id,
++    version: record?.version ?? 1,
++    origin: [ox, oz],
++    yaw: yawRad,
++    widthM,
++    depthM: zMax - zMin,
++    zMin,
++    zMax,
++    heightM,
++    baseY,
++    role: part.role ?? 'concrete',
++    construction: meta.construction ?? 'solid',
++    color: typeof part.color === 'number' ? part.color : 0xa09c90,
++  };
++}
++
++/**
++ * Transform world XZ point into wall panel-local (u, w) coordinates:
++ *   world = origin + R(yaw) * (u, w)
++ *   where u in [-width/2, +width/2], w in [zMin, zMax].
++ * Matches Three.js Y-up right-handed rotation conventions (R(+yaw) rotates +X toward -Z).
++ */
++export function worldToPanelLocal(pt, frame) {
++  const dx = pt[0] - frame.origin[0];
++  const dz = pt[1] - frame.origin[1];
++  const co = Math.cos(frame.yaw);
++  const si = Math.sin(frame.yaw);
++  // world_x = ox + co*u + si*w, world_z = oz - si*u + co*w
++  // inverse: u = co*dx - si*dz, w = si*dx + co*dz
++  return [co * dx - si * dz, si * dx + co * dz];
++}
++
++export function panelLocalToWorld(u, w, frame) {
++  const co = Math.cos(frame.yaw);
++  const si = Math.sin(frame.yaw);
++  return [
++    frame.origin[0] + co * u + si * w,
++    frame.origin[1] - si * u + co * w,
++  ];
++}
++
++/**
++ * Liang-Barsky clip of 2D segment a->b against expanded wall footprint box:
++ *   u in [-halfW, +halfW], w in [wMin, wMax].
++ * Strictly rejects pure grazing/tangent contact where the segment never crosses interior depth.
++ */
++function clipSegmentToExpandedWallBox(a, b, halfW, wMin, wMax) {
++  let t0 = 0;
++  let t1 = 1;
++  const du = b[0] - a[0];
++  const dw = b[1] - a[1];
++
++  const checks = [
++    [-du, a[0] - (-halfW)],
++    [du, halfW - a[0]],
++    [-dw, a[1] - wMin],
++    [dw, wMax - a[1]],
++  ];
++
++  for (const [p, q] of checks) {
++    if (Math.abs(p) <= EPS) {
++      if (q < -EPS) return null;
++    } else {
++      const r = q / p;
++      if (p < 0) {
++        if (r > t1 + EPS) return null;
++        if (r > t0) t0 = r;
++      } else {
++        if (r < t0 - EPS) return null;
++        if (r < t1) t1 = r;
++      }
++    }
++  }
++
++  if (t1 - t0 <= EPS) return null;
++  const p0 = [a[0] + t0 * du, a[1] + t0 * dw];
++  const p1 = [a[0] + t1 * du, a[1] + t1 * dw];
++
++  // Must actually penetrate across the depth axis (reject grazing parallel tangent along wall face).
++  const minW = Math.min(p0[1], p1[1]);
++  const maxW = Math.max(p0[1], p1[1]);
++  if (minW >= wMax - EPS || maxW <= wMin + EPS) return null;
++
++  return {
++    t0,
++    t1,
++    u0: Math.min(p0[0], p1[0]),
++    u1: Math.max(p0[0], p1[0]),
++    w0: minW,
++    w1: maxW,
++    crossesInterior: (p0[1] - (wMin + wMax) / 2) * (p1[1] - (wMin + wMax) / 2) <= EPS,
++  };
++}
++
++function mergeIntervals(intervals) {
++  if (intervals.length <= 1) return intervals.slice();
++  const sorted = intervals.slice().sort((a, b) => a[0] - b[0]);
++  const merged = [sorted[0].slice()];
++  for (let i = 1; i < sorted.length; i++) {
++    const cur = sorted[i];
++    const prev = merged[merged.length - 1];
++    if (cur[0] <= prev[1] + EPS) {
++      prev[1] = Math.max(prev[1], cur[1]);
++    } else {
++      merged.push(cur.slice());
++    }
++  }
++  return merged;
++}
++
++/**
++ * Validate path spec: polyline of >= 2 XZ points, positive widthM, finite baseY.
++ */
++export function validatePathSpec(pathSpec) {
++  if (!pathSpec || typeof pathSpec !== 'object') {
++    return { ok: false, reason: 'ERR_INVALID_PATH_SPEC' };
++  }
++  const pts = pathSpec.points;
++  if (!Array.isArray(pts) || pts.length < 2) {
++    return { ok: false, reason: 'ERR_PATH_REQUIRES_AT_LEAST_2_POINTS' };
++  }
++  for (const p of pts) {
++    if (!Array.isArray(p) || p.length < 2) return { ok: false, reason: 'ERR_INVALID_PATH_POINT' };
++    try {
++      assertFinite(p[0], 'ERR_NON_FINITE_PATH_X');
++      assertFinite(p[1], 'ERR_NON_FINITE_PATH_Z');
++    } catch (e) {
++      return { ok: false, reason: e.message };
++    }
++  }
++  const pathWidth = pathSpec.widthM ?? 1.0;
++  const pathBaseY = pathSpec.baseY ?? 0;
++  const doorHeight = pathSpec.doorHeightM ?? DEFAULT_DOOR_HEIGHT_M;
++  try {
++    assertFinite(pathWidth, 'ERR_INVALID_PATH_WIDTH');
++    assertFinite(pathBaseY, 'ERR_INVALID_PATH_BASE_Y');
++    assertFinite(doorHeight, 'ERR_INVALID_DOOR_HEIGHT');
++  } catch (e) {
++    return { ok: false, reason: e.message };
++  }
++  if (pathWidth <= EPS) return { ok: false, reason: 'ERR_NON_POSITIVE_PATH_WIDTH' };
++  if (doorHeight <= EPS) return { ok: false, reason: 'ERR_NON_POSITIVE_DOOR_HEIGHT' };
++
++  let totalLen = 0;
++  for (let i = 1; i < pts.length; i++) {
++    totalLen += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
++  }
++  if (totalLen <= EPS) return { ok: false, reason: 'ERR_ZERO_LENGTH_PATH' };
++
++  return {
++    ok: true,
++    points: pts,
++    widthM: pathWidth,
++    baseY: pathBaseY,
++    doorHeightM: doorHeight,
++    shape: pathSpec.shape ?? 'rect',
++    keepSolidWall: Boolean(pathSpec.keepSolidWall),
++    minJambM: typeof pathSpec.minJambM === 'number' && pathSpec.minJambM >= 0 ? pathSpec.minJambM : DEFAULT_MIN_JAMB_M,
++    maxFloorDeltaM: typeof pathSpec.maxFloorDeltaM === 'number' && pathSpec.maxFloorDeltaM >= 0 ? pathSpec.maxFloorDeltaM : DEFAULT_MAX_FLOOR_DELTA_M,
++  };
++}
++
++/**
++ * Detect intersections between a drawn path and a single wall record.
++ * Returns { status, hostId, proposals, rejectedReasons }.
++ */
++export function detectPathWallOpenings(pathSpec, wallRecord) {
++  const validPath = validatePathSpec(pathSpec);
++  if (!validPath.ok) {
++    return { status: 'REJECTED', hostId: wallRecord?.id ?? null, proposals: [], rejectedReasons: [validPath.reason] };
++  }
++
++  let frame;
++  try {
++    frame = extractWallFrame(wallRecord);
++  } catch (e) {
++    return { status: 'REJECTED', hostId: wallRecord?.id ?? null, proposals: [], rejectedReasons: [e.message] };
++  }
++
++  if (validPath.shape === 'arch' || validPath.shape === 'curved') {
++    return {
++      status: ARCH_COMPILER_STATUS,
++      hostId: frame.id,
++      proposals: [],
++      rejectedReasons: [ARCH_COMPILER_STATUS],
++    };
++  }
++
++  if (validPath.keepSolidWall) {
++    return {
++      status: 'KEPT_SOLID_BY_PLAYER',
++      hostId: frame.id,
++      proposals: [],
++      rejectedReasons: [],
++      frame,
++    };
++  }
++
++  // Floor height / baseY check (prevents cross-floor false doorway cuts).
++  const floorDelta = Math.abs(validPath.baseY - frame.baseY);
++  if (floorDelta > validPath.maxFloorDeltaM) {
++    return {
++      status: 'NO_HIT',
++      hostId: frame.id,
++      proposals: [],
++      rejectedReasons: [`FLOOR_HEIGHT_MISMATCH:${floorDelta.toFixed(3)}m`],
++      frame,
++    };
++  }
++
++  const halfW = frame.widthM / 2;
++  const halfPathW = validPath.widthM / 2;
++  const rawSpans = [];
++  const rejectedReasons = [];
++
++  for (let i = 1; i < validPath.points.length; i++) {
++    const a = worldToPanelLocal(validPath.points[i - 1], frame);
++    const b = worldToPanelLocal(validPath.points[i], frame);
++    const clip = clipSegmentToExpandedWallBox(a, b, halfW, frame.zMin - EPS, frame.zMax + EPS);
++    if (!clip) continue;
++
++    // Require actual traversal across the wall plane (not just touching one exterior face).
++    const entersWall = clip.crossesInterior || (clip.w1 - clip.w0) > frame.depthM * 0.5;
++    if (!entersWall) {
++      rejectedReasons.push('GRAZING_CONTACT_IGNORED');
++      continue;
++    }
++
++    // Center u interval expanded by halfPathW along wall tangent.
++    const centerU = (clip.u0 + clip.u1) / 2;
++    const segSpanHalf = Math.max((clip.u1 - clip.u0) / 2, halfPathW);
++    rawSpans.push([centerU - segSpanHalf, centerU + segSpanHalf]);
++  }
++
++  if (rawSpans.length === 0) {
++    return {
++      status: 'NO_HIT',
++      hostId: frame.id,
++      proposals: [],
++      rejectedReasons: rejectedReasons.length ? rejectedReasons : ['NO_PATH_WALL_INTERSECTION'],
++      frame,
++    };
++  }
++
++  const merged = mergeIntervals(rawSpans);
++  const proposals = [];
++
++  for (let idx = 0; idx < merged.length; idx++) {
++    const [rawU0, rawU1] = merged[idx];
++    const minU = -halfW + validPath.minJambM;
++    const maxU = halfW - validPath.minJambM;
++    if (maxU - minU <= EPS) {
++      rejectedReasons.push('WALL_TOO_NARROW_FOR_DOORWAY');
++      continue;
++    }
++
++    const u0 = Math.max(rawU0, minU);
++    const u1 = Math.min(rawU1, maxU);
++    if (u1 - u0 < Math.min(0.4, validPath.widthM * 0.5)) {
++      rejectedReasons.push('OPENING_SPAN_TOO_NARROW_AFTER_JAMB_CLAMP');
++      continue;
++    }
++
++    const lintelClearance = 0.2;
++    const maxDoorH = frame.heightM - lintelClearance;
++    if (maxDoorH < 0.8) {
++      rejectedReasons.push('WALL_TOO_SHORT_FOR_DOORWAY');
++      continue;
++    }
++    const v0 = 0;
++    const v1 = Math.min(validPath.doorHeightM, maxDoorH);
++
++    proposals.push({
++      id: `${frame.id}:auto_door_${idx}`,
++      hostId: frame.id,
++      hostVersion: frame.version,
++      kind: 'doorway',
++      shape: 'rect',
++      u0,
++      u1,
++      v0,
++      v1,
++      widthM: u1 - u0,
++      heightM: v1 - v0,
++      baseY: frame.baseY,
++      source: 'path-intersection',
++    });
++  }
++
++  return {
++    status: proposals.length > 0 ? 'HIT' : 'REJECTED',
++    hostId: frame.id,
++    proposals,
++    rejectedReasons,
++    frame,
++  };
++}
++
++/**
++ * Scan multiple wall records for path intersections. Never touches non-intersecting siblings.
++ */
++export function scanPathAgainstWalls(pathSpec, wallRecords) {
++  if (!Array.isArray(wallRecords)) throw new Error('ERR_WALL_LIST_REQUIRED');
++  const hits = [];
++  const untouchedIds = [];
++  const waitInput = [];
++  const rejected = [];
++
++  for (const rec of wallRecords) {
++    const res = detectPathWallOpenings(pathSpec, rec);
++    if (res.status === 'HIT') hits.push(res);
++    else if (res.status === ARCH_COMPILER_STATUS) waitInput.push(res);
++    else if (res.status === 'REJECTED') rejected.push(res);
++    else untouchedIds.push(rec?.id ?? rec?.part?.id ?? null);
++  }
++
++  return {
++    hits,
++    untouchedIds,
++    waitInput,
++    rejected,
++  };
++}
+diff --git a/tools/creative_corner_h10/path_wall_intersection.test.mjs b/tools/creative_corner_h10/path_wall_intersection.test.mjs
+new file mode 100644
+index 0000000..f629cbb
+--- /dev/null
++++ b/tools/creative_corner_h10/path_wall_intersection.test.mjs
+@@ -0,0 +1,143 @@
++import assert from 'node:assert/strict';
++import {
++  ARCH_COMPILER_STATUS,
++  detectPathWallOpenings,
++  extractWallFrame,
++  scanPathAgainstWalls,
++  worldToPanelLocal,
++  panelLocalToWorld,
++} from './path_wall_intersection.mjs';
++
++const makeWall = (overrides = {}) => ({
++  id: 'wall/a',
++  sourceId: 'wall/a',
++  version: 1,
++  part: {
++    id: 'wall/a',
++    role: 'concrete',
++    color: 0xa09c90,
++    z: [-0.2, 0.2],
++    origin: [0, 0],
++    yaw: 0,
++    meta: {
++      origin: [0, 0],
++      yawRad: 0,
++      widthM: 4.0,
++      depthM: 0.4,
++      height: 3.0,
++      baseY: 0,
++      construction: 'solid',
++    },
++    ...(overrides.part ?? {}),
++  },
++  ...overrides,
++});
++
++// Roundtrip local<->world with rotation
++{
++  const wall = makeWall({ part: { meta: { origin: [3, -2], yawRad: 0.43, widthM: 4, depthM: 0.4, height: 3, baseY: 0 } } });
++  const frame = extractWallFrame(wall);
++  const w = [3.7, -1.4];
++  const loc = worldToPanelLocal(w, frame);
++  const back = panelLocalToWorld(loc[0], loc[1], frame);
++  assert.ok(Math.hypot(back[0] - w[0], back[1] - w[1]) < 1e-9);
++}
++
++// Positive 1: Orthogonal path crosses center of wall
++{
++  const wall = makeWall();
++  const res = detectPathWallOpenings({ points: [[0, -3], [0, 3]], widthM: 1.0, baseY: 0 }, wall);
++  assert.equal(res.status, 'HIT');
++  assert.equal(res.proposals.length, 1);
++  assert.ok(Math.abs(res.proposals[0].u0 + 0.5) < 1e-6);
++  assert.ok(Math.abs(res.proposals[0].u1 - 0.5) < 1e-6);
++  assert.equal(res.proposals[0].v0, 0);
++  assert.ok(res.proposals[0].v1 > 1.8 && res.proposals[0].v1 <= 2.8);
++}
++
++// Positive 2: Rotated wall (yaw = 0.43 rad) crossed perpendicular to its face
++{
++  const yaw = 0.43;
++  const wall = makeWall({ part: { origin: [2, 1], yaw, meta: { origin: [2, 1], yawRad: yaw, widthM: 4, depthM: 0.4, height: 3, baseY: 0 } } });
++  const frame = extractWallFrame(wall);
++  const p0 = panelLocalToWorld(0.4, -2.5, frame);
++  const p1 = panelLocalToWorld(0.4, 2.5, frame);
++  const res = detectPathWallOpenings({ points: [p0, p1], widthM: 1.2, baseY: 0 }, wall);
++  assert.equal(res.status, 'HIT');
++  assert.equal(res.proposals.length, 1);
++  assert.ok(Math.abs((res.proposals[0].u0 + res.proposals[0].u1) / 2 - 0.4) < 1e-5);
++}
++
++// Positive 3: Player explicit opt-out keepSolidWall
++{
++  const wall = makeWall();
++  const res = detectPathWallOpenings({ points: [[0, -3], [0, 3]], widthM: 1.0, baseY: 0, keepSolidWall: true }, wall);
++  assert.equal(res.status, 'KEPT_SOLID_BY_PLAYER');
++  assert.equal(res.proposals.length, 0);
++}
++
++// Positive 4: Multiple disjoint crossings yield 2 proposals
++{
++  const wall = makeWall({ part: { meta: { origin: [0, 0], yawRad: 0, widthM: 8, depthM: 0.4, height: 3, baseY: 0 } } });
++  const res = detectPathWallOpenings({
++    points: [[-2, -2], [-2, 2], [2, 2], [2, -2]],
++    widthM: 1.0,
++    baseY: 0,
++  }, wall);
++  assert.equal(res.status, 'HIT');
++  assert.equal(res.proposals.length, 2);
++}
++
++// Negative 1: 50m far wall must NOT trigger doorway
++{
++  const wall = makeWall({ part: { origin: [50, 0], meta: { origin: [50, 0], yawRad: 0, widthM: 4, depthM: 0.4, height: 3, baseY: 0 } } });
++  const res = detectPathWallOpenings({ points: [[0, -3], [0, 3]], widthM: 1.0, baseY: 0 }, wall);
++  assert.equal(res.status, 'NO_HIT');
++}
++
++// Negative 2: Grazing tangent along exterior face ignored
++{
++  const wall = makeWall();
++  const res = detectPathWallOpenings({ points: [[-3, 0.2], [3, 0.2]], widthM: 1.0, baseY: 0 }, wall);
++  assert.equal(res.status, 'NO_HIT');
++}
++
++// Negative 3: Cross-floor height mismatch (baseY=3 vs path baseY=0)
++{
++  const wall = makeWall({ part: { meta: { origin: [0, 0], yawRad: 0, widthM: 4, depthM: 0.4, height: 3, baseY: 3.0 } } });
++  const res = detectPathWallOpenings({ points: [[0, -3], [0, 3]], widthM: 1.0, baseY: 0 }, wall);
++  assert.equal(res.status, 'NO_HIT');
++  assert.ok(res.rejectedReasons[0].startsWith('FLOOR_HEIGHT_MISMATCH'));
++}
++
++// Negative 4: Arch request returns explicit WAIT_INPUT
++{
++  const wall = makeWall();
++  const res = detectPathWallOpenings({ points: [[0, -3], [0, 3]], widthM: 1.0, baseY: 0, shape: 'arch' }, wall);
++  assert.equal(res.status, ARCH_COMPILER_STATUS);
++}
++
++// Negative 5: Invalid NaN path point rejected
++{
++  const wall = makeWall();
++  const res = detectPathWallOpenings({ points: [[NaN, -3], [0, 3]], widthM: 1.0, baseY: 0 }, wall);
++  assert.equal(res.status, 'REJECTED');
++}
++
++// Negative 6: Zero-length path rejected
++{
++  const wall = makeWall();
++  const res = detectPathWallOpenings({ points: [[0, 0], [0, 0]], widthM: 1.0, baseY: 0 }, wall);
++  assert.equal(res.status, 'REJECTED');
++}
++
++// Scan leaves non-intersecting siblings untouched
++{
++  const host = makeWall();
++  const far = makeWall({ id: 'wall/far', sourceId: 'wall/far', part: { id: 'wall/far', origin: [20, 0], meta: { origin: [20, 0], yawRad: 0, widthM: 4, depthM: 0.4, height: 3, baseY: 0 } } });
++  const scan = scanPathAgainstWalls({ points: [[0, -3], [0, 3]], widthM: 1.0, baseY: 0 }, [host, far]);
++  assert.equal(scan.hits.length, 1);
++  assert.deepEqual(scan.untouchedIds, ['wall/far']);
++}
++
++console.log('path_wall_intersection.test.mjs: PASS (4 pos + 6 neg + roundtrip + scan)');
+-- 
+2.39.5
+

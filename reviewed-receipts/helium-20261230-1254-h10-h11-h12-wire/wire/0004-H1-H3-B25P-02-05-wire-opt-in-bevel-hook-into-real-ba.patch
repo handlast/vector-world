@@ -1,0 +1,44 @@
+From 2e307d0662723aa51df4e2e7d0dbf693f6727adc Mon Sep 17 00:00:00 2001
+From: Gemini B33-WIRE <xingceshenglun@dotmail.com>
+Date: Wed, 30 Dec 2026 04:48:11 +0000
+Subject: [PATCH 4/5] H1/H3/B25P-02~05: wire opt-in bevel hook into real
+ bakeCreativeParts consumer
+
+---
+ tools/creative_corner/creative_material_consumer.mjs | 6 ++++--
+ 1 file changed, 4 insertions(+), 2 deletions(-)
+
+diff --git a/tools/creative_corner/creative_material_consumer.mjs b/tools/creative_corner/creative_material_consumer.mjs
+index 898ff7a..0027183 100644
+--- a/tools/creative_corner/creative_material_consumer.mjs
++++ b/tools/creative_corner/creative_material_consumer.mjs
+@@ -5,6 +5,7 @@ import {deriveFramedPanelFamily,MATERIAL_CONSTRUCTION_PRESETS as P} from './fram
+ import {manualTiltFrame} from './manual_tilt.mjs';
+ import {validateManualPartState} from '../../research/vw_636/manualPartTransaction.mjs';
+ import {bakeSector} from '../../web/tw-buildings/city/bake.mjs';
++import {applyOptInBevelToBaked} from './bevel_consumer_adapter.mjs';
+ 
+ export const CONSTRUCTION_LABELS=Object.freeze({solid:'实体／整板',slats:'木条／竖栏',runningBond:'错缝砌块',precast:'预制板',thinRibs:'薄肋条',openFrame:'透空框架',glazedFrame:'边框＋面板'});
+ export const MAX_PARENT_CHILDREN=256,MAX_BOARD_CHILDREN=1024;
+@@ -51,7 +52,7 @@ export function deriveCreativeParts(part){
+  * 1=creative-only glass alpha material. Only set groups if glass present, to
+  * keep old single-material meshes exact for existing solid geometry.
+  */
+-export function bakeCreativeParts(parts,{owner='corner',legacyManualUv=false}={}){
++export function bakeCreativeParts(parts,{owner='corner',legacyManualUv=false,bevel=null}={}){
+   const children=[],counts=new Map();
+   for(const part of parts){const c=deriveCreativeParts(part);if(children.length+c.length>MAX_BOARD_CHILDREN)throw Error('CREATIVE_BOARD_CHILD_BUDGET');counts.set(part.id,c.length);children.push(...c);}
+   const baked=bakeSector(children.map(c=>c.part),{owner,legacyManualUv}),lookup=new Map(children.map(c=>[c.childId,c]));
+@@ -67,7 +68,8 @@ export function bakeCreativeParts(parts,{owner='corner',legacyManualUv=false}={}
+     if(last!==-1)g.addGroup(start,g.drawRange.count-start,last);
+   }
+   baked.geometry.setAttribute('color',baked.geometry.attributes.aCol);
+-  return {...baked,memberAt,childAt,children,counts,hasGlass,totalChildren:children.length};
++  const result={...baked,memberAt,childAt,children,counts,hasGlass,totalChildren:children.length};
++  return bevel?applyOptInBevelToBaked(result,bevel):result;
+ }
+ export function validateCreativeCandidate(part,currentBake){
+   const count=deriveCreativeParts(part).length;
+-- 
+2.39.5
+

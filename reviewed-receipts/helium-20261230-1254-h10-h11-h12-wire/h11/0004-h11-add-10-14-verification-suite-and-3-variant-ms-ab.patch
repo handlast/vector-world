@@ -1,0 +1,503 @@
+From b4ce66ad3b43a2f143e34922b34ddc7452bc32de Mon Sep 17 00:00:00 2001
+From: Vector World H11 Agent <agent@vector-world.local>
+Date: Wed, 30 Dec 2026 04:47:44 +0000
+Subject: [PATCH 4/6] h11: add 10+14 verification suite and 3-variant ms
+ ablation study
+
+---
+ tools/creative_corner_h11/h11_roof_test.mjs | 483 ++++++++++++++++++++
+ 1 file changed, 483 insertions(+)
+ create mode 100644 tools/creative_corner_h11/h11_roof_test.mjs
+
+diff --git a/tools/creative_corner_h11/h11_roof_test.mjs b/tools/creative_corner_h11/h11_roof_test.mjs
+new file mode 100644
+index 0000000..79e6da0
+--- /dev/null
++++ b/tools/creative_corner_h11/h11_roof_test.mjs
+@@ -0,0 +1,483 @@
++// H11 Verification & Ablation Suite (vector-world-proof 6-step gate)
++// Run with:
++//   node --loader ./tools/vw138_three_loader.mjs ./tools/creative_corner_h11/h11_roof_test.mjs
++import assert from 'node:assert/strict';
++import {
++  validateLegacyManualSpec,
++  validateRoofSourceSpec,
++  estimateRoofBudget,
++  deserializeLedgerSnapshot,
++} from './roof_source_contract.mjs';
++import {
++  detectLegacyWallLoop,
++  detectWallLoop2D,
++  evaluateWallRoofJunction,
++} from './roof_junction_analyzer.mjs';
++import { RoofTransactionPort } from './roof_transaction_port.mjs';
++
++function makeRectWalls({
++  southDropM = 0,
++  floorIndex = 0,
++  yawRad = 0,
++  spanX = 4.0,
++  spanZ = 3.0,
++  thickM = 0.2,
++  wallHeight = 2.4,
++  baseY = 0.18,
++  material = 'plaster',
++  openings = [],
++} = {}) {
++  const c = Math.cos(yawRad);
++  const s = Math.sin(yawRad);
++  const rot = (x, z) => [x * c - z * s, x * s + z * c];
++
++  return [
++    {
++      id: 'wall_n',
++      floorIndex,
++      origin: rot(0, -spanZ * 0.5),
++      widthM: spanX,
++      depthM: thickM,
++      height: wallHeight,
++      baseY,
++      yawRad,
++      role: 'concrete',
++      material,
++      openings: [],
++    },
++    {
++      id: 'wall_e',
++      floorIndex,
++      origin: rot(spanX * 0.5, 0),
++      widthM: thickM,
++      depthM: spanZ,
++      height: wallHeight,
++      baseY,
++      yawRad,
++      role: 'concrete',
++      material,
++      openings: [],
++    },
++    {
++      id: 'wall_s',
++      floorIndex,
++      origin: rot(0, spanZ * 0.5),
++      widthM: spanX,
++      depthM: thickM,
++      height: Number((wallHeight - southDropM).toFixed(4)),
++      baseY,
++      yawRad,
++      role: 'concrete',
++      material,
++      openings: openings.length ? openings : [{ id: 'win_1', type: 'window', widthM: 1.0, heightM: 0.8 }],
++    },
++    {
++      id: 'wall_w',
++      floorIndex,
++      origin: rot(-spanX * 0.5, 0),
++      widthM: thickM,
++      depthM: spanZ,
++      height: wallHeight,
++      baseY,
++      yawRad,
++      role: 'concrete',
++      material,
++      openings: [],
++    },
++  ];
++}
++
++function makeLShapeWalls() {
++  // 6-wall orthogonal L footprint on floor 0, all uniform height 2.4m
++  return [
++    { id: 'l1', floorIndex: 0, origin: [2, 0], widthM: 4, depthM: 0.2, height: 2.4, baseY: 0.18, yawRad: 0 },
++    { id: 'l2', floorIndex: 0, origin: [4, 2], widthM: 0.2, depthM: 4, height: 2.4, baseY: 0.18, yawRad: 0 },
++    { id: 'l3', floorIndex: 0, origin: [3, 4], widthM: 2, depthM: 0.2, height: 2.4, baseY: 0.18, yawRad: 0 },
++    { id: 'l4', floorIndex: 0, origin: [2, 3], widthM: 0.2, depthM: 2, height: 2.4, baseY: 0.18, yawRad: 0 },
++    { id: 'l5', floorIndex: 0, origin: [1, 2], widthM: 2, depthM: 0.2, height: 2.4, baseY: 0.18, yawRad: 0 },
++    { id: 'l6', floorIndex: 0, origin: [0, 1], widthM: 0.2, depthM: 2, height: 2.4, baseY: 0.18, yawRad: 0 },
++  ];
++}
++
++const results = [];
++const suiteStart = performance.now();
++
++function runCase(kind, id, name, fn) {
++  const t0 = performance.now();
++  try {
++    const detail = fn();
++    const ms = Number((performance.now() - t0).toFixed(3));
++    results.push({ kind, id, name, status: 'PASS', ms, detail: detail ?? null });
++  } catch (err) {
++    const ms = Number((performance.now() - t0).toFixed(3));
++    results.push({ kind, id, name, status: 'FAIL', ms, error: err.message });
++  }
++}
++
++function expectThrows(fn, expectedSubstr) {
++  let caught = null;
++  try {
++    fn();
++  } catch (e) {
++    caught = e;
++  }
++  assert.ok(caught, `Expected error containing "${expectedSubstr}", but succeeded`);
++  assert.ok(
++    caught.message.includes(expectedSubstr),
++    `Expected error containing "${expectedSubstr}", got "${caught.message}"`,
++  );
++  return caught.message;
++}
++
++// ======================= POSITIVE TESTS (10) =======================
++
++runCase('POS', 'P01', 'fc4a9dd 0m flush 4x3 enclosure: 2D loop closed & 3D raycast all 0m gap', () => {
++  const walls = makeRectWalls({ southDropM: 0 });
++  const port = new RoofTransactionPort({ initialWalls: walls });
++  const commit = port.commitCreateRoofFromWalls({
++    roofId: 'roof_01',
++    wallIds: walls.map((w) => w.id),
++    style: 'flat',
++  });
++  assert.equal(commit.preview.loop.isClosed2D, true);
++  assert.equal(commit.preview.loop.hasUniformWallTops, true);
++  assert.equal(commit.preview.junction.junctionStatus, 'FLUSH');
++  assert.equal(commit.preview.junction.maxGapM, 0);
++  assert.equal(commit.preview.junction.roofTriCount, 12);
++  return {
++    status: commit.preview.junction.junctionStatus,
++    maxGapM: commit.preview.junction.maxGapM,
++    roofTriCount: commit.preview.junction.roofTriCount,
++    raycastMs: commit.preview.junction.raycastTimeMs,
++  };
++});
++
++runCase('POS', 'P02', 'fc4a9dd 0.4m south drop in free_roof mode preserves intentional gap', () => {
++  const walls = makeRectWalls({ southDropM: 0.4 });
++  const port = new RoofTransactionPort({ initialWalls: walls });
++  const commit = port.commitCreateRoofFromWalls({
++    roofId: 'roof_gap_04',
++    wallIds: walls.map((w) => w.id),
++    style: 'flat',
++    attachmentMode: 'free_roof',
++  });
++  const south = commit.preview.junction.walls.find((w) => w.wallId === 'wall_s');
++  const north = commit.preview.junction.walls.find((w) => w.wallId === 'wall_n');
++  assert.equal(commit.preview.loop.isClosed2D, true);
++  assert.equal(commit.preview.loop.hasUniformWallTops, false);
++  assert.equal(commit.preview.junction.junctionStatus, 'GAP_DETECTED');
++  assert.equal(south.gapM, 0.4);
++  assert.equal(north.gapM, 0);
++  assert.equal(port.getWall('wall_s').height, 2.0); // untouched!
++  return { southGapM: south.gapM, northGapM: north.gapM, southHeightPreserved: port.getWall('wall_s').height };
++});
++
++runCase('POS', 'P03', 'fc4a9dd 0.84m & 0.86m south drops both expose exact 3D gap (no 0.85 cliff)', () => {
++  const w84 = makeRectWalls({ southDropM: 0.84 });
++  const w86 = makeRectWalls({ southDropM: 0.86 });
++  const l84 = detectWallLoop2D(w84);
++  const l86 = detectWallLoop2D(w86);
++  assert.equal(l84.isClosed2D, true);
++  assert.equal(l86.isClosed2D, true);
++  assert.equal(l84.hasUniformWallTops, false);
++  assert.equal(l86.hasUniformWallTops, false);
++  assert.equal(l84.elevationDeltaM, 0.84);
++  assert.equal(l86.elevationDeltaM, 0.86);
++
++  const spec84 = validateRoofSourceSpec({
++    id: 'r84', origin: l84.center, baseY: l84.eaveY, spanX: l84.spanX, spanZ: l84.spanZ, wallIds: l84.wallIds,
++  });
++  const spec86 = validateRoofSourceSpec({
++    id: 'r86', origin: l86.center, baseY: l86.eaveY, spanX: l86.spanX, spanZ: l86.spanZ, wallIds: l86.wallIds,
++  });
++  const j84 = evaluateWallRoofJunction(w84, spec84);
++  const j86 = evaluateWallRoofJunction(w86, spec86);
++  assert.equal(j84.walls.find((x) => x.wallId === 'wall_s').gapM, 0.84);
++  assert.equal(j86.walls.find((x) => x.wallId === 'wall_s').gapM, 0.86);
++  return { gap84: 0.84, gap86: 0.86, legacy84Loops: detectLegacyWallLoop(w84).loops, legacy86Code: detectLegacyWallLoop(w86).code };
++});
++
++runCase('POS', 'P04', 'Explicit attach_wall_top fills only south wall and preserves material/thickness/openings', () => {
++  const walls = makeRectWalls({ southDropM: 0.4, material: 'wood_timber' });
++  const port = new RoofTransactionPort({ initialWalls: walls });
++  port.commitCreateRoofFromWalls({
++    roofId: 'roof_optin',
++    wallIds: walls.map((w) => w.id),
++    style: 'flat',
++    attachmentMode: 'free_roof',
++  });
++  assert.equal(port.getWall('wall_s').height, 2.0);
++  const sw = port.commitSwitchAttachmentMode({
++    roofId: 'roof_optin',
++    mode: 'attach_wall_top',
++    attachedWallIds: ['wall_s'],
++  });
++  assert.equal(sw.preview.wallDeltas.length, 1);
++  assert.equal(sw.preview.wallDeltas[0].wallId, 'wall_s');
++  assert.equal(sw.preview.wallDeltas[0].action, 'fill_to_roof_soffit');
++  const updatedSouth = port.getWall('wall_s');
++  assert.equal(updatedSouth.height, 2.4);
++  assert.equal(updatedSouth.material, 'wood_timber');
++  assert.equal(updatedSouth.depthM, 0.2);
++  assert.equal(updatedSouth.openings.length, 1);
++  assert.equal(updatedSouth.openings[0].id, 'win_1');
++  return { delta: sw.preview.wallDeltas[0], openingsPreserved: updatedSouth.openings.length };
++});
++
++runCase('POS', 'P05', 'Undo & redo restore exact wall heights, attachment mode, and revision', () => {
++  const walls = makeRectWalls({ southDropM: 0.4 });
++  const port = new RoofTransactionPort({ initialWalls: walls });
++  port.commitCreateRoofFromWalls({ roofId: 'r_undo', wallIds: walls.map((w) => w.id), attachmentMode: 'free_roof' });
++  const revAfterCreate = port.revision;
++  port.commitSwitchAttachmentMode({ roofId: 'r_undo', mode: 'attach_wall_top' });
++  assert.equal(port.getWall('wall_s').height, 2.4);
++  assert.equal(port.undo(), true);
++  assert.equal(port.revision, revAfterCreate);
++  assert.equal(port.getWall('wall_s').height, 2.0);
++  assert.equal(port.getRoof('r_undo').attachmentMode, 'free_roof');
++  assert.equal(port.redo(), true);
++  assert.equal(port.getWall('wall_s').height, 2.4);
++  assert.equal(port.getRoof('r_undo').attachmentMode, 'attach_wall_top');
++  return { revAfterCreate, revAfterRedo: port.revision };
++});
++
++runCase('POS', 'P06', 'Three.js r180 raycast picking returns authoritative roof ledger ID & normal', () => {
++  const walls = makeRectWalls({ southDropM: 0 });
++  const port = new RoofTransactionPort({ initialWalls: walls });
++  port.commitCreateRoofFromWalls({ roofId: 'roof_pick_target', wallIds: walls.map((w) => w.id) });
++  const hit = port.pickRoofAtRay([0, 5.0, 0], [0, -1, 0]);
++  assert.ok(hit, 'Expected roof hit');
++  assert.equal(hit.id, 'roof_pick_target');
++  assert.equal(hit.kind, 'roof');
++  assert.ok(Math.abs(hit.hitPoint[1] - (2.58 + 0.16)) < 1e-2);
++  const miss = port.pickRoofAtRay([10, 5.0, 10], [0, -1, 0]);
++  assert.equal(miss, null);
++  return { hitId: hit.id, hitY: hit.hitPoint[1], normal: hit.normal };
++});
++
++runCase('POS', 'P07', 'Rotated 6x12 and 6x6 rectangles preserve exact footprint & eave area', () => {
++  for (const [sx, sz, yawDeg] of [[6, 12, 37], [6, 6, 45], [4, 3, 90]]) {
++    const yawRad = yawDeg * Math.PI / 180;
++    const walls = makeRectWalls({ spanX: sx, spanZ: sz, yawRad });
++    const loop = detectWallLoop2D(walls);
++    assert.equal(loop.isClosed2D, true);
++    assert.ok(Math.abs(loop.footprintAreaM2 - sx * sz) < 0.05, `${sx}x${sz}@${yawDeg} area=${loop.footprintAreaM2}`);
++    assert.ok(Math.abs(loop.eaveAreaM2 - sx * sz) < 0.05);
++  }
++  return { tested: ['6x12@37deg', '6x6@45deg', '4x3@90deg'] };
++});
++
++runCase('POS', 'P08', 'Save/load JSON roundtrip preserves roof metadata & verifies SHA256 checksum', () => {
++  const walls = makeRectWalls({ southDropM: 0.4 });
++  const port = new RoofTransactionPort({ initialWalls: walls });
++  port.commitCreateRoofFromWalls({
++    roofId: 'roof_persist',
++    wallIds: walls.map((w) => w.id),
++    attachmentMode: 'free_roof',
++    overhangM: 0.45,
++  });
++  const json = port.exportSnapshot();
++  const port2 = new RoofTransactionPort();
++  const loaded = port2.importSnapshot(json);
++  assert.equal(port2.listRoofs().length, 1);
++  assert.equal(port2.getRoof('roof_persist').overhangM, 0.45);
++  assert.equal(port2.getRoof('roof_persist').attachmentMode, 'free_roof');
++  assert.equal(port2.getWall('wall_s').height, 2.0);
++  return { checksumPrefix: loaded.checksum.slice(0, 16), bytes: json.length };
++});
++
++runCase('POS', 'P09', 'Orthogonal 6-wall L-shape detected cleanly & flags sloped roof as WAIT_INPUT', () => {
++  const walls = makeLShapeWalls();
++  const loop = detectWallLoop2D(walls);
++  assert.equal(loop.isClosed2D, true);
++  assert.equal(loop.footprintKind, 'l_shape');
++  assert.equal(loop.wallCount, 6);
++  const spec = validateRoofSourceSpec({
++    id: 'l_roof', origin: loop.center, baseY: loop.eaveY, spanX: loop.spanX, spanZ: loop.spanZ,
++    footprintKind: 'l_shape', style: 'gable', pitchDeg: 28, wallIds: loop.wallIds,
++  });
++  assert.equal(spec.compilerBoundary, 'SLOPED_ROOF_VISUAL_WAIT_INPUT');
++  return { footprintKind: loop.footprintKind, areaM2: loop.footprintAreaM2, boundary: spec.compilerBoundary };
++});
++
++runCase('POS', 'P10', 'Unified roof budget estimator returns deterministic tri & part counts', () => {
++  const spec = validateRoofSourceSpec({
++    id: 'r_budget', origin: [0, 0], baseY: 2.58, spanX: 4, spanZ: 3, style: 'flat',
++  });
++  const rep = estimateRoofBudget(spec);
++  assert.equal(rep.estimatedTris, 12);
++  assert.equal(rep.estimatedParts, 1);
++  assert.equal(rep.withinBudget, true);
++  return rep;
++});
++
++// ======================= NEGATIVE TESTS (14) =======================
++
++runCase('NEG', 'N01', 'Legacy 754fd validator rejects roof field with UNKNOWN_FIELD:roof', () => {
++  const msg = expectThrows(() => validateLegacyManualSpec({
++    id: 'r_legacy', role: 'tile', origin: [0, 0], widthM: 4, depthM: 3, height: 0.2, roof: { style: 'flat' },
++  }), 'UNKNOWN_FIELD:roof');
++  return { intercepted: msg };
++});
++
++runCase('NEG', 'N02', 'Unified validator rejects unknown field', () => {
++  return { intercepted: expectThrows(() => validateRoofSourceSpec({
++    id: 'r_bad', origin: [0, 0], spanX: 4, spanZ: 3, sneakyField: 123,
++  }), 'UNKNOWN_FIELD:sneakyField') };
++});
++
++runCase('NEG', 'N03', 'Rejects non-finite pitchDeg (NaN)', () => {
++  return { intercepted: expectThrows(() => validateRoofSourceSpec({
++    id: 'r_nan', origin: [0, 0], spanX: 4, spanZ: 3, style: 'gable', pitchDeg: Number.NaN,
++  }), 'INVALID_ROOF_PITCH') };
++});
++
++runCase('NEG', 'N04', 'Rejects negative overhangM', () => {
++  return { intercepted: expectThrows(() => validateRoofSourceSpec({
++    id: 'r_oh', origin: [0, 0], spanX: 4, spanZ: 3, overhangM: -0.2,
++  }), 'INVALID_ROOF_OVERHANG') };
++});
++
++runCase('NEG', 'N05', 'Rejects unsupported roof style', () => {
++  return { intercepted: expectThrows(() => validateRoofSourceSpec({
++    id: 'r_style', origin: [0, 0], spanX: 4, spanZ: 3, style: 'dome',
++  }), 'INVALID_ROOF_STYLE') };
++});
++
++runCase('NEG', 'N06', 'Rejects degenerate spanX <= 0.2', () => {
++  return { intercepted: expectThrows(() => validateRoofSourceSpec({
++    id: 'r_span', origin: [0, 0], spanX: 0.1, spanZ: 3,
++  }), 'INVALID_ROOF_SPAN') };
++});
++
++runCase('NEG', 'N07', 'Rejects open 3-wall loop with zero ledger mutation', () => {
++  const walls = makeRectWalls().slice(0, 3);
++  const port = new RoofTransactionPort({ initialWalls: walls });
++  const rev0 = port.revision;
++  const msg = expectThrows(() => port.commitCreateRoofFromWalls({
++    roofId: 'r_open', wallIds: walls.map((w) => w.id),
++  }), 'OPEN_WALL_LOOP');
++  assert.equal(port.revision, rev0);
++  assert.equal(port.listRoofs().length, 0);
++  return { intercepted: msg, revisionUnchanged: true };
++});
++
++runCase('NEG', 'N08', 'Rejects cross-floor wall host mismatch', () => {
++  const walls = makeRectWalls({ floorIndex: 0 });
++  walls[2].floorIndex = 1;
++  const port = new RoofTransactionPort({ initialWalls: walls });
++  return { intercepted: expectThrows(() => port.commitCreateRoofFromWalls({
++    roofId: 'r_floor', wallIds: walls.map((w) => w.id),
++  }), 'CROSS_FLOOR_WALL_LOOP_REJECTED') };
++});
++
++runCase('NEG', 'N09', 'Rejects missing wall reference', () => {
++  const walls = makeRectWalls();
++  const port = new RoofTransactionPort({ initialWalls: walls });
++  return { intercepted: expectThrows(() => port.commitCreateRoofFromWalls({
++    roofId: 'r_miss', wallIds: ['wall_n', 'wall_e', 'wall_s', 'ghost_wall'],
++  }), 'MISSING_WALL_REF:ghost_wall') };
++});
++
++runCase('NEG', 'N10', 'Rejects attaching wall outside loop wallIds', () => {
++  return { intercepted: expectThrows(() => validateRoofSourceSpec({
++    id: 'r_ext', origin: [0, 0], spanX: 4, spanZ: 3, wallIds: ['w1', 'w2', 'w3', 'w4'], attachedWallIds: ['w99'],
++  }), 'ATTACHED_WALL_NOT_IN_LOOP') };
++});
++
++runCase('NEG', 'N11', 'Rejects roof exceeding triangle budget', () => {
++  const spec = validateRoofSourceSpec({
++    id: 'r_heavy', origin: [0, 0], spanX: 4, spanZ: 3, style: 'gable', pitchDeg: 30,
++  });
++  return { intercepted: expectThrows(() => estimateRoofBudget(spec, { maxTris: 16, maxRoofParts: 64 }), 'ROOF_TRI_BUDGET_EXCEEDED') };
++});
++
++runCase('NEG', 'N12', 'Rejects duplicate roof ID', () => {
++  const walls = makeRectWalls();
++  const port = new RoofTransactionPort({ initialWalls: walls });
++  port.commitCreateRoofFromWalls({ roofId: 'r_dup', wallIds: walls.map((w) => w.id) });
++  return { intercepted: expectThrows(() => port.commitCreateRoofFromWalls({
++    roofId: 'r_dup', wallIds: walls.map((w) => w.id),
++  }), 'DUPLICATE_ROOF_ID:r_dup') };
++});
++
++runCase('NEG', 'N13', 'Rejects tampered persistence JSON checksum', () => {
++  const walls = makeRectWalls();
++  const port = new RoofTransactionPort({ initialWalls: walls });
++  port.commitCreateRoofFromWalls({ roofId: 'r_tamper', wallIds: walls.map((w) => w.id) });
++  const tampered = port.exportSnapshot().replace('"overhangM": 0.35', '"overhangM": 2.95');
++  return { intercepted: expectThrows(() => deserializeLedgerSnapshot(tampered), 'LEDGER_CHECKSUM_MISMATCH') };
++});
++
++runCase('NEG', 'N14', 'Rejects invalid attachment mode', () => {
++  return { intercepted: expectThrows(() => validateRoofSourceSpec({
++    id: 'r_mode', origin: [0, 0], spanX: 4, spanZ: 3, attachmentMode: 'force_raise_all_walls',
++  }), 'INVALID_ATTACHMENT_MODE') };
++});
++
++// ======================= ABLATION STUDY (ms only) =======================
++const drops = [0, 0.4, 0.84, 0.86];
++
++function runAblation(variant, fn) {
++  const t0 = performance.now();
++  const rows = drops.map(fn);
++  const elapsedMs = Number((performance.now() - t0).toFixed(3));
++  return { variant, elapsedMs, rows };
++}
++
++const ablation = [
++  runAblation('A0_Legacy_2D_Heuristic', (d) => {
++    const walls = makeRectWalls({ southDropM: d });
++    const legacyLoop = detectLegacyWallLoop(walls);
++    let sourceAccepted = true;
++    try { validateLegacyManualSpec({ id: 'r', roof: { style: 'flat' } }); } catch { sourceAccepted = false; }
++    return { southDropM: d, sourceAccepted, loops: legacyLoop.loops, reportedGapM: null, code: legacyLoop.code };
++  }),
++  runAblation('A1_Unified_Source_No_Raycast', (d) => {
++    const walls = makeRectWalls({ southDropM: d });
++    const loop = detectWallLoop2D(walls);
++    return { southDropM: d, sourceAccepted: true, isClosed2D: loop.isClosed2D, hasUniformTops: loop.hasUniformWallTops, raycastGapM: 'DISABLED' };
++  }),
++  runAblation('A2_Full_H11_Prerequisite', (d) => {
++    const walls = makeRectWalls({ southDropM: d });
++    const loop = detectWallLoop2D(walls);
++    const spec = validateRoofSourceSpec({
++      id: `abl_${d}`, origin: loop.center, baseY: loop.eaveY, spanX: loop.spanX, spanZ: loop.spanZ,
++      wallIds: loop.wallIds, attachmentMode: 'free_roof',
++    });
++    const j = evaluateWallRoofJunction(walls, spec);
++    return {
++      southDropM: d,
++      sourceAccepted: true,
++      isClosed2D: loop.isClosed2D,
++      junctionStatus: j.junctionStatus,
++      southGapM: j.walls.find((w) => w.wallId === 'wall_s').gapM,
++      raycastMs: j.raycastTimeMs,
++    };
++  }),
++];
++
++const totalMs = Number((performance.now() - suiteStart).toFixed(3));
++const passed = results.filter((r) => r.status === 'PASS').length;
++const failed = results.filter((r) => r.status === 'FAIL').length;
++
++const report = {
++  suite: 'H11_AUTO_ROOF_PREREQUISITE',
++  total: results.length,
++  passed,
++  failed,
++  positiveCount: results.filter((r) => r.kind === 'POS').length,
++  negativeCount: results.filter((r) => r.kind === 'NEG').length,
++  totalMs,
++  waitInputBoundaries: [
++    'SLOPED_ROOF_VISUAL_AND_VALLEY_MITER',
++    'LIVE_APP_UI_WIRING_ON_CANDIDATE_754FD',
++    'NATIVE_GPU_FRAME_CAPTURE',
++    'HUMAN_PLAYTEST_FEEL',
++  ],
++  ablation,
++  results,
++};
++
++console.log(JSON.stringify(report, null, 2));
++if (failed > 0) process.exit(1);
+-- 
+2.39.5
+

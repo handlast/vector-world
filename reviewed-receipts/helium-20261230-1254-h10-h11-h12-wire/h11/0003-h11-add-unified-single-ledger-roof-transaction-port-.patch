@@ -1,0 +1,433 @@
+From 90f6352976fa241bf76145e4946bb96c66012278 Mon Sep 17 00:00:00 2001
+From: Vector World H11 Agent <agent@vector-world.local>
+Date: Wed, 30 Dec 2026 04:47:20 +0000
+Subject: [PATCH 3/6] h11: add unified single-ledger roof transaction port with
+ opt-in attachment, pick, undo, and persistence
+
+---
+ .../roof_transaction_port.mjs                 | 413 ++++++++++++++++++
+ 1 file changed, 413 insertions(+)
+ create mode 100644 tools/creative_corner_h11/roof_transaction_port.mjs
+
+diff --git a/tools/creative_corner_h11/roof_transaction_port.mjs b/tools/creative_corner_h11/roof_transaction_port.mjs
+new file mode 100644
+index 0000000..02d532f
+--- /dev/null
++++ b/tools/creative_corner_h11/roof_transaction_port.mjs
+@@ -0,0 +1,413 @@
++// H11 Prerequisite 3: Unified Single-Ledger Roof Transaction Port
++// Handles roof creation, free_roof <-> attach_wall_top explicit mode switching,
++// budget enforcement, Three.js r180 raycast picking, undo/redo, and save/load persistence.
++import * as THREE from 'three';
++import { bakeSector } from '../../web/tw-buildings/city/bake.mjs';
++import {
++  DEFAULT_BUDGET,
++  deepFreezeClone,
++  validateRoofSourceSpec,
++  estimateRoofBudget,
++  serializeLedgerSnapshot,
++  deserializeLedgerSnapshot,
++} from './roof_source_contract.mjs';
++import {
++  detectWallLoop2D,
++  buildRoofSlabPart,
++  evaluateWallRoofJunction,
++} from './roof_junction_analyzer.mjs';
++
++function cloneState(state) {
++  return {
++    revision: state.revision,
++    walls: state.walls.map((w) => ({
++      ...w,
++      origin: [...w.origin],
++      openings: Array.isArray(w.openings) ? w.openings.map((o) => ({ ...o })) : undefined,
++    })),
++    roofs: state.roofs.map((r) => ({
++      ...r,
++      origin: [...r.origin],
++      originAnchor: [...r.originAnchor],
++      wallIds: [...r.wallIds],
++      attachedWallIds: [...r.attachedWallIds],
++    })),
++  };
++}
++
++export class RoofTransactionPort {
++  constructor({ budget = DEFAULT_BUDGET, initialWalls = [] } = {}) {
++    this.budget = Object.freeze({ ...DEFAULT_BUDGET, ...budget });
++    this._state = {
++      revision: 0,
++      walls: [],
++      roofs: [],
++    };
++    this._undoStack = [];
++    this._redoStack = [];
++    for (const w of initialWalls) {
++      this._insertWallRaw(w);
++    }
++  }
++
++  _insertWallRaw(wall) {
++    if (!wall || typeof wall.id !== 'string' || wall.id.trim().length === 0) {
++      throw new Error('INVALID_WALL_ID');
++    }
++    if (this._state.walls.some((w) => w.id === wall.id)) {
++      throw new Error(`DUPLICATE_WALL_ID:${wall.id}`);
++    }
++    this._state.walls.push({
++      id: wall.id,
++      floorIndex: wall.floorIndex ?? 0,
++      origin: [wall.origin[0], wall.origin[1]],
++      widthM: wall.widthM,
++      depthM: wall.depthM,
++      height: wall.height,
++      baseY: wall.baseY ?? 0,
++      yawRad: wall.yawRad ?? 0,
++      role: wall.role ?? 'concrete',
++      material: wall.material ?? (wall.role ?? 'concrete'),
++      lod: wall.lod ?? 'macro',
++      openings: Array.isArray(wall.openings) ? wall.openings.map((o) => ({ ...o })) : [],
++    });
++  }
++
++  get revision() {
++    return this._state.revision;
++  }
++
++  get historyLength() {
++    return this._undoStack.length;
++  }
++
++  getWallsById() {
++    return new Map(this._state.walls.map((w) => [w.id, w]));
++  }
++
++  listWalls() {
++    return deepFreezeClone(this._state.walls);
++  }
++
++  listRoofs() {
++    return deepFreezeClone(this._state.roofs);
++  }
++
++  getWall(id) {
++    const w = this._state.walls.find((x) => x.id === id);
++    return w ? deepFreezeClone(w) : null;
++  }
++
++  getRoof(id) {
++    const r = this._state.roofs.find((x) => x.id === id);
++    return r ? deepFreezeClone(r) : null;
++  }
++
++  addWall(wall) {
++    const prev = cloneState(this._state);
++    this._insertWallRaw(wall);
++    this._undoStack.push(prev);
++    this._redoStack.length = 0;
++    this._state.revision += 1;
++    return this.getWall(wall.id);
++  }
++
++  /**
++   * Build a roof creation spec from a wall ID set.
++   * Defaults to 'free_roof' so walls keep intentional gaps unless player explicitly opts in.
++   */
++  previewCreateRoofFromWalls({
++    roofId,
++    wallIds,
++    style = 'flat',
++    pitchDeg = 0,
++    overhangM = 0.35,
++    thicknessM = 0.16,
++    attachmentMode = 'free_roof',
++    attachedWallIds = null,
++    role = 'tile',
++    color = 0xdc6041,
++    elevationOffsetM = 0,
++    ridgeAxis = 'z',
++  }) {
++    const wallsById = this.getWallsById();
++    const targetWalls = wallIds.map((wid) => {
++      const w = wallsById.get(wid);
++      if (!w) throw new Error(`MISSING_WALL_REF:${wid}`);
++      return w;
++    });
++
++    const loop = detectWallLoop2D(targetWalls);
++    if (!loop.isClosed2D) {
++      throw new Error(loop.code);
++    }
++
++    const rawSpec = {
++      id: roofId,
++      kind: 'roof',
++      floorIndex: loop.floorIndex,
++      role,
++      color,
++      lod: 'macro',
++      origin: loop.center,
++      yawRad: loop.yawRad,
++      baseY: loop.eaveY + elevationOffsetM,
++      eaveY: loop.eaveY,
++      spanX: loop.spanX,
++      spanZ: loop.spanZ,
++      overhangM,
++      thicknessM,
++      style,
++      pitchDeg,
++      ridgeAxis,
++      footprintKind: loop.footprintKind === 'l_shape' ? 'l_shape' : 'rectangle',
++      wallIds: loop.wallIds,
++      attachedWallIds: attachedWallIds ?? (attachmentMode === 'attach_wall_top' ? loop.wallIds : []),
++      attachmentMode,
++      elevationOffsetM,
++    };
++
++    const validated = validateRoofSourceSpec(rawSpec, { wallsById, budget: this.budget });
++    if (this._state.roofs.some((r) => r.id === validated.id)) {
++      throw new Error(`DUPLICATE_ROOF_ID:${validated.id}`);
++    }
++    const budgetReport = estimateRoofBudget(validated, this.budget);
++    const junction = evaluateWallRoofJunction(targetWalls, validated);
++
++    // Compute per-wall deltas only if player explicitly requested attach_wall_top
++    const wallDeltas = [];
++    if (validated.attachmentMode === 'attach_wall_top') {
++      for (const jr of junction.walls) {
++        if (!jr.isAttached) continue;
++        if (jr.gapM !== null && Math.abs(jr.gapM) > 0.01) {
++          const wall = wallsById.get(jr.wallId);
++          wallDeltas.push(Object.freeze({
++            wallId: jr.wallId,
++            action: jr.gapM > 0 ? 'fill_to_roof_soffit' : 'trim_to_roof_soffit',
++            prevHeight: Number(wall.height.toFixed(4)),
++            nextHeight: Number((wall.height + jr.gapM).toFixed(4)),
++            deltaHeightM: Number(jr.gapM.toFixed(4)),
++          }));
++        }
++      }
++    }
++
++    return Object.freeze({
++      ok: true,
++      loop,
++      roofSpec: validated,
++      budgetReport,
++      junction,
++      wallDeltas: Object.freeze(wallDeltas),
++      mutatesWallHeights: wallDeltas.length > 0,
++    });
++  }
++
++  commitCreateRoofFromWalls(params) {
++    // Validate and compute preview completely before mutating state (atomic)
++    const preview = this.previewCreateRoofFromWalls(params);
++    const prev = cloneState(this._state);
++
++    this._state.roofs.push({
++      ...preview.roofSpec,
++      origin: [...preview.roofSpec.origin],
++      originAnchor: [...preview.roofSpec.originAnchor],
++      wallIds: [...preview.roofSpec.wallIds],
++      attachedWallIds: [...preview.roofSpec.attachedWallIds],
++    });
++
++    for (const delta of preview.wallDeltas) {
++      const wall = this._state.walls.find((w) => w.id === delta.wallId);
++      if (wall) {
++        wall.height = delta.nextHeight;
++      }
++    }
++
++    this._undoStack.push(prev);
++    this._redoStack.length = 0;
++    this._state.revision += 1;
++
++    return Object.freeze({
++      revision: this._state.revision,
++      roof: this.getRoof(preview.roofSpec.id),
++      preview,
++    });
++  }
++
++  /**
++   * Explicit attachment mode switch ('free_roof' <-> 'attach_wall_top').
++   * Preserves wall material, thickness, openings, and unattached walls.
++   */
++  previewSwitchAttachmentMode({ roofId, mode, attachedWallIds = null }) {
++    if (mode !== 'free_roof' && mode !== 'attach_wall_top') {
++      throw new Error(`INVALID_ATTACHMENT_MODE:${String(mode)}`);
++    }
++    const existing = this._state.roofs.find((r) => r.id === roofId);
++    if (!existing) throw new Error(`MISSING_ROOF_REF:${roofId}`);
++
++    const wallsById = this.getWallsById();
++    const nextAttached = mode === 'free_roof'
++      ? []
++      : (attachedWallIds ? [...new Set(attachedWallIds)] : [...existing.wallIds]);
++
++    const nextSpec = validateRoofSourceSpec({
++      ...existing,
++      attachmentMode: mode,
++      attachedWallIds: nextAttached,
++    }, { wallsById, budget: this.budget });
++
++    const loopWalls = nextSpec.wallIds.map((id) => wallsById.get(id)).filter(Boolean);
++    const junction = evaluateWallRoofJunction(loopWalls, nextSpec);
++
++    const wallDeltas = [];
++    if (mode === 'attach_wall_top') {
++      for (const jr of junction.walls) {
++        if (!jr.isAttached) continue;
++        if (jr.gapM !== null && Math.abs(jr.gapM) > 0.01) {
++          const wall = wallsById.get(jr.wallId);
++          wallDeltas.push(Object.freeze({
++            wallId: jr.wallId,
++            action: jr.gapM > 0 ? 'fill_to_roof_soffit' : 'trim_to_roof_soffit',
++            prevHeight: Number(wall.height.toFixed(4)),
++            nextHeight: Number((wall.height + jr.gapM).toFixed(4)),
++            deltaHeightM: Number(jr.gapM.toFixed(4)),
++          }));
++        }
++      }
++    }
++
++    return Object.freeze({
++      roofId,
++      prevMode: existing.attachmentMode,
++      nextMode: mode,
++      nextSpec,
++      junction,
++      wallDeltas: Object.freeze(wallDeltas),
++    });
++  }
++
++  commitSwitchAttachmentMode(params) {
++    const preview = this.previewSwitchAttachmentMode(params);
++    const prev = cloneState(this._state);
++
++    const idx = this._state.roofs.findIndex((r) => r.id === params.roofId);
++    this._state.roofs[idx] = {
++      ...preview.nextSpec,
++      origin: [...preview.nextSpec.origin],
++      originAnchor: [...preview.nextSpec.originAnchor],
++      wallIds: [...preview.nextSpec.wallIds],
++      attachedWallIds: [...preview.nextSpec.attachedWallIds],
++    };
++
++    for (const delta of preview.wallDeltas) {
++      const wall = this._state.walls.find((w) => w.id === delta.wallId);
++      if (wall) wall.height = delta.nextHeight;
++    }
++
++    this._undoStack.push(prev);
++    this._redoStack.length = 0;
++    this._state.revision += 1;
++
++    return Object.freeze({
++      revision: this._state.revision,
++      roof: this.getRoof(params.roofId),
++      preview,
++    });
++  }
++
++  /**
++   * Real Three.js r180 raycast picking across all roofs in the ledger.
++   */
++  pickRoofAtRay(originVec3, directionVec3) {
++    if (this._state.roofs.length === 0) return null;
++    const origin = new THREE.Vector3(originVec3[0], originVec3[1], originVec3[2]);
++    const dir = new THREE.Vector3(directionVec3[0], directionVec3[1], directionVec3[2]).normalize();
++    const raycaster = new THREE.Raycaster(origin, dir);
++
++    const entries = [];
++    try {
++      for (const roof of this._state.roofs) {
++        const part = buildRoofSlabPart(roof);
++        const baked = bakeSector([part], { owner: `h11_pick_${roof.id}` });
++        const mesh = new THREE.Mesh(
++          baked.geometry,
++          new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }),
++        );
++        mesh.userData = { roofId: roof.id };
++        mesh.updateMatrixWorld(true);
++        entries.push({ mesh, geometry: baked.geometry });
++      }
++      const hits = raycaster.intersectObjects(entries.map((e) => e.mesh), false);
++      if (hits.length === 0) return null;
++      const top = hits[0];
++      return Object.freeze({
++        id: top.object.userData.roofId,
++        kind: 'roof',
++        distanceM: Number(top.distance.toFixed(4)),
++        hitPoint: [
++          Number(top.point.x.toFixed(4)),
++          Number(top.point.y.toFixed(4)),
++          Number(top.point.z.toFixed(4)),
++        ],
++        normal: top.face
++          ? [
++              Number(top.face.normal.x.toFixed(3)),
++              Number(top.face.normal.y.toFixed(3)),
++              Number(top.face.normal.z.toFixed(3)),
++            ]
++          : null,
++      });
++    } finally {
++      for (const e of entries) {
++        e.geometry.dispose();
++        e.mesh.material.dispose();
++      }
++    }
++  }
++
++  undo() {
++    if (this._undoStack.length === 0) return false;
++    this._redoStack.push(cloneState(this._state));
++    this._state = this._undoStack.pop();
++    return true;
++  }
++
++  redo() {
++    if (this._redoStack.length === 0) return false;
++    this._undoStack.push(cloneState(this._state));
++    this._state = this._redoStack.pop();
++    return true;
++  }
++
++  exportSnapshot() {
++    return serializeLedgerSnapshot({
++      revision: this._state.revision,
++      walls: this._state.walls,
++      roofs: this._state.roofs,
++      historyLength: this._undoStack.length,
++    });
++  }
++
++  importSnapshot(jsonText) {
++    const loaded = deserializeLedgerSnapshot(jsonText, { budget: this.budget });
++    const prev = cloneState(this._state);
++    this._state = {
++      revision: loaded.revision,
++      walls: loaded.walls.map((w) => ({
++        ...w,
++        origin: [...w.origin],
++        openings: Array.isArray(w.openings) ? w.openings.map((o) => ({ ...o })) : [],
++      })),
++      roofs: loaded.roofs.map((r) => ({
++        ...r,
++        origin: [...r.origin],
++        originAnchor: [...r.originAnchor],
++        wallIds: [...r.wallIds],
++        attachedWallIds: [...r.attachedWallIds],
++      })),
++    };
++    this._undoStack.push(prev);
++    this._redoStack.length = 0;
++    return Object.freeze({ revision: loaded.revision, checksum: loaded.checksum });
++  }
++}
+-- 
+2.39.5
+

@@ -1,0 +1,331 @@
+From e76b2a6db5b79ccb983113d4282c14907f5e39c0 Mon Sep 17 00:00:00 2001
+From: H12 Verifier <h12-verifier@local>
+Date: Wed, 30 Dec 2026 04:47:36 +0000
+Subject: [PATCH 1/5] H12(1/5): add 3-layer part library, style grammar, and
+ seed growth schema
+
+---
+ .../part_combo_schema.mjs                     | 311 ++++++++++++++++++
+ 1 file changed, 311 insertions(+)
+ create mode 100644 tools/creative_h12_smart_combo/part_combo_schema.mjs
+
+diff --git a/tools/creative_h12_smart_combo/part_combo_schema.mjs b/tools/creative_h12_smart_combo/part_combo_schema.mjs
+new file mode 100644
+index 0000000..efaaf5b
+--- /dev/null
++++ b/tools/creative_h12_smart_combo/part_combo_schema.mjs
+@@ -0,0 +1,311 @@
++// H12 Prerequisite — Layer 1 (Part Library), Layer 2 (Style Grammar), Layer 3 (Seed Generator)
++// Pure ESM schema & validation adapter compatible with vector-world city parts ({ id, role, origin, yaw, poly, z, lod, color, seedVal }).
++// Never modifies production main or engine/world_game.py. Zero hardcoded building/house templates.
++
++export const H12_MAX_COORD_ABS = 10000; // prevents 1e308 overflow & silent NaN arithmetic
++export const H12_DEFAULT_MAX_SPAN_M = 40; // rejects 50m misprojections on local combo edits
++export const H12_EPS = 1e-6;
++
++export const PART_CATEGORIES = Object.freeze([
++  'wall',
++  'column',
++  'slab',
++  'railing',
++  'lintel',
++  'roof',
++  'opening',
++  'fixture',
++]);
++
++// Map canonical vector-world roles onto structural combination categories without hardcoding house types.
++const ROLE_TO_CATEGORY = Object.freeze({
++  wall: 'wall',
++  cladding: 'wall',
++  stone: 'wall',
++  storefront: 'wall',
++  concrete: 'wall',
++  column: 'column',
++  pillar: 'column',
++  post: 'column',
++  wood: 'column',
++  mullion: 'column',
++  slab: 'slab',
++  floor: 'slab',
++  deck: 'slab',
++  railing: 'railing',
++  parapet: 'railing',
++  metal: 'railing',
++  lintel: 'lintel',
++  frame: 'lintel',
++  beam: 'lintel',
++  roof: 'roof',
++  glass: 'opening',
++  lamp: 'fixture',
++  sign: 'fixture',
++  hvac: 'fixture',
++});
++
++// Layer 2: Declarative Style Grammars — cross-style part reuse via parameters, proportions & pairing rules.
++export const DEFAULT_STYLE_GRAMMARS = Object.freeze({
++  dai_timber: Object.freeze({
++    styleId: 'dai_timber',
++    label: 'Dai Timber Frame',
++    allowedPairs: Object.freeze([
++      'wall:wall', 'wall:column', 'wall:slab', 'column:slab',
++      'slab:wall', 'slab:column', 'slab:railing', 'wall:lintel', 'wall:roof', 'column:lintel',
++    ]),
++    growthModuleM: Object.freeze({ wall: 0.6, railing: 0.4, column: 1.2, slab: 1.0 }),
++    cornerMode: 'miter',
++    cornerBevelM: 0.04,
++    snapToleranceM: 0.12,
++    supportToleranceM: 0.08,
++    maxCantileverM: 1.6,
++    minOverlapAreaM2: 0.01,
++    proportions: Object.freeze({ columnWidthM: 0.22, slabThicknessM: 0.2, wallThicknessM: 0.2 }),
++  }),
++  japanese_machiya: Object.freeze({
++    styleId: 'japanese_machiya',
++    label: 'Japanese Machiya Timber',
++    allowedPairs: Object.freeze([
++      'wall:wall', 'wall:column', 'wall:slab', 'column:slab',
++      'slab:wall', 'slab:column', 'slab:railing', 'wall:lintel', 'wall:roof', 'column:lintel',
++    ]),
++    growthModuleM: Object.freeze({ wall: 0.9, railing: 0.3, column: 1.8, slab: 0.9 }),
++    cornerMode: 'butt',
++    cornerBevelM: 0.02,
++    snapToleranceM: 0.1,
++    supportToleranceM: 0.06,
++    maxCantileverM: 1.2,
++    minOverlapAreaM2: 0.01,
++    proportions: Object.freeze({ columnWidthM: 0.18, slabThicknessM: 0.16, wallThicknessM: 0.15 }),
++  }),
++  urban_core: Object.freeze({
++    styleId: 'urban_core',
++    label: 'Urban Core Masonry/Concrete',
++    allowedPairs: Object.freeze([
++      'wall:wall', 'wall:column', 'wall:slab', 'column:slab',
++      'slab:wall', 'slab:column', 'slab:railing', 'wall:lintel', 'wall:roof', 'column:lintel',
++    ]),
++    growthModuleM: Object.freeze({ wall: 1.2, railing: 0.5, column: 3.0, slab: 1.5 }),
++    cornerMode: 'miter',
++    cornerBevelM: 0.05,
++    snapToleranceM: 0.15,
++    supportToleranceM: 0.1,
++    maxCantileverM: 2.0,
++    minOverlapAreaM2: 0.02,
++    proportions: Object.freeze({ columnWidthM: 0.35, slabThicknessM: 0.28, wallThicknessM: 0.25 }),
++  }),
++});
++
++export function isFiniteBounded(n, limit = H12_MAX_COORD_ABS) {
++  return typeof n === 'number' && Number.isFinite(n) && Math.abs(n) <= limit;
++}
++
++export function classifyPartCategory(role) {
++  if (typeof role !== 'string' || !role.trim()) return null;
++  return ROLE_TO_CATEGORY[role.toLowerCase()] || null;
++}
++
++// Deterministic FNV-1a 32-bit hash for Layer 3 (Seed Generator). Never re-rolls per frame.
++export function hashSeedKey(worldSeed, key) {
++  let h = 0x811c9dc5 ^ (Number(worldSeed) | 0);
++  const s = String(key);
++  for (let i = 0; i < s.length; i += 1) {
++    h ^= s.charCodeAt(i);
++    h = Math.imul(h, 0x01000193);
++  }
++  return h >>> 0;
++}
++
++export function seedUnit(worldSeed, key) {
++  return hashSeedKey(worldSeed, key) / 4294967296;
++}
++
++// Transform a local point [lx, zOffset] in vector-world part coordinates to world [wx, wz].
++// Matches web/tw-buildings/city/grammar.mjs localToWorld convention.
++export function localToWorldXZ(origin, yaw, lx, lz) {
++  const c = Math.cos(yaw);
++  const s = Math.sin(yaw);
++  return [origin[0] + lx * c - lz * s, origin[1] + lx * s + lz * c];
++}
++
++// Validate & normalize a single real vector-world part into an H12 combinable record.
++export function normalizePart(raw, { maxSpanM = H12_DEFAULT_MAX_SPAN_M, groundY = 0 } = {}) {
++  if (!raw || typeof raw !== 'object') {
++    return { ok: false, code: 'INVALID_PART_OBJECT' };
++  }
++  if (typeof raw.id !== 'string' || !raw.id.trim()) {
++    return { ok: false, code: 'MISSING_PART_ID' };
++  }
++  const category = raw.category && PART_CATEGORIES.includes(raw.category)
++    ? raw.category
++    : classifyPartCategory(raw.role);
++  if (!category) {
++    return { ok: false, code: 'UNKNOWN_PART_ROLE', detail: String(raw.role) };
++  }
++  if (!Array.isArray(raw.origin) || raw.origin.length !== 2 ||
++      !isFiniteBounded(raw.origin[0]) || !isFiniteBounded(raw.origin[1])) {
++    return { ok: false, code: 'INVALID_ORIGIN' };
++  }
++  const yaw = raw.yaw ?? 0;
++  if (!isFiniteBounded(yaw, Math.PI * 100)) {
++    return { ok: false, code: 'INVALID_YAW' };
++  }
++  if (!Array.isArray(raw.z) || raw.z.length !== 2 ||
++      !isFiniteBounded(raw.z[0]) || !isFiniteBounded(raw.z[1])) {
++    return { ok: false, code: 'INVALID_Z_EXTENT' };
++  }
++  if (raw.z[1] - raw.z[0] <= H12_EPS) {
++    return { ok: false, code: 'DEGENERATE_Z_EXTENT' };
++  }
++  if (!Array.isArray(raw.poly) || raw.poly.length < 3) {
++    return { ok: false, code: 'DEGENERATE_POLYGON' };
++  }
++  let minLx = Infinity, maxLx = -Infinity, minY = Infinity, maxY = -Infinity;
++  const poly = [];
++  for (const pt of raw.poly) {
++    if (!Array.isArray(pt) || pt.length !== 2 || !isFiniteBounded(pt[0]) || !isFiniteBounded(pt[1])) {
++      return { ok: false, code: 'INVALID_POLY_POINT' };
++    }
++    poly.push([pt[0], pt[1]]);
++    if (pt[0] < minLx) minLx = pt[0];
++    if (pt[0] > maxLx) maxLx = pt[0];
++    if (pt[1] < minY) minY = pt[1];
++    if (pt[1] > maxY) maxY = pt[1];
++  }
++  const widthM = maxLx - minLx;
++  const heightM = maxY - minY;
++  const depthM = raw.z[1] - raw.z[0];
++  if (widthM <= H12_EPS || heightM <= H12_EPS) {
++    return { ok: false, code: 'DEGENERATE_POLY_EXTENT' };
++  }
++  if (widthM > maxSpanM || depthM > maxSpanM || heightM > maxSpanM) {
++    return { ok: false, code: 'SPAN_OUT_OF_RANGE', detail: { widthM, heightM, depthM, maxSpanM } };
++  }
++  // Signed polygon area check (local XY)
++  let area2 = 0;
++  for (let i = 0; i < poly.length; i += 1) {
++    const a = poly[i];
++    const b = poly[(i + 1) % poly.length];
++    area2 += a[0] * b[1] - b[0] * a[1];
++  }
++  if (Math.abs(area2) <= H12_EPS * 2) {
++    return { ok: false, code: 'ZERO_AREA_POLYGON' };
++  }
++
++  // Compute world-space 2D footprint corners (from local X range & Z depth range).
++  const footprintXZ = [
++    localToWorldXZ(raw.origin, yaw, minLx, raw.z[0]),
++    localToWorldXZ(raw.origin, yaw, maxLx, raw.z[0]),
++    localToWorldXZ(raw.origin, yaw, maxLx, raw.z[1]),
++    localToWorldXZ(raw.origin, yaw, minLx, raw.z[1]),
++  ];
++  let minWx = Infinity, maxWx = -Infinity, minWz = Infinity, maxWz = -Infinity;
++  for (const [wx, wz] of footprintXZ) {
++    if (wx < minWx) minWx = wx;
++    if (wx > maxWx) maxWx = wx;
++    if (wz < minWz) minWz = wz;
++    if (wz > maxWz) maxWz = wz;
++  }
++  if (!isFiniteBounded(minWx) || !isFiniteBounded(maxWx) || !isFiniteBounded(minWz) || !isFiniteBounded(maxWz)) {
++    return { ok: false, code: 'NON_FINITE_WORLD_BOUNDS' };
++  }
++
++  const floorIndex = Number.isInteger(raw.floor) ? raw.floor : Math.max(0, Math.round((minY - groundY) / 3.0));
++  const color = typeof raw.color === 'number' && Number.isFinite(raw.color) ? raw.color : 0xc8c0b4;
++  const seedVal = raw.seedVal === null || raw.seedVal === undefined
++    ? null
++    : (Number.isFinite(raw.seedVal) ? raw.seedVal : NaN);
++  if (seedVal !== null && !Number.isFinite(seedVal)) {
++    return { ok: false, code: 'INVALID_SEED_VAL' };
++  }
++
++  return {
++    ok: true,
++    part: {
++      id: raw.id,
++      role: raw.role,
++      category,
++      origin: [raw.origin[0], raw.origin[1]],
++      yaw,
++      poly,
++      z: [raw.z[0], raw.z[1]],
++      lod: raw.lod === 'detail' ? 'detail' : 'macro',
++      color,
++      emis: Number.isFinite(raw.emis) ? raw.emis : 0,
++      room: Number.isInteger(raw.room) ? raw.room : 0,
++      seedVal,
++      floor: floorIndex,
++      // H12 metadata (explicitly separated from raw geometry)
++      overrides: raw.overrides && typeof raw.overrides === 'object' ? { ...raw.overrides } : {},
++      intentionalFloat: Boolean(raw.intentionalFloat),
++      isPreview: Boolean(raw.isPreview),
++      isBridge: Boolean(raw.isBridge),
++      // Derived read-only spatial metrics
++      metrics: {
++        widthM,
++        heightM,
++        depthM,
++        baseY: minY,
++        topY: maxY,
++        centerXZ: [(minWx + maxWx) * 0.5, (minWz + maxWz) * 0.5],
++        aabb: { minX: minWx, maxX: maxWx, minY, maxY, minZ: minWz, maxZ: maxWz },
++        footprintXZ,
++      },
++    },
++  };
++}
++
++export function validatePartSet(rawParts, options = {}) {
++  if (!Array.isArray(rawParts)) {
++    return { ok: false, code: 'PARTS_NOT_ARRAY', parts: [], errors: [{ code: 'PARTS_NOT_ARRAY' }] };
++  }
++  const seen = new Set();
++  const parts = [];
++  const errors = [];
++  for (let i = 0; i < rawParts.length; i += 1) {
++    const res = normalizePart(rawParts[i], options);
++    if (!res.ok) {
++      errors.push({ index: i, id: rawParts[i]?.id ?? null, code: res.code, detail: res.detail });
++      continue;
++    }
++    if (seen.has(res.part.id)) {
++      errors.push({ index: i, id: res.part.id, code: 'DUPLICATE_PART_ID' });
++      continue;
++    }
++    seen.add(res.part.id);
++    parts.push(res.part);
++  }
++  return { ok: errors.length === 0, parts, errors };
++}
++
++// Layer 3: Deterministic sub-element growth layout when dragging wall width/height.
++// Preserves existing sub-element identities by integer slot index so resizing never re-rolls unchanged bricks/slats.
++export function generateSeededGrowthSlots(part, grammar, worldSeed = 11) {
++  const g = grammar || DEFAULT_STYLE_GRAMMARS.dai_timber;
++  const modW = g.growthModuleM[part.category] || 0.6;
++  const countX = Math.max(1, Math.floor(part.metrics.widthM / modW));
++  const rowH = Math.max(0.25, modW * 0.5);
++  const countY = part.category === 'wall' ? Math.max(1, Math.floor(part.metrics.heightM / rowH)) : 1;
++  const slots = [];
++  for (let r = 0; r < countY; r += 1) {
++    for (let c = 0; c < countX; c += 1) {
++      const slotId = `${part.id}/sub/${r}_${c}`;
++      const u = seedUnit(worldSeed, slotId);
++      slots.push({
++        slotId,
++        row: r,
++        col: c,
++        // Small deterministic color micro-variation (no random re-roll across drags)
++        tintShift: (u - 0.5) * 0.08,
++        roughnessShift: (seedUnit(worldSeed, `${slotId}:r`) - 0.5) * 0.06,
++      });
++    }
++  }
++  return { partId: part.id, styleId: g.styleId, countX, countY, totalSlots: slots.length, slots };
++}
++
++export function isPairAllowedByGrammar(catA, catB, grammar) {
++  const g = grammar || DEFAULT_STYLE_GRAMMARS.dai_timber;
++  return g.allowedPairs.includes(`${catA}:${catB}`) || g.allowedPairs.includes(`${catB}:${catA}`);
++}
+-- 
+2.39.5
+

@@ -1,0 +1,139 @@
+H12: Smart Part Combination Prerequisite — Verification Report
+================================================================
+
+Task ID: H12 (existing task; NO duplicate task ID created)
+Parent Scope: Vector World 3-Layer Building Architecture (Part Library / Style Grammar / Seed Generator)
+References Verified (Read-Only):
+- handlast/agent-briefs main @ 2d5dad0f29696a37f4c681ad1292097021fbf123 (Anno 117 GDC 2026 slides 79-82, JCGT 2015 4(1):26-49, H12/H15 grass-vs-building boundary)
+  (Note: remote agent-briefs HEAD observed at 2fce30e; 2d5dad0 verified directly via git show.)
+- handlast/vector-world main @ c24d267347167d932f0bc8b84139ff7ddfd53852 (tree 031f1e56c44b5c59385326641c1f3e8a7841e388) — UNMODIFIED
+- handlast/vector-world archive/verified-tools @ b9fd125fc4a39f949ca88abc2ae95be01e99ce29 (reference baseline; remote tip observed at d9bfd88)
+
+Git Integrity & Red-Line Audit
+------------------------------
+- git push: NONE (0 remote pushes)
+- Remote branches / PRs created: NONE
+- main branch modified: NO (MAIN_HEAD=c24d267347167d932f0bc8b84139ff7ddfd53852)
+- engine/world_game.py modified: NO
+- Existing web/ files modified: NO
+- Isolated local directory: tools/creative_h12_smart_combo/ (5 new standalone ESM modules)
+
+6-Step vector-world-proof Verification Gate
+-------------------------------------------
+1. Define Outcome:
+   In the 3-layer building architecture (Part Library / Style Grammar / Seed Generator),
+   combine real vector-world wall, column, slab, railing, lintel, and roof parts with
+   automatic vertical support validation, corner/seam joint suggestions, strict separation
+   of temporary snap suggestions from explicit persistent links (VW-637), non-destructive
+   explicit overrides and linked resize (VW-638), unified reentrancy-guarded transaction
+   ledger with budget caps and exact undo/redo, and H12/H15 contact-only ground grass
+   suppression footprint derivation (Anno 117 / JCGT 2015 boundary).
+   Must remain invariant: untouched/unlinked parts, explicit user overrides, floating
+   bridges/upper floors (never flattened to ground or suppressing ground grass),
+   preview drafts (zero ledger mutation), and repository main.
+
+2. Reproduce Baseline:
+   Baseline c24d267 (tree 031f1e56) generates 387 real parts (4,644 triangles) via
+   planDistrict(11, 2).lots[0] -> generateBuilding -> bakeSector(keyColors).
+   First-pass run of H12 schema against real generateBuilding fixture caught 3 real
+   mismatches immediately:
+   (a) real roles include glass/lamp/sign/hvac in addition to structural masonry/wood roles;
+   (b) diagonal collinear polygon triggered extent check before area check;
+   (c) span guard used hypot > maxSpanM*2 instead of per-axis > maxSpanM, allowing 52m span.
+   All 3 root causes were fixed cleanly and re-verified.
+
+3. Reuse Existing Implementations:
+   - Real vendored Three.js r180 loaded via tools/vw138_three_loader.mjs (no mock Three.js).
+   - Real web/tw-buildings/city/district.mjs (planDistrict)
+   - Real web/tw-buildings/city/grammar.mjs (generateBuilding)
+   - Real web/tw-buildings/city/bake.mjs (bakeSector with keyColors: building.paletteColors)
+   - Zero hardcoded house templates, seed special-cases, or duplicate engines.
+
+4. Catch Errors Early (Automated Checks Added):
+   - tools/creative_h12_smart_combo/verify_h12.mjs enforces 11 positive + 14 negative tests.
+   - Rejects NaN/Infinity/1e308, degenerate z, zero-area polygons, duplicate IDs, >40m spans,
+     unknown roles, unconfirmed proximity snaps, cross-floor horizontal links, deleted/stale
+     hosts, budget overflows (maxParts/maxLinks/maxTriangles), and reentrant commits (B25P-24).
+
+5. Same-Condition Retest (Node v18.20.4, ALL timings in ms — NO FPS):
+   Command:
+     node --no-warnings --experimental-loader ./tools/vw138_three_loader.mjs ./tools/creative_h12_smart_combo/verify_h12.mjs
+   Summary:
+     - Positive tests: 11/11 PASS
+     - Negative tests: 14/14 PASS
+     - Total: 25/25 PASS
+     - Total suite duration: 27.269 ms
+     - Real Three.js r180 bakeSector duration (3 parts, 36 tris): 1.899 ms
+     - Real THREE.Raycaster probes: hitWall=2 (>=2 PASS), hitCorner=8 (>=2 PASS), missGap=0 (==0 PASS)
+     - Buffer finiteness (position, normal, aCol, aUv, aSem): ALL FINITE
+
+   Positive Results:
+   - P01 PASS (5.685 ms): Normalize all 387 real generateBuilding parts into H12 schema
+   - P02 PASS (0.803 ms): Cross-style grammar reuse (Dai=48 slots vs Japanese=20 slots)
+   - P03 PASS (0.651 ms): Seeded wall growth stability on width drag (48 -> 80 slots, 48/48 preserved)
+   - P04 PASS (0.653 ms): Auto-support graph grounded wall -> slab -> upper column (1 grounded, 2 supported, 0 unsupported)
+   - P05 PASS (0.459 ms): 90-degree L-corner seam detection (residual=0 m)
+   - P06 PASS (0.128 ms): 30-degree acute corner seam detection (angleDeg=30)
+   - P07 PASS (0.371 ms): H12/H15 floating bridge does NOT suppress ground grass (1 footprint, 4 cells)
+   - P08 PASS (0.726 ms): Overlapping footprints ref-count grass suppression (2 -> 1 on delete)
+   - P09 PASS (1.759 ms): VW-637/638 confirmed link moves coupled wall; unlinked wall stays at x=8
+   - P10 PASS (0.646 ms): Atomic undo/redo exact snapshot & explicit color override (0xaabbcc) preserved
+   - P11 PASS (5.185 ms): Real Three.js r180 bakeSector + Raycaster hit/miss on L-corner with seam joint
+
+   Negative / Counterexample Results:
+   - N01 PASS (0.091 ms): NaN origin rejected (INVALID_ORIGIN)
+   - N02 PASS (0.061 ms): Infinity / 1e308 rejected (INVALID_ORIGIN)
+   - N03 PASS (0.033 ms): Degenerate z extent rejected (DEGENERATE_Z_EXTENT)
+   - N04 PASS (0.030 ms): Diagonal collinear zero-area polygon rejected (ZERO_AREA_POLYGON)
+   - N05 PASS (0.065 ms): Duplicate part ID rejected (DUPLICATE_PART_ID)
+   - N06 PASS (0.056 ms): 52m misprojection span rejected (SPAN_OUT_OF_RANGE, maxSpanM=40)
+   - N07 PASS (0.039 ms): Unknown role rejected (UNKNOWN_PART_ROLE)
+   - N08 PASS (0.124 ms): Unconfirmed proximity snap rejected as persistent link (UNCONFIRMED_SNAP_REJECTED)
+   - N09 PASS (0.120 ms): Cross-floor horizontal link rejected (CROSS_FLOOR_LINK_REJECTED)
+   - N10 PASS (0.059 ms): Stale/deleted host link rejected (STALE_OR_MISSING_HOST)
+   - N11 PASS (0.073 ms): Unsupported floating slab flagged UNSUPPORTED_WARNING (no silent snap, suppressesGroundGrass=false)
+   - N12 PASS (0.211 ms): Budget overflow rolls back with zero write (BUDGET_MAX_PARTS, version unchanged)
+   - N13 PASS (0.210 ms): Reentrant commit inside preValidate blocked (REENTRANT_COMMIT_BLOCKED, version=2, evil part absent)
+   - N14 PASS (0.259 ms): Preview draft does NOT suppress ground grass or mutate ledger version
+
+   Ablation Study (identical seed=11, identical fixture, timings in ms ONLY):
+   Variant                                    | Time (ms) | Joints | Suppressed Cells | Coupled Moved | Delta
+   Full H12 (Ours)                            | 0.682     | 1      | 24               | 1             | Corner seam + explicit links + contact-only grass
+   w/o Corner Seam Solver                     | 0.277     | 0      | 24               | 1             | Leaves 90-deg L-corner unadapted
+   w/o Explicit Link Separation (auto-bond)   | 0.338     | 1      | 24               | 2             | Over-couples touching wall unintentionally
+   w/o Ground-Contact Filter (naive AABB)     | 0.281     | 1      | 28               | 1             | Falsely suppresses 4 cells under floating floor
+
+6. Evidence-Based Delivery Status:
+   - Standalone H12 prerequisite modules: PASS (25/25 Node v18.20.4 + real Three.js r180)
+   - Clean git am replay: TREE_MATCH=OK (031f1e56c44b5c59385326641c1f3e8a7841e388 -> 6b7ca59efc5db87ca1b74a50b0aa1938e509f17b)
+   - Reverse git apply -R --index roundtrip: ROUNDTRIP_INDEX_MATCH=OK (rev tree == 031f1e56c44b5c59385326641c1f3e8a7841e388)
+   - Live player UI wiring (app.mjs / ManualPartTransactionPort on playable build): WAIT_INPUT
+   - Real WebGL2/GPU frame rendering, dynamic shadows, and hardware timing: WAIT_INPUT
+   - Human visual/touch/WASD playtesting: WAIT_INPUT
+
+Patch Manifest (5 Standalone Patches, Total 64,073 Bytes)
+---------------------------------------------------------
+Base Commit:   c24d267347167d932f0bc8b84139ff7ddfd53852
+Base Tree:     031f1e56c44b5c59385326641c1f3e8a7841e388
+Target Commit: 44a938e022fffec3d0ec1ad09bb4c6fbc6d74b6f
+Target Tree:   6b7ca59efc5db87ca1b74a50b0aa1938e509f17b
+
+1. 0001-H12-1-5-add-3-layer-part-library-style-grammar-and-s.patch
+   Bytes:  12438
+   SHA256: 94db54fa93531103115f790593f38b9adf0168e20f71612b2aec857a5d383fd4
+
+2. 0002-H12-2-5-add-support-graph-corner-seam-solver-and-H12.patch
+   Bytes:  11161
+   SHA256: 67a24a9998fd13e79cc8be95ec5b4ac4b3df346bca5b42df004901e5166bf983
+
+3. 0003-H12-3-5-add-VW-637-638-explicit-link-separation-and-.patch
+   Bytes:  14443
+   SHA256: 993d9204cd342212feaf8e81c924c6b5b53be89dcb2ff98b80e81ffd810e9989
+
+4. 0004-H12-4-5-add-real-Three.js-r180-bakeSector-and-Raycas.patch
+   Bytes:  3085
+   SHA256: 52c6c3d6383cea97c85c9291210b9ef2ba3a4838ff06e32029f3e2fbe78067db
+
+5. 0005-H12-5-5-add-6-step-proof-suite-11P-14N-and-ablation-.patch
+   Bytes:  22946
+   SHA256: 5f28713aa393457cfdf2bd2c2cea8254bef021b476f9d367f809c118cf930107

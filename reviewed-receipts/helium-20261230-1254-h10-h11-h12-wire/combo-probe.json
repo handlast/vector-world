@@ -1,0 +1,118 @@
+{
+  "H10": {
+    "actualFrame": {
+      "id": "probe/wood",
+      "sourceId": "probe/wood",
+      "version": 1,
+      "origin": [
+        0,
+        0
+      ],
+      "yaw": 0,
+      "widthM": 4,
+      "depthM": 0.2,
+      "zMin": -0.1,
+      "zMax": 0.1,
+      "heightM": 2.4,
+      "baseY": 0.18,
+      "role": "wood",
+      "construction": "slats",
+      "color": 10525840
+    },
+    "actualPoly": [
+      [
+        -2,
+        0.18
+      ],
+      [
+        2,
+        0.18
+      ],
+      [
+        2,
+        2.58
+      ],
+      [
+        -2,
+        2.58
+      ]
+    ],
+    "insidePath3": "NO_HIT",
+    "outsidePathMinus1": "HIT",
+    "rawWallRayAt3": 0,
+    "rawWallRayAtMinus1": 2,
+    "hostOriginalTri": 168,
+    "hostCutTri": 36,
+    "withinAffectedHostOriginalGapSamples": 27,
+    "newFilled": 27,
+    "farSiblingOriginalTriangles": 12,
+    "farSiblingAfterTriangles": 12
+  },
+  "H11": {
+    "actualPart": "Error: NON_FINITE_WALL_GEOMETRY:probe/solid",
+    "independentRoofPortWall": {
+      "id": "probe/solid",
+      "floorIndex": 0,
+      "origin": [
+        0,
+        2
+      ],
+      "baseY": 0,
+      "yawRad": 0,
+      "role": "concrete",
+      "material": "concrete",
+      "lod": "detail",
+      "openings": []
+    },
+    "independentRoofPortGeometry": "Error: NON_FINITE_WALL_GEOMETRY:probe/solid"
+  },
+  "H12": {
+    "canonicalRoles": [
+      {
+        "role": "wood",
+        "recipe": "slats",
+        "ok": true,
+        "category": "column",
+        "actualMetaRetained": false
+      },
+      {
+        "role": "tile",
+        "recipe": "runningBond",
+        "ok": false,
+        "code": "UNKNOWN_PART_ROLE",
+        "actualMetaRetained": false
+      },
+      {
+        "role": "concrete",
+        "recipe": "precast",
+        "ok": true,
+        "category": "wall",
+        "actualMetaRetained": false
+      },
+      {
+        "role": "metal",
+        "recipe": "openFrame",
+        "ok": true,
+        "category": "railing",
+        "actualMetaRetained": false
+      },
+      {
+        "role": "glass",
+        "recipe": "glazedFrame",
+        "ok": true,
+        "category": "opening",
+        "actualMetaRetained": false
+      }
+    ],
+    "localYawExample": {
+      "actualWorld": [
+        0.9089657496748851,
+        -0.41687080242921076
+      ],
+      "candidateWorld": [
+        0.9089657496748851,
+        0.41687080242921076
+      ]
+    }
+  }
+}

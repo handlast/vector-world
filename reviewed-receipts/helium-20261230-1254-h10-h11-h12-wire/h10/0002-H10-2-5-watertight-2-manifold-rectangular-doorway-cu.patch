@@ -1,0 +1,585 @@
+From 4d009ae9faf4d0847b1b99464e332e5f367e2522 Mon Sep 17 00:00:00 2001
+From: Vector World H10 Builder <builder@local>
+Date: Wed, 30 Dec 2026 04:47:27 +0000
+Subject: [PATCH 2/5] H10(2/5): watertight 2-manifold rectangular doorway
+ cutter with 6-attr propagation
+
+---
+ .../watertight_doorway_cutter.mjs             | 444 ++++++++++++++++++
+ .../watertight_doorway_cutter.test.mjs        | 113 +++++
+ 2 files changed, 557 insertions(+)
+ create mode 100644 tools/creative_corner_h10/watertight_doorway_cutter.mjs
+ create mode 100644 tools/creative_corner_h10/watertight_doorway_cutter.test.mjs
+
+diff --git a/tools/creative_corner_h10/watertight_doorway_cutter.mjs b/tools/creative_corner_h10/watertight_doorway_cutter.mjs
+new file mode 100644
+index 0000000..08f72ba
+--- /dev/null
++++ b/tools/creative_corner_h10/watertight_doorway_cutter.mjs
+@@ -0,0 +1,444 @@
++// H10 (VW-617/657/658/621/671): True 3D local rectangular opening cutter.
++// Produces watertight 2-manifold BufferGeometry fragments (jambs, piers, lintels, sills)
++// with full 6-attribute propagation: position, normal, aCol, aUv, aSem, index.
++// Uses real Three.js r180 BufferGeometry and Raycaster semantics.
++
++import * as THREE from 'three';
++import { ARCH_COMPILER_STATUS, EPS, extractWallFrame } from './path_wall_intersection.mjs';
++
++const ROLE_DEFAULT_SEM = Object.freeze({
++  concrete: [0, 0.1, 0, 257],
++  wood: [13, 0.1, 0, 257],
++  tile: [4, 0.1, 0, 257],
++  metal: [8, 0.1, 0, 257],
++  glass: [10, 0.1, 0, 257],
++});
++
++function colorIntToRgb(colorInt) {
++  const c = typeof colorInt === 'number' && Number.isFinite(colorInt) ? colorInt : 0xa09c90;
++  return [
++    ((c >> 16) & 0xff) / 255,
++    ((c >> 8) & 0xff) / 255,
++    (c & 0xff) / 255,
++  ];
++}
++
++/**
++ * Resolve host wall color & semantic attributes without silent mismatch.
++ */
++export function resolveHostAttributes(wallRecord, explicit = {}) {
++  const frame = extractWallFrame(wallRecord);
++  const rgb = Array.isArray(explicit.aCol) && explicit.aCol.length === 3
++    ? explicit.aCol
++    : colorIntToRgb(frame.color);
++  const sem = Array.isArray(explicit.aSem) && explicit.aSem.length === 4
++    ? explicit.aSem
++    : (ROLE_DEFAULT_SEM[frame.role] ?? ROLE_DEFAULT_SEM.concrete);
++  return { rgb, sem, frame };
++}
++
++/**
++ * Validate and sort rectangular openings in wall-local (u, v) space:
++ *   u in [-widthM/2, +widthM/2], v in [0, heightM].
++ */
++export function validateOpenings(frame, openings) {
++  if (!Array.isArray(openings)) throw new Error('ERR_OPENINGS_ARRAY_REQUIRED');
++  const halfW = frame.widthM / 2;
++  const validated = [];
++
++  for (const op of openings) {
++    if (!op || typeof op !== 'object') throw new Error('ERR_INVALID_OPENING_SPEC');
++    if (op.shape === 'arch' || op.shape === 'curved') {
++      throw new Error(ARCH_COMPILER_STATUS);
++    }
++    const { u0, u1, v0, v1 } = op;
++    if (![u0, u1, v0, v1].every((x) => typeof x === 'number' && Number.isFinite(x))) {
++      throw new Error('ERR_NON_FINITE_OPENING_BOUNDS');
++    }
++    if (u1 - u0 <= EPS || v1 - v0 <= EPS) {
++      throw new Error('ERR_DEGENERATE_OPENING_SPAN');
++    }
++    if (u0 < -halfW - EPS || u1 > halfW + EPS || v0 < -EPS || v1 > frame.heightM + EPS) {
++      throw new Error('ERR_OPENING_OUT_OF_WALL_BOUNDS');
++    }
++    validated.push({
++      id: op.id ?? `${frame.id}:op_${validated.length}`,
++      kind: op.kind ?? (v0 <= EPS ? 'doorway' : 'window'),
++      u0: Math.max(-halfW, u0),
++      u1: Math.min(halfW, u1),
++      v0: Math.max(0, v0),
++      v1: Math.min(frame.heightM, v1),
++    });
++  }
++
++  // Sort by u0 then check no two openings overlap in 2D (u, v)
++  validated.sort((a, b) => a.u0 - b.u0 || a.v0 - b.v0);
++  for (let i = 0; i < validated.length; i++) {
++    for (let j = i + 1; j < validated.length; j++) {
++      const a = validated[i];
++      const b = validated[j];
++      const uOverlap = Math.min(a.u1, b.u1) - Math.max(a.u0, b.u0) > EPS;
++      const vOverlap = Math.min(a.v1, b.v1) - Math.max(a.v0, b.v0) > EPS;
++      if (uOverlap && vOverlap) {
++        throw new Error(`ERR_OVERLAPPING_OPENINGS:${a.id}:${b.id}`);
++      }
++    }
++  }
++
++  return validated;
++}
++
++/**
++ * Build exact non-overlapping rectangular solid fragments partitioning
++ * [-halfW, +halfW] x [0, heightM] minus validated openings.
++ */
++export function partitionWallRectangles(frame, openings) {
++  const halfW = frame.widthM / 2;
++  const H = frame.heightM;
++  const ops = validateOpenings(frame, openings);
++
++  if (ops.length === 0) {
++    return [{
++      childId: `${frame.id}:solid_0`,
++      kind: 'solid',
++      openingId: null,
++      u0: -halfW,
++      u1: halfW,
++      v0: 0,
++      v1: H,
++      w0: frame.zMin,
++      w1: frame.zMax,
++    }];
++  }
++
++  // Split U into vertical bands at every opening edge.
++  const uCuts = [-halfW, halfW];
++  for (const op of ops) {
++    uCuts.push(op.u0, op.u1);
++  }
++  uCuts.sort((a, b) => a - b);
++  const uniqU = [uCuts[0]];
++  for (let i = 1; i < uCuts.length; i++) {
++    if (uCuts[i] - uniqU[uniqU.length - 1] > EPS) uniqU.push(uCuts[i]);
++  }
++
++  const fragments = [];
++  let fragIdx = 0;
++
++  for (let i = 0; i < uniqU.length - 1; i++) {
++    const bu0 = uniqU[i];
++    const bu1 = uniqU[i + 1];
++    const midU = (bu0 + bu1) / 2;
++
++    // Collect openings spanning this U band.
++    const active = ops
++      .filter((op) => op.u0 <= midU + EPS && op.u1 >= midU - EPS)
++      .sort((a, b) => a.v0 - b.v0);
++
++    if (active.length === 0) {
++      fragments.push({
++        childId: `${frame.id}:pier_${fragIdx++}`,
++        kind: (bu0 <= -halfW + EPS || bu1 >= halfW - EPS) ? 'jamb' : 'pier',
++        openingId: null,
++        u0: bu0,
++        u1: bu1,
++        v0: 0,
++        v1: H,
++        w0: frame.zMin,
++        w1: frame.zMax,
++      });
++      continue;
++    }
++
++    let cursorV = 0;
++    for (const op of active) {
++      if (op.v0 - cursorV > EPS) {
++        fragments.push({
++          childId: `${frame.id}:sill_${fragIdx++}`,
++          kind: 'sill',
++          openingId: op.id,
++          u0: bu0,
++          u1: bu1,
++          v0: cursorV,
++          v1: op.v0,
++          w0: frame.zMin,
++          w1: frame.zMax,
++        });
++      }
++      cursorV = Math.max(cursorV, op.v1);
++    }
++    if (H - cursorV > EPS) {
++      fragments.push({
++        childId: `${frame.id}:lintel_${fragIdx++}`,
++        kind: 'lintel',
++        openingId: active[active.length - 1].id,
++        u0: bu0,
++        u1: bu1,
++        v0: cursorV,
++        v1: H,
++        w0: frame.zMin,
++        w1: frame.zMax,
++      });
++    }
++  }
++
++  return fragments;
++}
++
++/**
++ * Append a closed 6-face outward-winding box in world space (transformed by frame yaw/origin/baseY).
++ * When `omitEndCaps` is true (ablation Variant C only), omits the inner jamb/lintel/sill faces
++ * exposing open boundary edges.
++ */
++function appendBoxToArrays(arrays, frag, frame, rgb, sem, omitEndCaps = false) {
++  const co = Math.cos(frame.yaw);
++  const si = Math.sin(frame.yaw);
++  const toWorld = (u, v, w) => [
++    frame.origin[0] + co * u + si * w,
++    frame.baseY + v,
++    frame.origin[1] - si * u + co * w,
++  ];
++  const rotNorm = (nu, nv, nw) => [
++    co * nu + si * nw,
++    nv,
++    -si * nu + co * nw,
++  ];
++
++  const { u0, u1, v0, v1, w0, w1 } = frag;
++  // Six faces with outward CCW winding (right-handed).
++  const faces = [
++    // +W front
++    { n: [0, 0, 1], p: [[u0, v0, w1], [u1, v0, w1], [u1, v1, w1], [u0, v1, w1]], uv: [[u0, v0], [u1, v0], [u1, v1], [u0, v1]], cap: false },
++    // -W back
++    { n: [0, 0, -1], p: [[u1, v0, w0], [u0, v0, w0], [u0, v1, w0], [u1, v1, w0]], uv: [[u1, v0], [u0, v0], [u0, v1], [u1, v1]], cap: false },
++    // +U right
++    { n: [1, 0, 0], p: [[u1, v0, w1], [u1, v0, w0], [u1, v1, w0], [u1, v1, w1]], uv: [[w1, v0], [w0, v0], [w0, v1], [w1, v1]], cap: true },
++    // -U left
++    { n: [-1, 0, 0], p: [[u0, v0, w0], [u0, v0, w1], [u0, v1, w1], [u0, v1, w0]], uv: [[w0, v0], [w1, v0], [w1, v1], [w0, v1]], cap: true },
++    // +V top
++    { n: [0, 1, 0], p: [[u0, v1, w1], [u1, v1, w1], [u1, v1, w0], [u0, v1, w0]], uv: [[u0, w1], [u1, w1], [u1, w0], [u0, w0]], cap: true },
++    // -V bottom
++    { n: [0, -1, 0], p: [[u0, v0, w0], [u1, v0, w0], [u1, v0, w1], [u0, v0, w1]], uv: [[u0, w0], [u1, w0], [u1, w1], [u0, w1]], cap: true },
++  ];
++
++  const startIndex = arrays.indices.length;
++  for (const f of faces) {
++    if (omitEndCaps && f.cap) continue;
++    const baseVert = arrays.positions.length / 3;
++    const wn = rotNorm(f.n[0], f.n[1], f.n[2]);
++    for (let k = 0; k < 4; k++) {
++      const wp = toWorld(f.p[k][0], f.p[k][1], f.p[k][2]);
++      arrays.positions.push(wp[0], wp[1], wp[2]);
++      arrays.normals.push(wn[0], wn[1], wn[2]);
++      arrays.colors.push(rgb[0], rgb[1], rgb[2]);
++      arrays.uvs.push(f.uv[k][0], f.uv[k][1]);
++      arrays.sems.push(sem[0], sem[1], sem[2], sem[3]);
++    }
++    arrays.indices.push(baseVert, baseVert + 1, baseVert + 2, baseVert, baseVert + 2, baseVert + 3);
++  }
++  const indexCount = arrays.indices.length - startIndex;
++  return { startIndex, indexCount };
++}
++
++function buildGeometryFromArrays(arrays, groups) {
++  const geom = new THREE.BufferGeometry();
++  geom.setAttribute('position', new THREE.Float32BufferAttribute(arrays.positions, 3));
++  geom.setAttribute('normal', new THREE.Float32BufferAttribute(arrays.normals, 3));
++  geom.setAttribute('aCol', new THREE.Float32BufferAttribute(arrays.colors, 3));
++  geom.setAttribute('aUv', new THREE.Float32BufferAttribute(arrays.uvs, 2));
++  geom.setAttribute('aSem', new THREE.Float32BufferAttribute(arrays.sems, 4));
++  geom.setIndex(arrays.indices);
++  for (const g of groups) {
++    geom.addGroup(g.start, g.count, g.materialIndex);
++  }
++  geom.computeBoundingBox();
++  geom.computeBoundingSphere();
++  return geom;
++}
++
++/**
++ * Cut rectangular openings into a single wall record and return watertight BufferGeometry
++ * plus per-fragment picking/child metadata.
++ */
++export function cutWallOpenings(wallRecord, openings = [], options = {}) {
++  const { rgb, sem, frame } = resolveHostAttributes(wallRecord, options);
++  const omitEndCaps = Boolean(options.omitEndCaps); // Ablation Variant C only
++  const fragments = partitionWallRectangles(frame, openings);
++
++  const arrays = { positions: [], normals: [], colors: [], uvs: [], sems: [], indices: [] };
++  const groups = [];
++  const children = [];
++  const faceToChild = [];
++  const matIndex = frame.role === 'glass' ? 1 : 0;
++
++  for (const frag of fragments) {
++    const { startIndex, indexCount } = appendBoxToArrays(arrays, frag, frame, rgb, sem, omitEndCaps);
++    const triCount = indexCount / 3;
++    groups.push({ start: startIndex, count: indexCount, materialIndex: matIndex });
++    children.push({
++      childId: frag.childId,
++      sourceId: frame.sourceId,
++      kind: frag.kind,
++      openingId: frag.openingId,
++      role: frame.role,
++      startIndex,
++      indexCount,
++      triCount,
++      boundsLocal: { u0: frag.u0, u1: frag.u1, v0: frag.v0, v1: frag.v1, w0: frag.w0, w1: frag.w1 },
++    });
++    for (let t = 0; t < triCount; t++) {
++      faceToChild.push({
++        sourceId: frame.sourceId,
++        childId: frag.childId,
++        role: frame.role,
++        kind: frag.kind,
++        openingId: frag.openingId,
++      });
++    }
++  }
++
++  const geometry = buildGeometryFromArrays(arrays, groups);
++  return {
++    sourceId: frame.sourceId,
++    frame,
++    geometry,
++    children,
++    faceToChild,
++    openings: validateOpenings(frame, openings),
++    triangleCount: arrays.indices.length / 3,
++    isCapped: !omitEndCaps,
++    dispose() {
++      geometry.dispose();
++    },
++  };
++}
++
++/**
++ * Audit watertight 2-manifoldness via quantized vertex position key half-edge pairing,
++ * closed signed volume, attribute finiteness, and gapless non-overlapping material groups.
++ */
++export function auditWatertightManifold(geometry, options = {}) {
++  const pos = geometry.getAttribute('position');
++  const idx = geometry.getIndex();
++  if (!pos || !idx) {
++    return { ok: false, reason: 'MISSING_POSITION_OR_INDEX' };
++  }
++
++  const requiredAttrs = ['position', 'normal', 'aCol', 'aUv', 'aSem'];
++  const missingAttrs = requiredAttrs.filter((k) => !geometry.getAttribute(k));
++
++  let nonFiniteCount = 0;
++  for (const k of requiredAttrs) {
++    const a = geometry.getAttribute(k);
++    if (!a) continue;
++    for (let i = 0; i < a.array.length; i++) {
++      if (!Number.isFinite(a.array[i])) nonFiniteCount++;
++    }
++  }
++
++  const q = (v) => Math.round(v * 1e5);
++  const vKey = (vi) => `${q(pos.getX(vi))},${q(pos.getY(vi))},${q(pos.getZ(vi))}`;
++  const start = options.start ?? 0;
++  const count = options.count ?? (idx.count - start);
++
++  function auditRange(rStart, rCount) {
++    const edgeCounts = new Map();
++    let vol = 0;
++    for (let i = rStart; i < rStart + rCount; i += 3) {
++      const a = idx.getX(i);
++      const b = idx.getX(i + 1);
++      const c = idx.getX(i + 2);
++      const ka = vKey(a);
++      const kb = vKey(b);
++      const kc = vKey(c);
++
++      for (const [u, v] of [[ka, kb], [kb, kc], [kc, ka]]) {
++        const ek = `${u}->${v}`;
++        edgeCounts.set(ek, (edgeCounts.get(ek) ?? 0) + 1);
++      }
++
++      const ax = pos.getX(a), ay = pos.getY(a), az = pos.getZ(a);
++      const bx = pos.getX(b), by = pos.getY(b), bz = pos.getZ(b);
++      const cx = pos.getX(c), cy = pos.getY(c), cz = pos.getZ(c);
++      vol += (ax * (by * cz - bz * cy) + ay * (bz * cx - bx * cz) + az * (bx * cy - by * cx)) / 6.0;
++    }
++
++    let bEdges = 0;
++    let nmEdges = 0;
++    for (const [ek, c] of edgeCounts.entries()) {
++      if (c !== 1) nmEdges++;
++      const [u, v] = ek.split('->');
++      const rev = `${v}->${u}`;
++      if ((edgeCounts.get(rev) ?? 0) !== 1) bEdges++;
++    }
++    return { bEdges, nmEdges, vol };
++  }
++
++  let boundaryEdges = 0;
++  let nonManifoldEdges = 0;
++  let signedVolume = 0;
++
++  if (options.perGroup && geometry.groups.length > 0) {
++    for (const g of geometry.groups) {
++      const r = auditRange(g.start, g.count);
++      boundaryEdges += r.bEdges;
++      nonManifoldEdges += r.nmEdges;
++      signedVolume += r.vol;
++    }
++  } else {
++    const r = auditRange(start, count);
++    boundaryEdges = r.bEdges;
++    nonManifoldEdges = r.nmEdges;
++    signedVolume = r.vol;
++  }
++
++  // Group coverage check (gapless & non-overlapping over [0, idx.count)).
++  const groups = [...geometry.groups].sort((a, b) => a.start - b.start);
++  let cursor = 0;
++  let groupError = null;
++  for (const g of groups) {
++    if (g.start !== cursor) {
++      groupError = g.start > cursor ? 'GROUP_GAP' : 'GROUP_OVERLAP';
++      break;
++    }
++    cursor += g.count;
++  }
++  if (!groupError && cursor !== idx.count) {
++    groupError = 'GROUP_INCOMPLETE_COVERAGE';
++  }
++
++  const ok =
++    missingAttrs.length === 0 &&
++    nonFiniteCount === 0 &&
++    boundaryEdges === 0 &&
++    nonManifoldEdges === 0 &&
++    signedVolume > 1e-6 &&
++    groupError === null;
++
++  return {
++    ok,
++    triangles: idx.count / 3,
++    boundaryEdges,
++    nonManifoldEdges,
++    signedVolume,
++    missingAttrs,
++    nonFiniteCount,
++    groupError,
++    groupCount: groups.length,
++  };
++}
++
++/**
++ * Cast a real Three.js Raycaster normal to the wall face through local (u, v).
++ */
++export function castWallRay(mesh, frame, u, v, range = 6) {
++  const co = Math.cos(frame.yaw);
++  const si = Math.sin(frame.yaw);
++  const origin = new THREE.Vector3(
++    frame.origin[0] + co * u + si * (range / 2),
++    frame.baseY + v,
++    frame.origin[1] - si * u + co * (range / 2),
++  );
++  const dir = new THREE.Vector3(-si, 0, -co).normalize();
++  return new THREE.Raycaster(origin, dir, 0, range).intersectObject(mesh);
++}
+diff --git a/tools/creative_corner_h10/watertight_doorway_cutter.test.mjs b/tools/creative_corner_h10/watertight_doorway_cutter.test.mjs
+new file mode 100644
+index 0000000..90492a4
+--- /dev/null
++++ b/tools/creative_corner_h10/watertight_doorway_cutter.test.mjs
+@@ -0,0 +1,113 @@
++import assert from 'node:assert/strict';
++import * as THREE from 'three';
++import {
++  auditWatertightManifold,
++  castWallRay,
++  cutWallOpenings,
++} from './watertight_doorway_cutter.mjs';
++
++const wall = {
++  id: 'probe/host',
++  sourceId: 'probe/host',
++  version: 1,
++  part: {
++    id: 'probe/host',
++    role: 'concrete',
++    color: 0xb6b6b2,
++    z: [-0.2, 0.2],
++    origin: [0, 0],
++    yaw: 0.43,
++    meta: { origin: [0, 0], yawRad: 0.43, widthM: 4.0, depthM: 0.4, height: 3.0, baseY: 0, construction: 'solid' },
++  },
++};
++
++// Positive 1: Solid wall without openings -> watertight, 12 tris, center ray hits 2
++{
++  const cut = cutWallOpenings(wall, []);
++  const audit = auditWatertightManifold(cut.geometry, { perGroup: true });
++  assert.equal(audit.ok, true);
++  assert.equal(audit.triangles, 12);
++  const mat = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide });
++  const mesh = new THREE.Mesh(cut.geometry, mat);
++  assert.equal(castWallRay(mesh, cut.frame, 0, 1.0).length, 2);
++  cut.dispose(); mat.dispose();
++}
++
++// Positive 2: Doorway opening -> watertight, hole ray == 0, residual wall ray == 2
++{
++  const cut = cutWallOpenings(wall, [{ id: 'door0', u0: -0.5, u1: 0.5, v0: 0, v1: 2.05 }]);
++  const audit = auditWatertightManifold(cut.geometry, { perGroup: true });
++  assert.equal(audit.ok, true, JSON.stringify(audit));
++  assert.equal(audit.boundaryEdges, 0);
++  assert.equal(audit.nonManifoldEdges, 0);
++  assert.ok(audit.signedVolume > 0);
++  assert.equal(audit.groupError, null);
++  const mat = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide });
++  const mesh = new THREE.Mesh(cut.geometry, mat);
++  assert.equal(castWallRay(mesh, cut.frame, 0, 1.0).length, 0);   // Door void!
++  assert.equal(castWallRay(mesh, cut.frame, 0, 2.5).length, 2);   // Lintel solid!
++  assert.equal(castWallRay(mesh, cut.frame, -1.2, 1.0).length, 2); // Left jamb solid!
++  assert.equal(castWallRay(mesh, cut.frame, 1.2, 1.0).length, 2);  // Right jamb solid!
++  cut.dispose(); mat.dispose();
++}
++
++// Positive 3: Window opening (v0 > 0) produces sill + lintel + jambs, all watertight
++{
++  const cut = cutWallOpenings(wall, [{ id: 'win0', u0: -0.6, u1: 0.6, v0: 0.9, v1: 2.0 }]);
++  const audit = auditWatertightManifold(cut.geometry, { perGroup: true });
++  assert.equal(audit.ok, true);
++  const mat = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide });
++  const mesh = new THREE.Mesh(cut.geometry, mat);
++  assert.equal(castWallRay(mesh, cut.frame, 0, 1.4).length, 0); // Window void
++  assert.equal(castWallRay(mesh, cut.frame, 0, 0.4).length, 2); // Sill solid
++  assert.equal(castWallRay(mesh, cut.frame, 0, 2.5).length, 2); // Lintel solid
++  cut.dispose(); mat.dispose();
++}
++
++// Positive 4: Multiple disjoint openings (door + window) stay watertight
++{
++  const cut = cutWallOpenings(wall, [
++    { id: 'door0', u0: -1.3, u1: -0.3, v0: 0, v1: 2.0 },
++    { id: 'win0', u0: 0.3, u1: 1.3, v0: 1.0, v1: 2.1 },
++  ]);
++  const audit = auditWatertightManifold(cut.geometry, { perGroup: true });
++  assert.equal(audit.ok, true);
++  const mat = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide });
++  const mesh = new THREE.Mesh(cut.geometry, mat);
++  assert.equal(castWallRay(mesh, cut.frame, -0.8, 1.0).length, 0);
++  assert.equal(castWallRay(mesh, cut.frame, 0.8, 1.5).length, 0);
++  assert.equal(castWallRay(mesh, cut.frame, 0.0, 1.5).length, 2); // Pier solid
++  cut.dispose(); mat.dispose();
++}
++
++// Negative 1: Overlapping openings rejected
++assert.throws(() => cutWallOpenings(wall, [
++  { id: 'a', u0: -0.5, u1: 0.5, v0: 0, v1: 2.0 },
++  { id: 'b', u0: 0.1, u1: 1.0, v0: 0.5, v1: 2.2 },
++]), /ERR_OVERLAPPING_OPENINGS/);
++
++// Negative 2: Out-of-bounds opening rejected
++assert.throws(() => cutWallOpenings(wall, [
++  { id: 'oob', u0: -2.5, u1: 0.0, v0: 0, v1: 2.0 },
++]), /ERR_OPENING_OUT_OF_WALL_BOUNDS/);
++
++// Negative 3: Zero-span opening rejected
++assert.throws(() => cutWallOpenings(wall, [
++  { id: 'zero', u0: 0, u1: 0, v0: 0, v1: 2.0 },
++]), /ERR_DEGENERATE_OPENING_SPAN/);
++
++// Negative 4: Uncapped ablation variant fails watertight manifold audit
++{
++  const openShell = cutWallOpenings(wall, [{ id: 'door0', u0: -0.5, u1: 0.5, v0: 0, v1: 2.05 }], { omitEndCaps: true });
++  const audit = auditWatertightManifold(openShell.geometry, { perGroup: true });
++  assert.equal(audit.ok, false);
++  assert.ok(audit.boundaryEdges > 0);
++  openShell.dispose();
++}
++
++// Negative 5: Arch opening explicitly throws WAIT_INPUT
++assert.throws(() => cutWallOpenings(wall, [
++  { id: 'arch0', shape: 'arch', u0: -0.5, u1: 0.5, v0: 0, v1: 2.0 },
++]), /WAIT_INPUT:ARCH_COMPILER_UNSUPPORTED/);
++
++console.log('watertight_doorway_cutter.test.mjs: PASS (4 pos + 5 neg)');
+-- 
+2.39.5
+

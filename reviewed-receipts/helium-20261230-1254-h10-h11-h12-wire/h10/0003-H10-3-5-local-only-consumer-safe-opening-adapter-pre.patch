@@ -1,0 +1,419 @@
+From d7f139c5ee02cbe564af6942fd7cdf5448eba7fb Mon Sep 17 00:00:00 2001
+From: Vector World H10 Builder <builder@local>
+Date: Wed, 30 Dec 2026 04:48:11 +0000
+Subject: [PATCH 3/5] H10(3/5): local-only consumer-safe opening adapter
+ preserving sibling digests and glass groups
+
+---
+ .../consumer_opening_adapter.mjs              | 316 ++++++++++++++++++
+ .../consumer_opening_adapter.test.mjs         |  75 +++++
+ 2 files changed, 391 insertions(+)
+ create mode 100644 tools/creative_corner_h10/consumer_opening_adapter.mjs
+ create mode 100644 tools/creative_corner_h10/consumer_opening_adapter.test.mjs
+
+diff --git a/tools/creative_corner_h10/consumer_opening_adapter.mjs b/tools/creative_corner_h10/consumer_opening_adapter.mjs
+new file mode 100644
+index 0000000..c2b5ab6
+--- /dev/null
++++ b/tools/creative_corner_h10/consumer_opening_adapter.mjs
+@@ -0,0 +1,316 @@
++// H10 (VW-657/658/621/671): Local-only consumer-safe opening adapter.
++// Fixes the 02:20 H10/H12 compatibility boundary where legacy whole-sector baking
++// collapsed non-target sibling constructions (wood/tile/concrete/metal/glass) to 12-tri boxes
++// and wiped multi-group glass material indices.
++//
++// Invariant: untouched sibling parts preserve identical 6-attribute SHA-256 digests
++// (position, normal, aCol, aUv, aSem, index) and exact material groups.
++
++import crypto from 'node:crypto';
++import * as THREE from 'three';
++import { cutWallOpenings } from './watertight_doorway_cutter.mjs';
++import { extractWallFrame } from './path_wall_intersection.mjs';
++
++const ATTRS = ['position', 'normal', 'aCol', 'aUv', 'aSem'];
++
++/**
++ * Compute deterministic 64-char SHA-256 digests for all 6 BufferGeometry attributes
++ * belonging to a single source part (invariant to global index offsets).
++ */
++export function computePartAttributeDigest(geometry, startIndex = 0, indexCount = null) {
++  const idx = geometry.getIndex();
++  if (!idx) throw new Error('ERR_MISSING_INDEX_BUFFER');
++  const count = indexCount ?? (idx.count - startIndex);
++
++  const hashes = {};
++  const uniqueVerts = [];
++  const remap = new Map();
++  const relIndices = new Uint32Array(count);
++
++  for (let i = 0; i < count; i++) {
++    const oldV = idx.getX(startIndex + i);
++    let newV = remap.get(oldV);
++    if (newV === undefined) {
++      newV = uniqueVerts.length;
++      remap.set(oldV, newV);
++      uniqueVerts.push(oldV);
++    }
++    relIndices[i] = newV;
++  }
++
++  for (const attrName of ATTRS) {
++    const attr = geometry.getAttribute(attrName);
++    if (!attr) {
++      hashes[attrName] = null;
++      continue;
++    }
++    const h = crypto.createHash('sha256');
++    const itemSize = attr.itemSize;
++    const tmp = new Float32Array(uniqueVerts.length * itemSize);
++    for (let u = 0; u < uniqueVerts.length; u++) {
++      const ov = uniqueVerts[u];
++      for (let k = 0; k < itemSize; k++) {
++        tmp[u * itemSize + k] = attr.array[ov * itemSize + k];
++      }
++    }
++    h.update(Buffer.from(tmp.buffer, tmp.byteOffset, tmp.byteLength));
++    hashes[attrName] = h.digest('hex');
++  }
++
++  const ih = crypto.createHash('sha256');
++  ih.update(Buffer.from(relIndices.buffer, relIndices.byteOffset, relIndices.byteLength));
++  hashes.index = ih.digest('hex');
++
++  return {
++    hashes,
++    triangleCount: count / 3,
++    vertexCount: uniqueVerts.length,
++  };
++}
++
++/**
++ * Append a geometry (or index range of a source geometry) verbatim into destination arrays,
++ * preserving every vertex attribute and relative material groups with zero modification.
++ */
++function appendGeometryVerbatim(dest, srcGeom, srcGroups, metaEntry) {
++  const pos = srcGeom.getAttribute('position');
++  const idx = srcGeom.getIndex();
++  const baseVert = dest.positions.length / 3;
++  const baseIndex = dest.indices.length;
++
++  for (let v = 0; v < pos.count; v++) {
++    dest.positions.push(pos.getX(v), pos.getY(v), pos.getZ(v));
++    const n = srcGeom.getAttribute('normal');
++    dest.normals.push(n.getX(v), n.getY(v), n.getZ(v));
++    const c = srcGeom.getAttribute('aCol');
++    dest.colors.push(c.getX(v), c.getY(v), c.getZ(v));
++    const uv = srcGeom.getAttribute('aUv');
++    dest.uvs.push(uv.getX(v), uv.getY(v));
++    const s = srcGeom.getAttribute('aSem');
++    dest.sems.push(s.getX(v), s.getY(v), s.getZ(v), s.getW(v));
++  }
++
++  for (let i = 0; i < idx.count; i++) {
++    dest.indices.push(baseVert + idx.getX(i));
++  }
++
++  const groupsToCopy = Array.isArray(srcGroups) && srcGroups.length > 0
++    ? srcGroups
++    : [{ start: 0, count: idx.count, materialIndex: 0 }];
++
++  for (const g of groupsToCopy) {
++    dest.groups.push({
++      start: baseIndex + g.start,
++      count: g.count,
++      materialIndex: g.materialIndex,
++    });
++  }
++
++  const triCount = idx.count / 3;
++  for (let t = 0; t < triCount; t++) {
++    dest.pickTable.push(metaEntry[t] ?? metaEntry[0]);
++  }
++
++  return {
++    startIndex: baseIndex,
++    indexCount: idx.count,
++    triCount,
++    groupCount: groupsToCopy.length,
++  };
++}
++
++/**
++ * Local-only opening consumer:
++ *   entries: Array<{ record, geometry, groups?, faceToChild? }>
++ *   openingsByHostId: Map<string, Opening[]> | Record<string, Opening[]>
++ * Only entries whose id is present with non-empty openings in `openingsByHostId`
++ * are re-cut via `cutWallOpenings`. Every other entry is copied verbatim with
++ * exact 6-attribute SHA-256 identity and exact material groups preserved.
++ */
++export function applyLocalOpeningsToScene(entries, openingsByHostId = {}) {
++  if (!Array.isArray(entries)) throw new Error('ERR_ENTRIES_ARRAY_REQUIRED');
++  const map = openingsByHostId instanceof Map
++    ? openingsByHostId
++    : new Map(Object.entries(openingsByHostId));
++
++  const dest = {
++    positions: [],
++    normals: [],
++    colors: [],
++    uvs: [],
++    sems: [],
++    indices: [],
++    groups: [],
++    pickTable: [],
++  };
++
++  const partRanges = new Map();
++  const cutHostIds = [];
++  const preservedSiblingIds = [];
++  const tempDisposables = [];
++
++  try {
++    for (const entry of entries) {
++      const id = entry?.record?.id ?? entry?.record?.part?.id;
++      if (!id) throw new Error('ERR_ENTRY_MISSING_ID');
++      const ops = map.get(id);
++
++      if (Array.isArray(ops) && ops.length > 0) {
++        const cut = cutWallOpenings(entry.record, ops, entry.cutOptions ?? {});
++        tempDisposables.push(cut);
++        const range = appendGeometryVerbatim(dest, cut.geometry, cut.geometry.groups, cut.faceToChild);
++        partRanges.set(id, { ...range, wasCut: true, openingCount: cut.openings.length });
++        cutHostIds.push(id);
++      } else {
++        const groups = entry.groups ?? entry.geometry.groups;
++        const triCount = entry.geometry.getIndex().count / 3;
++        const defaultPick = [{ sourceId: id, childId: `${id}:preserved`, role: entry.record?.part?.role ?? 'concrete', kind: 'sibling', openingId: null }];
++        const faceMeta = Array.isArray(entry.faceToChild) && entry.faceToChild.length === triCount
++          ? entry.faceToChild
++          : defaultPick;
++        const range = appendGeometryVerbatim(dest, entry.geometry, groups, faceMeta);
++        partRanges.set(id, { ...range, wasCut: false, openingCount: 0 });
++        preservedSiblingIds.push(id);
++      }
++    }
++  } finally {
++    for (const d of tempDisposables) d.dispose();
++  }
++
++  const geometry = new THREE.BufferGeometry();
++  geometry.setAttribute('position', new THREE.Float32BufferAttribute(dest.positions, 3));
++  geometry.setAttribute('normal', new THREE.Float32BufferAttribute(dest.normals, 3));
++  geometry.setAttribute('aCol', new THREE.Float32BufferAttribute(dest.colors, 3));
++  geometry.setAttribute('aUv', new THREE.Float32BufferAttribute(dest.uvs, 2));
++  geometry.setAttribute('aSem', new THREE.Float32BufferAttribute(dest.sems, 4));
++  geometry.setIndex(dest.indices);
++  for (const g of dest.groups) {
++    geometry.addGroup(g.start, g.count, g.materialIndex);
++  }
++  geometry.computeBoundingBox();
++  geometry.computeBoundingSphere();
++
++  return {
++    geometry,
++    partRanges,
++    cutHostIds,
++    preservedSiblingIds,
++    pickTable: dest.pickTable,
++    triangleCount: dest.indices.length / 3,
++    memberAt(hit) {
++      const fi = hit?.faceIndex;
++      if (typeof fi !== 'number' || fi < 0 || fi >= dest.pickTable.length) return null;
++      return dest.pickTable[fi];
++    },
++    dispose() {
++      geometry.dispose();
++    },
++  };
++}
++
++/**
++ * Legacy whole-sector fallback simulator (strictly for Ablation Variant B).
++ * Reproduces the 02:20 regression where every untouched sibling construction is collapsed
++ * back into a single 12-triangle solid box with 1 opaque material group.
++ */
++export function simulateLegacyWholeSectorFallback(entries, openingsByHostId = {}) {
++  const map = openingsByHostId instanceof Map
++    ? openingsByHostId
++    : new Map(Object.entries(openingsByHostId));
++
++  const dest = {
++    positions: [],
++    normals: [],
++    colors: [],
++    uvs: [],
++    sems: [],
++    indices: [],
++    groups: [],
++    pickTable: [],
++  };
++  const partRanges = new Map();
++  const tempDisposables = [];
++
++  try {
++    for (const entry of entries) {
++      const id = entry.record.id;
++      const ops = map.get(id) ?? [];
++      // Legacy bug: replaces every sibling with a single solid 12-tri box.
++      const cut = cutWallOpenings(entry.record, ops, {});
++      tempDisposables.push(cut);
++      const forcedOpaqueGroups = [{ start: 0, count: cut.geometry.getIndex().count, materialIndex: 0 }];
++      const range = appendGeometryVerbatim(dest, cut.geometry, forcedOpaqueGroups, cut.faceToChild);
++      partRanges.set(id, { ...range, wasCut: ops.length > 0, openingCount: ops.length });
++    }
++  } finally {
++    for (const d of tempDisposables) d.dispose();
++  }
++
++  const geometry = new THREE.BufferGeometry();
++  geometry.setAttribute('position', new THREE.Float32BufferAttribute(dest.positions, 3));
++  geometry.setAttribute('normal', new THREE.Float32BufferAttribute(dest.normals, 3));
++  geometry.setAttribute('aCol', new THREE.Float32BufferAttribute(dest.colors, 3));
++  geometry.setAttribute('aUv', new THREE.Float32BufferAttribute(dest.uvs, 2));
++  geometry.setAttribute('aSem', new THREE.Float32BufferAttribute(dest.sems, 4));
++  geometry.setIndex(dest.indices);
++  for (const g of dest.groups) {
++    geometry.addGroup(g.start, g.count, g.materialIndex);
++  }
++  geometry.computeBoundingBox();
++  geometry.computeBoundingSphere();
++
++  return {
++    geometry,
++    partRanges,
++    pickTable: dest.pickTable,
++    triangleCount: dest.indices.length / 3,
++    memberAt(hit) {
++      const fi = hit?.faceIndex;
++      if (typeof fi !== 'number' || fi < 0 || fi >= dest.pickTable.length) return null;
++      return dest.pickTable[fi];
++    },
++    dispose() {
++      geometry.dispose();
++    },
++  };
++}
++
++/**
++ * Helper to create a multi-slat/perforated sibling fixture geometry (e.g., wood slats or glass grid)
++ * matching real void/solid ray signatures for consumer compatibility testing.
++ */
++export function buildSlattedSiblingFixture(wallRecord, slats = 4, includeGlassGroup = false) {
++  const frame = extractWallFrame(wallRecord);
++  const gapRatio = 0.35;
++  const pitch = frame.widthM / slats;
++  const openings = [];
++  for (let i = 0; i < slats - 1; i++) {
++    const gapCenter = -frame.widthM / 2 + (i + 1) * pitch;
++    const halfGap = (pitch * gapRatio) / 2;
++    openings.push({
++      id: `${frame.id}:gap_${i}`,
++      kind: 'window',
++      u0: gapCenter - halfGap,
++      u1: gapCenter + halfGap,
++      v0: 0.2,
++      v1: frame.heightM - 0.2,
++    });
++  }
++  const built = cutWallOpenings(wallRecord, openings);
++  if (includeGlassGroup) {
++    // Re-tag alternating groups as materialIndex 1 (glass) to prove multi-group preservation.
++    const groups = built.geometry.groups.map((g, idx) => ({
++      ...g,
++      materialIndex: idx % 2 === 1 ? 1 : 0,
++    }));
++    built.geometry.clearGroups();
++    for (const g of groups) built.geometry.addGroup(g.start, g.count, g.materialIndex);
++  }
++  return {
++    record: wallRecord,
++    geometry: built.geometry,
++    groups: built.geometry.groups.map((g) => ({ ...g })),
++    faceToChild: built.faceToChild,
++    dispose: () => built.dispose(),
++  };
++}
+diff --git a/tools/creative_corner_h10/consumer_opening_adapter.test.mjs b/tools/creative_corner_h10/consumer_opening_adapter.test.mjs
+new file mode 100644
+index 0000000..2a77540
+--- /dev/null
++++ b/tools/creative_corner_h10/consumer_opening_adapter.test.mjs
+@@ -0,0 +1,75 @@
++import assert from 'node:assert/strict';
++import {
++  applyLocalOpeningsToScene,
++  buildSlattedSiblingFixture,
++  computePartAttributeDigest,
++  simulateLegacyWholeSectorFallback,
++} from './consumer_opening_adapter.mjs';
++import { cutWallOpenings } from './watertight_doorway_cutter.mjs';
++
++const mkRecord = (id, role, x, widthM = 4, height = 3, baseY = 0) => ({
++  id,
++  sourceId: id,
++  version: 1,
++  part: {
++    id,
++    role,
++    color: 0xa09c90,
++    z: [-0.2, 0.2],
++    origin: [x, 0],
++    yaw: 0,
++    meta: { origin: [x, 0], yawRad: 0, widthM, depthM: 0.4, height, baseY, construction: role === 'glass' ? 'glazedFrame' : 'slats' },
++  },
++});
++
++const hostRec = mkRecord('probe/host', 'concrete', 0);
++const hostBuilt = cutWallOpenings(hostRec, []);
++const sibWood = buildSlattedSiblingFixture(mkRecord('probe/wood', 'wood', 8, 2.3, 1.7, 0.18), 4, false);
++const sibGlass = buildSlattedSiblingFixture(mkRecord('probe/glass', 'glass', 16, 2.3, 1.7, 0.18), 5, true);
++
++const entries = [
++  { record: hostRec, geometry: hostBuilt.geometry, groups: hostBuilt.geometry.groups, faceToChild: hostBuilt.faceToChild },
++  sibWood,
++  sibGlass,
++];
++
++const glassDigestBefore = computePartAttributeDigest(sibGlass.geometry);
++const glassGroupsBefore = sibGlass.groups.filter((g) => g.materialIndex === 1).length;
++const woodDigestBefore = computePartAttributeDigest(sibWood.geometry);
++
++// Positive 1: Local-only opening preserves untouched siblings verbatim (6-attr SHA256 + glass groups)
++const openings = { 'probe/host': [{ id: 'door', u0: -0.5, u1: 0.5, v0: 0, v1: 2.05 }] };
++const after = applyLocalOpeningsToScene(entries, openings);
++assert.deepEqual(after.cutHostIds, ['probe/host']);
++assert.deepEqual(after.preservedSiblingIds, ['probe/wood', 'probe/glass']);
++
++const wr = after.partRanges.get('probe/wood');
++const gr = after.partRanges.get('probe/glass');
++const woodDigestAfter = computePartAttributeDigest(after.geometry, wr.startIndex, wr.indexCount);
++const glassDigestAfter = computePartAttributeDigest(after.geometry, gr.startIndex, gr.indexCount);
++assert.deepEqual(woodDigestAfter.hashes, woodDigestBefore.hashes);
++assert.deepEqual(glassDigestAfter.hashes, glassDigestBefore.hashes);
++
++const glassGroupsAfter = after.geometry.groups.filter((g) => g.start >= gr.startIndex && g.start < gr.startIndex + gr.indexCount && g.materialIndex === 1).length;
++assert.equal(glassGroupsAfter, glassGroupsBefore);
++assert.ok(glassGroupsAfter > 0);
++
++// Picking table alignment
++const hostPick = after.memberAt({ faceIndex: 0 });
++assert.equal(hostPick.sourceId, 'probe/host');
++assert.equal(after.memberAt({ faceIndex: 999999 }), null);
++
++// Negative / Ablation contrast: legacy whole-sector fallback collapses siblings to 12 tris & 0 glass groups
++const legacy = simulateLegacyWholeSectorFallback(entries, openings);
++assert.equal(legacy.partRanges.get('probe/wood').triCount, 12);
++assert.equal(legacy.partRanges.get('probe/glass').triCount, 12);
++const legacyGlassGroups = legacy.geometry.groups.filter((g) => g.materialIndex === 1).length;
++assert.equal(legacyGlassGroups, 0);
++
++after.dispose();
++legacy.dispose();
++hostBuilt.dispose();
++sibWood.dispose();
++sibGlass.dispose();
++
++console.log('consumer_opening_adapter.test.mjs: PASS (local preservation + picking + legacy contrast)');
+-- 
+2.39.5
+

@@ -1,0 +1,682 @@
+From bd065b984c4a499cecdde7c98ec99fb0dc80f33c Mon Sep 17 00:00:00 2001
+From: Gemini B33-WIRE <xingceshenglun@dotmail.com>
+Date: Wed, 30 Dec 2026 04:48:01 +0000
+Subject: [PATCH 3/5] H1/H3/B25P-02~05: add real 2-manifold chamfer adapter
+ with source-face provenance and strict auditor
+
+---
+ .../bevel_consumer_adapter.mjs                | 662 ++++++++++++++++++
+ 1 file changed, 662 insertions(+)
+ create mode 100644 tools/creative_corner/bevel_consumer_adapter.mjs
+
+diff --git a/tools/creative_corner/bevel_consumer_adapter.mjs b/tools/creative_corner/bevel_consumer_adapter.mjs
+new file mode 100644
+index 0000000..26cd0d6
+--- /dev/null
++++ b/tools/creative_corner/bevel_consumer_adapter.mjs
+@@ -0,0 +1,662 @@
++// B33-WIRE (H1/H3/B25P-02~05): Clean-room real 2-manifold chamfer adapter
++// consuming actual bakeCreativeParts / bakeSector BufferGeometry.
++// Inspired by source-face provenance (Blender BMesh) and inspection-only
++// welded adjacency (CGAL 6.2.1) — original implementation, zero copied code.
++
++export const CANONICAL_BOX_EDGES = Object.freeze([
++  'bottom_front', 'bottom_back', 'bottom_left', 'bottom_right',
++  'top_front', 'top_back', 'top_left', 'top_right',
++  'front_left', 'front_right', 'back_left', 'back_right',
++]);
++
++const EDGE_PLANES = Object.freeze({
++  bottom_front: ['bottom', 'front'],
++  bottom_back: ['bottom', 'back'],
++  bottom_left: ['bottom', 'left'],
++  bottom_right: ['bottom', 'right'],
++  top_front: ['top', 'front'],
++  top_back: ['top', 'back'],
++  top_left: ['top', 'left'],
++  top_right: ['top', 'right'],
++  front_left: ['front', 'left'],
++  front_right: ['front', 'right'],
++  back_left: ['back', 'left'],
++  back_right: ['back', 'right'],
++});
++
++const FACE_NORMALS = Object.freeze({
++  right:  [1, 0, 0],
++  left:   [-1, 0, 0],
++  top:    [0, 1, 0],
++  bottom: [0, -1, 0],
++  front:  [0, 0, 1],
++  back:   [0, 0, -1],
++});
++
++const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
++const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
++const add = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
++const scale = (a, s) => [a[0] * s, a[1] * s, a[2] * s];
++const cross = (a, b) => [
++  a[1] * b[2] - a[2] * b[1],
++  a[2] * b[0] - a[0] * b[2],
++  a[0] * b[1] - a[1] * b[0],
++];
++const len = a => Math.hypot(a[0], a[1], a[2]);
++const norm = a => {
++  const l = len(a);
++  return l > 1e-12 ? [a[0] / l, a[1] / l, a[2] / l] : [0, 0, 0];
++};
++const dist = (a, b) => len(sub(a, b));
++
++function basisFromNormal(n) {
++  const ref = Math.abs(n[1]) > 0.9 ? [1, 0, 0] : [0, 1, 0];
++  const u = norm(cross(ref, n));
++  const v = norm(cross(n, u));
++  return { u, v };
++}
++
++function quantKey(x, y, z, eps = 1e-5) {
++  const q = v => {
++    const r = Math.round(v / eps);
++    return r === 0 ? 0 : r;
++  };
++  return `${q(x)},${q(y)},${q(z)}`;
++}
++
++/**
++ * Exact convex polyhedron clipping by half-space dot(n, p) <= d.
++ * Keeps every face tagged with its canonical sourceFaceId, discrete attributes
++ * (aSem, aCol), and continuous UV projection basis.
++ */
++function clipPolygonHalfSpace(poly, n, d, eps = 1e-9) {
++  if (poly.length < 3) return [];
++  const out = [];
++  for (let i = 0; i < poly.length; i++) {
++    const a = poly[i];
++    const b = poly[(i + 1) % poly.length];
++    const da = dot(n, a) - d;
++    const db = dot(n, b) - d;
++    const inA = da <= eps;
++    const inB = db <= eps;
++    if (inA && inB) {
++      out.push(b);
++    } else if (inA && !inB) {
++      const t = da / (da - db);
++      out.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]);
++    } else if (!inA && inB) {
++      const t = da / (da - db);
++      out.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]);
++      out.push(b);
++    }
++  }
++  return dedupeRing(out, 1e-7);
++}
++
++function dedupeRing(ring, eps = 1e-7) {
++  const cleaned = [];
++  for (const p of ring) {
++    if (cleaned.length === 0 || dist(cleaned[cleaned.length - 1], p) > eps) {
++      cleaned.push(p);
++    }
++  }
++  while (cleaned.length > 1 && dist(cleaned[0], cleaned[cleaned.length - 1]) <= eps) {
++    cleaned.pop();
++  }
++  return cleaned;
++}
++
++function orderCcw(points, n) {
++  if (points.length < 3) return points;
++  let cx = 0, cy = 0, cz = 0;
++  for (const p of points) { cx += p[0]; cy += p[1]; cz += p[2]; }
++  cx /= points.length; cy /= points.length; cz /= points.length;
++  const center = [cx, cy, cz];
++  const { u, v } = basisFromNormal(n);
++  return [...points].sort((a, b) => {
++    const da = sub(a, center), db = sub(b, center);
++    return Math.atan2(dot(da, v), dot(da, u)) - Math.atan2(dot(db, v), dot(db, u));
++  });
++}
++
++function uniquePoints(pts, eps = 1e-6) {
++  const out = [];
++  for (const p of pts) {
++    if (!out.some(q => dist(p, q) <= eps)) out.push(p);
++  }
++  return out;
++}
++
++/**
++ * Intersect every triple of active half-spaces to recover exact closed convex
++ * polyhedron faces (zero drift, exact shared corner coordinates, exact winding).
++ */
++function buildConvexPolyFromPlanes(planes) {
++  const verts = [];
++  const nPlanes = planes.length;
++  for (let i = 0; i < nPlanes; i++) {
++    for (let j = i + 1; j < nPlanes; j++) {
++      for (let k = j + 1; k < nPlanes; k++) {
++        const n1 = planes[i].n, n2 = planes[j].n, n3 = planes[k].n;
++        const c23 = cross(n2, n3);
++        const det = dot(n1, c23);
++        if (Math.abs(det) < 1e-10) continue;
++        const c31 = cross(n3, n1);
++        const c12 = cross(n1, n2);
++        const p = scale(
++          add(add(scale(c23, planes[i].d), scale(c31, planes[j].d)), scale(c12, planes[k].d)),
++          1 / det,
++        );
++        let inside = true;
++        for (let m = 0; m < nPlanes; m++) {
++          if (dot(planes[m].n, p) > planes[m].d + 1e-6) {
++            inside = false;
++            break;
++          }
++        }
++        if (inside) verts.push({ p, planes: [i, j, k] });
++      }
++    }
++  }
++
++  const faces = [];
++  for (let i = 0; i < nPlanes; i++) {
++    const facePts = uniquePoints(
++      verts.filter(v => v.planes[0] === i || v.planes[1] === i || v.planes[2] === i).map(v => v.p),
++      1e-6,
++    );
++    if (facePts.length < 3) continue;
++    const ordered = dedupeRing(orderCcw(facePts, planes[i].n), 1e-6);
++    if (ordered.length < 3) continue;
++    faces.push({ plane: planes[i], ring: ordered });
++  }
++  return faces;
++}
++
++/**
++ * Extract canonical discrete per-face attributes (aSem, aCol, UV basis) from
++ * real bakeSector / bakeCreativeParts output buffers without resetting them.
++ */
++function extractSourceFaceProps(geometry, triStart, triCount) {
++  const pos = geometry.attributes.position.array;
++  const nrm = geometry.attributes.normal.array;
++  const uv = geometry.attributes.aUv.array;
++  const col = geometry.attributes.aCol.array;
++  const sem = geometry.attributes.aSem.array;
++  const idx = geometry.index.array;
++
++  let minX = Infinity, minY = Infinity, minZ = Infinity;
++  let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
++  const byFace = new Map();
++
++  for (let t = triStart; t < triStart + triCount; t++) {
++    const i0 = idx[t * 3];
++    const x0 = pos[i0 * 3], y0 = pos[i0 * 3 + 1], z0 = pos[i0 * 3 + 2];
++    const i1 = idx[t * 3 + 1];
++    const i2 = idx[t * 3 + 2];
++    for (const vi of [i0, i1, i2]) {
++      const px = pos[vi * 3], py = pos[vi * 3 + 1], pz = pos[vi * 3 + 2];
++      if (px < minX) minX = px; if (px > maxX) maxX = px;
++      if (py < minY) minY = py; if (py > maxY) maxY = py;
++      if (pz < minZ) minZ = pz; if (pz > maxZ) maxZ = pz;
++    }
++    const nx = nrm[i0 * 3], ny = nrm[i0 * 3 + 1], nz = nrm[i0 * 3 + 2];
++    let key = 'front';
++    const ax = Math.abs(nx), ay = Math.abs(ny), az = Math.abs(nz);
++    if (ax >= ay && ax >= az) key = nx >= 0 ? 'right' : 'left';
++    else if (ay >= ax && ay >= az) key = ny >= 0 ? 'top' : 'bottom';
++    else key = nz >= 0 ? 'front' : 'back';
++    if (!byFace.has(key)) {
++      byFace.set(key, {
++        sourceFaceId: key,
++        aCol: [col[i0 * 3], col[i0 * 3 + 1], col[i0 * 3 + 2]],
++        aSem: [sem[i0 * 4], sem[i0 * 4 + 1], sem[i0 * 4 + 2], sem[i0 * 4 + 3]],
++        uv0: [uv[i0 * 2], uv[i0 * 2 + 1]],
++        p0: [x0, y0, z0],
++      });
++    }
++  }
++
++  const fallback = byFace.get('front') ?? byFace.values().next().value;
++  return {
++    bounds: { min: [minX, minY, minZ], max: [maxX, maxY, maxZ] },
++    byFace,
++    fallback,
++  };
++}
++
++/**
++ * Build a real watertight 2-manifold chamfered box directly in the actual
++ * child's measured bounding box [min..max], propagating discrete source-face
++ * attributes (roleId, seed, flags, end-grain faceKind 193 vs 129) without
++ * interpolation.
++ */
++export function buildChamferedChildBuffers(sourceProps, { widthM, lockedEdges = [] } = {}) {
++  const { min, max } = sourceProps.bounds;
++  const dx = max[0] - min[0];
++  const dy = max[1] - min[1];
++  const dz = max[2] - min[2];
++  const minDim = Math.min(dx, dy, dz);
++  if (!Number.isFinite(minDim) || minDim <= 1e-6) {
++    throw new Error('DEGENERATE_CHILD_BOUNDS');
++  }
++  if (!Number.isFinite(widthM) || widthM < 0) {
++    throw new Error('INVALID_BEVEL_WIDTH');
++  }
++  const maxAllowed = minDim * 0.45;
++  if (widthM > maxAllowed) {
++    throw new Error(`BEVEL_WIDTH_EXCEEDS_LIMIT:${widthM}>${maxAllowed.toFixed(6)}`);
++  }
++
++  const locked = new Set(lockedEdges);
++  for (const e of locked) {
++    if (!Object.hasOwn(EDGE_PLANES, e)) {
++      throw new Error(`UNKNOWN_LOCKED_EDGE:${String(e)}`);
++    }
++  }
++
++  // Canonical 6 box half-spaces Dot(n, p) <= d
++  const planes = [
++    { id: 'right',  sourceFaceId: 'right',  isChamfer: false, n: [1, 0, 0],  d: max[0] },
++    { id: 'left',   sourceFaceId: 'left',   isChamfer: false, n: [-1, 0, 0], d: -min[0] },
++    { id: 'top',    sourceFaceId: 'top',    isChamfer: false, n: [0, 1, 0],  d: max[1] },
++    { id: 'bottom', sourceFaceId: 'bottom', isChamfer: false, n: [0, -1, 0], d: -min[1] },
++    { id: 'front',  sourceFaceId: 'front',  isChamfer: false, n: [0, 0, 1],  d: max[2] },
++    { id: 'back',   sourceFaceId: 'back',   isChamfer: false, n: [0, 0, -1], d: -min[2] },
++  ];
++
++  // Add bevel clip planes for every unlocked edge.
++  if (widthM > 0) {
++    for (const edgeName of CANONICAL_BOX_EDGES) {
++      if (locked.has(edgeName)) continue;
++      const [fa, fb] = EDGE_PLANES[edgeName];
++      const na = FACE_NORMALS[fa];
++      const nb = FACE_NORMALS[fb];
++      const n = norm(add(na, nb));
++      // Distance from origin to the box edge corner line:
++      const cx = (fa === 'right' || fb === 'right') ? max[0] : (fa === 'left' || fb === 'left') ? min[0] : (min[0] + max[0]) * 0.5;
++      const cy = (fa === 'top' || fb === 'top') ? max[1] : (fa === 'bottom' || fb === 'bottom') ? min[1] : (min[1] + max[1]) * 0.5;
++      const cz = (fa === 'front' || fb === 'front') ? max[2] : (fa === 'back' || fb === 'back') ? min[2] : (min[2] + max[2]) * 0.5;
++      const edgeDist = dot(n, [cx, cy, cz]);
++      // Offset inward by widthM * cos(45 deg) so each adjacent face retreats by widthM.
++      const d = edgeDist - widthM * Math.SQRT1_2;
++      // Source face provenance: preserve side/top-bottom representative face cleanly
++      // without averaging discrete aSem encodings.
++      const sourceFaceId = (fa === 'top' || fa === 'bottom') ? fb : fa;
++      planes.push({ id: edgeName, sourceFaceId, isChamfer: true, n, d });
++    }
++  }
++
++  const faces = buildConvexPolyFromPlanes(planes);
++  const positions = [];
++  const normals = [];
++  const uvs = [];
++  const aCol = [];
++  const aSem = [];
++  const indices = [];
++  const provenance = [];
++
++  for (const face of faces) {
++    const props = sourceProps.byFace.get(face.plane.sourceFaceId) ?? sourceProps.fallback;
++    const { u, v } = basisFromNormal(face.plane.n);
++    const baseVertex = positions.length / 3;
++    const ring = face.ring;
++
++    for (const p of ring) {
++      positions.push(p[0], p[1], p[2]);
++      normals.push(face.plane.n[0], face.plane.n[1], face.plane.n[2]);
++      // Continuous local UV projected cleanly onto face plane from source anchor
++      const rel = sub(p, props.p0);
++      uvs.push(props.uv0[0] + dot(rel, u), props.uv0[1] + dot(rel, v));
++      // Discrete attributes strictly propagated from representative source face (NEVER interpolated)
++      aCol.push(props.aCol[0], props.aCol[1], props.aCol[2]);
++      aSem.push(props.aSem[0], props.aSem[1], props.aSem[2], props.aSem[3]);
++    }
++
++    for (let i = 1; i < ring.length - 1; i++) {
++      indices.push(baseVertex, baseVertex + i, baseVertex + i + 1);
++      provenance.push({
++        sourceFaceId: face.plane.sourceFaceId,
++        planeId: face.plane.id,
++        isChamfer: face.plane.isChamfer,
++        faceKind: props.aSem[3],
++        roleId: props.aSem[0],
++        seed: props.aSem[1],
++      });
++    }
++  }
++
++  return {
++    positions: new Float32Array(positions),
++    normals: new Float32Array(normals),
++    uvs: new Float32Array(uvs),
++    aCol: new Float32Array(aCol),
++    aSem: new Float32Array(aSem),
++    indices: new Uint32Array(indices),
++    provenance,
++  };
++}
++
++/**
++ * Strict topology + attribute auditor matching CGAL 6.2.1 inspection-only
++ * welded adjacency (render buffers stay un-welded to preserve UV/normal seams).
++ */
++export function auditBakedTopologyAndAttributes(mesh, { checkClosedManifold = true } = {}) {
++  const errors = [];
++  const positions = mesh?.positions ?? mesh?.attributes?.position?.array;
++  const normals = mesh?.normals ?? mesh?.attributes?.normal?.array;
++  const uvs = mesh?.uvs ?? mesh?.attributes?.aUv?.array;
++  const aCol = mesh?.aCol ?? mesh?.attributes?.aCol?.array;
++  const aSem = mesh?.aSem ?? mesh?.attributes?.aSem?.array;
++  const indices = mesh?.indices ?? mesh?.index?.array;
++
++  if (!positions || !normals || !uvs || !aCol || !aSem || !indices) {
++    return { ok: false, errors: ['MISSING_REQUIRED_BUFFERS'], degenerateTris: 0, nonManifoldEdges: 0, orientationConflicts: 0, realTriCount: 0, signedVolume: 0 };
++  }
++  if (positions.length === 0 || indices.length === 0) {
++    return { ok: false, errors: ['EMPTY_GEOMETRY'], degenerateTris: 0, nonManifoldEdges: 0, orientationConflicts: 0, realTriCount: 0, signedVolume: 0 };
++  }
++  if (positions.length % 3 !== 0) {
++    errors.push('POSITION_STRIDE_INVALID');
++  }
++  const vertexCount = Math.floor(positions.length / 3);
++  if (normals.length !== vertexCount * 3) errors.push('NORMAL_LENGTH_MISMATCH');
++  if (uvs.length !== vertexCount * 2) errors.push('UV_LENGTH_MISMATCH');
++  if (aCol.length !== vertexCount * 3) errors.push('ACOL_LENGTH_MISMATCH');
++  if (aSem.length !== vertexCount * 4) errors.push('ASEM_LENGTH_MISMATCH');
++  if (indices.length % 3 !== 0) errors.push('INDEX_STRIDE_INVALID');
++
++  for (const [name, arr] of [['position', positions], ['normal', normals], ['aUv', uvs], ['aCol', aCol], ['aSem', aSem]]) {
++    for (let i = 0; i < arr.length; i++) {
++      if (!Number.isFinite(arr[i])) {
++        errors.push(`NON_FINITE_${name.toUpperCase()}@${i}`);
++        break;
++      }
++    }
++  }
++  for (let i = 0; i < indices.length; i++) {
++    const vi = indices[i];
++    if (!Number.isInteger(vi) || vi < 0 || vi >= vertexCount) {
++      errors.push(`INVALID_INDEX@${i}:${String(vi)}`);
++      break;
++    }
++  }
++
++  if (errors.length > 0) {
++    return { ok: false, errors, degenerateTris: 0, nonManifoldEdges: 0, orientationConflicts: 0, realTriCount: Math.floor(indices.length / 3), signedVolume: 0 };
++  }
++
++  const realTriCount = indices.length / 3;
++  let degenerateTris = 0;
++  let signedVolume = 0;
++  const edgeMap = new Map(); // undirected edge -> [{ from, to }]
++
++  for (let t = 0; t < realTriCount; t++) {
++    const i0 = indices[t * 3];
++    const i1 = indices[t * 3 + 1];
++    const i2 = indices[t * 3 + 2];
++    const p0 = [positions[i0 * 3], positions[i0 * 3 + 1], positions[i0 * 3 + 2]];
++    const p1 = [positions[i1 * 3], positions[i1 * 3 + 1], positions[i1 * 3 + 2]];
++    const p2 = [positions[i2 * 3], positions[i2 * 3 + 1], positions[i2 * 3 + 2]];
++    const area2 = len(cross(sub(p1, p0), sub(p2, p0)));
++    if (area2 <= 1e-12) {
++      degenerateTris++;
++      continue;
++    }
++    signedVolume += dot(p0, cross(p1, p2)) / 6;
++
++    const k0 = quantKey(p0[0], p0[1], p0[2]);
++    const k1 = quantKey(p1[0], p1[1], p1[2]);
++    const k2 = quantKey(p2[0], p2[1], p2[2]);
++    const triEdges = [[k0, k1], [k1, k2], [k2, k0]];
++    for (const [a, b] of triEdges) {
++      if (a === b) { degenerateTris++; continue; }
++      const uKey = a < b ? `${a}|${b}` : `${b}|${a}`;
++      if (!edgeMap.has(uKey)) edgeMap.set(uKey, []);
++      edgeMap.get(uKey).push([a, b]);
++    }
++  }
++
++  let nonManifoldEdges = 0;
++  let orientationConflicts = 0;
++  if (checkClosedManifold) {
++    for (const list of edgeMap.values()) {
++      if (list.length !== 2) {
++        nonManifoldEdges++;
++      } else if (list[0][0] === list[1][0] && list[0][1] === list[1][1]) {
++        // Two half-edges share the exact same direction -> reversed triangle winding!
++        orientationConflicts++;
++      }
++    }
++  }
++
++  if (degenerateTris > 0) errors.push(`DEGENERATE_TRIS:${degenerateTris}`);
++  if (nonManifoldEdges > 0) errors.push(`NON_MANIFOLD_EDGES:${nonManifoldEdges}`);
++  if (orientationConflicts > 0) errors.push(`ORIENTATION_CONFLICTS:${orientationConflicts}`);
++  if (checkClosedManifold && signedVolume <= 0) errors.push(`NON_POSITIVE_VOLUME:${signedVolume.toFixed(6)}`);
++
++  return {
++    ok: errors.length === 0,
++    errors,
++    degenerateTris,
++    nonManifoldEdges,
++    orientationConflicts,
++    realTriCount,
++    signedVolume,
++  };
++}
++
++/**
++ * Always computes triangle count directly from real indices buffer — never
++ * trusts caller-supplied counts.
++ */
++export function checkRealMeshTriangleBudget(mesh, budgetTris) {
++  const indices = mesh?.indices ?? mesh?.index?.array;
++  if (!indices || !Number.isSafeInteger(indices.length) || indices.length % 3 !== 0) {
++    return { ok: false, realTriCount: 0, budgetTris, errors: ['INVALID_INDICES'] };
++  }
++  if (!Number.isSafeInteger(budgetTris) || budgetTris < 0) {
++    return { ok: false, realTriCount: indices.length / 3, budgetTris, errors: ['INVALID_BUDGET'] };
++  }
++  const realTriCount = indices.length / 3;
++  if (realTriCount > budgetTris) {
++    return { ok: false, realTriCount, budgetTris, errors: ['TRI_BUDGET_EXCEEDED'] };
++  }
++  return { ok: true, realTriCount, budgetTris, errors: [] };
++}
++
++/**
++ * Exact Möller–Trumbore ray hit counter for verifying chamfer removal and
++ * lockedEdge retention on real triangle buffers.
++ */
++export function countRayHits(mesh, origin, direction) {
++  const pos = mesh?.positions ?? mesh?.attributes?.position?.array;
++  const idx = mesh?.indices ?? mesh?.index?.array;
++  if (!pos || !idx) return 0;
++  let hits = 0;
++  const triCount = idx.length / 3;
++  for (let t = 0; t < triCount; t++) {
++    const i0 = idx[t * 3], i1 = idx[t * 3 + 1], i2 = idx[t * 3 + 2];
++    const v0 = [pos[i0 * 3], pos[i0 * 3 + 1], pos[i0 * 3 + 2]];
++    const v1 = [pos[i1 * 3], pos[i1 * 3 + 1], pos[i1 * 3 + 2]];
++    const v2 = [pos[i2 * 3], pos[i2 * 3 + 1], pos[i2 * 3 + 2]];
++    const e1 = sub(v1, v0);
++    const e2 = sub(v2, v0);
++    const h = cross(direction, e2);
++    const a = dot(e1, h);
++    if (Math.abs(a) < 1e-10) continue;
++    const f = 1 / a;
++    const s = sub(origin, v0);
++    const u = f * dot(s, h);
++    if (u < -1e-7 || u > 1 + 1e-7) continue;
++    const q = cross(s, e1);
++    const v = f * dot(direction, q);
++    if (v < -1e-7 || u + v > 1 + 1e-7) continue;
++    const distT = f * dot(e2, q);
++    if (distT > 1e-7) hits++;
++  }
++  return hits;
++}
++
++/**
++ * Apply opt-in chamfer directly to a real baked object returned by
++ * bakeCreativeParts. Exact zero-bevel passthrough returns the SAME object
++ * and buffer references (zero rebuild, zero SHA drift).
++ */
++export function applyOptInBevelToBaked(baked, bevel = null) {
++  if (!bevel || bevel.widthM === 0 || bevel.widthM === undefined) {
++    return baked; // EXACT zero-bevel reference passthrough!
++  }
++  const { widthM, lockedEdges = [], budgetTris = null, onlyWoodSlats = true } = bevel;
++  if (typeof widthM !== 'number' || !Number.isFinite(widthM) || widthM < 0) {
++    throw new Error('INVALID_BEVEL_WIDTH');
++  }
++  if (widthM === 0) return baked;
++
++  // Group triangles by real childId from baked.childAt({ faceIndex })
++  const g = baked.geometry;
++  const totalTris = g.index.count / 3;
++  const childSpans = [];
++  let spanStart = 0;
++  let lastChild = null;
++  for (let t = 0; t < totalTris; t++) {
++    const c = baked.childAt({ faceIndex: t });
++    if (!lastChild || c?.childId !== lastChild.childId) {
++      if (lastChild) childSpans.push({ child: lastChild, start: spanStart, count: t - spanStart });
++      lastChild = c;
++      spanStart = t;
++    }
++  }
++  if (lastChild) childSpans.push({ child: lastChild, start: spanStart, count: totalTris - spanStart });
++
++  // Identify eligible children (never bevel glass; preserve non-slat roles by default)
++  const eligible = childSpans.filter(s => {
++    const role = s.child?.part?.role;
++    const construction = s.child?.part?.meta?.construction ?? 'solid';
++    if (role === 'glass') return false;
++    if (onlyWoodSlats && !(role === 'wood' && construction === 'slats')) return false;
++    return true;
++  });
++
++  if (eligible.length === 0) {
++    return baked; // Zero eligible children -> exact original reference passthrough!
++  }
++
++  // Rebuild buffers preserving non-eligible children verbatim and chamfering eligible ones.
++  const outPos = [], outNrm = [], outUv = [], outCol = [], outSem = [], outIdx = [];
++  const outProvenance = [];
++  const faceToChild = [];
++  const srcPos = g.attributes.position.array;
++  const srcNrm = g.attributes.normal.array;
++  const srcUv = g.attributes.aUv.array;
++  const srcCol = g.attributes.aCol.array;
++  const srcSem = g.attributes.aSem.array;
++  const srcIdx = g.index.array;
++  const eligibleSet = new Set(eligible.map(s => s.child.childId));
++
++  for (const span of childSpans) {
++    const cid = span.child.childId;
++    if (!eligibleSet.has(cid)) {
++      const baseV = outPos.length / 3;
++      const remap = new Map();
++      for (let t = span.start; t < span.start + span.count; t++) {
++        for (let k = 0; k < 3; k++) {
++          const oldV = srcIdx[t * 3 + k];
++          if (!remap.has(oldV)) {
++            remap.set(oldV, outPos.length / 3);
++            outPos.push(srcPos[oldV * 3], srcPos[oldV * 3 + 1], srcPos[oldV * 3 + 2]);
++            outNrm.push(srcNrm[oldV * 3], srcNrm[oldV * 3 + 1], srcNrm[oldV * 3 + 2]);
++            outUv.push(srcUv[oldV * 2], srcUv[oldV * 2 + 1]);
++            outCol.push(srcCol[oldV * 3], srcCol[oldV * 3 + 1], srcCol[oldV * 3 + 2]);
++            outSem.push(srcSem[oldV * 4], srcSem[oldV * 4 + 1], srcSem[oldV * 4 + 2], srcSem[oldV * 4 + 3]);
++          }
++          outIdx.push(remap.get(oldV));
++        }
++        faceToChild.push(span.child);
++        outProvenance.push({ sourceFaceId: 'passthrough', planeId: 'passthrough', isChamfer: false });
++      }
++      void baseV;
++      continue;
++    }
++
++    const props = extractSourceFaceProps(g, span.start, span.count);
++    const chamfered = buildChamferedChildBuffers(props, { widthM, lockedEdges });
++    const audit = auditBakedTopologyAndAttributes(chamfered, { checkClosedManifold: true });
++    if (!audit.ok) {
++      throw new Error(`BEVEL_AUDIT_FAILED:${cid}:${audit.errors.join(',')}`);
++    }
++    const baseV = outPos.length / 3;
++    for (let i = 0; i < chamfered.positions.length; i++) outPos.push(chamfered.positions[i]);
++    for (let i = 0; i < chamfered.normals.length; i++) outNrm.push(chamfered.normals[i]);
++    for (let i = 0; i < chamfered.uvs.length; i++) outUv.push(chamfered.uvs[i]);
++    for (let i = 0; i < chamfered.aCol.length; i++) outCol.push(chamfered.aCol[i]);
++    for (let i = 0; i < chamfered.aSem.length; i++) outSem.push(chamfered.aSem[i]);
++    for (let i = 0; i < chamfered.indices.length; i++) outIdx.push(baseV + chamfered.indices[i]);
++    for (let i = 0; i < chamfered.provenance.length; i++) {
++      faceToChild.push(span.child);
++      outProvenance.push(chamfered.provenance[i]);
++    }
++  }
++
++  const nextMesh = {
++    positions: new Float32Array(outPos),
++    normals: new Float32Array(outNrm),
++    uvs: new Float32Array(outUv),
++    aCol: new Float32Array(outCol),
++    aSem: new Float32Array(outSem),
++    indices: new Uint32Array(outIdx),
++  };
++
++  if (budgetTris !== null) {
++    const budgetCheck = checkRealMeshTriangleBudget(nextMesh, budgetTris);
++    if (!budgetCheck.ok) {
++      throw new Error(`BEVEL_BUDGET_EXCEEDED:${budgetCheck.realTriCount}>${budgetTris}`);
++    }
++  }
++
++  // Clone geometry class using the real Three.js BufferGeometry/BufferAttribute constructors from baked.geometry
++  const GeoCtor = g.constructor;
++  const AttrCtor = g.attributes.position.constructor;
++  const nextGeo = new GeoCtor();
++  nextGeo.setAttribute('position', new AttrCtor(nextMesh.positions, 3));
++  nextGeo.setAttribute('normal', new AttrCtor(nextMesh.normals, 3));
++  nextGeo.setAttribute('aUv', new AttrCtor(nextMesh.uvs, 2));
++  const colAttr = new AttrCtor(nextMesh.aCol, 3);
++  nextGeo.setAttribute('aCol', colAttr);
++  nextGeo.setAttribute('color', colAttr);
++  nextGeo.setAttribute('aSem', new AttrCtor(nextMesh.aSem, 4));
++  nextGeo.setIndex(Array.from(nextMesh.indices));
++  nextGeo.setDrawRange(0, nextMesh.indices.length);
++  nextGeo.computeBoundingBox();
++  nextGeo.computeBoundingSphere();
++
++  const childAt = hit => (hit && Number.isInteger(hit.faceIndex) ? (faceToChild[hit.faceIndex] ?? null) : null);
++  const memberAt = hit => childAt(hit)?.sourceId ?? null;
++
++  if (baked.hasGlass) {
++    nextGeo.clearGroups();
++    let start = 0, last = -1;
++    for (let t = 0; t < nextMesh.indices.length / 3; t++) {
++      const grp = faceToChild[t]?.part?.role === 'glass' ? 1 : 0;
++      if (grp !== last) {
++        if (last !== -1) nextGeo.addGroup(start, t * 3 - start, last);
++        start = t * 3;
++        last = grp;
++      }
++    }
++    if (last !== -1) nextGeo.addGroup(start, nextMesh.indices.length - start, last);
++  }
++
++  // Caller takes ownership of nextGeo; dispose superseded geometry cleanly.
++  if (typeof g.dispose === 'function') g.dispose();
++
++  return {
++    ...baked,
++    geometry: nextGeo,
++    memberAt,
++    childAt,
++    bevelApplied: true,
++    bevelWidthM: widthM,
++    bevelProvenance: outProvenance,
++  };
++}
+-- 
+2.39.5
+

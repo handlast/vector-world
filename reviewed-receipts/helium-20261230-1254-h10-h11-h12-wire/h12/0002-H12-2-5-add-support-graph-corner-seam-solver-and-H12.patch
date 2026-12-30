@@ -1,0 +1,311 @@
+From 2f9b90ec7d7ae034f6960bd9d1af8017ebd2e834 Mon Sep 17 00:00:00 2001
+From: H12 Verifier <h12-verifier@local>
+Date: Wed, 30 Dec 2026 04:47:36 +0000
+Subject: [PATCH 2/5] H12(2/5): add support graph, corner seam solver, and
+ H12/H15 grass footprint derivation
+
+---
+ .../support_and_seam_solver.mjs               | 291 ++++++++++++++++++
+ 1 file changed, 291 insertions(+)
+ create mode 100644 tools/creative_h12_smart_combo/support_and_seam_solver.mjs
+
+diff --git a/tools/creative_h12_smart_combo/support_and_seam_solver.mjs b/tools/creative_h12_smart_combo/support_and_seam_solver.mjs
+new file mode 100644
+index 0000000..95caf58
+--- /dev/null
++++ b/tools/creative_h12_smart_combo/support_and_seam_solver.mjs
+@@ -0,0 +1,291 @@
++// H12 Prerequisite — Auto-Support, Cross-Floor Load Transfer, Corner/Seam Adaptation,
++// and H12/H15 Ground Vegetation Suppression Footprint Derivation (Anno 117 GDC 2026 / JCGT 2015 contract).
++// Pure geometric solver: never silently mutates user parts, never flattens floating bridges onto terrain.
++
++import {
++  DEFAULT_STYLE_GRAMMARS,
++  H12_EPS,
++  isPairAllowedByGrammar,
++} from './part_combo_schema.mjs';
++
++function aabbOverlapAreaXZ(a, b) {
++  const ox = Math.min(a.maxX, b.maxX) - Math.max(a.minX, b.minX);
++  const oz = Math.min(a.maxZ, b.maxZ) - Math.max(a.minZ, b.minZ);
++  if (ox <= 0 || oz <= 0) return 0;
++  return ox * oz;
++}
++
++function aabbDistanceXZ(a, b) {
++  const dx = Math.max(0, Math.max(a.minX - b.maxX, b.minX - a.maxX));
++  const dz = Math.max(0, Math.max(a.minZ - b.maxZ, b.minZ - a.maxZ));
++  return Math.hypot(dx, dz);
++}
++
++function wallEndpointsXZ(part) {
++  const halfW = part.metrics.widthM * 0.5;
++  const c = Math.cos(part.yaw);
++  const s = Math.sin(part.yaw);
++  const zMid = (part.z[0] + part.z[1]) * 0.5;
++  return [
++    [part.origin[0] - halfW * c - zMid * s, part.origin[1] - halfW * s + zMid * c],
++    [part.origin[0] + halfW * c - zMid * s, part.origin[1] + halfW * s + zMid * c],
++  ];
++}
++
++function dist2D(p, q) {
++  return Math.hypot(p[0] - q[0], p[1] - q[1]);
++}
++
++function angleBetweenWallsDeg(yawA, yawB) {
++  let d = Math.abs(yawA - yawB) % Math.PI;
++  if (d > Math.PI * 0.5) d = Math.PI - d;
++  return (d * 180) / Math.PI;
++}
++
++// Compute vertical support & cross-floor load-transfer graph for all normalized parts.
++export function analyzeSupportGraph(parts, {
++  grammar = DEFAULT_STYLE_GRAMMARS.dai_timber,
++  groundY = 0,
++} = {}) {
++  const tolY = grammar.supportToleranceM;
++  const minArea = grammar.minOverlapAreaM2;
++  const results = [];
++  const edges = [];
++
++  for (const part of parts) {
++    const baseY = part.metrics.baseY;
++    const isGroundResting = Math.abs(baseY - groundY) <= tolY;
++    const hosts = [];
++
++    if (!isGroundResting) {
++      for (const candidate of parts) {
++        if (candidate.id === part.id) continue;
++        if (!isPairAllowedByGrammar(candidate.category, part.category, grammar)) continue;
++        const dy = Math.abs(baseY - candidate.metrics.topY);
++        if (dy > tolY) continue;
++        const overlapArea = aabbOverlapAreaXZ(part.metrics.aabb, candidate.metrics.aabb);
++        if (overlapArea >= minArea) {
++          hosts.push({
++            hostId: candidate.id,
++            hostCategory: candidate.category,
++            hostFloor: candidate.floor,
++            residualY: dy,
++            overlapAreaM2: overlapArea,
++          });
++          edges.push({
++            fromId: candidate.id,
++            toId: part.id,
++            relation: 'supports',
++            residualY: dy,
++            overlapAreaM2: overlapArea,
++          });
++        }
++      }
++    }
++
++    const supported = isGroundResting || hosts.length > 0;
++    const status = isGroundResting
++      ? 'GROUNDED'
++      : hosts.length > 0
++        ? 'SUPPORTED'
++        : (part.intentionalFloat || part.isBridge)
++          ? 'INTENTIONAL_FLOAT'
++          : 'UNSUPPORTED_WARNING';
++
++    // Anno 117 / JCGT 2015 boundary: ONLY committed, ground-resting parts suppress ground grass.
++    const suppressesGroundGrass = Boolean(
++      isGroundResting &&
++      !part.isPreview &&
++      !part.isBridge &&
++      !part.intentionalFloat
++    );
++
++    results.push({
++      partId: part.id,
++      category: part.category,
++      floor: part.floor,
++      baseY,
++      topY: part.metrics.topY,
++      isGroundResting,
++      supported,
++      status,
++      hosts,
++      suppressesGroundGrass,
++    });
++  }
++
++  return {
++    groundY,
++    toleranceY: tolY,
++    nodes: results,
++    edges,
++    summary: {
++      total: results.length,
++      grounded: results.filter((n) => n.status === 'GROUNDED').length,
++      supported: results.filter((n) => n.status === 'SUPPORTED').length,
++      intentionalFloat: results.filter((n) => n.status === 'INTENTIONAL_FLOAT').length,
++      unsupported: results.filter((n) => n.status === 'UNSUPPORTED_WARNING').length,
++    },
++  };
++}
++
++// Detect L-corners, T-junctions & wall-to-column seams and emit non-destructive suggestion parts.
++export function solveCornerSeams(parts, {
++  grammar = DEFAULT_STYLE_GRAMMARS.dai_timber,
++} = {}) {
++  const snapTol = grammar.snapToleranceM;
++  const suggestions = [];
++  const wallParts = parts.filter((p) => p.category === 'wall');
++
++  for (let i = 0; i < wallParts.length; i += 1) {
++    const a = wallParts[i];
++    const endsA = wallEndpointsXZ(a);
++    for (let j = i + 1; j < wallParts.length; j += 1) {
++      const b = wallParts[j];
++      // Must share overlapping vertical span to form a corner/seam
++      const overlapY = Math.min(a.metrics.topY, b.metrics.topY) - Math.max(a.metrics.baseY, b.metrics.baseY);
++      if (overlapY <= grammar.supportToleranceM) continue;
++
++      const angleDeg = angleBetweenWallsDeg(a.yaw, b.yaw);
++      if (angleDeg < 5) continue; // collinear/parallel walls don't form a corner joint
++
++      const endsB = wallEndpointsXZ(b);
++      let bestDist = Infinity;
++      let bestPt = null;
++      let bestPair = null;
++      for (let ea = 0; ea < 2; ea += 1) {
++        for (let eb = 0; eb < 2; eb += 1) {
++          const d = dist2D(endsA[ea], endsB[eb]);
++          if (d < bestDist) {
++            bestDist = d;
++            bestPt = [(endsA[ea][0] + endsB[eb][0]) * 0.5, (endsA[ea][1] + endsB[eb][1]) * 0.5];
++            bestPair = [ea, eb];
++          }
++        }
++      }
++      const maxCornerReach = snapTol + Math.max(a.metrics.depthM, b.metrics.depthM);
++      if (bestDist <= maxCornerReach && bestPt) {
++        const y0 = Math.max(a.metrics.baseY, b.metrics.baseY);
++        const y1 = Math.min(a.metrics.topY, b.metrics.topY);
++        const thickness = Math.max(a.metrics.depthM, b.metrics.depthM, grammar.proportions.columnWidthM);
++        const halfT = thickness * 0.5;
++        const cornerKind = angleDeg >= 75 ? 'L_CORNER_90' : angleDeg <= 45 ? 'ACUTE_CORNER' : 'OBTUSE_CORNER';
++        const seamPartId = `h12_seam/${a.id}__${b.id}`;
++        suggestions.push({
++          id: seamPartId,
++          kind: cornerKind,
++          mode: grammar.cornerMode,
++          angleDeg: Number(angleDeg.toFixed(3)),
++          residualM: Number(bestDist.toFixed(6)),
++          sourceIds: [a.id, b.id],
++          sourcePorts: bestPair,
++          // Valid vector-world prism part ready for real Three.js bakeSector if player accepts
++          part: {
++            id: seamPartId,
++            role: 'stone',
++            category: 'column',
++            color: a.color,
++            origin: [bestPt[0], bestPt[1]],
++            yaw: (a.yaw + b.yaw) * 0.5,
++            poly: [[-halfT, y0], [halfT, y0], [halfT, y1], [-halfT, y1]],
++            z: [-halfT, halfT],
++            lod: 'macro',
++            emis: 0,
++            room: a.room,
++            seedVal: null,
++          },
++        });
++      }
++    }
++  }
++
++  return {
++    styleId: grammar.styleId,
++    cornerMode: grammar.cornerMode,
++    suggestions,
++    count: suggestions.length,
++  };
++}
++
++// H12/H15 Vegetation Suppression Footprint Derivation (Anno 117 GDC 2026 slides 79-82 & JCGT 2015).
++// Uses exact per-part ground-contact footprints with reference counting so deleting one of two
++// overlapping parts never prematurely restores grass beneath the remaining part.
++export function deriveVegetationSuppressionFootprints(parts, supportGraph, {
++  terrainVersion = 'v1',
++  cellSizeM = 1.0,
++} = {}) {
++  const supportById = new Map(supportGraph.nodes.map((n) => [n.partId, n]));
++  const activeFootprints = [];
++  const cellRefCounts = new Map();
++
++  for (const part of parts) {
++    const s = supportById.get(part.id);
++    if (!s || !s.suppressesGroundGrass) continue;
++    const { minX, maxX, minZ, maxZ } = part.metrics.aabb;
++    activeFootprints.push({
++      partId: part.id,
++      category: part.category,
++      footprintXZ: part.metrics.footprintXZ,
++      aabbXZ: { minX, maxX, minZ, maxZ },
++    });
++    const cx0 = Math.floor(minX / cellSizeM);
++    const cx1 = Math.floor((maxX - H12_EPS) / cellSizeM);
++    const cz0 = Math.floor(minZ / cellSizeM);
++    const cz1 = Math.floor((maxZ - H12_EPS) / cellSizeM);
++    for (let cx = cx0; cx <= cx1; cx += 1) {
++      for (let cz = cz0; cz <= cz1; cz += 1) {
++        const key = `${cx},${cz}`;
++        cellRefCounts.set(key, (cellRefCounts.get(key) || 0) + 1);
++      }
++    }
++  }
++
++  return {
++    terrainVersion,
++    cellSizeM,
++    footprintCount: activeFootprints.length,
++    footprints: activeFootprints,
++    suppressedCellCount: cellRefCounts.size,
++    cellRefCounts: Object.fromEntries([...cellRefCounts.entries()].sort()),
++  };
++}
++
++// Compute naive AABB suppression (for ablation comparison ONLY — proves why floating floors must NOT suppress grass).
++export function deriveNaiveAABBSuppression(parts, { cellSizeM = 1.0 } = {}) {
++  const cellRefCounts = new Map();
++  for (const part of parts) {
++    const { minX, maxX, minZ, maxZ } = part.metrics.aabb;
++    const cx0 = Math.floor(minX / cellSizeM);
++    const cx1 = Math.floor((maxX - H12_EPS) / cellSizeM);
++    const cz0 = Math.floor(minZ / cellSizeM);
++    const cz1 = Math.floor((maxZ - H12_EPS) / cellSizeM);
++    for (let cx = cx0; cx <= cx1; cx += 1) {
++      for (let cz = cz0; cz <= cz1; cz += 1) {
++        const key = `${cx},${cz}`;
++        cellRefCounts.set(key, (cellRefCounts.get(key) || 0) + 1);
++      }
++    }
++  }
++  return { suppressedCellCount: cellRefCounts.size, cellRefCounts: Object.fromEntries([...cellRefCounts.entries()].sort()) };
++}
++
++export function findSnapCandidates(parts, { grammar = DEFAULT_STYLE_GRAMMARS.dai_timber } = {}) {
++  const tol = grammar.snapToleranceM;
++  const candidates = [];
++  for (let i = 0; i < parts.length; i += 1) {
++    for (let j = i + 1; j < parts.length; j += 1) {
++      const a = parts[i];
++      const b = parts[j];
++      const dist = aabbDistanceXZ(a.metrics.aabb, b.metrics.aabb);
++      if (dist <= tol && a.floor === b.floor) {
++        candidates.push({
++          aId: a.id,
++          bId: b.id,
++          distanceM: Number(dist.toFixed(6)),
++          persistent: false, // VW-637 invariant: plain proximity/snap is ALWAYS temporary!
++        });
++      }
++    }
++  }
++  return candidates;
++}
+-- 
+2.39.5
+

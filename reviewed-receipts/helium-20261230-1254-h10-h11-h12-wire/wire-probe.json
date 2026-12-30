@@ -1,0 +1,59 @@
+{
+  "persistence": {
+    "browserNoBuffer": "TypeError: Cannot read properties of undefined (reading 'byteLength')",
+    "actualImport": true,
+    "realExport": true,
+    "badImport": {
+      "ok": false,
+      "committed": false,
+      "errors": [
+        "probe/p0:UNKNOWN_CONSTRUCTION"
+      ]
+    },
+    "unchanged": true
+  },
+  "bevel": [
+    {
+      "yaw": 0,
+      "oldVol": 0.045219951937204225,
+      "newVol": 0.04432670132072775,
+      "ratio": 0.9802465376850266,
+      "newTris": 60,
+      "audit": true,
+      "applied": true,
+      "fullParent": {
+        "old": 96,
+        "new": 480,
+        "applied": true
+      }
+    },
+    {
+      "yaw": 0.43,
+      "oldVol": 0.04521997608551006,
+      "newVol": 0.0801583486053562,
+      "ratio": 1.7726313798525322,
+      "newTris": 60,
+      "audit": true,
+      "applied": true,
+      "fullParent": {
+        "old": 96,
+        "new": 480,
+        "applied": true
+      }
+    },
+    {
+      "yaw": 1.5707963267948966,
+      "oldVol": 0.04521997017620899,
+      "newVol": 0.04432671952015,
+      "ratio": 0.9802465447770475,
+      "newTris": 60,
+      "audit": true,
+      "applied": true,
+      "fullParent": {
+        "old": 96,
+        "new": 480,
+        "applied": true
+      }
+    }
+  ]
+}

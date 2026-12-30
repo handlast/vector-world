@@ -1,0 +1,131 @@
+======================================================================
+Vector World H11: Auto Roof Prerequisite Verification Report
+======================================================================
+Task ID: H11 (existing ticket, no duplicate ticket created)
+Generated (UTC): 2026-12-30
+Remote Anchors (read-only, zero push):
+  - handlast/agent-briefs main HEAD: 2fce30e37ea877ec472c80ea5449991ea8247e65 (includes 2d5dad0 & fc4a9dd)
+  - handlast/vector-world main (BASE): c24d267347167d932f0bc8b84139ff7ddfd53852
+  - handlast/vector-world main tree: 031f1e56c44b5c59385326641c1f3e8a7841e388
+  - handlast/vector-world archive/verified-tools: b9fd125fc4a39f949ca88abc2ae95be01e99ce29
+  - Reference ABC patch blobs verified:
+      roof_generator.mjs: ea13bf96f65cc5640abb8f9a233df8ede59921c7
+      connection_advisor.mjs: 6bf1f49e89fb135182dc2ff1a5b06a6b445461bc
+  - Target local commit: 61cf552e4f6ab23a59260c8404487716ac292d33
+  - Target tree SHA: d91cf2c169bc0837dad864c9439c3b9b7847f8cd
+
+----------------------------------------------------------------------
+1. vector-world-proof 6-Step Gate
+----------------------------------------------------------------------
+Step 1 (Define Result): On a 4x3m wall enclosure (thick 0.2m, height 2.4m, baseY 0.18m),
+  unify roof source field validation/transaction/budget/picking/persistence,
+  strictly separate 2D closed loop detection from 3D raycast wall-roof junction,
+  keep intentional gaps under free_roof, and alter wall height only under explicit attach_wall_top.
+  Must not touch main, engine/world_game.py, or push remotes.
+Step 2 (Reproduce Baseline): Confirmed fc4a9dd defects on extracted ABC prototype:
+  - Legacy ManualPartTransactionPort validator throws UNKNOWN_FIELD:roof.
+  - Legacy detectWallLoop accepts southDropM = 0 / 0.4 / 0.84 as 1 loop (eaveY=2.58)
+    with zero gap reporting, then abruptly rejects 0.86m with WALL_TOP_ELEVATION_MISMATCH.
+Step 3 (Reuse Existing Implementations): Reused repo vendored Three.js r180
+  (tools/vw138_three_loader.mjs), web/tw-buildings/city/bake.mjs (bakeSector),
+  and web/tw-buildings/city/palette.mjs (CITY_ROLE_SEM).
+Step 4 (Make Errors Interceptable): Added strict validators (UNKNOWN_FIELD, non-finite,
+  budget exceeded, cross-floor host mismatch, missing wall ref, tampered checksum,
+  invalid attachment mode, duplicate ID) in tools/creative_corner_h11/.
+Step 5 (Same-Condition Retest): Executed Node v18.20.4 suite with real Three.js r180:
+  PASS=24/24 (POS=10, NEG=14, FAIL=0)
+  Total Suite Elapsed: 40.639 ms (strictly ms, no FPS).
+Step 6 (Evidence-Based Delivery):
+  - PASS: Source contract, 2D vs 3D raycast junction, free_roof vs attach_wall_top,
+          material/thickness/opening preservation, undo/redo, picking, budget, persistence.
+  - PASS: Clean git am replay (TREE_MATCH=OK) & reverse apply -R --index (ROUNDTRIP_INDEX_MATCH=OK).
+  - WAIT_INPUT: SLOPED_ROOF_VISUAL_AND_VALLEY_MITER, LIVE_APP_UI_WIRING_ON_CANDIDATE_754FD, NATIVE_GPU_FRAME_CAPTURE, HUMAN_PLAYTEST_FEEL
+
+----------------------------------------------------------------------
+2. Ablation Study (identical 4x3m fixture, timings in ms)
+----------------------------------------------------------------------
+Variant: A0_Legacy_2D_Heuristic | Elapsed: 0.243 ms
+  {"southDropM": 0, "sourceAccepted": false, "loops": 1, "reportedGapM": null, "code": "LEGACY_LOOP_OK"}
+  {"southDropM": 0.4, "sourceAccepted": false, "loops": 1, "reportedGapM": null, "code": "LEGACY_LOOP_OK"}
+  {"southDropM": 0.84, "sourceAccepted": false, "loops": 1, "reportedGapM": null, "code": "LEGACY_LOOP_OK"}
+  {"southDropM": 0.86, "sourceAccepted": false, "loops": 0, "reportedGapM": null, "code": "WALL_TOP_ELEVATION_MISMATCH"}
+Variant: A1_Unified_Source_No_Raycast | Elapsed: 0.205 ms
+  {"southDropM": 0, "sourceAccepted": true, "isClosed2D": true, "hasUniformTops": true, "raycastGapM": "DISABLED"}
+  {"southDropM": 0.4, "sourceAccepted": true, "isClosed2D": true, "hasUniformTops": false, "raycastGapM": "DISABLED"}
+  {"southDropM": 0.84, "sourceAccepted": true, "isClosed2D": true, "hasUniformTops": false, "raycastGapM": "DISABLED"}
+  {"southDropM": 0.86, "sourceAccepted": true, "isClosed2D": true, "hasUniformTops": false, "raycastGapM": "DISABLED"}
+Variant: A2_Full_H11_Prerequisite | Elapsed: 3.02 ms
+  {"southDropM": 0, "sourceAccepted": true, "isClosed2D": true, "junctionStatus": "FLUSH", "southGapM": 0, "raycastMs": 0.675}
+  {"southDropM": 0.4, "sourceAccepted": true, "isClosed2D": true, "junctionStatus": "GAP_DETECTED", "southGapM": 0.4, "raycastMs": 0.6}
+  {"southDropM": 0.84, "sourceAccepted": true, "isClosed2D": true, "junctionStatus": "GAP_DETECTED", "southGapM": 0.84, "raycastMs": 0.599}
+  {"southDropM": 0.86, "sourceAccepted": true, "isClosed2D": true, "junctionStatus": "GAP_DETECTED", "southGapM": 0.86, "raycastMs": 0.622}
+
+----------------------------------------------------------------------
+3. Test Case Results (10 Positive + 14 Negative = 24/24 PASS)
+----------------------------------------------------------------------
+[PASS] P01 (POS, 10.436 ms): fc4a9dd 0m flush 4x3 enclosure: 2D loop closed & 3D raycast all 0m gap
+    detail: {"status": "FLUSH", "maxGapM": 0, "roofTriCount": 12, "raycastMs": 7.23}
+[PASS] P02 (POS, 4.971 ms): fc4a9dd 0.4m south drop in free_roof mode preserves intentional gap
+    detail: {"southGapM": 0.4, "northGapM": 0, "southHeightPreserved": 2}
+[PASS] P03 (POS, 2.683 ms): fc4a9dd 0.84m & 0.86m south drops both expose exact 3D gap (no 0.85 cliff)
+    detail: {"gap84": 0.84, "gap86": 0.86, "legacy84Loops": 1, "legacy86Code": "WALL_TOP_ELEVATION_MISMATCH"}
+[PASS] P04 (POS, 3.397 ms): Explicit attach_wall_top fills only south wall and preserves material/thickness/openings
+    detail: {"delta": {"wallId": "wall_s", "action": "fill_to_roof_soffit", "prevHeight": 2, "nextHeight": 2.4, "deltaHeightM": 0.4}, "openingsPreserved": 1}
+[PASS] P05 (POS, 3.882 ms): Undo & redo restore exact wall heights, attachment mode, and revision
+    detail: {"revAfterCreate": 1, "revAfterRedo": 2}
+[PASS] P06 (POS, 1.997 ms): Three.js r180 raycast picking returns authoritative roof ledger ID & normal
+    detail: {"hitId": "roof_pick_target", "hitY": 2.74, "normal": [0, 1, 0]}
+[PASS] P07 (POS, 0.826 ms): Rotated 6x12 and 6x6 rectangles preserve exact footprint & eave area
+    detail: {"tested": ["6x12@37deg", "6x6@45deg", "4x3@90deg"]}
+[PASS] P08 (POS, 2.912 ms): Save/load JSON roundtrip preserves roof metadata & verifies SHA256 checksum
+    detail: {"checksumPrefix": "ca57d6213ea4c930", "bytes": 2440}
+[PASS] P09 (POS, 0.304 ms): Orthogonal 6-wall L-shape detected cleanly & flags sloped roof as WAIT_INPUT
+    detail: {"footprintKind": "l_shape", "areaM2": 12, "boundary": "SLOPED_ROOF_VISUAL_WAIT_INPUT"}
+[PASS] P10 (POS, 0.084 ms): Unified roof budget estimator returns deterministic tri & part counts
+    detail: {"wingCount": 1, "estimatedTris": 12, "estimatedParts": 1, "maxTris": 4096, "maxRoofParts": 64, "withinBudget": true}
+[PASS] N01 (NEG, 0.322 ms): Legacy 754fd validator rejects roof field with UNKNOWN_FIELD:roof
+    detail: {"intercepted": "UNKNOWN_FIELD:roof"}
+[PASS] N02 (NEG, 0.072 ms): Unified validator rejects unknown field
+    detail: {"intercepted": "UNKNOWN_FIELD:sneakyField"}
+[PASS] N03 (NEG, 0.243 ms): Rejects non-finite pitchDeg (NaN)
+    detail: {"intercepted": "INVALID_ROOF_PITCH:NaN"}
+[PASS] N04 (NEG, 0.069 ms): Rejects negative overhangM
+    detail: {"intercepted": "INVALID_ROOF_OVERHANG:-0.2"}
+[PASS] N05 (NEG, 0.042 ms): Rejects unsupported roof style
+    detail: {"intercepted": "INVALID_ROOF_STYLE:dome"}
+[PASS] N06 (NEG, 0.043 ms): Rejects degenerate spanX <= 0.2
+    detail: {"intercepted": "INVALID_ROOF_SPAN"}
+[PASS] N07 (NEG, 0.138 ms): Rejects open 3-wall loop with zero ledger mutation
+    detail: {"intercepted": "OPEN_WALL_LOOP", "revisionUnchanged": true}
+[PASS] N08 (NEG, 0.081 ms): Rejects cross-floor wall host mismatch
+    detail: {"intercepted": "CROSS_FLOOR_WALL_LOOP_REJECTED"}
+[PASS] N09 (NEG, 0.065 ms): Rejects missing wall reference
+    detail: {"intercepted": "MISSING_WALL_REF:ghost_wall"}
+[PASS] N10 (NEG, 0.29 ms): Rejects attaching wall outside loop wallIds
+    detail: {"intercepted": "ATTACHED_WALL_NOT_IN_LOOP"}
+[PASS] N11 (NEG, 0.14 ms): Rejects roof exceeding triangle budget
+    detail: {"intercepted": "ROOF_TRI_BUDGET_EXCEEDED:40>16"}
+[PASS] N12 (NEG, 1.722 ms): Rejects duplicate roof ID
+    detail: {"intercepted": "DUPLICATE_ROOF_ID:r_dup"}
+[PASS] N13 (NEG, 2.055 ms): Rejects tampered persistence JSON checksum
+    detail: {"intercepted": "LEDGER_CHECKSUM_MISMATCH"}
+[PASS] N14 (NEG, 0.101 ms): Rejects invalid attachment mode
+    detail: {"intercepted": "INVALID_ATTACHMENT_MODE:force_raise_all_walls"}
+
+----------------------------------------------------------------------
+4. Roundtrip Replay & Standalone Patch SHA256 Checksums
+----------------------------------------------------------------------
+Replay: git am -> REPLAY_TREE=d91cf2c169bc0837dad864c9439c3b9b7847f8cd (TREE_MATCH=OK)
+Reverse: git apply -R --index -> REV_TREE=031f1e56c44b5c59385326641c1f3e8a7841e388 (ROUNDTRIP_INDEX_MATCH=OK)
+engine/world_game.py diff: EMPTY (untouched)
+git push / remote branch / PR: NONE
+
+Patch Files (6 standalone patches, total size < 100 KB, zero .zip / merged .patch / .mjs):
+  14e55423eeb5602ca1530e7a8f8dcc2c8c04d7b39372060ba636a6676cc56456   12660 B  0001-h11-add-unified-roof-source-contract-budget-gate-and.patch
+  2064352d562ab61d0a6ab1164f537c8cd98905500206615a9c9d144454b84485   17926 B  0002-h11-separate-2D-closed-wall-loop-detection-from-3D-T.patch
+  c9054e7bac557c4817e573edf0a66e8c4e00599ff9bdc4fb61355298b612d8ff   13721 B  0003-h11-add-unified-single-ledger-roof-transaction-port-.patch
+  5d1429689b708e6edf177a73ab44b5e6c6ccb39ed698dca8df55f68aa852ccbb   20509 B  0004-h11-add-10-14-verification-suite-and-3-variant-ms-ab.patch
+  18ad6c0dd4eb4a3f18b35449f9c6b52bb43bdc7d90ff46391a2a8bac15526e38    2401 B  0005-h11-align-buildBoxPart-with-bakeSector-origin-yaw-x-.patch
+  048c6d2114380d8468276d5c370a213c5fa9a58336726880f0e4163cd2622ad6     827 B  0006-h11-include-compilerBoundary-in-ROOF_SOURCE_FIELDS-f.patch
+Total patch payload: 68044 bytes
+======================================================================

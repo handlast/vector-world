@@ -1,0 +1,355 @@
+From d77c78fec870929a271c45c62445b3387402f141 Mon Sep 17 00:00:00 2001
+From: H12 Verifier <h12-verifier@local>
+Date: Wed, 30 Dec 2026 04:47:36 +0000
+Subject: [PATCH 3/5] H12(3/5): add VW-637/638 explicit link separation and
+ reentrancy-guarded tx ledger
+
+---
+ .../combo_transaction_ledger.mjs              | 335 ++++++++++++++++++
+ 1 file changed, 335 insertions(+)
+ create mode 100644 tools/creative_h12_smart_combo/combo_transaction_ledger.mjs
+
+diff --git a/tools/creative_h12_smart_combo/combo_transaction_ledger.mjs b/tools/creative_h12_smart_combo/combo_transaction_ledger.mjs
+new file mode 100644
+index 0000000..9a77828
+--- /dev/null
++++ b/tools/creative_h12_smart_combo/combo_transaction_ledger.mjs
+@@ -0,0 +1,335 @@
++// H12 Prerequisite — Explicit Persistent Link Separation (VW-637), Non-Destructive Override & Linked Resize (VW-638),
++// and Single Authoritative Transaction Ledger with Reentrancy Guard & Budget Constraints (B25P-24 / H9 / H12 / H14).
++
++import {
++  DEFAULT_STYLE_GRAMMARS,
++  validatePartSet,
++  localToWorldXZ,
++  isFiniteBounded,
++} from './part_combo_schema.mjs';
++
++export const DEFAULT_COMBO_BUDGET = Object.freeze({
++  maxParts: 512,
++  maxLinks: 256,
++  maxTriangles: 60000,
++  maxSpanM: 40,
++});
++
++function deepFreeze(obj) {
++  if (obj === null || typeof obj !== 'object' || Object.isFrozen(obj)) return obj;
++  Object.freeze(obj);
++  for (const key of Object.keys(obj)) {
++    deepFreeze(obj[key]);
++  }
++  return obj;
++}
++
++function deepClone(obj) {
++  return JSON.parse(JSON.stringify(obj));
++}
++
++export class ComboTransactionLedger {
++  constructor({
++    worldSeed = 11,
++    grammar = DEFAULT_STYLE_GRAMMARS.dai_timber,
++    budget = DEFAULT_COMBO_BUDGET,
++    initialParts = [],
++    groundY = 0,
++  } = {}) {
++    this.worldSeed = worldSeed;
++    this.grammar = grammar;
++    this.budget = { ...DEFAULT_COMBO_BUDGET, ...budget };
++    this.groundY = groundY;
++    this._inCommit = false;
++    this._state = {
++      version: 0,
++      parts: {}, // id -> raw part spec
++      links: {}, // linkId -> { id, aId, bId, portA, portB, relationType, confirmedByUser: true, version }
++      overrides: {}, // partId -> { color?, role?, detached?, ... }
++    };
++    this._undoStack = [];
++    this._redoStack = [];
++    this._previewDraft = null;
++
++    if (initialParts.length > 0) {
++      const res = this.commitParts(initialParts, { label: 'init' });
++      if (!res.ok) {
++        throw new Error(`H12_INIT_FAILED:${res.code}`);
++      }
++    }
++  }
++
++  get version() {
++    return this._state.version;
++  }
++
++  snapshot() {
++    return deepFreeze(deepClone(this._state));
++  }
++
++  _checkBudget(partsArray, linksCount) {
++    if (partsArray.length > this.budget.maxParts) {
++      return { ok: false, code: 'BUDGET_MAX_PARTS', count: partsArray.length, limit: this.budget.maxParts };
++    }
++    if (linksCount > this.budget.maxLinks) {
++      return { ok: false, code: 'BUDGET_MAX_LINKS', count: linksCount, limit: this.budget.maxLinks };
++    }
++    // Each rectangular prism part emits 12 triangles in stock bakeSector
++    const estimatedTris = partsArray.length * 12;
++    if (estimatedTris > this.budget.maxTriangles) {
++      return { ok: false, code: 'BUDGET_MAX_TRIANGLES', count: estimatedTris, limit: this.budget.maxTriangles };
++    }
++    return { ok: true };
++  }
++
++  _pushUndo() {
++    this._undoStack.push(deepClone(this._state));
++    this._redoStack = [];
++  }
++
++  // Atomic commit with strict reentrancy guard (prevents B25P-24 nested-commit corruption).
++  commitParts(rawParts, { label = 'commit', preValidate = null } = {}) {
++    if (this._inCommit) {
++      return { ok: false, code: 'REENTRANT_COMMIT_BLOCKED', version: this._state.version };
++    }
++    this._inCommit = true;
++    try {
++      const merged = { ...this._state.parts };
++      for (const p of rawParts) {
++        if (p && typeof p.id === 'string' && p.id.trim()) {
++          merged[p.id] = deepClone(p);
++        } else {
++          return { ok: false, code: 'INVALID_PART_ID', version: this._state.version };
++        }
++      }
++      const nextList = Object.values(merged);
++      const val = validatePartSet(nextList, { maxSpanM: this.budget.maxSpanM, groundY: this.groundY });
++      if (!val.ok) {
++        return { ok: false, code: val.errors[0]?.code || 'VALIDATION_FAILED', errors: val.errors, version: this._state.version };
++      }
++      const bud = this._checkBudget(val.parts, Object.keys(this._state.links).length);
++      if (!bud.ok) {
++        return { ok: false, code: bud.code, detail: bud, version: this._state.version };
++      }
++      if (typeof preValidate === 'function') {
++        const frozenSnap = deepFreeze(deepClone({ ...this._state, parts: merged }));
++        const hookRes = preValidate(frozenSnap, label);
++        if (hookRes === false || (hookRes && hookRes.ok === false)) {
++          return { ok: false, code: hookRes?.code || 'PREVALIDATE_REJECTED', version: this._state.version };
++        }
++      }
++      this._pushUndo();
++      this._state.parts = merged;
++      this._state.version += 1;
++      this._previewDraft = null;
++      return { ok: true, version: this._state.version, partCount: Object.keys(this._state.parts).length };
++    } finally {
++      this._inCommit = false;
++    }
++  }
++
++  // Non-committed preview draft — never alters authoritative state or ground grass footprints.
++  setPreviewDraft(rawParts) {
++    const val = validatePartSet(rawParts, { maxSpanM: this.budget.maxSpanM, groundY: this.groundY });
++    if (!val.ok) return { ok: false, code: val.errors[0]?.code || 'PREVIEW_INVALID', errors: val.errors };
++    this._previewDraft = val.parts;
++    return { ok: true, previewCount: val.parts.length, committedVersion: this._state.version };
++  }
++
++  clearPreviewDraft() {
++    this._previewDraft = null;
++    return { ok: true, committedVersion: this._state.version };
++  }
++
++  // VW-637: Explicit persistent link creation. Rejects plain/unconfirmed snap, cross-floor, stale/deleted IDs, self-link.
++  confirmLink({ id, aId, bId, portA = 'end_1', portB = 'end_0', relationType = 'abut_parallel', confirmedByUser = false } = {}) {
++    if (this._inCommit) return { ok: false, code: 'REENTRANT_COMMIT_BLOCKED', version: this._state.version };
++    if (confirmedByUser !== true) {
++      return { ok: false, code: 'UNCONFIRMED_SNAP_REJECTED', version: this._state.version };
++    }
++    if (!aId || !bId || aId === bId) {
++      return { ok: false, code: 'INVALID_LINK_PAIR', version: this._state.version };
++    }
++    const rawA = this._state.parts[aId];
++    const rawB = this._state.parts[bId];
++    if (!rawA || !rawB) {
++      return { ok: false, code: 'STALE_OR_MISSING_HOST', version: this._state.version };
++    }
++    const norm = validatePartSet([rawA, rawB], { maxSpanM: this.budget.maxSpanM, groundY: this.groundY });
++    if (!norm.ok) return { ok: false, code: 'HOST_VALIDATION_FAILED', version: this._state.version };
++    const [pA, pB] = norm.parts;
++    if (pA.floor !== pB.floor && relationType !== 'vertical_support') {
++      return { ok: false, code: 'CROSS_FLOOR_LINK_REJECTED', version: this._state.version };
++    }
++    const linkId = id || `link/${aId}__${bId}`;
++    const bud = this._checkBudget(Object.values(this._state.parts), Object.keys(this._state.links).length + 1);
++    if (!bud.ok) return { ok: false, code: bud.code, version: this._state.version };
++
++    this._inCommit = true;
++    try {
++      this._pushUndo();
++      this._state.links[linkId] = {
++        id: linkId,
++        aId,
++        bId,
++        portA,
++        portB,
++        relationType,
++        confirmedByUser: true,
++        createdAtVersion: this._state.version + 1,
++      };
++      this._state.version += 1;
++      return { ok: true, linkId, version: this._state.version };
++    } finally {
++      this._inCommit = false;
++    }
++  }
++
++  removeLink(linkId) {
++    if (!this._state.links[linkId]) return { ok: false, code: 'LINK_NOT_FOUND', version: this._state.version };
++    this._pushUndo();
++    delete this._state.links[linkId];
++    this._state.version += 1;
++    return { ok: true, version: this._state.version };
++  }
++
++  // Explicit user override (color, material role, detached) preserved across grammar suggestions & linked edits.
++  setExplicitOverride(partId, patch) {
++    if (!this._state.parts[partId]) return { ok: false, code: 'PART_NOT_FOUND', version: this._state.version };
++    if (!patch || typeof patch !== 'object') return { ok: false, code: 'INVALID_OVERRIDE', version: this._state.version };
++    this._pushUndo();
++    this._state.overrides[partId] = { ...(this._state.overrides[partId] || {}), ...deepClone(patch) };
++    if (patch.color !== undefined) this._state.parts[partId].color = patch.color;
++    if (patch.role !== undefined) this._state.parts[partId].role = patch.role;
++    this._state.version += 1;
++    return { ok: true, partId, version: this._state.version };
++  }
++
++  // VW-638: Move/resize a wall along X/Z. Only explicitly linked parts follow; unlinked touching parts remain untouched!
++  translatePart(partId, dx, dz) {
++    if (this._inCommit) return { ok: false, code: 'REENTRANT_COMMIT_BLOCKED', version: this._state.version };
++    if (!isFiniteBounded(dx, this.budget.maxSpanM) || !isFiniteBounded(dz, this.budget.maxSpanM)) {
++      return { ok: false, code: 'INVALID_TRANSLATION', version: this._state.version };
++    }
++    const root = this._state.parts[partId];
++    if (!root) return { ok: false, code: 'PART_NOT_FOUND', version: this._state.version };
++
++    // BFS ONLY across confirmed persistent links (never implicit contact/proximity!).
++    const toMove = new Set([partId]);
++    const queue = [partId];
++    while (queue.length > 0) {
++      const curr = queue.shift();
++      for (const link of Object.values(this._state.links)) {
++        if (!link.confirmedByUser) continue;
++        const other = link.aId === curr ? link.bId : (link.bId === curr ? link.aId : null);
++        if (other && !toMove.has(other) && !this._state.overrides[other]?.detached) {
++          toMove.add(other);
++          queue.push(other);
++        }
++      }
++    }
++
++    this._inCommit = true;
++    try {
++      const nextParts = deepClone(this._state.parts);
++      for (const id of toMove) {
++        const p = nextParts[id];
++        p.origin = [p.origin[0] + dx, p.origin[1] + dz];
++      }
++      const val = validatePartSet(Object.values(nextParts), { maxSpanM: this.budget.maxSpanM, groundY: this.groundY });
++      if (!val.ok) return { ok: false, code: 'TRANSLATION_INVALID_BOUNDS', version: this._state.version };
++
++      this._pushUndo();
++      this._state.parts = nextParts;
++      this._state.version += 1;
++      return { ok: true, movedIds: [...toMove], version: this._state.version };
++    } finally {
++      this._inCommit = false;
++    }
++  }
++
++  // VW-638: Resize wall width while anchoring left endpoint and propagating shift only to explicitly linked neighbor.
++  resizeWallWidth(partId, newWidthM, { anchor = 'left' } = {}) {
++    if (this._inCommit) return { ok: false, code: 'REENTRANT_COMMIT_BLOCKED', version: this._state.version };
++    if (!isFiniteBounded(newWidthM, this.budget.maxSpanM) || newWidthM <= 0.1) {
++      return { ok: false, code: 'INVALID_WIDTH', version: this._state.version };
++    }
++    const raw = this._state.parts[partId];
++    if (!raw) return { ok: false, code: 'PART_NOT_FOUND', version: this._state.version };
++    const xs = raw.poly.map((p) => p[0]);
++    const oldMinX = Math.min(...xs);
++    const oldMaxX = Math.max(...xs);
++    const oldW = oldMaxX - oldMinX;
++    const dw = newWidthM - oldW;
++    const halfNew = newWidthM * 0.5;
++    const nextParts = deepClone(this._state.parts);
++    const target = nextParts[partId];
++
++    // Anchor left edge in local frame by shifting origin along yaw by +dw/2
++    const shiftLocal = anchor === 'left' ? dw * 0.5 : (anchor === 'right' ? -dw * 0.5 : 0);
++    target.origin = localToWorldXZ(target.origin, target.yaw, shiftLocal, 0);
++    target.poly = target.poly.map(([x, y]) => [x < 0 ? -halfNew : halfNew, y]);
++
++    // Propagate endpoint delta ONLY to explicitly confirmed links on this wall
++    const linkedMoved = [];
++    for (const link of Object.values(this._state.links)) {
++      if (!link.confirmedByUser) continue;
++      if (link.aId === partId && link.portA === 'end_1' && !this._state.overrides[link.bId]?.detached) {
++        const b = nextParts[link.bId];
++        if (b) {
++          b.origin = localToWorldXZ(b.origin, target.yaw, dw, 0);
++          linkedMoved.push(link.bId);
++        }
++      }
++    }
++
++    const val = validatePartSet(Object.values(nextParts), { maxSpanM: this.budget.maxSpanM, groundY: this.groundY });
++    if (!val.ok) return { ok: false, code: 'RESIZE_VALIDATION_FAILED', version: this._state.version };
++
++    this._inCommit = true;
++    try {
++      this._pushUndo();
++      this._state.parts = nextParts;
++      this._state.version += 1;
++      return { ok: true, partId, oldWidthM: oldW, newWidthM, linkedMoved, version: this._state.version };
++    } finally {
++      this._inCommit = false;
++    }
++  }
++
++  deletePart(partId) {
++    if (!this._state.parts[partId]) return { ok: false, code: 'PART_NOT_FOUND', version: this._state.version };
++    this._pushUndo();
++    delete this._state.parts[partId];
++    delete this._state.overrides[partId];
++    for (const [lid, link] of Object.entries(this._state.links)) {
++      if (link.aId === partId || link.bId === partId) {
++        delete this._state.links[lid];
++      }
++    }
++    this._state.version += 1;
++    return { ok: true, version: this._state.version };
++  }
++
++  undo() {
++    if (this._undoStack.length === 0) return { ok: false, code: 'UNDO_EMPTY', version: this._state.version };
++    this._redoStack.push(deepClone(this._state));
++    this._state = this._undoStack.pop();
++    return { ok: true, version: this._state.version };
++  }
++
++  redo() {
++    if (this._redoStack.length === 0) return { ok: false, code: 'REDO_EMPTY', version: this._state.version };
++    this._undoStack.push(deepClone(this._state));
++    this._state = this._redoStack.pop();
++    return { ok: true, version: this._state.version };
++  }
++
++  getValidatedParts() {
++    const val = validatePartSet(Object.values(this._state.parts), {
++      maxSpanM: this.budget.maxSpanM,
++      groundY: this.groundY,
++    });
++    return val.parts;
++  }
++}
+-- 
+2.39.5
+
