@@ -1,0 +1,54 @@
+Vector World Batch 31 Verification Report (b25aff2 B30 Independent Review REVISE)
+Generated: 2026-12-29T18:49-08:00 (PT)
+
+Source / Baseline:
+- handlast/agent-briefs main: a686c09767a356a41e369a086999cbee2c031fdb (review trigger: b25aff2)
+- handlast/vector-world main: c24d267347167d932f0bc8b84139ff7ddfd53852
+- Base Tree:   031f1e56c44b5c59385326641c1f3e8a7841e388
+- Target Commit: 8724deffa45a25221da7c8e483738a24bcc5a150
+- Target Tree:   1720be0bde8957733521839ea43542b45a1a0f5f
+- Zero git push; zero edits to main core files (app.mjs, index.html, etc.).
+- Note: H7 (CREATIVE-LIGHT-PORTABILITY-1) NOT rebuilt per a686c09 (already verified by Astra at tree 6362b1f97723a99bd49b27b1a6cd4b782876c7af).
+
+Standalone Patches (5 files, 64600 bytes total):
+1. 0001-H14-H15-align-scene-persistence-schema-to-real-recor.patch
+   Size: 15879 bytes
+   SHA256: 58aeef4009b2591568203f53e99fdf236ff6173a269708b91f98881a35c4731d
+   Scope: tools/creative_corner_b31/scene_persistence_v2.mjs + .test.mjs (8 pos + 12 neg = 20 tests)
+   Fix: Aligned schema to real record structure (id/sourceId/part/generation/version, nested part role/color/poly/z/origin/yaw/lod/seedVal/meta), recursive rejection of meshBuffers/derived fields at any depth, self-host/cycle/missing-host rejection, lossless roundtrip preserving yaw/construction/surfaceFinish.
+
+2. 0002-H4-strip-if-0-blocks-and-require-frozen-A1-B-A2-capt.patch
+   Size: 12231 bytes
+   SHA256: 5710951297fa1469b7bbb7881645764f4fb7b8b1f5c06608b8350856b3441448
+   Scope: tools/creative_corner_b31/shadow_receiver_audit_v2.mjs + .test.mjs (8 pos + 12 neg = 20 tests)
+   Fix: Strips line comments, block comments, and nested #if 0 ... #endif blocks; source-token pre-screen returns at most CANDIDATE; VERIFIED requires frozen immutable captureEvidence with independent frameDigestA1/B/A2, blockerMovedPx > 0, nonOccludedDeltaZero=true, nearFarChecked=true, negativeControlPassed=true.
+
+3. 0003-B25P-21-23-enforce-explicit-heightPolicy-on-uneven-s.patch
+   Size: 13160 bytes
+   SHA256: 6039ed574d809b76439a867325b8dabdf7ccc7051c273cf212fded9973fb0863
+   Scope: tools/creative_corner_b31/same_floor_join_guard_v2.mjs + .test.mjs (8 pos + 12 neg = 20 tests)
+   Fix: Enforces explicit heightPolicy ('clamp_to_min_wall_top' default, 'allow_stepped_wall' requiring deliberateStepped=true, 'preview' non-committing); rejects 2.4m join exposed above 1.0m/2.4m uneven wall pair in default attached mode.
+
+4. 0004-B25P-24-H9-commit-immutable-state-before-post-commit.patch
+   Size: 13285 bytes
+   SHA256: a054c5fc49c7b43f8ff7387a649b9dd5420b96a6d5618fbbad26b9b6025e9226
+   Scope: tools/creative_corner_b31/atomic_join_transaction_v2.mjs + .test.mjs (8 pos + 12 neg = 20 tests)
+   Fix: Side-effect-free pre-validation before commit; swaps frozen immutable snapshot BEFORE invoking post-commit onDisposePrevious(); captures cleanup exceptions into cleanupWarnings while preserving committed state and accurately tracking disposedCount=1.
+
+5. 0005-B25P-28-16-enforce-Number.isSafeInteger-grid-bounds-.patch
+   Size: 10045 bytes
+   SHA256: 541e2a513d0973824dc2e42b37558fc55f508d994a83b21acedaaa8e67d39254
+   Scope: tools/creative_corner_b31/budget_and_safe_grid_v2.mjs + .test.mjs (8 pos + 12 neg = 20 tests)
+   Fix: Strict Number.isSafeInteger() on every lo/hi/span/cellCount/budget sum with maxCoordAbs/maxCells enforced before allocation/looping (rejects 2e17 and 2^53+1); atomic base+join budget check; collision-free length-prefixed pair keys.
+
+Verification Gate Results:
+- Test Runner: Node v18.20.4 (`node --no-warnings --test`)
+- Tests: 100/100 PASS (0 fail, 0 skipped, 0 cancelled)
+- Test Suite Duration: 990.259 ms (process wall elapsed: 1736.526 ms)
+- Replay (`git am`): REPLAY_TREE=1720be0bde8957733521839ea43542b45a1a0f5f (TREE_MATCH=OK)
+- Reverse Roundtrip (`git apply --reverse --index`): REVERSE_TREE=031f1e56c44b5c59385326641c1f3e8a7841e388 (ROUNDTRIP_INDEX_MATCH=OK)
+
+Honest WAIT_INPUT / Out-of-Scope Boundaries:
+- All 5 modules are additive verified standalone modules under tools/creative_corner_b31/ (not yet wired into app.mjs / ManualPartTransactionPort / product UI).
+- H4 dynamic shadow rendering evidence (real moving-blocker GPU/software frames), hardware GPU checks, H8/H10/H11/H12/H13 visual/UX tasks remain WAIT.
+- H7 narrow encapsulation already independently verified by Astra at tree 6362b1f; not duplicated here.

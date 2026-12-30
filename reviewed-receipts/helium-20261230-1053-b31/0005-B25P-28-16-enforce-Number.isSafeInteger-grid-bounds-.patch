@@ -1,0 +1,278 @@
+From 8724deffa45a25221da7c8e483738a24bcc5a150 Mon Sep 17 00:00:00 2001
+From: Vector World Bot <bot@vector-world.local>
+Date: Wed, 30 Dec 2026 02:49:03 +0000
+Subject: [PATCH 5/5] B25P-28/16: enforce Number.isSafeInteger grid bounds,
+ total budget, and length-prefixed pair keys
+
+---
+ .../budget_and_safe_grid_v2.mjs               | 123 +++++++++++++++++
+ .../budget_and_safe_grid_v2.test.mjs          | 127 ++++++++++++++++++
+ 2 files changed, 250 insertions(+)
+ create mode 100644 tools/creative_corner_b31/budget_and_safe_grid_v2.mjs
+ create mode 100644 tools/creative_corner_b31/budget_and_safe_grid_v2.test.mjs
+
+diff --git a/tools/creative_corner_b31/budget_and_safe_grid_v2.mjs b/tools/creative_corner_b31/budget_and_safe_grid_v2.mjs
+new file mode 100644
+index 0000000..b497002
+--- /dev/null
++++ b/tools/creative_corner_b31/budget_and_safe_grid_v2.mjs
+@@ -0,0 +1,123 @@
++// B25P-28/16 P1 (b25aff2 REVISE): Strict Number.isSafeInteger() checks on every
++// computed grid index, span, and running count, with coordinate bounds checked
++// BEFORE allocation/looping, atomic base+join budget check, and length-prefixed pair keys.
++
++export function makeSafePairKey(a, b, undirected = true) {
++  if (typeof a !== 'string' || typeof b !== 'string') {
++    throw new TypeError('PAIR_KEY_ARGS_MUST_BE_STRINGS');
++  }
++  const left = undirected && a > b ? b : a;
++  const right = undirected && a > b ? a : b;
++  return `${left.length}:${left}|${right.length}:${right}`;
++}
++
++export function checkTriangleBudget(baseTris, joinTris, budgetTris) {
++  if (!Number.isSafeInteger(baseTris) || baseTris < 0) {
++    return { ok: false, errors: ['INVALID_BASE_TRIS'] };
++  }
++  if (!Number.isSafeInteger(joinTris) || joinTris < 0) {
++    return { ok: false, errors: ['INVALID_JOIN_TRIS'] };
++  }
++  if (!Number.isSafeInteger(budgetTris) || budgetTris < 0) {
++    return { ok: false, errors: ['INVALID_BUDGET_TRIS'] };
++  }
++  const total = baseTris + joinTris;
++  if (!Number.isSafeInteger(total)) {
++    return { ok: false, errors: ['BUDGET_SUM_UNSAFE_INTEGER'] };
++  }
++  if (total > budgetTris) {
++    return {
++      ok: false,
++      totalTris: total,
++      budgetTris,
++      overflowTris: total - budgetTris,
++      errors: ['TRIANGLE_BUDGET_EXCEEDED'],
++    };
++  }
++  return {
++    ok: true,
++    totalTris: total,
++    budgetTris,
++    remainingTris: budgetTris - total,
++    errors: [],
++  };
++}
++
++export function computeSafeGridSpan(bounds, cellSize, options = {}) {
++  const maxCoordAbs = options.maxCoordAbs ?? 1_000_000;
++  const maxCells = options.maxCells ?? 100_000;
++
++  if (!Number.isFinite(cellSize) || cellSize <= 0) {
++    return { ok: false, errors: ['INVALID_CELL_SIZE'] };
++  }
++  if (!Number.isSafeInteger(maxCoordAbs) || maxCoordAbs <= 0) {
++    return { ok: false, errors: ['INVALID_MAX_COORD_ABS'] };
++  }
++  if (!Number.isSafeInteger(maxCells) || maxCells <= 0) {
++    return { ok: false, errors: ['INVALID_MAX_CELLS'] };
++  }
++  if (!bounds || !Array.isArray(bounds.min) || !Array.isArray(bounds.max) || bounds.min.length !== 3 || bounds.max.length !== 3) {
++    return { ok: false, errors: ['INVALID_BOUNDS'] };
++  }
++
++  const lo = [0, 0, 0];
++  const hi = [0, 0, 0];
++  const span = [0, 0, 0];
++
++  for (let k = 0; k < 3; k += 1) {
++    const mn = bounds.min[k];
++    const mx = bounds.max[k];
++    if (!Number.isFinite(mn) || !Number.isFinite(mx)) {
++      return { ok: false, errors: [`NON_FINITE_BOUND@${k}`] };
++    }
++    if (mn > mx) {
++      return { ok: false, errors: [`INVERTED_BOUND@${k}`] };
++    }
++    const rawLo = Math.floor(mn / cellSize);
++    const rawHi = Math.floor(mx / cellSize);
++    if (!Number.isSafeInteger(rawLo) || !Number.isSafeInteger(rawHi)) {
++      return { ok: false, errors: [`UNSAFE_GRID_INDEX@${k}`] };
++    }
++    if (Math.abs(rawLo) > maxCoordAbs || Math.abs(rawHi) > maxCoordAbs) {
++      return { ok: false, errors: [`GRID_INDEX_OUT_OF_RANGE@${k}`] };
++    }
++    const dim = (rawHi - rawLo) + 1;
++    if (!Number.isSafeInteger(dim) || dim <= 0) {
++      return { ok: false, errors: [`UNSAFE_GRID_SPAN@${k}`] };
++    }
++    lo[k] = rawLo;
++    hi[k] = rawHi;
++    span[k] = dim;
++  }
++
++  const prodXY = span[0] * span[1];
++  if (!Number.isSafeInteger(prodXY) || prodXY > maxCells) {
++    return { ok: false, errors: ['GRID_CELL_COUNT_EXCEEDED'] };
++  }
++  const cellCount = prodXY * span[2];
++  if (!Number.isSafeInteger(cellCount) || cellCount > maxCells) {
++    return { ok: false, errors: ['GRID_CELL_COUNT_EXCEEDED'] };
++  }
++
++  // Step-safe verification for direct enumeration check
++  let verifiedCount = 0;
++  for (let i = 0; i < span[0]; i += 1) {
++    for (let j = 0; j < span[1]; j += 1) {
++      for (let k = 0; k < span[2]; k += 1) {
++        if (!Number.isSafeInteger(verifiedCount + 1)) {
++          return { ok: false, errors: ['UNSAFE_CELL_INCREMENT'] };
++        }
++        verifiedCount += 1;
++      }
++    }
++  }
++
++  return {
++    ok: true,
++    lo,
++    hi,
++    span,
++    cellCount: verifiedCount,
++    errors: [],
++  };
++}
+diff --git a/tools/creative_corner_b31/budget_and_safe_grid_v2.test.mjs b/tools/creative_corner_b31/budget_and_safe_grid_v2.test.mjs
+new file mode 100644
+index 0000000..9fa1da2
+--- /dev/null
++++ b/tools/creative_corner_b31/budget_and_safe_grid_v2.test.mjs
+@@ -0,0 +1,127 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import {
++  makeSafePairKey,
++  checkTriangleBudget,
++  computeSafeGridSpan,
++} from './budget_and_safe_grid_v2.mjs';
++
++// 8 Positive tests
++test('P1: computes exact safe grid span and cellCount for normal room bounds', () => {
++  const res = computeSafeGridSpan({ min: [0, 0, 0], max: [2, 1, 2] }, 1);
++  assert.equal(res.ok, true);
++  assert.deepEqual(res.span, [3, 2, 3]);
++  assert.equal(res.cellCount, 18);
++});
++
++test('P2: handles negative safe coordinates cleanly', () => {
++  const res = computeSafeGridSpan({ min: [-2, 0, -1], max: [0, 0, 1] }, 1);
++  assert.equal(res.ok, true);
++  assert.deepEqual(res.lo, [-2, 0, -1]);
++  assert.deepEqual(res.hi, [0, 0, 1]);
++  assert.equal(res.cellCount, 9);
++});
++
++test('P3: single-point bound returns cellCount=1', () => {
++  const res = computeSafeGridSpan({ min: [1.5, 2.5, 3.5], max: [1.5, 2.5, 3.5] }, 1);
++  assert.equal(res.ok, true);
++  assert.equal(res.cellCount, 1);
++});
++
++test('P4: exact budget fit passes', () => {
++  const res = checkTriangleBudget(144, 48, 192);
++  assert.equal(res.ok, true);
++  assert.equal(res.remainingTris, 0);
++});
++
++test('P5: under-budget reports remainingTris', () => {
++  const res = checkTriangleBudget(100, 40, 192);
++  assert.equal(res.ok, true);
++  assert.equal(res.remainingTris, 52);
++});
++
++test('P6: undirected pair key is order-independent', () => {
++  assert.equal(makeSafePairKey('wallA', 'wallB'), makeSafePairKey('wallB', 'wallA'));
++});
++
++test('P7: length-prefixed pair key prevents delimiter collision', () => {
++  assert.notEqual(makeSafePairKey('a|b', 'c', false), makeSafePairKey('a', 'b|c', false));
++});
++
++test('P8: fractional cellSize works within maxCoordAbs', () => {
++  const res = computeSafeGridSpan({ min: [0, 0, 0], max: [1, 0, 1] }, 0.5);
++  assert.equal(res.ok, true);
++  assert.equal(res.cellCount, 9);
++});
++
++// 12 Negative tests
++test('N1: rejects extreme 2e17 grid index instead of falsely returning count=1', () => {
++  const res = computeSafeGridSpan({ min: [2e17, 0, 0], max: [2e17 + 1, 0, 0] }, 1);
++  assert.equal(res.ok, false);
++  assert.ok(res.errors.some((e) => e.includes('UNSAFE_GRID_INDEX') || e.includes('GRID_INDEX_OUT_OF_RANGE')));
++});
++
++test('N2: rejects Number.MAX_SAFE_INTEGER + 1 index', () => {
++  const hi = Number.MAX_SAFE_INTEGER + 1;
++  const res = computeSafeGridSpan({ min: [hi, 0, 0], max: [hi, 0, 0] }, 1);
++  assert.equal(res.ok, false);
++});
++
++test('N3: rejects coordinate exceeding maxCoordAbs even when safe integer', () => {
++  const res = computeSafeGridSpan({ min: [2_000_000, 0, 0], max: [2_000_000, 0, 0] }, 1);
++  assert.equal(res.ok, false);
++  assert.ok(res.errors.includes('GRID_INDEX_OUT_OF_RANGE@0'));
++});
++
++test('N4: rejects 192 + 48 > 192 triangle budget overflow', () => {
++  const res = checkTriangleBudget(192, 48, 192);
++  assert.equal(res.ok, false);
++  assert.equal(res.overflowTris, 48);
++  assert.ok(res.errors.includes('TRIANGLE_BUDGET_EXCEEDED'));
++});
++
++test('N5: rejects cellCount exceeding maxCells before looping', () => {
++  const res = computeSafeGridSpan({ min: [0, 0, 0], max: [100, 100, 100] }, 1, { maxCells: 5000 });
++  assert.equal(res.ok, false);
++  assert.ok(res.errors.includes('GRID_CELL_COUNT_EXCEEDED'));
++});
++
++test('N6: rejects cellSize <= 0', () => {
++  const res = computeSafeGridSpan({ min: [0, 0, 0], max: [1, 1, 1] }, 0);
++  assert.equal(res.ok, false);
++  assert.ok(res.errors.includes('INVALID_CELL_SIZE'));
++});
++
++test('N7: rejects inverted bounds min > max', () => {
++  const res = computeSafeGridSpan({ min: [5, 0, 0], max: [1, 0, 0] }, 1);
++  assert.equal(res.ok, false);
++  assert.ok(res.errors.includes('INVERTED_BOUND@0'));
++});
++
++test('N8: rejects NaN bounds', () => {
++  const res = computeSafeGridSpan({ min: [NaN, 0, 0], max: [1, 0, 0] }, 1);
++  assert.equal(res.ok, false);
++  assert.ok(res.errors.includes('NON_FINITE_BOUND@0'));
++});
++
++test('N9: rejects Infinity bounds', () => {
++  const res = computeSafeGridSpan({ min: [0, 0, 0], max: [Infinity, 0, 0] }, 1);
++  assert.equal(res.ok, false);
++  assert.ok(res.errors.includes('NON_FINITE_BOUND@0'));
++});
++
++test('N10: rejects negative baseTris', () => {
++  const res = checkTriangleBudget(-1, 10, 100);
++  assert.equal(res.ok, false);
++  assert.ok(res.errors.includes('INVALID_BASE_TRIS'));
++});
++
++test('N11: rejects unsafe integer budget sum', () => {
++  const res = checkTriangleBudget(Number.MAX_SAFE_INTEGER, 10, Number.MAX_SAFE_INTEGER);
++  assert.equal(res.ok, false);
++  assert.ok(res.errors.includes('BUDGET_SUM_UNSAFE_INTEGER'));
++});
++
++test('N12: throws TypeError on non-string pair key args', () => {
++  assert.throws(() => makeSafePairKey(123, 'b'), TypeError);
++});
+-- 
+2.39.5
+

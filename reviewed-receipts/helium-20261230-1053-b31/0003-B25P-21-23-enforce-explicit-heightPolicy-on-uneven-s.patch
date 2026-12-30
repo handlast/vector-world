@@ -1,0 +1,405 @@
+From 9c92e16bba741bf8ceb093912e5ae8dec9e0f9bb Mon Sep 17 00:00:00 2001
+From: Vector World Bot <bot@vector-world.local>
+Date: Wed, 30 Dec 2026 02:48:43 +0000
+Subject: [PATCH 3/5] B25P-21/23: enforce explicit heightPolicy on uneven
+ same-floor wall joins
+
+---
+ .../same_floor_join_guard_v2.mjs              | 166 ++++++++++++++
+ .../same_floor_join_guard_v2.test.mjs         | 211 ++++++++++++++++++
+ 2 files changed, 377 insertions(+)
+ create mode 100644 tools/creative_corner_b31/same_floor_join_guard_v2.mjs
+ create mode 100644 tools/creative_corner_b31/same_floor_join_guard_v2.test.mjs
+
+diff --git a/tools/creative_corner_b31/same_floor_join_guard_v2.mjs b/tools/creative_corner_b31/same_floor_join_guard_v2.mjs
+new file mode 100644
+index 0000000..e931f90
+--- /dev/null
++++ b/tools/creative_corner_b31/same_floor_join_guard_v2.mjs
+@@ -0,0 +1,166 @@
++// B25P-21/23 P0 (b25aff2 REVISE): Enforce explicit heightPolicy for same-floor joins
++// so uneven wall tops (e.g. 1.0m vs 2.4m) cannot expose a 2.4m join above the shorter wall
++// unless caller explicitly opts into deliberate stepped-wall mode.
++
++const VALID_POLICIES = new Set([
++  'clamp_to_min_wall_top',
++  'allow_stepped_wall',
++  'preview',
++]);
++
++function isFiniteNum(v) {
++  return typeof v === 'number' && Number.isFinite(v);
++}
++
++function isNonEmptyStr(v) {
++  return typeof v === 'string' && v.trim().length > 0;
++}
++
++function validateWall(wall, label) {
++  const errors = [];
++  if (!wall || typeof wall !== 'object') {
++    return [`INVALID_WALL:${label}`];
++  }
++  if (!isNonEmptyStr(wall.id)) errors.push(`MISSING_WALL_ID:${label}`);
++  if (!isNonEmptyStr(wall.floorId)) errors.push(`MISSING_FLOOR_ID:${label}`);
++  if (!isNonEmptyStr(wall.hostId)) errors.push(`MISSING_HOST_ID:${label}`);
++  if (!isNonEmptyStr(wall.materialSource)) errors.push(`MISSING_MATERIAL_SOURCE:${label}`);
++  if (!isFiniteNum(wall.baseY)) errors.push(`INVALID_BASE_Y:${label}`);
++  if (!isFiniteNum(wall.height) || wall.height <= 0) errors.push(`INVALID_HEIGHT:${label}`);
++  return errors;
++}
++
++export function evaluateSameFloorJoin(wallA, wallB, joinSpec = {}) {
++  const errors = [];
++  errors.push(...validateWall(wallA, 'A'), ...validateWall(wallB, 'B'));
++  if (!joinSpec || typeof joinSpec !== 'object') {
++    return { ok: false, status: 'REJECTED', errors: ['INVALID_JOIN_SPEC'] };
++  }
++
++  const heightPolicy = joinSpec.heightPolicy ?? 'clamp_to_min_wall_top';
++  if (!VALID_POLICIES.has(heightPolicy)) {
++    errors.push(`INVALID_HEIGHT_POLICY:${String(heightPolicy)}`);
++  }
++  if (!isFiniteNum(joinSpec.joinBaseY)) errors.push('INVALID_JOIN_BASE_Y');
++  if (!isFiniteNum(joinSpec.joinHeight) || joinSpec.joinHeight <= 0) {
++    errors.push('INVALID_JOIN_HEIGHT');
++  }
++  if (errors.length > 0) {
++    return { ok: false, status: 'REJECTED', errors };
++  }
++
++  if (wallA.id === wallB.id) {
++    return { ok: false, status: 'REJECTED', errors: ['SELF_JOIN_NOT_ALLOWED'] };
++  }
++  if (wallA.floorId !== wallB.floorId) {
++    return { ok: false, status: 'REJECTED', errors: ['CROSS_FLOOR_JOIN_FORBIDDEN'] };
++  }
++  if (joinSpec.requireSameMaterial !== false && wallA.materialSource !== wallB.materialSource) {
++    return { ok: false, status: 'REJECTED', errors: ['MATERIAL_SOURCE_MISMATCH'] };
++  }
++
++  const topA = wallA.baseY + wallA.height;
++  const topB = wallB.baseY + wallB.height;
++  const minWallTop = Math.min(topA, topB);
++  const maxWallTop = Math.max(topA, topB);
++  const minBaseY = Math.max(wallA.baseY, wallB.baseY);
++  const joinTopY = joinSpec.joinBaseY + joinSpec.joinHeight;
++
++  const eps = 1e-6;
++  if (joinSpec.joinBaseY > minWallTop + eps) {
++    return {
++      ok: false,
++      status: 'REJECTED',
++      errors: ['FLOATING_JOIN_ABOVE_WALL_TOP'],
++      exposedHeightM: joinSpec.joinHeight,
++      allowedTopM: minWallTop,
++    };
++  }
++  if (joinSpec.joinBaseY < Math.min(wallA.baseY, wallB.baseY) - eps) {
++    return {
++      ok: false,
++      status: 'REJECTED',
++      errors: ['JOIN_BELOW_WALL_BASE'],
++    };
++  }
++
++  const exposedHeightM = Number(Math.max(0, joinTopY - minWallTop).toFixed(6));
++
++  if (heightPolicy === 'preview') {
++    return {
++      ok: true,
++      status: 'PREVIEW_ONLY',
++      committed: false,
++      heightPolicy,
++      clampedTopY: Math.min(joinTopY, minWallTop),
++      exposedHeightM,
++      errors: [],
++    };
++  }
++
++  if (heightPolicy === 'clamp_to_min_wall_top') {
++    if (joinTopY > minWallTop + eps) {
++      return {
++        ok: false,
++        status: 'REJECTED',
++        errors: ['JOIN_EXCEEDS_MIN_WALL_TOP'],
++        heightPolicy,
++        allowedTopM: minWallTop,
++        joinTopY,
++        exposedHeightM,
++      };
++    }
++    return {
++      ok: true,
++      status: 'ALLOWED_ATTACHED',
++      committed: true,
++      heightPolicy,
++      clampedTopY: joinTopY,
++      exposedHeightM: 0,
++      joinOwnership: {
++        floorId: wallA.floorId,
++        owners: [wallA.id, wallB.id].sort(),
++        materialSource: wallA.materialSource,
++        baseY: Math.max(joinSpec.joinBaseY, minBaseY),
++        topY: joinTopY,
++      },
++      errors: [],
++    };
++  }
++
++  // allow_stepped_wall requires explicit deliberateStepped flag
++  if (joinSpec.deliberateStepped !== true) {
++    return {
++      ok: false,
++      status: 'REJECTED',
++      errors: ['STEPPED_WALL_OPT_IN_REQUIRED'],
++    };
++  }
++  if (joinTopY > maxWallTop + eps) {
++    return {
++      ok: false,
++      status: 'REJECTED',
++      errors: ['JOIN_EXCEEDS_MAX_WALL_TOP'],
++      allowedTopM: maxWallTop,
++      joinTopY,
++    };
++  }
++
++  return {
++    ok: true,
++    status: 'ALLOWED_STEPPED',
++    committed: true,
++    heightPolicy,
++    clampedTopY: joinTopY,
++    exposedHeightM,
++    joinOwnership: {
++      floorId: wallA.floorId,
++      owners: [wallA.id, wallB.id].sort(),
++      materialSource: wallA.materialSource,
++      baseY: joinSpec.joinBaseY,
++      topY: joinTopY,
++      deliberateStepped: true,
++    },
++    errors: [],
++  };
++}
+diff --git a/tools/creative_corner_b31/same_floor_join_guard_v2.test.mjs b/tools/creative_corner_b31/same_floor_join_guard_v2.test.mjs
+new file mode 100644
+index 0000000..2730e0b
+--- /dev/null
++++ b/tools/creative_corner_b31/same_floor_join_guard_v2.test.mjs
+@@ -0,0 +1,211 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import { evaluateSameFloorJoin } from './same_floor_join_guard_v2.mjs';
++
++function makeWall(id, height, overrides = {}) {
++  return {
++    id,
++    floorId: 'F1',
++    hostId: 'slab-1',
++    materialSource: 'stone-ashlar',
++    baseY: 0,
++    height,
++    ...overrides,
++  };
++}
++
++// 8 Positive tests
++test('P1: allows equal-height 2.4m same-floor attached join', () => {
++  const res = evaluateSameFloorJoin(makeWall('A', 2.4), makeWall('B', 2.4), {
++    joinBaseY: 0,
++    joinHeight: 2.4,
++  });
++  assert.equal(res.ok, true);
++  assert.equal(res.status, 'ALLOWED_ATTACHED');
++  assert.equal(res.exposedHeightM, 0);
++});
++
++test('P2: allows clamped 1.0m join on 1.0m/2.4m uneven wall pair', () => {
++  const res = evaluateSameFloorJoin(makeWall('A', 1.0), makeWall('B', 2.4), {
++    joinBaseY: 0,
++    joinHeight: 1.0,
++  });
++  assert.equal(res.ok, true);
++  assert.equal(res.clampedTopY, 1.0);
++  assert.equal(res.exposedHeightM, 0);
++});
++
++test('P3: allows stepped join when policy=allow_stepped_wall and deliberateStepped=true', () => {
++  const res = evaluateSameFloorJoin(makeWall('A', 1.0), makeWall('B', 2.4), {
++    joinBaseY: 0,
++    joinHeight: 2.4,
++    heightPolicy: 'allow_stepped_wall',
++    deliberateStepped: true,
++  });
++  assert.equal(res.ok, true);
++  assert.equal(res.status, 'ALLOWED_STEPPED');
++  assert.equal(res.exposedHeightM, 1.4);
++});
++
++test('P4: preview mode returns PREVIEW_ONLY and committed=false', () => {
++  const res = evaluateSameFloorJoin(makeWall('A', 1.0), makeWall('B', 2.4), {
++    joinBaseY: 0,
++    joinHeight: 2.4,
++    heightPolicy: 'preview',
++  });
++  assert.equal(res.ok, true);
++  assert.equal(res.status, 'PREVIEW_ONLY');
++  assert.equal(res.committed, false);
++});
++
++test('P5: canonicalizes joinOwnership.owners order', () => {
++  const res = evaluateSameFloorJoin(makeWall('Z', 2.4), makeWall('A', 2.4), {
++    joinBaseY: 0,
++    joinHeight: 2.4,
++  });
++  assert.deepEqual(res.joinOwnership.owners, ['A', 'Z']);
++});
++
++test('P6: allows elevated same-floor baseY=0.18 with matching joinBaseY', () => {
++  const res = evaluateSameFloorJoin(
++    makeWall('A', 2.4, { baseY: 0.18 }),
++    makeWall('B', 2.4, { baseY: 0.18 }),
++    { joinBaseY: 0.18, joinHeight: 2.4 },
++  );
++  assert.equal(res.ok, true);
++});
++
++test('P7: allows mismatched materials only when requireSameMaterial=false', () => {
++  const res = evaluateSameFloorJoin(
++    makeWall('A', 2.4, { materialSource: 'brick' }),
++    makeWall('B', 2.4, { materialSource: 'stone' }),
++    { joinBaseY: 0, joinHeight: 2.0, requireSameMaterial: false },
++  );
++  assert.equal(res.ok, true);
++});
++
++test('P8: accepts partial-height join strictly below minWallTop', () => {
++  const res = evaluateSameFloorJoin(makeWall('A', 1.8), makeWall('B', 2.4), {
++    joinBaseY: 0,
++    joinHeight: 1.2,
++  });
++  assert.equal(res.ok, true);
++  assert.equal(res.clampedTopY, 1.2);
++});
++
++// 12 Negative tests
++test('N1: rejects 2.4m join exposed above 1.0m/2.4m pair in default clamp mode', () => {
++  const res = evaluateSameFloorJoin(makeWall('A', 1.0), makeWall('B', 2.4), {
++    joinBaseY: 0,
++    joinHeight: 2.4,
++  });
++  assert.equal(res.ok, false);
++  assert.ok(res.errors.includes('JOIN_EXCEEDS_MIN_WALL_TOP'));
++  assert.equal(res.exposedHeightM, 1.4);
++  assert.equal(res.allowedTopM, 1.0);
++});
++
++test('N2: rejects 3.0m floating join above 2.4m walls', () => {
++  const res = evaluateSameFloorJoin(makeWall('A', 2.4), makeWall('B', 2.4), {
++    joinBaseY: 3.0,
++    joinHeight: 1.0,
++  });
++  assert.equal(res.ok, false);
++  assert.ok(res.errors.includes('FLOATING_JOIN_ABOVE_WALL_TOP'));
++});
++
++test('N3: rejects allow_stepped_wall without deliberateStepped=true', () => {
++  const res = evaluateSameFloorJoin(makeWall('A', 1.0), makeWall('B', 2.4), {
++    joinBaseY: 0,
++    joinHeight: 2.4,
++    heightPolicy: 'allow_stepped_wall',
++  });
++  assert.equal(res.ok, false);
++  assert.ok(res.errors.includes('STEPPED_WALL_OPT_IN_REQUIRED'));
++});
++
++test('N4: rejects stepped join exceeding max wall top', () => {
++  const res = evaluateSameFloorJoin(makeWall('A', 1.0), makeWall('B', 2.4), {
++    joinBaseY: 0,
++    joinHeight: 3.0,
++    heightPolicy: 'allow_stepped_wall',
++    deliberateStepped: true,
++  });
++  assert.equal(res.ok, false);
++  assert.ok(res.errors.includes('JOIN_EXCEEDS_MAX_WALL_TOP'));
++});
++
++test('N5: rejects cross-floor join', () => {
++  const res = evaluateSameFloorJoin(
++    makeWall('A', 2.4, { floorId: 'F1' }),
++    makeWall('B', 2.4, { floorId: 'F2' }),
++    { joinBaseY: 0, joinHeight: 2.0 },
++  );
++  assert.equal(res.ok, false);
++  assert.ok(res.errors.includes('CROSS_FLOOR_JOIN_FORBIDDEN'));
++});
++
++test('N6: rejects self-join on same wall ID', () => {
++  const res = evaluateSameFloorJoin(makeWall('A', 2.4), makeWall('A', 2.4), {
++    joinBaseY: 0,
++    joinHeight: 2.0,
++  });
++  assert.equal(res.ok, false);
++  assert.ok(res.errors.includes('SELF_JOIN_NOT_ALLOWED'));
++});
++
++test('N7: rejects material source mismatch by default', () => {
++  const res = evaluateSameFloorJoin(
++    makeWall('A', 2.4, { materialSource: 'brick' }),
++    makeWall('B', 2.4, { materialSource: 'plaster' }),
++    { joinBaseY: 0, joinHeight: 2.0 },
++  );
++  assert.equal(res.ok, false);
++  assert.ok(res.errors.includes('MATERIAL_SOURCE_MISMATCH'));
++});
++
++test('N8: rejects join below wall base', () => {
++  const res = evaluateSameFloorJoin(makeWall('A', 2.4, { baseY: 0.5 }), makeWall('B', 2.4, { baseY: 0.5 }), {
++    joinBaseY: 0.0,
++    joinHeight: 1.5,
++  });
++  assert.equal(res.ok, false);
++  assert.ok(res.errors.includes('JOIN_BELOW_WALL_BASE'));
++});
++
++test('N9: rejects invalid heightPolicy', () => {
++  const res = evaluateSameFloorJoin(makeWall('A', 2.4), makeWall('B', 2.4), {
++    joinBaseY: 0,
++    joinHeight: 2.0,
++    heightPolicy: 'magic_stretch',
++  });
++  assert.equal(res.ok, false);
++  assert.ok(res.errors.some((e) => e.startsWith('INVALID_HEIGHT_POLICY')));
++});
++
++test('N10: rejects missing hostId provenance', () => {
++  const res = evaluateSameFloorJoin(makeWall('A', 2.4, { hostId: '' }), makeWall('B', 2.4), {
++    joinBaseY: 0,
++    joinHeight: 2.0,
++  });
++  assert.equal(res.ok, false);
++  assert.ok(res.errors.includes('MISSING_HOST_ID:A'));
++});
++
++test('N11: rejects non-positive wall height', () => {
++  const res = evaluateSameFloorJoin(makeWall('A', 0), makeWall('B', 2.4), {
++    joinBaseY: 0,
++    joinHeight: 1.0,
++  });
++  assert.equal(res.ok, false);
++  assert.ok(res.errors.includes('INVALID_HEIGHT:A'));
++});
++
++test('N12: rejects missing materialSource provenance', () => {
++  const res = evaluateSameFloorJoin(makeWall('A', 2.4), makeWall('B', 2.4, { materialSource: '' }), {
++    joinBaseY: 0,
++    joinHeight: 1.0,
++  });
++  assert.equal(res.ok, false);
++  assert.ok(res.errors.includes('MISSING_MATERIAL_SOURCE:B'));
++});
+-- 
+2.39.5
+

@@ -1,0 +1,334 @@
+From 63ce08f36b8b42dfeed95dfa4026aa998850ee17 Mon Sep 17 00:00:00 2001
+From: Vector World Bot <bot@vector-world.local>
+Date: Wed, 30 Dec 2026 02:48:29 +0000
+Subject: [PATCH 2/5] H4: strip #if 0 blocks and require frozen A1/B/A2 capture
+ evidence for VERIFIED
+
+---
+ .../shadow_receiver_audit_v2.mjs              | 148 ++++++++++++++++
+ .../shadow_receiver_audit_v2.test.mjs         | 158 ++++++++++++++++++
+ 2 files changed, 306 insertions(+)
+ create mode 100644 tools/creative_corner_b31/shadow_receiver_audit_v2.mjs
+ create mode 100644 tools/creative_corner_b31/shadow_receiver_audit_v2.test.mjs
+
+diff --git a/tools/creative_corner_b31/shadow_receiver_audit_v2.mjs b/tools/creative_corner_b31/shadow_receiver_audit_v2.mjs
+new file mode 100644
+index 0000000..7bb48ee
+--- /dev/null
++++ b/tools/creative_corner_b31/shadow_receiver_audit_v2.mjs
+@@ -0,0 +1,148 @@
++// H4 P0 (b25aff2 REVISE): Strip comments & #if 0 dead blocks before scanning.
++// Source-token pre-screen can return at most CANDIDATE; VERIFIED requires
++// immutable structured frame-digest A1/B/A2 evidence (never bare booleans).
++
++export function stripDeadShaderCode(source) {
++  if (typeof source !== 'string') return '';
++  // 1. Remove block comments /* ... */
++  let out = source.replace(/\/\*[\s\S]*?\*\//g, ' ');
++  // 2. Remove line comments // ...
++  out = out.replace(/\/\/[^\r\n]*/g, '');
++
++  // 3. Remove preprocessor #if 0 ... #endif (respecting nested #if/#ifdef/#ifndef/#else/#elif/#endif)
++  const lines = out.split(/\r?\n/);
++  const result = [];
++  const stack = []; // each entry: { active: boolean, seenElse: boolean }
++
++  for (const line of lines) {
++    const trimmed = line.trim();
++    const isActive = stack.every((s) => s.active);
++
++    if (/^#\s*if\s+0\b/.test(trimmed)) {
++      stack.push({ active: false, seenElse: false, wasIf0: true });
++      continue;
++    }
++    if (/^#\s*if(def|ndef)?\b/.test(trimmed)) {
++      stack.push({ active: isActive, seenElse: false, wasIf0: false });
++      result.push(isActive ? line : '');
++      continue;
++    }
++    if (/^#\s*else\b/.test(trimmed)) {
++      if (stack.length > 0) {
++        const top = stack[stack.length - 1];
++        if (!top.seenElse) {
++          top.seenElse = true;
++          const parentActive = stack.slice(0, -1).every((s) => s.active);
++          top.active = parentActive && top.wasIf0 ? true : false;
++        }
++      }
++      continue;
++    }
++    if (/^#\s*elif\b/.test(trimmed)) {
++      if (stack.length > 0) {
++        const top = stack[stack.length - 1];
++        const parentActive = stack.slice(0, -1).every((s) => s.active);
++        top.active = parentActive && !/^#\s*elif\s+0\b/.test(trimmed);
++      }
++      continue;
++    }
++    if (/^#\s*endif\b/.test(trimmed)) {
++      if (stack.length > 0) stack.pop();
++      continue;
++    }
++    if (isActive) {
++      result.push(line);
++    }
++  }
++  return result.join('\n');
++}
++
++const DYNAMIC_SHADOW_TOKENS = [
++  'uShadowMap',
++  'shadowMap',
++  'receiveShadow',
++  'castShadow',
++  'sampleShadow',
++  'shadowCoord',
++];
++
++function isHexDigest(v) {
++  return typeof v === 'string' && /^[a-fA-F0-9]{16,128}$/.test(v);
++}
++
++export function validateCaptureEvidence(evidence) {
++  const errors = [];
++  if (!evidence || typeof evidence !== 'object' || Array.isArray(evidence)) {
++    return { ok: false, errors: ['MISSING_CAPTURE_EVIDENCE'] };
++  }
++  if (!Object.isFrozen(evidence)) {
++    errors.push('CAPTURE_EVIDENCE_NOT_FROZEN');
++  }
++  if (evidence.evidenceSource !== 'independent_frame_capture') {
++    errors.push('UNTRUSTED_EVIDENCE_SOURCE');
++  }
++  if (!isHexDigest(evidence.frameDigestA1)) errors.push('INVALID_DIGEST_A1');
++  if (!isHexDigest(evidence.frameDigestB)) errors.push('INVALID_DIGEST_B');
++  if (!isHexDigest(evidence.frameDigestA2)) errors.push('INVALID_DIGEST_A2');
++
++  if (isHexDigest(evidence.frameDigestA1) && isHexDigest(evidence.frameDigestA2)) {
++    if (evidence.frameDigestA1 !== evidence.frameDigestA2) {
++      errors.push('ABA_MISMATCH_A1_NE_A2');
++    }
++  }
++  if (isHexDigest(evidence.frameDigestA1) && isHexDigest(evidence.frameDigestB)) {
++    if (evidence.frameDigestA1 === evidence.frameDigestB) {
++      errors.push('NO_VISIBLE_SHADOW_CHANGE_A1_EQ_B');
++    }
++  }
++  if (typeof evidence.blockerMovedPx !== 'number' || !Number.isFinite(evidence.blockerMovedPx) || evidence.blockerMovedPx <= 0) {
++    errors.push('BLOCKER_NOT_MOVED');
++  }
++  if (evidence.nonOccludedDeltaZero !== true) {
++    errors.push('NON_OCCLUDED_DELTA_NONZERO');
++  }
++  if (evidence.nearFarChecked !== true) {
++    errors.push('NEAR_FAR_UNCHECKED');
++  }
++  if (evidence.negativeControlPassed !== true) {
++    errors.push('NEGATIVE_CONTROL_FAILED');
++  }
++
++  return { ok: errors.length === 0, errors };
++}
++
++export function auditShadowReceiver(shaderSource, captureEvidence = null) {
++  const cleaned = stripDeadShaderCode(shaderSource);
++  const foundTokens = DYNAMIC_SHADOW_TOKENS.filter((tok) => new RegExp(`\\b${tok}\\b`).test(cleaned));
++
++  if (foundTokens.length === 0) {
++    return {
++      status: 'NOT_CANDIDATE',
++      tokens: [],
++      errors: ['NO_ACTIVE_SHADOW_TOKENS'],
++    };
++  }
++
++  if (captureEvidence === null || captureEvidence === undefined) {
++    return {
++      status: 'CANDIDATE',
++      tokens: foundTokens,
++      errors: ['WAIT_RENDER_EVIDENCE'],
++    };
++  }
++
++  const ev = validateCaptureEvidence(captureEvidence);
++  if (!ev.ok) {
++    return {
++      status: 'WAIT_RENDER_EVIDENCE',
++      tokens: foundTokens,
++      errors: ev.errors,
++    };
++  }
++
++  return {
++    status: 'VERIFIED',
++    tokens: foundTokens,
++    errors: [],
++  };
++}
+diff --git a/tools/creative_corner_b31/shadow_receiver_audit_v2.test.mjs b/tools/creative_corner_b31/shadow_receiver_audit_v2.test.mjs
+new file mode 100644
+index 0000000..1fa95ee
+--- /dev/null
++++ b/tools/creative_corner_b31/shadow_receiver_audit_v2.test.mjs
+@@ -0,0 +1,158 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import {
++  stripDeadShaderCode,
++  validateCaptureEvidence,
++  auditShadowReceiver,
++} from './shadow_receiver_audit_v2.mjs';
++
++const ACTIVE_SHADER = `
++uniform sampler2D uShadowMap;
++varying vec4 shadowCoord;
++float s = sampleShadow(uShadowMap, shadowCoord);
++`;
++
++function makeFrozenEvidence(overrides = {}) {
++  return Object.freeze({
++    evidenceSource: 'independent_frame_capture',
++    frameDigestA1: 'aaaaaaaaaaaaaaaa1111111111111111',
++    frameDigestB: 'bbbbbbbbbbbbbbbb2222222222222222',
++    frameDigestA2: 'aaaaaaaaaaaaaaaa1111111111111111',
++    blockerMovedPx: 24,
++    nonOccludedDeltaZero: true,
++    nearFarChecked: true,
++    negativeControlPassed: true,
++    ...overrides,
++  });
++}
++
++// 8 Positive tests
++test('P1: detects active shadow tokens as CANDIDATE without capture', () => {
++  const res = auditShadowReceiver(ACTIVE_SHADER);
++  assert.equal(res.status, 'CANDIDATE');
++  assert.ok(res.tokens.includes('uShadowMap'));
++});
++
++test('P2: returns VERIFIED only with full frozen A1/B/A2 capture evidence', () => {
++  const res = auditShadowReceiver(ACTIVE_SHADER, makeFrozenEvidence());
++  assert.equal(res.status, 'VERIFIED');
++  assert.deepEqual(res.errors, []);
++});
++
++test('P3: strips line comments cleanly', () => {
++  const out = stripDeadShaderCode('// uShadowMap\nfloat x = 1.0;');
++  assert.ok(!out.includes('uShadowMap'));
++  assert.ok(out.includes('float x = 1.0;'));
++});
++
++test('P4: strips block comments cleanly', () => {
++  const out = stripDeadShaderCode('/* receiveShadow castShadow */ float y = 2.0;');
++  assert.ok(!out.includes('receiveShadow'));
++  assert.ok(out.includes('float y = 2.0;'));
++});
++
++test('P5: strips #if 0 ... #endif dead block cleanly', () => {
++  const src = '#if 0\nuniform sampler2D uShadowMap;\n#endif\nfloat z = 3.0;';
++  const out = stripDeadShaderCode(src);
++  assert.ok(!out.includes('uShadowMap'));
++  assert.ok(out.includes('float z = 3.0;'));
++});
++
++test('P6: keeps #else branch of #if 0 block', () => {
++  const src = '#if 0\nfloat dead = 0.0;\n#else\nuniform sampler2D uShadowMap;\n#endif';
++  const res = auditShadowReceiver(src);
++  assert.equal(res.status, 'CANDIDATE');
++});
++
++test('P7: validateCaptureEvidence accepts valid 64-hex sha256 digests', () => {
++  const ev = makeFrozenEvidence({
++    frameDigestA1: 'a'.repeat(64),
++    frameDigestB: 'b'.repeat(64),
++    frameDigestA2: 'a'.repeat(64),
++  });
++  assert.equal(validateCaptureEvidence(ev).ok, true);
++});
++
++test('P8: handles nested #if inside #if 0 without leaking active tokens', () => {
++  const src = '#if 0\n#ifdef FOO\nuniform sampler2D uShadowMap;\n#endif\n#endif\nvoid main() {}';
++  const res = auditShadowReceiver(src);
++  assert.equal(res.status, 'NOT_CANDIDATE');
++});
++
++// 12 Negative tests
++test('N1: #if 0 token + 4 manual booleans is NOT VERIFIED', () => {
++  const src = '#if 0\nuniform sampler2D uShadowMap;\n#endif\nvoid main() {}';
++  const fakeManual = { hasShadowMap: true, movedBlocker: true, a1EqualsA2: true, deltaOk: true };
++  const res = auditShadowReceiver(src, fakeManual);
++  assert.equal(res.status, 'NOT_CANDIDATE');
++});
++
++test('N2: active shader + 4 manual booleans stays WAIT_RENDER_EVIDENCE', () => {
++  const fakeManual = { hasShadowMap: true, movedBlocker: true, a1EqualsA2: true, deltaOk: true };
++  const res = auditShadowReceiver(ACTIVE_SHADER, fakeManual);
++  assert.equal(res.status, 'WAIT_RENDER_EVIDENCE');
++});
++
++test('N3: rejects unfrozen captureEvidence object', () => {
++  const mutable = { ...makeFrozenEvidence() };
++  const res = auditShadowReceiver(ACTIVE_SHADER, mutable);
++  assert.equal(res.status, 'WAIT_RENDER_EVIDENCE');
++  assert.ok(res.errors.includes('CAPTURE_EVIDENCE_NOT_FROZEN'));
++});
++
++test('N4: rejects untrusted evidenceSource', () => {
++  const res = auditShadowReceiver(ACTIVE_SHADER, makeFrozenEvidence({ evidenceSource: 'manual_self_report' }));
++  assert.equal(res.status, 'WAIT_RENDER_EVIDENCE');
++  assert.ok(res.errors.includes('UNTRUSTED_EVIDENCE_SOURCE'));
++});
++
++test('N5: rejects A1 !== A2 digest mismatch', () => {
++  const res = auditShadowReceiver(ACTIVE_SHADER, makeFrozenEvidence({
++    frameDigestA2: 'cccccccccccccccc3333333333333333',
++  }));
++  assert.equal(res.status, 'WAIT_RENDER_EVIDENCE');
++  assert.ok(res.errors.includes('ABA_MISMATCH_A1_NE_A2'));
++});
++
++test('N6: rejects A1 === B (no visible shadow delta)', () => {
++  const res = auditShadowReceiver(ACTIVE_SHADER, makeFrozenEvidence({
++    frameDigestB: 'aaaaaaaaaaaaaaaa1111111111111111',
++  }));
++  assert.equal(res.status, 'WAIT_RENDER_EVIDENCE');
++  assert.ok(res.errors.includes('NO_VISIBLE_SHADOW_CHANGE_A1_EQ_B'));
++});
++
++test('N7: rejects blockerMovedPx <= 0', () => {
++  const res = auditShadowReceiver(ACTIVE_SHADER, makeFrozenEvidence({ blockerMovedPx: 0 }));
++  assert.equal(res.status, 'WAIT_RENDER_EVIDENCE');
++  assert.ok(res.errors.includes('BLOCKER_NOT_MOVED'));
++});
++
++test('N8: rejects nonOccludedDeltaZero=false', () => {
++  const res = auditShadowReceiver(ACTIVE_SHADER, makeFrozenEvidence({ nonOccludedDeltaZero: false }));
++  assert.equal(res.status, 'WAIT_RENDER_EVIDENCE');
++  assert.ok(res.errors.includes('NON_OCCLUDED_DELTA_NONZERO'));
++});
++
++test('N9: rejects nearFarChecked=false', () => {
++  const res = auditShadowReceiver(ACTIVE_SHADER, makeFrozenEvidence({ nearFarChecked: false }));
++  assert.equal(res.status, 'WAIT_RENDER_EVIDENCE');
++  assert.ok(res.errors.includes('NEAR_FAR_UNCHECKED'));
++});
++
++test('N10: rejects negativeControlPassed=false', () => {
++  const res = auditShadowReceiver(ACTIVE_SHADER, makeFrozenEvidence({ negativeControlPassed: false }));
++  assert.equal(res.status, 'WAIT_RENDER_EVIDENCE');
++  assert.ok(res.errors.includes('NEGATIVE_CONTROL_FAILED'));
++});
++
++test('N11: rejects malformed non-hex digest strings', () => {
++  const res = auditShadowReceiver(ACTIVE_SHADER, makeFrozenEvidence({ frameDigestA1: 'not-a-digest' }));
++  assert.equal(res.status, 'WAIT_RENDER_EVIDENCE');
++  assert.ok(res.errors.includes('INVALID_DIGEST_A1'));
++});
++
++test('N12: ignores shadow tokens inside block comments', () => {
++  const res = auditShadowReceiver('/* uShadowMap shadowCoord sampleShadow */ vec4 c = vec4(1.0);');
++  assert.equal(res.status, 'NOT_CANDIDATE');
++});
+-- 
+2.39.5
+

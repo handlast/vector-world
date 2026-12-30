@@ -1,0 +1,388 @@
+From 1aa70d06bb6c5c87c1f8e765f83b0effb170227c Mon Sep 17 00:00:00 2001
+From: Vector World Bot <bot@vector-world.local>
+Date: Wed, 30 Dec 2026 02:49:03 +0000
+Subject: [PATCH 4/5] B25P-24/H9: commit immutable state before post-commit
+ dispose and track actual warnings
+
+---
+ .../atomic_join_transaction_v2.mjs            | 162 ++++++++++++++
+ .../atomic_join_transaction_v2.test.mjs       | 198 ++++++++++++++++++
+ 2 files changed, 360 insertions(+)
+ create mode 100644 tools/creative_corner_b31/atomic_join_transaction_v2.mjs
+ create mode 100644 tools/creative_corner_b31/atomic_join_transaction_v2.test.mjs
+
+diff --git a/tools/creative_corner_b31/atomic_join_transaction_v2.mjs b/tools/creative_corner_b31/atomic_join_transaction_v2.mjs
+new file mode 100644
+index 0000000..947d065
+--- /dev/null
++++ b/tools/creative_corner_b31/atomic_join_transaction_v2.mjs
+@@ -0,0 +1,162 @@
++// B25P-24/H9 P0 (b25aff2 REVISE): Side-effect-free pre-commit validation,
++// immutable state swap BEFORE post-commit onDisposePrevious(), and accurate
++// disposedCount tracking even when cleanup throws after executing side effects.
++
++function freezeSnapshot(snap) {
++  return Object.freeze({
++    version: snap.version,
++    triCount: snap.triCount,
++    pickIds: Object.freeze([...snap.pickIds]),
++    parts: Object.freeze(snap.parts.map((p) => Object.freeze({ ...p }))),
++  });
++}
++
++function validateNextState(next) {
++  const errors = [];
++  if (!next || typeof next !== 'object') {
++    return ['INVALID_TRANSACTION_PAYLOAD'];
++  }
++  if (!Array.isArray(next.parts)) errors.push('MISSING_PARTS_ARRAY');
++  if (!Number.isSafeInteger(next.triCount) || next.triCount < 0) {
++    errors.push('INVALID_TRI_COUNT');
++  }
++  if (!Array.isArray(next.pickIds)) errors.push('MISSING_PICK_IDS');
++
++  if (Array.isArray(next.parts)) {
++    const seen = new Set();
++    for (let i = 0; i < next.parts.length; i += 1) {
++      const p = next.parts[i];
++      if (!p || typeof p !== 'object' || typeof p.id !== 'string' || p.id.trim().length === 0) {
++        errors.push(`INVALID_PART@${i}`);
++        continue;
++      }
++      if (seen.has(p.id)) {
++        errors.push(`DUPLICATE_PART_ID:${p.id}`);
++      } else {
++        seen.add(p.id);
++      }
++      if (!Number.isSafeInteger(p.tris) || p.tris < 0) {
++        errors.push(`INVALID_PART_TRIS:${p.id}`);
++      }
++    }
++    if (Array.isArray(next.pickIds)) {
++      for (const pid of next.pickIds) {
++        if (!seen.has(pid)) {
++          errors.push(`ORPHAN_PICK_ID:${pid}`);
++        }
++      }
++    }
++  }
++  if (typeof next.triCount === 'number' && Array.isArray(next.parts)) {
++    const sum = next.parts.reduce((acc, p) => acc + (p && Number.isSafeInteger(p.tris) ? p.tris : 0), 0);
++    if (sum !== next.triCount) {
++      errors.push(`TRI_COUNT_MISMATCH:${next.triCount}!=${sum}`);
++    }
++  }
++  return errors;
++}
++
++export function createAtomicJoinStore(initialState = { parts: [], triCount: 0, pickIds: [] }) {
++  const initErrors = validateNextState(initialState);
++  if (initErrors.length > 0) {
++    throw new Error(`INVALID_INITIAL_STATE:${initErrors.join(',')}`);
++  }
++
++  let current = freezeSnapshot({
++    version: 1,
++    triCount: initialState.triCount,
++    pickIds: initialState.pickIds,
++    parts: initialState.parts,
++  });
++  const history = [];
++  let totalDisposedCount = 0;
++
++  return {
++    getState() {
++      return current;
++    },
++    getHistoryLength() {
++      return history.length;
++    },
++    getTotalDisposedCount() {
++      return totalDisposedCount;
++    },
++    commit(nextState, options = {}) {
++      // Phase 1: strictly side-effect-free validation BEFORE commit
++      const errors = validateNextState(nextState);
++      if (typeof options.preValidate === 'function') {
++        try {
++          const extra = options.preValidate(nextState, current);
++          if (Array.isArray(extra) && extra.length > 0) {
++            errors.push(...extra);
++          } else if (extra === false) {
++            errors.push('PRE_VALIDATE_REJECTED');
++          }
++        } catch (err) {
++          errors.push(`PRE_VALIDATE_THREW:${err instanceof Error ? err.message : String(err)}`);
++        }
++      }
++      if (errors.length > 0) {
++        return {
++          ok: false,
++          committed: false,
++          version: current.version,
++          triCount: current.triCount,
++          disposeInvoked: false,
++          disposedCount: 0,
++          cleanupWarnings: [],
++          errors,
++        };
++      }
++
++      // Phase 2: atomic immutable state swap
++      const prev = current;
++      const next = freezeSnapshot({
++        version: prev.version + 1,
++        triCount: nextState.triCount,
++        pickIds: nextState.pickIds,
++        parts: nextState.parts,
++      });
++      history.push(prev);
++      current = next;
++
++      // Phase 3: post-commit cleanup — errors NEVER roll back committed state
++      // and actual invocation count is accurately recorded even if callback throws.
++      const cleanupWarnings = [];
++      let disposeInvoked = false;
++      let disposedThisCommit = 0;
++
++      if (typeof options.onDisposePrevious === 'function') {
++        disposeInvoked = true;
++        disposedThisCommit = 1;
++        totalDisposedCount += 1;
++        try {
++          options.onDisposePrevious(prev);
++        } catch (err) {
++          cleanupWarnings.push(
++            `DISPOSE_WARNING:${err instanceof Error ? err.message : String(err)}`,
++          );
++        }
++      }
++
++      return {
++        ok: true,
++        committed: true,
++        version: current.version,
++        triCount: current.triCount,
++        disposeInvoked,
++        disposedCount: disposedThisCommit,
++        totalDisposedCount,
++        cleanupWarnings,
++        errors: [],
++      };
++    },
++    rollback() {
++      if (history.length === 0) {
++        return { ok: false, version: current.version, errors: ['EMPTY_HISTORY'] };
++      }
++      current = history.pop();
++      return { ok: true, version: current.version, triCount: current.triCount, errors: [] };
++    },
++  };
++}
+diff --git a/tools/creative_corner_b31/atomic_join_transaction_v2.test.mjs b/tools/creative_corner_b31/atomic_join_transaction_v2.test.mjs
+new file mode 100644
+index 0000000..9fc9fcc
+--- /dev/null
++++ b/tools/creative_corner_b31/atomic_join_transaction_v2.test.mjs
+@@ -0,0 +1,198 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import { createAtomicJoinStore } from './atomic_join_transaction_v2.mjs';
++
++const INIT = {
++  parts: [{ id: 'w1', tris: 12 }],
++  triCount: 12,
++  pickIds: ['w1'],
++};
++
++const NEXT_OK = {
++  parts: [{ id: 'w1', tris: 12 }, { id: 'j1', tris: 24 }],
++  triCount: 36,
++  pickIds: ['w1', 'j1'],
++};
++
++// 8 Positive tests
++test('P1: initializes immutable snapshot at version 1', () => {
++  const store = createAtomicJoinStore(INIT);
++  const st = store.getState();
++  assert.equal(st.version, 1);
++  assert.equal(st.triCount, 12);
++  assert.equal(Object.isFrozen(st), true);
++});
++
++test('P2: commits valid update and increments version', () => {
++  const store = createAtomicJoinStore(INIT);
++  const res = store.commit(NEXT_OK);
++  assert.equal(res.ok, true);
++  assert.equal(res.committed, true);
++  assert.equal(res.version, 2);
++  assert.equal(res.triCount, 36);
++});
++
++test('P3: invokes onDisposePrevious AFTER state swap', () => {
++  const store = createAtomicJoinStore(INIT);
++  let observedVersionDuringDispose = -1;
++  const res = store.commit(NEXT_OK, {
++    onDisposePrevious() {
++      observedVersionDuringDispose = store.getState().version;
++    },
++  });
++  assert.equal(res.ok, true);
++  assert.equal(observedVersionDuringDispose, 2);
++  assert.equal(res.disposedCount, 1);
++});
++
++test('P4: cleanup throw AFTER side effect preserves commit AND reports disposedCount=1', () => {
++  const store = createAtomicJoinStore(INIT);
++  let externalDisposed = 0;
++  const res = store.commit(NEXT_OK, {
++    onDisposePrevious() {
++      externalDisposed += 1;
++      throw new Error('GPU context already lost');
++    },
++  });
++  assert.equal(res.ok, true);
++  assert.equal(res.committed, true);
++  assert.equal(store.getState().version, 2);
++  assert.equal(store.getState().triCount, 36);
++  assert.equal(externalDisposed, 1);
++  assert.equal(res.disposedCount, 1);
++  assert.equal(res.disposeInvoked, true);
++  assert.equal(res.cleanupWarnings.length, 1);
++});
++
++test('P5: rollback restores exact previous version, triCount, and pickIds', () => {
++  const store = createAtomicJoinStore(INIT);
++  store.commit(NEXT_OK);
++  const rb = store.rollback();
++  assert.equal(rb.ok, true);
++  assert.equal(store.getState().version, 1);
++  assert.equal(store.getState().triCount, 12);
++  assert.deepEqual(store.getState().pickIds, ['w1']);
++});
++
++test('P6: tracks cumulative totalDisposedCount across multiple commits', () => {
++  const store = createAtomicJoinStore(INIT);
++  store.commit(NEXT_OK, { onDisposePrevious() {} });
++  const res2 = store.commit(
++    { parts: [{ id: 'w1', tris: 12 }], triCount: 12, pickIds: ['w1'] },
++    { onDisposePrevious() { throw new Error('boom'); } },
++  );
++  assert.equal(res2.totalDisposedCount, 2);
++  assert.equal(store.getTotalDisposedCount(), 2);
++});
++
++test('P7: supports empty scene commit', () => {
++  const store = createAtomicJoinStore(INIT);
++  const res = store.commit({ parts: [], triCount: 0, pickIds: [] });
++  assert.equal(res.ok, true);
++  assert.equal(res.triCount, 0);
++});
++
++test('P8: history length increments accurately on commit', () => {
++  const store = createAtomicJoinStore(INIT);
++  assert.equal(store.getHistoryLength(), 0);
++  store.commit(NEXT_OK);
++  assert.equal(store.getHistoryLength(), 1);
++});
++
++// 12 Negative tests
++test('N1: failed validation never calls onDisposePrevious', () => {
++  const store = createAtomicJoinStore(INIT);
++  let called = false;
++  const res = store.commit({ parts: [], triCount: 99, pickIds: [] }, {
++    onDisposePrevious() { called = true; },
++  });
++  assert.equal(res.ok, false);
++  assert.equal(called, false);
++  assert.equal(res.disposedCount, 0);
++  assert.equal(store.getState().version, 1);
++});
++
++test('N2: rejects triCount mismatch', () => {
++  const store = createAtomicJoinStore(INIT);
++  const res = store.commit({ parts: [{ id: 'w1', tris: 10 }], triCount: 12, pickIds: ['w1'] });
++  assert.equal(res.ok, false);
++  assert.ok(res.errors.some((e) => e.startsWith('TRI_COUNT_MISMATCH')));
++});
++
++test('N3: rejects orphan pickId not present in parts', () => {
++  const store = createAtomicJoinStore(INIT);
++  const res = store.commit({ parts: [{ id: 'w1', tris: 12 }], triCount: 12, pickIds: ['ghost'] });
++  assert.equal(res.ok, false);
++  assert.ok(res.errors.includes('ORPHAN_PICK_ID:ghost'));
++});
++
++test('N4: rejects duplicate part IDs', () => {
++  const store = createAtomicJoinStore(INIT);
++  const res = store.commit({
++    parts: [{ id: 'w1', tris: 6 }, { id: 'w1', tris: 6 }],
++    triCount: 12,
++    pickIds: ['w1'],
++  });
++  assert.equal(res.ok, false);
++  assert.ok(res.errors.includes('DUPLICATE_PART_ID:w1'));
++});
++
++test('N5: rejects negative part tris', () => {
++  const store = createAtomicJoinStore(INIT);
++  const res = store.commit({ parts: [{ id: 'w1', tris: -4 }], triCount: -4, pickIds: ['w1'] });
++  assert.equal(res.ok, false);
++});
++
++test('N6: preValidate returning false aborts commit with no dispose', () => {
++  const store = createAtomicJoinStore(INIT);
++  let disposed = 0;
++  const res = store.commit(NEXT_OK, {
++    preValidate: () => false,
++    onDisposePrevious: () => { disposed += 1; },
++  });
++  assert.equal(res.ok, false);
++  assert.equal(disposed, 0);
++  assert.equal(store.getState().version, 1);
++});
++
++test('N7: preValidate throwing aborts commit cleanly without corrupting state', () => {
++  const store = createAtomicJoinStore(INIT);
++  const res = store.commit(NEXT_OK, {
++    preValidate: () => { throw new Error('bad geo'); },
++  });
++  assert.equal(res.ok, false);
++  assert.ok(res.errors.some((e) => e.startsWith('PRE_VALIDATE_THREW')));
++  assert.equal(store.getState().version, 1);
++  assert.equal(store.getState().triCount, 12);
++});
++
++test('N8: rollback on empty history returns EMPTY_HISTORY', () => {
++  const store = createAtomicJoinStore(INIT);
++  const rb = store.rollback();
++  assert.equal(rb.ok, false);
++  assert.ok(rb.errors.includes('EMPTY_HISTORY'));
++});
++
++test('N9: rejects null payload', () => {
++  const store = createAtomicJoinStore(INIT);
++  const res = store.commit(null);
++  assert.equal(res.ok, false);
++  assert.ok(res.errors.includes('INVALID_TRANSACTION_PAYLOAD'));
++});
++
++test('N10: rejects non-safe-integer triCount', () => {
++  const store = createAtomicJoinStore(INIT);
++  const res = store.commit({ parts: [{ id: 'w1', tris: 12 }], triCount: 2e17, pickIds: ['w1'] });
++  assert.equal(res.ok, false);
++  assert.ok(res.errors.includes('INVALID_TRI_COUNT'));
++});
++
++test('N11: rejects invalid initial state in constructor', () => {
++  assert.throws(() => createAtomicJoinStore({ parts: [], triCount: 5, pickIds: [] }));
++});
++
++test('N12: returned state is frozen against external mutation', () => {
++  const store = createAtomicJoinStore(INIT);
++  const st = store.getState();
++  assert.throws(() => { st.triCount = 999; });
++});
+-- 
+2.39.5
+

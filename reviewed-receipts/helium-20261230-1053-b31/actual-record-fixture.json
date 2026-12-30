@@ -1,0 +1,265 @@
+{
+  "schemaVersion": 2,
+  "records": [
+    {
+      "id": "probe/p0",
+      "sourceId": "probe/p0",
+      "part": {
+        "id": "probe/p0",
+        "role": "wood",
+        "color": 10066329,
+        "poly": [
+          [
+            -1.15,
+            3
+          ],
+          [
+            1.133459862463892,
+            3.2753380767645144
+          ],
+          [
+            0.9299491100727292,
+            4.963112757716087
+          ],
+          [
+            -1.353510752391163,
+            4.687774680951573
+          ]
+        ],
+        "z": [
+          -0.095,
+          0.095
+        ],
+        "origin": [
+          0,
+          2
+        ],
+        "yaw": 0.43,
+        "lod": "detail",
+        "seedVal": 0.1,
+        "meta": {
+          "yawRad": 0.43,
+          "widthM": 2.2999999999999994,
+          "depthM": 0.19,
+          "height": 1.7,
+          "baseY": 3,
+          "origin": [
+            0,
+            2
+          ],
+          "construction": "slats"
+        }
+      },
+      "generation": 1,
+      "version": 1
+    },
+    {
+      "id": "probe/p1",
+      "sourceId": "probe/p1",
+      "part": {
+        "id": "probe/p1",
+        "role": "tile",
+        "color": 10066329,
+        "poly": [
+          [
+            -1.15,
+            3
+          ],
+          [
+            1.133459862463892,
+            3.2753380767645144
+          ],
+          [
+            0.9299491100727292,
+            4.963112757716087
+          ],
+          [
+            -1.353510752391163,
+            4.687774680951573
+          ]
+        ],
+        "z": [
+          -0.095,
+          0.095
+        ],
+        "origin": [
+          4,
+          2
+        ],
+        "yaw": 0.43,
+        "lod": "detail",
+        "seedVal": 0.1,
+        "meta": {
+          "yawRad": 0.43,
+          "widthM": 2.2999999999999994,
+          "depthM": 0.19,
+          "height": 1.7,
+          "baseY": 3,
+          "origin": [
+            4,
+            2
+          ],
+          "construction": "runningBond"
+        }
+      },
+      "generation": 2,
+      "version": 2
+    },
+    {
+      "id": "probe/p2",
+      "sourceId": "probe/p2",
+      "part": {
+        "id": "probe/p2",
+        "role": "concrete",
+        "color": 10066329,
+        "poly": [
+          [
+            -1.15,
+            3
+          ],
+          [
+            1.133459862463892,
+            3.2753380767645144
+          ],
+          [
+            0.9299491100727292,
+            4.963112757716087
+          ],
+          [
+            -1.353510752391163,
+            4.687774680951573
+          ]
+        ],
+        "z": [
+          -0.095,
+          0.095
+        ],
+        "origin": [
+          8,
+          2
+        ],
+        "yaw": 0.43,
+        "lod": "detail",
+        "seedVal": 0.1,
+        "meta": {
+          "yawRad": 0.43,
+          "widthM": 2.2999999999999994,
+          "depthM": 0.19,
+          "height": 1.7,
+          "baseY": 3,
+          "origin": [
+            8,
+            2
+          ],
+          "construction": "precast"
+        }
+      },
+      "generation": 3,
+      "version": 3
+    },
+    {
+      "id": "probe/p3",
+      "sourceId": "probe/p3",
+      "part": {
+        "id": "probe/p3",
+        "role": "metal",
+        "color": 10066329,
+        "poly": [
+          [
+            -1.15,
+            3
+          ],
+          [
+            1.133459862463892,
+            3.2753380767645144
+          ],
+          [
+            0.9299491100727292,
+            4.963112757716087
+          ],
+          [
+            -1.353510752391163,
+            4.687774680951573
+          ]
+        ],
+        "z": [
+          -0.095,
+          0.095
+        ],
+        "origin": [
+          12,
+          2
+        ],
+        "yaw": 0.43,
+        "lod": "detail",
+        "seedVal": 0.1,
+        "meta": {
+          "yawRad": 0.43,
+          "widthM": 2.2999999999999994,
+          "depthM": 0.19,
+          "height": 1.7,
+          "baseY": 3,
+          "origin": [
+            12,
+            2
+          ],
+          "construction": "openFrame"
+        }
+      },
+      "generation": 4,
+      "version": 4
+    },
+    {
+      "id": "probe/p4",
+      "sourceId": "probe/p4",
+      "part": {
+        "id": "probe/p4",
+        "role": "glass",
+        "color": 10066329,
+        "poly": [
+          [
+            -1.15,
+            3
+          ],
+          [
+            1.133459862463892,
+            3.2753380767645144
+          ],
+          [
+            0.9299491100727292,
+            4.963112757716087
+          ],
+          [
+            -1.353510752391163,
+            4.687774680951573
+          ]
+        ],
+        "z": [
+          -0.095,
+          0.095
+        ],
+        "origin": [
+          16,
+          2
+        ],
+        "yaw": 0.43,
+        "lod": "detail",
+        "seedVal": 0.1,
+        "meta": {
+          "yawRad": 0.43,
+          "widthM": 2.2999999999999994,
+          "depthM": 0.19,
+          "height": 1.7,
+          "baseY": 3,
+          "origin": [
+            16,
+            2
+          ],
+          "construction": "glazedFrame"
+        }
+      },
+      "generation": 5,
+      "version": 5
+    }
+  ]
+}

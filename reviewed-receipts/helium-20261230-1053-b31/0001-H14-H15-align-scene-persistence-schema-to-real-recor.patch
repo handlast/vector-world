@@ -1,0 +1,483 @@
+From 0fd34bea96f639ac98eea4806df125cf16439efd Mon Sep 17 00:00:00 2001
+From: Vector World Bot <bot@vector-world.local>
+Date: Wed, 30 Dec 2026 02:48:29 +0000
+Subject: [PATCH 1/5] H14/H15: align scene persistence schema to real records
+ and block cycles/nested buffers
+
+---
+ .../scene_persistence_v2.mjs                  | 272 ++++++++++++++++++
+ .../scene_persistence_v2.test.mjs             | 183 ++++++++++++
+ 2 files changed, 455 insertions(+)
+ create mode 100644 tools/creative_corner_b31/scene_persistence_v2.mjs
+ create mode 100644 tools/creative_corner_b31/scene_persistence_v2.test.mjs
+
+diff --git a/tools/creative_corner_b31/scene_persistence_v2.mjs b/tools/creative_corner_b31/scene_persistence_v2.mjs
+new file mode 100644
+index 0000000..f5cb058
+--- /dev/null
++++ b/tools/creative_corner_b31/scene_persistence_v2.mjs
+@@ -0,0 +1,272 @@
++// H14/H15 P0 (b25aff2 REVISE): Real-record aligned schema, recursive derived-field rejection,
++// host-graph cycle/self-reference checks, and lossless roundtrip export/import.
++
++const FORBIDDEN_DEEP_KEYS = new Set([
++  'meshBuffers',
++  'buffers',
++  'derivedTris',
++  'geometry',
++  'positions',
++  'normals',
++  'uvs',
++  'indices',
++  'matrixWorld',
++  '__proto__',
++  'constructor',
++  'prototype',
++]);
++
++const ALLOWED_RECORD_KEYS = new Set([
++  'id',
++  'sourceId',
++  'part',
++  'generation',
++  'version',
++  'hostId',
++  'freePlaced',
++  'meta',
++]);
++
++const ALLOWED_PART_KEYS = new Set([
++  'role',
++  'color',
++  'poly',
++  'z',
++  'origin',
++  'yaw',
++  'lod',
++  'seedVal',
++  'meta',
++  'construction',
++  'surfaceFinish',
++  'material',
++  'height',
++  'baseY',
++  'elevation',
++  'tilt',
++]);
++
++function isPlainObject(v) {
++  return v !== null && typeof v === 'object' && !Array.isArray(v);
++}
++
++function isFiniteNum(v) {
++  return typeof v === 'number' && Number.isFinite(v);
++}
++
++function isNonEmptyStr(v) {
++  return typeof v === 'string' && v.trim().length > 0;
++}
++
++function deepClone(value) {
++  if (Array.isArray(value)) return value.map(deepClone);
++  if (isPlainObject(value)) {
++    const out = {};
++    for (const key of Object.keys(value)) {
++      out[key] = deepClone(value[key]);
++    }
++    return out;
++  }
++  return value;
++}
++
++function findForbiddenKey(node, path = '$') {
++  if (Array.isArray(node)) {
++    for (let i = 0; i < node.length; i += 1) {
++      const hit = findForbiddenKey(node[i], `${path}[${i}]`);
++      if (hit) return hit;
++    }
++    return null;
++  }
++  if (isPlainObject(node)) {
++    for (const key of Object.getOwnPropertyNames(node)) {
++      if (FORBIDDEN_DEEP_KEYS.has(key)) {
++        return `${path}.${key}`;
++      }
++      const hit = findForbiddenKey(node[key], `${path}.${key}`);
++      if (hit) return hit;
++    }
++  }
++  return null;
++}
++
++export function validateSceneRecord(record, index = 0) {
++  const errors = [];
++  if (!isPlainObject(record)) {
++    return [`RECORD_NOT_OBJECT@${index}`];
++  }
++
++  for (const key of Object.getOwnPropertyNames(record)) {
++    if (FORBIDDEN_DEEP_KEYS.has(key)) {
++      errors.push(`FORBIDDEN_FIELD:${key}@${index}`);
++    } else if (!ALLOWED_RECORD_KEYS.has(key)) {
++      errors.push(`UNKNOWN_FIELD:${key}@${index}`);
++    }
++  }
++
++  const deepHit = findForbiddenKey(record, `records[${index}]`);
++  if (deepHit) {
++    errors.push(`FORBIDDEN_NESTED_FIELD:${deepHit}`);
++  }
++
++  if (!isNonEmptyStr(record.id)) errors.push(`MISSING_ID@${index}`);
++  if (!isNonEmptyStr(record.sourceId)) errors.push(`MISSING_SOURCE_ID@${index}`);
++  if (!Number.isInteger(record.generation) || record.generation < 0) {
++    errors.push(`INVALID_GENERATION@${index}`);
++  }
++  if (!Number.isInteger(record.version) || record.version < 1) {
++    errors.push(`INVALID_VERSION@${index}`);
++  }
++
++  if (record.freePlaced === true && isNonEmptyStr(record.hostId)) {
++    errors.push(`FREE_PLACED_WITH_HOST:${record.id}`);
++  }
++  if (record.hostId !== undefined && record.hostId !== null && !isNonEmptyStr(record.hostId)) {
++    errors.push(`INVALID_HOST_ID@${index}`);
++  }
++  if (isNonEmptyStr(record.hostId) && record.hostId === record.id) {
++    errors.push(`SELF_HOST_REFERENCE:${record.id}`);
++  }
++
++  if (!isPlainObject(record.part)) {
++    errors.push(`MISSING_PART@${index}`);
++    return errors;
++  }
++
++  const p = record.part;
++  for (const key of Object.getOwnPropertyNames(p)) {
++    if (FORBIDDEN_DEEP_KEYS.has(key)) {
++      errors.push(`FORBIDDEN_PART_FIELD:${key}@${index}`);
++    } else if (!ALLOWED_PART_KEYS.has(key)) {
++      errors.push(`UNKNOWN_PART_FIELD:${key}@${index}`);
++    }
++  }
++
++  if (!isNonEmptyStr(p.role)) errors.push(`MISSING_PART_ROLE@${index}`);
++  if (!isNonEmptyStr(p.color) && !Array.isArray(p.color)) errors.push(`MISSING_PART_COLOR@${index}`);
++  if (!Array.isArray(p.poly) || p.poly.length < 3) {
++    errors.push(`INVALID_PART_POLY@${index}`);
++  } else {
++    for (let i = 0; i < p.poly.length; i += 1) {
++      const pt = p.poly[i];
++      if (!Array.isArray(pt) || pt.length < 2 || !pt.every(isFiniteNum)) {
++        errors.push(`INVALID_POLY_POINT@${index}[${i}]`);
++        break;
++      }
++    }
++  }
++  if (!isFiniteNum(p.z)) errors.push(`INVALID_PART_Z@${index}`);
++  if (!Array.isArray(p.origin) || p.origin.length !== 3 || !p.origin.every(isFiniteNum)) {
++    errors.push(`INVALID_PART_ORIGIN@${index}`);
++  }
++  if (!isFiniteNum(p.yaw)) errors.push(`INVALID_PART_YAW@${index}`);
++  if (!Number.isInteger(p.lod) || p.lod < 0) errors.push(`INVALID_PART_LOD@${index}`);
++  if (!isFiniteNum(p.seedVal)) errors.push(`INVALID_PART_SEED@${index}`);
++  if (p.meta !== undefined && !isPlainObject(p.meta)) {
++    errors.push(`INVALID_PART_META@${index}`);
++  }
++
++  return errors;
++}
++
++export function validateScenePacket(packet) {
++  const errors = [];
++  if (!isPlainObject(packet)) {
++    return { ok: false, errors: ['PACKET_NOT_OBJECT'] };
++  }
++  if (packet.schemaVersion !== 2) {
++    errors.push('UNSUPPORTED_SCHEMA_VERSION');
++  }
++  if (!Array.isArray(packet.records)) {
++    errors.push('MISSING_RECORDS_ARRAY');
++    return { ok: false, errors };
++  }
++
++  const deepPacketHit = findForbiddenKey(packet, 'packet');
++  if (deepPacketHit) {
++    errors.push(`FORBIDDEN_NESTED_FIELD:${deepPacketHit}`);
++  }
++
++  const byId = new Map();
++  for (let i = 0; i < packet.records.length; i += 1) {
++    const rec = packet.records[i];
++    const recErrors = validateSceneRecord(rec, i);
++    errors.push(...recErrors);
++    if (isPlainObject(rec) && isNonEmptyStr(rec.id)) {
++      if (byId.has(rec.id)) {
++        errors.push(`DUPLICATE_RECORD_ID:${rec.id}`);
++      } else {
++        byId.set(rec.id, rec);
++      }
++    }
++  }
++
++  // Host graph checks: missing host & cycles
++  for (const [id, rec] of byId.entries()) {
++    if (isNonEmptyStr(rec.hostId)) {
++      if (rec.hostId === id) {
++        errors.push(`SELF_HOST_REFERENCE:${id}`);
++      } else if (!byId.has(rec.hostId)) {
++        errors.push(`MISSING_HOST_REFERENCE:${id}->${rec.hostId}`);
++      }
++    }
++  }
++
++  const state = new Map(); // 0=unvisited, 1=visiting, 2=done
++  function visit(id) {
++    const st = state.get(id) || 0;
++    if (st === 2) return;
++    if (st === 1) {
++      errors.push(`HOST_CYCLE_DETECTED:${id}`);
++      return;
++    }
++    state.set(id, 1);
++    const rec = byId.get(id);
++    if (rec && isNonEmptyStr(rec.hostId) && byId.has(rec.hostId)) {
++      visit(rec.hostId);
++    }
++    state.set(id, 2);
++  }
++  for (const id of byId.keys()) {
++    visit(id);
++  }
++
++  const deduped = [...new Set(errors)];
++  return { ok: deduped.length === 0, errors: deduped };
++}
++
++export function exportScenePacket(records) {
++  const cloned = records.map(deepClone);
++  const packet = { schemaVersion: 2, records: cloned };
++  const check = validateScenePacket(packet);
++  if (!check.ok) {
++    return { ok: false, errors: check.errors, json: null };
++  }
++  return { ok: true, errors: [], json: JSON.stringify(packet) };
++}
++
++export function importScenePacket(rawJson, currentRecords = []) {
++  let parsed;
++  try {
++    parsed = typeof rawJson === 'string' ? JSON.parse(rawJson) : rawJson;
++  } catch {
++    return {
++      ok: false,
++      errors: ['INVALID_JSON'],
++      records: currentRecords.map(deepClone),
++    };
++  }
++  const check = validateScenePacket(parsed);
++  if (!check.ok) {
++    return {
++      ok: false,
++      errors: check.errors,
++      records: currentRecords.map(deepClone),
++    };
++  }
++  return {
++    ok: true,
++    errors: [],
++    records: parsed.records.map(deepClone),
++  };
++}
+diff --git a/tools/creative_corner_b31/scene_persistence_v2.test.mjs b/tools/creative_corner_b31/scene_persistence_v2.test.mjs
+new file mode 100644
+index 0000000..c5123cb
+--- /dev/null
++++ b/tools/creative_corner_b31/scene_persistence_v2.test.mjs
+@@ -0,0 +1,183 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import {
++  validateSceneRecord,
++  validateScenePacket,
++  exportScenePacket,
++  importScenePacket,
++} from './scene_persistence_v2.mjs';
++
++function makeRealRecord(overrides = {}) {
++  return {
++    id: 'wall-1',
++    sourceId: 'src-wall-1',
++    generation: 1,
++    version: 2,
++    freePlaced: true,
++    part: {
++      role: 'wall',
++      color: '#c8bfb0',
++      poly: [[0, 0], [4, 0], [4, 0.2], [0, 0.2]],
++      z: 0.18,
++      origin: [0, 0.18, 0],
++      yaw: 0.785398,
++      lod: 0,
++      seedVal: 42,
++      construction: 'timber-frame',
++      surfaceFinish: 'lime-plaster',
++      elevation: 0.18,
++      tilt: 0.05,
++      meta: { group: 'courtyard' },
++    },
++    ...overrides,
++  };
++}
++
++// 8 Positive tests
++test('P1: accepts real elevated/tilted record without MISSING_MATERIAL', () => {
++  const errs = validateSceneRecord(makeRealRecord());
++  assert.deepEqual(errs, []);
++});
++
++test('P2: accepts valid 5-part real packet export', () => {
++  const parts = Array.from({ length: 5 }, (_, i) => makeRealRecord({
++    id: `part-${i}`,
++    sourceId: `src-${i}`,
++    freePlaced: i === 0,
++    hostId: i === 0 ? undefined : 'part-0',
++  }));
++  const res = exportScenePacket(parts);
++  assert.equal(res.ok, true);
++  assert.equal(typeof res.json, 'string');
++});
++
++test('P3: lossless roundtrip preserves yaw, construction, surfaceFinish', () => {
++  const input = [makeRealRecord()];
++  const exp = exportScenePacket(input);
++  assert.equal(exp.ok, true);
++  const imp = importScenePacket(exp.json, []);
++  assert.equal(imp.ok, true);
++  assert.equal(imp.records[0].part.yaw, 0.785398);
++  assert.equal(imp.records[0].part.construction, 'timber-frame');
++  assert.equal(imp.records[0].part.surfaceFinish, 'lime-plaster');
++});
++
++test('P4: accepts intentional free-placed record without hostId', () => {
++  const res = validateScenePacket({ schemaVersion: 2, records: [makeRealRecord({ freePlaced: true })] });
++  assert.equal(res.ok, true);
++});
++
++test('P5: accepts valid child->parent host chain A->B->C', () => {
++  const a = makeRealRecord({ id: 'A', sourceId: 'sA', freePlaced: true });
++  const b = makeRealRecord({ id: 'B', sourceId: 'sB', freePlaced: false, hostId: 'A' });
++  const c = makeRealRecord({ id: 'C', sourceId: 'sC', freePlaced: false, hostId: 'B' });
++  const res = validateScenePacket({ schemaVersion: 2, records: [a, b, c] });
++  assert.equal(res.ok, true);
++});
++
++test('P6: accepts empty records array', () => {
++  const res = validateScenePacket({ schemaVersion: 2, records: [] });
++  assert.equal(res.ok, true);
++});
++
++test('P7: accepts rgb array color format', () => {
++  const rec = makeRealRecord();
++  rec.part.color = [0.8, 0.75, 0.65];
++  assert.deepEqual(validateSceneRecord(rec), []);
++});
++
++test('P8: import clones data so mutating output does not affect source', () => {
++  const exp = exportScenePacket([makeRealRecord()]);
++  const imp = importScenePacket(exp.json, []);
++  imp.records[0].part.yaw = 99;
++  const imp2 = importScenePacket(exp.json, []);
++  assert.equal(imp2.records[0].part.yaw, 0.785398);
++});
++
++// 12 Negative tests
++test('N1: rejects self-hosting hostId === id', () => {
++  const rec = makeRealRecord({ id: 'A', freePlaced: false, hostId: 'A' });
++  const res = validateScenePacket({ schemaVersion: 2, records: [rec] });
++  assert.equal(res.ok, false);
++  assert.ok(res.errors.some((e) => e.includes('SELF_HOST_REFERENCE')));
++});
++
++test('N2: rejects 2-node host cycle A->B->A', () => {
++  const a = makeRealRecord({ id: 'A', sourceId: 'sA', freePlaced: false, hostId: 'B' });
++  const b = makeRealRecord({ id: 'B', sourceId: 'sB', freePlaced: false, hostId: 'A' });
++  const res = validateScenePacket({ schemaVersion: 2, records: [a, b] });
++  assert.equal(res.ok, false);
++  assert.ok(res.errors.some((e) => e.includes('HOST_CYCLE_DETECTED')));
++});
++
++test('N3: rejects 3-node host cycle A->B->C->A', () => {
++  const a = makeRealRecord({ id: 'A', sourceId: 'sA', freePlaced: false, hostId: 'B' });
++  const b = makeRealRecord({ id: 'B', sourceId: 'sB', freePlaced: false, hostId: 'C' });
++  const c = makeRealRecord({ id: 'C', sourceId: 'sC', freePlaced: false, hostId: 'A' });
++  const res = validateScenePacket({ schemaVersion: 2, records: [a, b, c] });
++  assert.equal(res.ok, false);
++  assert.ok(res.errors.some((e) => e.includes('HOST_CYCLE_DETECTED')));
++});
++
++test('N4: rejects missing host reference', () => {
++  const rec = makeRealRecord({ id: 'A', freePlaced: false, hostId: 'ghost' });
++  const res = validateScenePacket({ schemaVersion: 2, records: [rec] });
++  assert.equal(res.ok, false);
++  assert.ok(res.errors.some((e) => e.includes('MISSING_HOST_REFERENCE')));
++});
++
++test('N5: rejects nested meshBuffers inside part.meta', () => {
++  const rec = makeRealRecord();
++  rec.part.meta = { nested: { meshBuffers: { positions: [] } } };
++  const res = validateScenePacket({ schemaVersion: 2, records: [rec] });
++  assert.equal(res.ok, false);
++  assert.ok(res.errors.some((e) => e.includes('FORBIDDEN_NESTED_FIELD')));
++});
++
++test('N6: rejects top-level derivedTris field', () => {
++  const rec = makeRealRecord({ derivedTris: 120 });
++  const res = validateScenePacket({ schemaVersion: 2, records: [rec] });
++  assert.equal(res.ok, false);
++  assert.ok(res.errors.some((e) => e.includes('FORBIDDEN_FIELD')));
++});
++
++test('N7: rejects unknown extra field on record', () => {
++  const rec = makeRealRecord({ extraBogus: 1 });
++  const errs = validateSceneRecord(rec);
++  assert.ok(errs.some((e) => e.includes('UNKNOWN_FIELD:extraBogus')));
++});
++
++test('N8: rejects unknown extra field on part', () => {
++  const rec = makeRealRecord();
++  rec.part.secretHack = true;
++  const errs = validateSceneRecord(rec);
++  assert.ok(errs.some((e) => e.includes('UNKNOWN_PART_FIELD:secretHack')));
++});
++
++test('N9: rejects freePlaced=true combined with hostId', () => {
++  const a = makeRealRecord({ id: 'A', sourceId: 'sA', freePlaced: true });
++  const b = makeRealRecord({ id: 'B', sourceId: 'sB', freePlaced: true, hostId: 'A' });
++  const res = validateScenePacket({ schemaVersion: 2, records: [a, b] });
++  assert.equal(res.ok, false);
++  assert.ok(res.errors.some((e) => e.includes('FREE_PLACED_WITH_HOST')));
++});
++
++test('N10: rejects duplicate record IDs', () => {
++  const res = validateScenePacket({ schemaVersion: 2, records: [makeRealRecord(), makeRealRecord()] });
++  assert.equal(res.ok, false);
++  assert.ok(res.errors.some((e) => e.includes('DUPLICATE_RECORD_ID')));
++});
++
++test('N11: bad JSON import leaves current records intact', () => {
++  const current = [makeRealRecord()];
++  const imp = importScenePacket('{not-json', current);
++  assert.equal(imp.ok, false);
++  assert.equal(imp.records.length, 1);
++  assert.equal(imp.records[0].id, 'wall-1');
++});
++
++test('N12: rejects unsupported schema version', () => {
++  const res = validateScenePacket({ schemaVersion: 1, records: [makeRealRecord()] });
++  assert.equal(res.ok, false);
++  assert.ok(res.errors.includes('UNSUPPORTED_SCHEMA_VERSION'));
++});
+-- 
+2.39.5
+

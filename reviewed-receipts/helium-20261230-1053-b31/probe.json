@@ -1,0 +1,196 @@
+{
+  "H14": {
+    "actualRecordFields": [
+      "id",
+      "role",
+      "color",
+      "poly",
+      "z",
+      "origin",
+      "yaw",
+      "lod",
+      "seedVal",
+      "meta"
+    ],
+    "exampleFields": {
+      "id": "probe/p0",
+      "color": 10066329,
+      "z": [
+        -0.095,
+        0.095
+      ],
+      "origin": [
+        0,
+        2
+      ],
+      "lod": "detail",
+      "seedVal": 0.1,
+      "meta": {
+        "yawRad": 0.43,
+        "widthM": 2.2999999999999994,
+        "depthM": 0.19,
+        "height": 1.7,
+        "baseY": 3,
+        "origin": [
+          0,
+          2
+        ],
+        "construction": "slats"
+      }
+    },
+    "valid": {
+      "ok": false,
+      "errors": [
+        "UNKNOWN_PART_FIELD:id@0",
+        "MISSING_PART_COLOR@0",
+        "INVALID_PART_Z@0",
+        "INVALID_PART_ORIGIN@0",
+        "INVALID_PART_LOD@0",
+        "UNKNOWN_PART_FIELD:id@1",
+        "MISSING_PART_COLOR@1",
+        "INVALID_PART_Z@1",
+        "INVALID_PART_ORIGIN@1",
+        "INVALID_PART_LOD@1",
+        "UNKNOWN_PART_FIELD:id@2",
+        "MISSING_PART_COLOR@2",
+        "INVALID_PART_Z@2",
+        "INVALID_PART_ORIGIN@2",
+        "INVALID_PART_LOD@2",
+        "UNKNOWN_PART_FIELD:id@3",
+        "MISSING_PART_COLOR@3",
+        "INVALID_PART_Z@3",
+        "INVALID_PART_ORIGIN@3",
+        "INVALID_PART_LOD@3",
+        "UNKNOWN_PART_FIELD:id@4",
+        "MISSING_PART_COLOR@4",
+        "INVALID_PART_Z@4",
+        "INVALID_PART_ORIGIN@4",
+        "INVALID_PART_LOD@4"
+      ]
+    },
+    "exportOk": false,
+    "importOk": false,
+    "recordsUnchanged": true,
+    "triangles": 1596,
+    "forgedInvalidGeometry": {
+      "ok": true,
+      "errors": []
+    }
+  },
+  "H4": {
+    "status": "VERIFIED",
+    "tokens": [
+      "shadowMap"
+    ],
+    "errors": []
+  },
+  "H9": {
+    "oldUneven": {
+      "ok": false,
+      "status": "REJECTED",
+      "errors": [
+        "JOIN_EXCEEDS_MIN_WALL_TOP"
+      ],
+      "heightPolicy": "clamp_to_min_wall_top",
+      "allowedTopM": 1,
+      "joinTopY": 2.4,
+      "exposedHeightM": 1.4
+    },
+    "hostMismatch": {
+      "ok": true,
+      "status": "ALLOWED_ATTACHED",
+      "committed": true,
+      "heightPolicy": "clamp_to_min_wall_top",
+      "clampedTopY": 2.4,
+      "exposedHeightM": 0,
+      "joinOwnership": {
+        "floorId": "floor",
+        "owners": [
+          "a",
+          "b"
+        ],
+        "materialSource": "wood",
+        "baseY": 0,
+        "topY": 2.4
+      },
+      "errors": []
+    },
+    "sameLabelCrossElevation": {
+      "ok": true,
+      "status": "ALLOWED_ATTACHED",
+      "committed": true,
+      "heightPolicy": "clamp_to_min_wall_top",
+      "clampedTopY": 1,
+      "exposedHeightM": 0,
+      "joinOwnership": {
+        "floorId": "floor",
+        "owners": [
+          "a",
+          "b"
+        ],
+        "materialSource": "wood",
+        "baseY": 3,
+        "topY": 1
+      },
+      "errors": []
+    },
+    "atom": {
+      "shallowFrozenPast": 77,
+      "commit": {
+        "ok": true,
+        "committed": true,
+        "version": 2,
+        "triCount": -1,
+        "disposeInvoked": false,
+        "disposedCount": 0,
+        "totalDisposedCount": 0,
+        "cleanupWarnings": [],
+        "errors": []
+      },
+      "live": {
+        "version": 2,
+        "triCount": -1,
+        "pickIds": [
+          "b"
+        ],
+        "parts": [
+          {
+            "id": "b",
+            "tris": 12,
+            "meta": {
+              "k": 1
+            }
+          }
+        ]
+      }
+    }
+  },
+  "H6": {
+    "unsafeGrid": {
+      "ok": false,
+      "errors": [
+        "UNSAFE_GRID_INDEX@0"
+      ]
+    },
+    "unsafeBudget": {
+      "ok": false,
+      "errors": [
+        "BUDGET_SUM_UNSAFE_INTEGER"
+      ]
+    },
+    "normalBudget": {
+      "ok": false,
+      "totalTris": 240,
+      "budgetTris": 192,
+      "overflowTris": 48,
+      "errors": [
+        "TRIANGLE_BUDGET_EXCEEDED"
+      ]
+    },
+    "pair": [
+      "3:a|b|1:c",
+      "1:a|3:b|c"
+    ],
+    "selfEmpty": "0:|0:"
+  }
+}
