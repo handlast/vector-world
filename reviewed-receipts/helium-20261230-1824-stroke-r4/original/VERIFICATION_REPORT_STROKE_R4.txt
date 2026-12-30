@@ -1,0 +1,53 @@
+Vector World VW-613 / VW-680 / H13-R4 Verification Report
+=========================================================
+Date: 2026-12-30
+Track: P0 REVISE — Multi-Loop Winding Guard, Close Parallel Return Protection & Hard Config Bounds
+
+1. Anchors & Scope
+------------------
+- handlast/agent-briefs main: 277eda9f07215703baa06bf8905d0519ef81c600
+- handlast/vector-world main (untouched): c24d267347167d932f0bc8b84139ff7ddfd53852
+- handlast/vector-world archive/verified-tools: e63588bf2de28ec08e92719fdf7514cc058b86b4
+- Sol/Helium R3 review receipt: https://github.com/handlast/vector-world/blob/e63588bf2de28ec08e92719fdf7514cc058b86b4/reviewed-receipts/helium-20261230-1723-stroke-r3/INDEPENDENT.md
+- Base commit (R3): a6a3773aff1181472e46973313d3eaf32c76114b
+- Base tree: a25b6e0d2ab8dc4d8fd36136e01118fb81210b81
+- Candidate commit (R4): f7359af93229bd735159c9c084f62c58b9293cb7
+- Candidate tree: 9e774c0e2784a4d75ac5b34e898571c1bb2192b7
+
+2. Summary of Fixes (All R3 REVISE Counterexamples Addressed)
+--------------------------------------------------------------
+1. Hard non-overridable config bounds & atomic state rollback:
+   - stroke_preprocess.mjs exports HARD_MAX_ABS_COORD_M, HARD_CLOSE_GAP_MAX_M (0.35), HARD_CLOSE_GAP_RATIO (0.08), HARD_MIN_RADIUS_M (0.20), HARD_MAX_RADIUS_M (500.0) and validatePreprocessOptions / assertFiniteOption.
+   - Rejects NaN/Infinity config values, maxAbsCoordM=20000 (never permits 10001m), closeGapMaxM=1.0, closeGapRatio=0.28, and backwardCosThreshold=NaN with INVALID_CONFIG_OPTION.
+   - stroke_retraction.mjs validates options on createStrokeSession AND before any mutation in pushStrokeSample, with full backup rollback on hard fit errors (10001 never enters activePoints/rawTrace).
+2. Close parallel return vs. true collinear drag-back:
+   - Tightened retractCorridorM default to 0.12m and required minRetractSegCos <= -0.70 plus perpendicular distance to the supporting line <= corridorM.
+   - Verbatim R3 counterexample [0,0]->[5,0]->[4,0.3]->[3,0.3]->[2,0.3]: 0 false retracts, 5 points preserved, polyline ending at [2, 0.3] (0.00m error vs old 0.30m error).
+   - Verbatim R3 counterexample [0,0]->[5,0]->[5,0.2]->[4,0.2]->[3,0.2]: 0 false retracts, linePass guarded by start/end drift (<=0.25m) and arc-length ratio (<=1.12x + 0.05m), polyline ending at [3, 0.2] (0.00m error vs old 2.0011m error).
+   - Fast multi-segment collinear drag-back (5m->3m sparse/dense) still retracts accurately to exact 3.0m.
+3. Winding / multi-loop rejection:
+   - fitCircleTaubin tracks absTurnRad and windingTurns; fitStroke blocks single-circle/arc collapse when spanRad > 410deg, totalSpanRad > 410deg, or absTurnRad > 1.35 * 2pi.
+   - Double circle (101 pts, CCW/CW) rejected with MULTI_LOOP_DETECTED (rejected: true); opposing two-turn loop (+1/-1) and figure-8 never collapsed into circle/arc.
+   - 1m radius 81-pt forward circle keeps 0 false retracts; 4m 352deg open arc and 0.9m doorway remain open arcs.
+
+3. Standalone Patch Manifest (5 files, 38835 B total; zero .zip/.mjs/merged patches)
+-----------------------------------------------------------------------------------
+1. 0001-fix-stroke_preprocess-enforce-non-overridable-hard-c.patch | 5099 B | SHA256: 2296e45fc32fca1ddebeaef3ecf7df52987cf308b3b9cd95beb99c21b867a1b0
+2. 0002-fix-stroke_retraction-protect-close-parallel-returns.patch | 8398 B | SHA256: ce681dccbf93ff5b5c83f15c2a6961b7e75938a80980986e06b54c29165be204
+3. 0003-fix-stroke_fit-reject-multi-loop-winding-guard-line-.patch | 8606 B | SHA256: 5ee49451857fa4bf0f77c248acb857d1ecc7145948eca2e42ff04a7f0e984887
+4. 0004-fix-stroke_fit-use-supporting-line-lateral-guard-for.patch | 2420 B | SHA256: ee9021fe38d652926fd6a19607ddc3b500298dc1296eb68530c473d50a345d88
+5. 0005-test-stroke_fit-add-R4-regression-suite-covering-win.patch | 14312 B | SHA256: baf95a1e8e32cb1947e7d1f8fdc40dfedbf699186e94f14cafcdc22f82f56ee9
+
+4. Verification Gate Results
+----------------------------
+- Test command: node --loader ./tools/vw138_three_loader.mjs --test tools/creative_corner_stroke_fit/stroke_fit.test.mjs tools/creative_corner_stroke_fit/stroke_r2.test.mjs tools/creative_corner_stroke_fit/stroke_r3.test.mjs tools/creative_corner_stroke_fit/stroke_r4.test.mjs
+- Result: 88/88 PASS, 0 FAIL, 0 SKIP
+- Total duration: 2117.34 ms (strictly in ms)
+- Clean git am replay (/tmp/vw_stroke_r4_replay): REPLAY_TREE=9e774c0e2784a4d75ac5b34e898571c1bb2192b7 -> TREE_MATCH=OK
+- Reverse git apply -R --index roundtrip: RT_TREE=a25b6e0d2ab8dc4d8fd36136e01118fb81210b81 -> ROUNDTRIP_INDEX_MATCH=OK
+- Hard constraints: zero git push, zero new remote branches/PRs, zero edits to main/engine/world_game.py/index.html/app.mjs.
+
+5. Status & Honest Boundaries (WAIT_INPUT / Excluded)
+-----------------------------------------------------
+- Real pointer event capture (getCoalescedEvents, multi-button release), live growth preview, WASD/FPS integration, Track A/B art assets, and hardware GPU/WebGL2 browser screenshots remain WAIT_INPUT.
+- Excluded/paused untouched: VW-088, VW-100-103, VW-039, VW-017/031/032/037/053/059.

@@ -1,0 +1,46 @@
+From 63bd17d2c081cf311bf68e926fac1f36db0d57cc Mon Sep 17 00:00:00 2001
+From: Vector World Worker <worker@vector-world.local>
+Date: Wed, 30 Dec 2026 09:57:28 +0000
+Subject: [PATCH 4/5] fix(stroke_fit): use supporting-line lateral guard for
+ fast drag-back and enforce R2-ABLATION hard bound
+
+---
+ tools/creative_corner_stroke_fit/stroke_fit.mjs        | 1 -
+ tools/creative_corner_stroke_fit/stroke_retraction.mjs | 9 +++++----
+ 2 files changed, 5 insertions(+), 5 deletions(-)
+
+diff --git a/tools/creative_corner_stroke_fit/stroke_fit.mjs b/tools/creative_corner_stroke_fit/stroke_fit.mjs
+index c247e28..40db516 100644
+--- a/tools/creative_corner_stroke_fit/stroke_fit.mjs
++++ b/tools/creative_corner_stroke_fit/stroke_fit.mjs
+@@ -393,7 +393,6 @@ export function fitStroke(rawPoints, userOpts = {}) {
+   const linePass =
+     !!line &&
+     !closure.isClosedCandidate &&
+-    sharpCorner < 1.15 &&
+     startEndDriftOk &&
+     lineArcRatioOk &&
+     line.rmsResidualM <= opts.lineRmsMaxM + hBonus('line') &&
+diff --git a/tools/creative_corner_stroke_fit/stroke_retraction.mjs b/tools/creative_corner_stroke_fit/stroke_retraction.mjs
+index e36ea3b..aba9716 100644
+--- a/tools/creative_corner_stroke_fit/stroke_retraction.mjs
++++ b/tools/creative_corner_stroke_fit/stroke_retraction.mjs
+@@ -239,10 +239,11 @@ export function pushStrokeSample(session, samplePt) {
+       // a distant earlier stroke like a closed circle meeting its start).
+       const segCos = ((pt[0] - last[0]) * (b[0] - a[0]) + (pt[1] - last[1]) * (b[1] - a[1])) / (stepDist * segLen);
+       if (segCos > minRetractSegCos) continue;
+-      // Reject lateral step-offs (e.g. [0,0]->[5,0]->[4,0.3]) whose tip-to-point vector
+-      // diverges laterally from the target segment beyond the collinear corridor.
+-      const tipProj = projectOntoSegment(last, a, b);
+-      if (tipProj.distM > corridorM) continue;
++      // Reject lateral step-offs (e.g. [0,0]->[5,0]->[4,0.3]) using perpendicular
++      // distance from tip to the segment's supporting line (not clamped endpoints,
++      // so fast collinear jumps like 5m->3m across multiple segments still retract).
++      const perpLast = Math.abs((last[0] - a[0]) * (b[1] - a[1]) - (last[1] - a[1]) * (b[0] - a[0])) / segLen;
++      if (perpLast > corridorM) continue;
+       if (!bestHit || proj.distM < bestHit.distM - 1e-6) {
+         bestHit = { segIdx: i, proj, projArc };
+       }
+-- 
+2.39.5
+

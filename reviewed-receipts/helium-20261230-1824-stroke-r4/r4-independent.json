@@ -1,0 +1,645 @@
+{
+  "parallel": [
+    {
+      "z": 0.05,
+      "elbow": false,
+      "action": [
+        "start",
+        "append",
+        "retract",
+        "retract",
+        "retract"
+      ],
+      "active": 2,
+      "kind": "line",
+      "reason": "LINE_FIT",
+      "rejected": false,
+      "activeEnd": [
+        2,
+        0
+      ],
+      "sampleEnd": [
+        2,
+        0
+      ],
+      "drift": 0.05,
+      "actual": {
+        "ok": true,
+        "children": 1,
+        "triangles": 12,
+        "revision": 1
+      },
+      "rawActual": {
+        "ok": true,
+        "children": 3,
+        "triangles": 36,
+        "revision": 1
+      }
+    },
+    {
+      "z": 0.05,
+      "elbow": true,
+      "action": [
+        "start",
+        "append",
+        "append",
+        "append",
+        "append"
+      ],
+      "active": 5,
+      "kind": "polyline",
+      "reason": "SHARP_CORNER_DETECTED",
+      "rejected": false,
+      "activeEnd": [
+        3,
+        0.05
+      ],
+      "sampleEnd": [
+        3,
+        0.05
+      ],
+      "drift": 0,
+      "actual": {
+        "ok": true,
+        "children": 3,
+        "triangles": 36,
+        "revision": 1
+      },
+      "rawActual": {
+        "ok": true,
+        "children": 3,
+        "triangles": 36,
+        "revision": 1
+      }
+    },
+    {
+      "z": 0.08,
+      "elbow": false,
+      "action": [
+        "start",
+        "append",
+        "retract",
+        "retract",
+        "retract"
+      ],
+      "active": 2,
+      "kind": "line",
+      "reason": "LINE_FIT",
+      "rejected": false,
+      "activeEnd": [
+        2,
+        0
+      ],
+      "sampleEnd": [
+        2,
+        0
+      ],
+      "drift": 0.08,
+      "actual": {
+        "ok": true,
+        "children": 1,
+        "triangles": 12,
+        "revision": 1
+      },
+      "rawActual": {
+        "ok": true,
+        "children": 3,
+        "triangles": 36,
+        "revision": 1
+      }
+    },
+    {
+      "z": 0.08,
+      "elbow": true,
+      "action": [
+        "start",
+        "append",
+        "append",
+        "append",
+        "append"
+      ],
+      "active": 5,
+      "kind": "polyline",
+      "reason": "SHARP_CORNER_DETECTED",
+      "rejected": false,
+      "activeEnd": [
+        3,
+        0.08
+      ],
+      "sampleEnd": [
+        3,
+        0.08
+      ],
+      "drift": 0,
+      "actual": {
+        "ok": true,
+        "children": 3,
+        "triangles": 36,
+        "revision": 1
+      },
+      "rawActual": {
+        "ok": true,
+        "children": 3,
+        "triangles": 36,
+        "revision": 1
+      }
+    },
+    {
+      "z": 0.1,
+      "elbow": false,
+      "action": [
+        "start",
+        "append",
+        "retract",
+        "retract",
+        "retract"
+      ],
+      "active": 2,
+      "kind": "line",
+      "reason": "LINE_FIT",
+      "rejected": false,
+      "activeEnd": [
+        2,
+        0
+      ],
+      "sampleEnd": [
+        2,
+        0
+      ],
+      "drift": 0.1,
+      "actual": {
+        "ok": true,
+        "children": 1,
+        "triangles": 12,
+        "revision": 1
+      },
+      "rawActual": {
+        "ok": true,
+        "children": 3,
+        "triangles": 36,
+        "revision": 1
+      }
+    },
+    {
+      "z": 0.1,
+      "elbow": true,
+      "action": [
+        "start",
+        "append",
+        "append",
+        "append",
+        "append"
+      ],
+      "active": 5,
+      "kind": "polyline",
+      "reason": "SHARP_CORNER_DETECTED",
+      "rejected": false,
+      "activeEnd": [
+        3,
+        0.1
+      ],
+      "sampleEnd": [
+        3,
+        0.1
+      ],
+      "drift": 0,
+      "actual": {
+        "ok": true,
+        "children": 3,
+        "triangles": 36,
+        "revision": 1
+      },
+      "rawActual": {
+        "ok": true,
+        "children": 3,
+        "triangles": 36,
+        "revision": 1
+      }
+    },
+    {
+      "z": 0.12,
+      "elbow": false,
+      "action": [
+        "start",
+        "append",
+        "retract",
+        "retract",
+        "retract"
+      ],
+      "active": 2,
+      "kind": "line",
+      "reason": "LINE_FIT",
+      "rejected": false,
+      "activeEnd": [
+        2,
+        0
+      ],
+      "sampleEnd": [
+        2,
+        0
+      ],
+      "drift": 0.12,
+      "actual": {
+        "ok": true,
+        "children": 1,
+        "triangles": 12,
+        "revision": 1
+      },
+      "rawActual": {
+        "ok": true,
+        "children": 3,
+        "triangles": 36,
+        "revision": 1
+      }
+    },
+    {
+      "z": 0.12,
+      "elbow": true,
+      "action": [
+        "start",
+        "append",
+        "append",
+        "append",
+        "append"
+      ],
+      "active": 5,
+      "kind": "polyline",
+      "reason": "SHARP_CORNER_DETECTED",
+      "rejected": false,
+      "activeEnd": [
+        3,
+        0.12
+      ],
+      "sampleEnd": [
+        3,
+        0.12
+      ],
+      "drift": 0,
+      "actual": {
+        "ok": true,
+        "children": 3,
+        "triangles": 36,
+        "revision": 1
+      },
+      "rawActual": {
+        "ok": true,
+        "children": 3,
+        "triangles": 36,
+        "revision": 1
+      }
+    },
+    {
+      "z": 0.13,
+      "elbow": false,
+      "action": [
+        "start",
+        "append",
+        "append",
+        "append",
+        "append"
+      ],
+      "active": 5,
+      "kind": "polyline",
+      "reason": "SHARP_CORNER_DETECTED",
+      "rejected": false,
+      "activeEnd": [
+        2,
+        0.13
+      ],
+      "sampleEnd": [
+        2,
+        0.13
+      ],
+      "drift": 0,
+      "actual": {
+        "ok": true,
+        "children": 3,
+        "triangles": 36,
+        "revision": 1
+      },
+      "rawActual": {
+        "ok": true,
+        "children": 3,
+        "triangles": 36,
+        "revision": 1
+      }
+    },
+    {
+      "z": 0.13,
+      "elbow": true,
+      "action": [
+        "start",
+        "append",
+        "append",
+        "append",
+        "append"
+      ],
+      "active": 5,
+      "kind": "polyline",
+      "reason": "SHARP_CORNER_DETECTED",
+      "rejected": false,
+      "activeEnd": [
+        3,
+        0.13
+      ],
+      "sampleEnd": [
+        3,
+        0.13
+      ],
+      "drift": 0,
+      "actual": {
+        "ok": true,
+        "children": 3,
+        "triangles": 36,
+        "revision": 1
+      },
+      "rawActual": {
+        "ok": true,
+        "children": 3,
+        "triangles": 36,
+        "revision": 1
+      }
+    },
+    {
+      "z": 0.2,
+      "elbow": false,
+      "action": [
+        "start",
+        "append",
+        "append",
+        "append",
+        "append"
+      ],
+      "active": 5,
+      "kind": "polyline",
+      "reason": "SHARP_CORNER_DETECTED",
+      "rejected": false,
+      "activeEnd": [
+        2,
+        0.2
+      ],
+      "sampleEnd": [
+        2,
+        0.2
+      ],
+      "drift": 0,
+      "actual": {
+        "ok": true,
+        "children": 3,
+        "triangles": 36,
+        "revision": 1
+      },
+      "rawActual": {
+        "ok": true,
+        "children": 3,
+        "triangles": 36,
+        "revision": 1
+      }
+    },
+    {
+      "z": 0.2,
+      "elbow": true,
+      "action": [
+        "start",
+        "append",
+        "append",
+        "append",
+        "append"
+      ],
+      "active": 5,
+      "kind": "polyline",
+      "reason": "SHARP_CORNER_DETECTED",
+      "rejected": false,
+      "activeEnd": [
+        3,
+        0.2
+      ],
+      "sampleEnd": [
+        3,
+        0.2
+      ],
+      "drift": 0,
+      "actual": {
+        "ok": true,
+        "children": 3,
+        "triangles": 36,
+        "revision": 1
+      },
+      "rawActual": {
+        "ok": true,
+        "children": 3,
+        "triangles": 36,
+        "revision": 1
+      }
+    },
+    {
+      "z": 0.3,
+      "elbow": false,
+      "action": [
+        "start",
+        "append",
+        "append",
+        "append",
+        "append"
+      ],
+      "active": 5,
+      "kind": "polyline",
+      "reason": "SHARP_CORNER_DETECTED",
+      "rejected": false,
+      "activeEnd": [
+        2,
+        0.3
+      ],
+      "sampleEnd": [
+        2,
+        0.3
+      ],
+      "drift": 0,
+      "actual": {
+        "ok": true,
+        "children": 3,
+        "triangles": 36,
+        "revision": 1
+      },
+      "rawActual": {
+        "ok": true,
+        "children": 3,
+        "triangles": 36,
+        "revision": 1
+      }
+    },
+    {
+      "z": 0.3,
+      "elbow": true,
+      "action": [
+        "start",
+        "append",
+        "append",
+        "append",
+        "append"
+      ],
+      "active": 5,
+      "kind": "polyline",
+      "reason": "SHARP_CORNER_DETECTED",
+      "rejected": false,
+      "activeEnd": [
+        3,
+        0.3
+      ],
+      "sampleEnd": [
+        3,
+        0.3
+      ],
+      "drift": 0,
+      "actual": {
+        "ok": true,
+        "children": 3,
+        "triangles": 36,
+        "revision": 1
+      },
+      "rawActual": {
+        "ok": true,
+        "children": 3,
+        "triangles": 36,
+        "revision": 1
+      }
+    }
+  ],
+  "loops": {
+    "360": {
+      "kind": "circle",
+      "reason": "CIRCLE_FIT",
+      "rejected": false,
+      "drift": 0.0006336862970497403,
+      "actual": {
+        "ok": true,
+        "children": 51,
+        "triangles": 612,
+        "revision": 1
+      },
+      "budgetStatus": "OK",
+      "budgetPoints": 17
+    },
+    "400": {
+      "kind": "polyline",
+      "reason": "PATH_REVERSAL_OR_CORNER",
+      "rejected": false,
+      "drift": 0,
+      "actual": {
+        "ok": false,
+        "error": "SELF_INTERSECTION",
+        "revision": 0
+      },
+      "budgetStatus": "OK",
+      "budgetPoints": 33
+    },
+    "410": {
+      "kind": "polyline",
+      "reason": "MULTI_LOOP_DETECTED",
+      "rejected": true,
+      "drift": 0,
+      "actual": {
+        "ok": false,
+        "error": "SELF_INTERSECTION",
+        "revision": 0
+      },
+      "budgetStatus": "OK",
+      "budgetPoints": 33
+    },
+    "430": {
+      "kind": "polyline",
+      "reason": "MULTI_LOOP_DETECTED",
+      "rejected": true,
+      "drift": 0,
+      "actual": {
+        "ok": false,
+        "error": "SELF_INTERSECTION",
+        "revision": 0
+      },
+      "budgetStatus": "OK",
+      "budgetPoints": 33
+    },
+    "450": {
+      "kind": "polyline",
+      "reason": "MULTI_LOOP_DETECTED",
+      "rejected": true,
+      "drift": 0,
+      "actual": {
+        "ok": false,
+        "error": "SELF_INTERSECTION",
+        "revision": 0
+      },
+      "budgetStatus": "OK",
+      "budgetPoints": 33
+    },
+    "540": {
+      "kind": "polyline",
+      "reason": "MULTI_LOOP_DETECTED",
+      "rejected": true,
+      "drift": 0,
+      "actual": {
+        "ok": false,
+        "error": "SELF_INTERSECTION",
+        "revision": 0
+      },
+      "budgetStatus": "OK",
+      "budgetPoints": 37
+    },
+    "720": {
+      "kind": "polyline",
+      "reason": "MULTI_LOOP_DETECTED",
+      "rejected": true,
+      "drift": 0,
+      "actual": {
+        "ok": false,
+        "error": "SELF_INTERSECTION",
+        "revision": 0
+      },
+      "budgetStatus": "OK",
+      "budgetPoints": 60
+    }
+  },
+  "rawCap": {
+    "trace": 7,
+    "active": 2,
+    "configMax": 4,
+    "duplicateActions": [
+      "start",
+      "append",
+      "ignore_micro",
+      "ignore_micro",
+      "ignore_micro",
+      "ignore_micro",
+      "ignore_micro"
+    ]
+  },
+  "badCfg": [
+    {
+      "opts": {
+        "forceFreeform": "false"
+      },
+      "kind": "polyline",
+      "reason": "FORCE_FREEFORM"
+    },
+    {
+      "opts": {
+        "allowAutoClose": "false"
+      },
+      "kind": "circle",
+      "reason": "CIRCLE_FIT"
+    },
+    {
+      "opts": {
+        "minRadiusM": 5,
+        "maxRadiusM": 2
+      },
+      "error": "INVALID_CONFIG_OPTION"
+    },
+    {
+      "opts": {
+        "maxSingleCircleSpanRad": null
+      },
+      "error": "INVALID_CONFIG_OPTION"
+    }
+  ]
+}

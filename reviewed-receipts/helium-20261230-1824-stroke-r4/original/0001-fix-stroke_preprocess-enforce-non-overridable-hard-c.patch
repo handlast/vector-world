@@ -1,0 +1,110 @@
+From d78ed346008e9a481143020569d1abf8a85ec9a4 Mon Sep 17 00:00:00 2001
+From: Vector World Worker <worker@vector-world.local>
+Date: Wed, 30 Dec 2026 09:56:02 +0000
+Subject: [PATCH 1/5] fix(stroke_preprocess): enforce non-overridable hard
+ config bounds against NaN and escalation
+
+---
+ .../stroke_preprocess.mjs                     | 70 ++++++++++++++++++-
+ 1 file changed, 67 insertions(+), 3 deletions(-)
+
+diff --git a/tools/creative_corner_stroke_fit/stroke_preprocess.mjs b/tools/creative_corner_stroke_fit/stroke_preprocess.mjs
+index 8c288c1..b24baf6 100644
+--- a/tools/creative_corner_stroke_fit/stroke_preprocess.mjs
++++ b/tools/creative_corner_stroke_fit/stroke_preprocess.mjs
+@@ -10,6 +10,15 @@ export const DEFAULT_RESAMPLE_STEP_M = 0.15;
+ export const DEFAULT_CLOSE_GAP_MAX_M = 0.6;
+ export const DEFAULT_CLOSE_GAP_RATIO = 0.28;
+ 
++// Non-overridable hard domain bounds (R4: prevents NaN/Infinity or config escalation).
++export const HARD_MAX_ABS_COORD_M = MAX_ABS_COORD_M;
++export const HARD_CLOSE_GAP_MAX_M = 0.35;
++export const HARD_CLOSE_GAP_RATIO = 0.08;
++export const HARD_MIN_RADIUS_M = 0.20;
++export const HARD_MAX_RADIUS_M = 500.0;
++export const HARD_MIN_STROKE_LEN_M = 0.01;
++export const HARD_MAX_RAW_SAMPLES = 16384;
++
+ export function makeStrokeError(code, message, detail = {}) {
+   const err = new Error(message || code);
+   err.code = code;
+@@ -17,9 +26,64 @@ export function makeStrokeError(code, message, detail = {}) {
+   return err;
+ }
+ 
++export function assertFiniteOption(name, val, min, max, { integer = false, minInclusive = true, maxInclusive = true } = {}) {
++  if (typeof val !== 'number' || !Number.isFinite(val)) {
++    throw makeStrokeError('INVALID_CONFIG_OPTION', `Option ${name} must be a finite number`, { name, value: val });
++  }
++  if (integer && !Number.isInteger(val)) {
++    throw makeStrokeError('INVALID_CONFIG_OPTION', `Option ${name} must be an integer`, { name, value: val });
++  }
++  if (min !== undefined && (minInclusive ? val < min : val <= min)) {
++    throw makeStrokeError('INVALID_CONFIG_OPTION', `Option ${name} (${val}) violates hard lower bound ${min}`, { name, value: val, min });
++  }
++  if (max !== undefined && (maxInclusive ? val > max : val >= max)) {
++    throw makeStrokeError('INVALID_CONFIG_OPTION', `Option ${name} (${val}) violates hard upper bound ${max}`, { name, value: val, max });
++  }
++}
++
++export function validatePreprocessOptions(opts = {}) {
++  if (opts.maxSamples !== undefined) {
++    assertFiniteOption('maxSamples', opts.maxSamples, 2, HARD_MAX_RAW_SAMPLES, { integer: true });
++  }
++  if (opts.maxAbsCoordM !== undefined) {
++    assertFiniteOption('maxAbsCoordM', opts.maxAbsCoordM, 0, HARD_MAX_ABS_COORD_M, { minInclusive: false });
++  }
++  if (opts.minStepM !== undefined) {
++    assertFiniteOption('minStepM', opts.minStepM, 0, 1.0);
++  }
++  if (opts.minStrokeLenM !== undefined) {
++    assertFiniteOption('minStrokeLenM', opts.minStrokeLenM, HARD_MIN_STROKE_LEN_M, 10.0);
++  }
++  if (opts.resampleStepM !== undefined) {
++    assertFiniteOption('resampleStepM', opts.resampleStepM, 0.01, 5.0);
++  }
++  if (opts.simplifyTolM !== undefined) {
++    assertFiniteOption('simplifyTolM', opts.simplifyTolM, 0, 1.0);
++  }
++  if (opts.closeGapMaxM !== undefined) {
++    assertFiniteOption('closeGapMaxM', opts.closeGapMaxM, 0, HARD_CLOSE_GAP_MAX_M);
++  }
++  if (opts.closeGapRatio !== undefined) {
++    assertFiniteOption('closeGapRatio', opts.closeGapRatio, 0, HARD_CLOSE_GAP_RATIO);
++  }
++  if (opts.minRadiusM !== undefined) {
++    assertFiniteOption('minRadiusM', opts.minRadiusM, HARD_MIN_RADIUS_M, HARD_MAX_RADIUS_M);
++  }
++  if (opts.maxRadiusM !== undefined) {
++    assertFiniteOption('maxRadiusM', opts.maxRadiusM, HARD_MIN_RADIUS_M, HARD_MAX_RADIUS_M);
++  }
++  if (opts.minRadiusM !== undefined && opts.maxRadiusM !== undefined && opts.minRadiusM > opts.maxRadiusM) {
++    throw makeStrokeError('INVALID_CONFIG_OPTION', 'minRadiusM cannot exceed maxRadiusM', {
++      minRadiusM: opts.minRadiusM,
++      maxRadiusM: opts.maxRadiusM,
++    });
++  }
++}
++
+ export function validateRawPoints(rawPoints, opts = {}) {
++  validatePreprocessOptions(opts);
+   const maxSamples = opts.maxSamples ?? DEFAULT_MAX_RAW_SAMPLES;
+-  const maxAbsCoordM = opts.maxAbsCoordM ?? MAX_ABS_COORD_M;
++  const maxAbsCoordM = opts.maxAbsCoordM ?? HARD_MAX_ABS_COORD_M;
+   if (!Array.isArray(rawPoints)) {
+     throw makeStrokeError('INVALID_STROKE_INPUT', 'rawPoints must be an array of [x, z] pairs');
+   }
+@@ -179,8 +243,8 @@ export function measureClosure(points, opts = {}) {
+   const gapM = dist2D(points[0], points[points.length - 1]);
+   const arcLengthM = computeArcLength(points);
+   const ratio = arcLengthM > 1e-12 ? gapM / arcLengthM : Infinity;
+-  const maxGapM = opts.closeGapMaxM ?? DEFAULT_CLOSE_GAP_MAX_M;
+-  const maxRatio = opts.closeRatio ?? 0.14;
++  const maxGapM = Math.min(opts.closeGapMaxM ?? HARD_CLOSE_GAP_MAX_M, HARD_CLOSE_GAP_MAX_M);
++  const maxRatio = Math.min(opts.closeGapRatio ?? opts.closeRatio ?? HARD_CLOSE_GAP_RATIO, HARD_CLOSE_GAP_RATIO);
+   return {
+     gapM,
+     arcLengthM,
+-- 
+2.39.5
+

@@ -1,0 +1,214 @@
+From 05eaa06fcbb8fcec927e56ae53c8e22eebf645b5 Mon Sep 17 00:00:00 2001
+From: Vector World Worker <worker@vector-world.local>
+Date: Wed, 30 Dec 2026 09:56:45 +0000
+Subject: [PATCH 3/5] fix(stroke_fit): reject multi-loop winding, guard line
+ reversals/corners, and lock hard config bounds
+
+---
+ .../creative_corner_stroke_fit/stroke_fit.mjs | 89 ++++++++++++++++---
+ 1 file changed, 77 insertions(+), 12 deletions(-)
+
+diff --git a/tools/creative_corner_stroke_fit/stroke_fit.mjs b/tools/creative_corner_stroke_fit/stroke_fit.mjs
+index e28a7fa..c247e28 100644
+--- a/tools/creative_corner_stroke_fit/stroke_fit.mjs
++++ b/tools/creative_corner_stroke_fit/stroke_fit.mjs
+@@ -9,6 +9,9 @@ import {
+   DEFAULT_CLOSE_GAP_MAX_M,
+   DEFAULT_CLOSE_GAP_RATIO,
+   DEFAULT_RESAMPLE_STEP_M,
++  HARD_CLOSE_GAP_MAX_M,
++  HARD_CLOSE_GAP_RATIO,
++  assertFiniteOption,
+   computeArcLength,
+   dedupeAndDejitter,
+   dist2D,
+@@ -16,6 +19,7 @@ import {
+   measureClosure,
+   resampleByArcLength,
+   simplifyDP,
++  validatePreprocessOptions,
+   validateRawPoints,
+ } from './stroke_preprocess.mjs';
+ 
+@@ -33,12 +37,13 @@ export const DEFAULT_FIT_OPTIONS = Object.freeze({
+   circleRmsRatioMax: 0.055,
+   minArcSpanRad: (35 * Math.PI) / 180,
+   minCircleSpanRad: (340 * Math.PI) / 180,
++  maxSingleCircleSpanRad: (410 * Math.PI) / 180,
+   minRadiusM: 0.20,
+   maxRadiusM: 500.0,
+   minSagittaM: 0.08,
+   // Strict auto-close tolerance so intentional doorway openings (e.g. >=0.5m) are NEVER sealed.
+-  closeGapMaxM: 0.35,
+-  closeGapRatio: 0.08,
++  closeGapMaxM: HARD_CLOSE_GAP_MAX_M,
++  closeGapRatio: HARD_CLOSE_GAP_RATIO,
+   suggestCloseGapMaxM: DEFAULT_CLOSE_GAP_MAX_M,
+   suggestCloseGapRatio: DEFAULT_CLOSE_GAP_RATIO,
+   allowAutoClose: true,
+@@ -51,6 +56,30 @@ function isFinitePair(p) {
+   return Array.isArray(p) && p.length === 2 && Number.isFinite(p[0]) && Number.isFinite(p[1]);
+ }
+ 
++export function validateFitOptions(opts = {}) {
++  validatePreprocessOptions(opts);
++  const finiteFields = [
++    ['lineRmsMaxM', 0, 5.0],
++    ['lineMaxErrM', 0, 5.0],
++    ['lineRmsRatioMax', 0, 1.0],
++    ['circleRmsMaxM', 0, 5.0],
++    ['circleMaxErrM', 0, 5.0],
++    ['circleRmsRatioMax', 0, 1.0],
++    ['minArcSpanRad', 0, TWO_PI],
++    ['minCircleSpanRad', 0, TWO_PI],
++    ['maxSingleCircleSpanRad', Math.PI, TWO_PI * 1.5],
++    ['minSagittaM', 0, 5.0],
++    ['suggestCloseGapMaxM', 0, 5.0],
++    ['suggestCloseGapRatio', 0, 1.0],
++    ['hysteresisMargin', 0, 0.5],
++  ];
++  for (const [k, lo, hi] of finiteFields) {
++    if (opts[k] !== undefined) {
++      assertFiniteOption(k, opts[k], lo, hi);
++    }
++  }
++}
++
+ function normalizeAngleDelta(d) {
+   let a = d;
+   while (a > Math.PI) a -= TWO_PI;
+@@ -255,6 +284,8 @@ export function fitCircleTaubin(points, opts = {}) {
+     sweepRad: unwrapped,
+     spanRad,
+     totalSpanRad,
++    absTurnRad: absTurn,
++    windingTurns: unwrapped / TWO_PI,
+     directionConsistency,
+     rmsResidualM,
+     maxResidualM,
+@@ -324,6 +355,7 @@ function buildPolylineFallback(cleanPoints, resampled, opts, reason) {
+ 
+ export function fitStroke(rawPoints, userOpts = {}) {
+   const opts = { ...DEFAULT_FIT_OPTIONS, ...userOpts };
++  validateFitOptions(opts);
+   const validated = validateRawPoints(rawPoints, opts);
+   const cleanPoints = dedupeAndDejitter(validated, opts);
+   const resampled = resampleByArcLength(cleanPoints, opts.resampleStepM, opts);
+@@ -349,41 +381,62 @@ export function fitStroke(rawPoints, userOpts = {}) {
+ 
+   const hBonus = (kind) => (opts.prevKind === kind ? opts.hysteresisMargin : 0);
+ 
+-  // 1. Evaluate Line fit on resampled points (sample-density invariant).
++  // 1. Evaluate Line fit & macroscopic corners/inflections on resampled points (sample-density invariant).
++  const inflections = countInflections(resampled, Math.max(0.12, opts.circleRmsMaxM * 1.2));
++  const sharpCorner = maxInteriorCornerRad(resampled, 2);
+   const line = fitLinePCA(resampled);
++  const startEndDriftOk =
++    !!line &&
++    dist2D(cleanPoints[0], line.start) <= 0.25 &&
++    dist2D(cleanPoints[cleanPoints.length - 1], line.end) <= 0.25;
++  const lineArcRatioOk = !!line && arcLengthM <= line.lengthM * 1.12 + 0.05;
+   const linePass =
+     !!line &&
+     !closure.isClosedCandidate &&
++    sharpCorner < 1.15 &&
++    startEndDriftOk &&
++    lineArcRatioOk &&
+     line.rmsResidualM <= opts.lineRmsMaxM + hBonus('line') &&
+     line.maxResidualM <= opts.lineMaxErrM + hBonus('line') * 2 &&
+     line.residualRatio <= opts.lineRmsRatioMax + hBonus('line') * 0.5;
+ 
+   // 2. Evaluate Circle / Arc fit on resampled points.
+-  const inflections = countInflections(resampled, Math.max(0.12, opts.circleRmsMaxM * 1.2));
+-  const sharpCorner = maxInteriorCornerRad(resampled, 2);
+   // Fit sparse strokes (e.g. 9-point octagon) on clean vertices to avoid chord shrinkage.
+   const circleInput = cleanPoints.length <= 24 ? cleanPoints : resampled;
+   const circle = circleInput.length >= 4 && inflections === 0 ? fitCircleTaubin(circleInput, opts) : null;
+ 
++  // Winding / multi-loop guard (R4): NEVER silently collapse double-turn or opposing-turn loops into one circle.
++  const maxSingleSpan = opts.maxSingleCircleSpanRad ?? DEFAULT_FIT_OPTIONS.maxSingleCircleSpanRad;
++  const isMultiLoop =
++    !!circle &&
++    (circle.spanRad > maxSingleSpan ||
++      circle.totalSpanRad > maxSingleSpan ||
++      circle.absTurnRad > TWO_PI * 1.35);
++
+   const isCircleSpan =
+     !!circle &&
++    !isMultiLoop &&
+     (circle.spanRad >= opts.minCircleSpanRad - (opts.prevKind === 'circle' ? 0.06 : 0) ||
+       circle.totalSpanRad >= opts.minCircleSpanRad - (opts.prevKind === 'circle' ? 0.06 : 0));
+-  // Hard cap: never scale auto-close limit above opts.closeGapMaxM (prevents sealing doorways on large rings).
++  // Hard cap: never scale auto-close limit above HARD_CLOSE_GAP_MAX_M (prevents sealing doorways on large rings).
++  const hardCloseCapM = Math.min(opts.closeGapMaxM, HARD_CLOSE_GAP_MAX_M);
++  const hardCloseRatio = Math.min(opts.closeGapRatio, HARD_CLOSE_GAP_RATIO);
+   const circleCloseLimitM = circle
+-    ? Math.min(opts.closeGapMaxM, opts.closeGapRatio * circle.radius)
++    ? Math.min(hardCloseCapM, hardCloseRatio * circle.radius)
+     : 0;
+   const suggestCloseLimitM = circle
+     ? Math.min(opts.suggestCloseGapMaxM * Math.max(1, circle.radius / 2.5), opts.suggestCloseGapRatio * circle.radius)
+     : 0;
+   const nearClosedOpening =
+     !!circle &&
++    !isMultiLoop &&
+     circle.endpointGapM > circleCloseLimitM &&
+     circle.endpointGapM <= suggestCloseLimitM &&
+     circle.spanRad >= (290 * Math.PI) / 180;
+   const circlePass =
+     opts.allowAutoClose &&
+     !!circle &&
++    !isMultiLoop &&
+     isCircleSpan &&
+     circle.directionConsistency >= 0.85 &&
+     sharpCorner < 1.15 &&
+@@ -394,6 +447,7 @@ export function fitStroke(rawPoints, userOpts = {}) {
+ 
+   const arcPass =
+     !!circle &&
++    !isMultiLoop &&
+     !circlePass &&
+     circle.spanRad >= opts.minArcSpanRad - (opts.prevKind === 'arc' ? 0.08 : 0) &&
+     circle.spanRad < TWO_PI &&
+@@ -465,15 +519,23 @@ export function fitStroke(rawPoints, userOpts = {}) {
+     };
+     reason = nearClosedOpening ? 'OPEN_ARC_GAP_PRESERVED' : (!opts.allowAutoClose && isCircleSpan ? 'OPEN_ARC_NO_AUTOCLOSE' : 'ARC_FIT');
+   } else {
+-    const fbReason =
+-      inflections > 0
++    const fbReason = isMultiLoop
++      ? 'MULTI_LOOP_DETECTED'
++      : inflections > 0
+         ? 'INFLECTION_DETECTED'
+         : sharpCorner >= 1.15
+           ? 'SHARP_CORNER_DETECTED'
+-          : isCircleSpan && circle && circle.endpointGapM > circleCloseLimitM
+-            ? 'OPEN_GAP_TOO_LARGE'
+-            : 'RESIDUAL_EXCEEDED';
++          : !startEndDriftOk || !lineArcRatioOk
++            ? 'PATH_REVERSAL_OR_CORNER'
++            : isCircleSpan && circle && circle.endpointGapM > circleCloseLimitM
++              ? 'OPEN_GAP_TOO_LARGE'
++              : 'RESIDUAL_EXCEEDED';
+     chosen = buildPolylineFallback(cleanPoints, resampled, opts, fbReason);
++    if (isMultiLoop) {
++      chosen.rejected = true;
++      chosen.windingTurns = Math.round(circle.windingTurns * 100) / 100;
++      chosen.absTurnRad = circle.absTurnRad;
++    }
+     reason = fbReason;
+   }
+ 
+@@ -497,6 +559,9 @@ export function fitStroke(rawPoints, userOpts = {}) {
+       lineRmsM: line ? line.rmsResidualM : null,
+       circleRmsM: circle ? circle.rmsResidualM : null,
+       circleRadiusM: circle ? circle.radius : null,
++      windingTurns: circle ? circle.windingTurns : 0,
++      absTurnRad: circle ? circle.absTurnRad : 0,
++      isMultiLoop,
+     },
+     rawPoints: validated,
+     resampledPoints: resampled,
+-- 
+2.39.5
+

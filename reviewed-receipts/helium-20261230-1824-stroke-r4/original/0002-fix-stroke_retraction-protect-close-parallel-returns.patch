@@ -1,0 +1,187 @@
+From 5958cc33879c9f585af8292dd8076e7070a364bf Mon Sep 17 00:00:00 2001
+From: Vector World Worker <worker@vector-world.local>
+Date: Wed, 30 Dec 2026 09:56:20 +0000
+Subject: [PATCH 2/5] fix(stroke_retraction): protect close parallel returns,
+ validate options, and keep state atomic
+
+---
+ .../stroke_retraction.mjs                     | 101 ++++++++++++++++--
+ 1 file changed, 92 insertions(+), 9 deletions(-)
+
+diff --git a/tools/creative_corner_stroke_fit/stroke_retraction.mjs b/tools/creative_corner_stroke_fit/stroke_retraction.mjs
+index 75f79cd..e36ea3b 100644
+--- a/tools/creative_corner_stroke_fit/stroke_retraction.mjs
++++ b/tools/creative_corner_stroke_fit/stroke_retraction.mjs
+@@ -7,21 +7,53 @@
+ //    retraction corridor and trims accurately to ~3.0m with ZERO ghost segments.
+ // Preserves prevKind hysteresis snapshots and lossless rawTrace. Zero DOM / WebGL deps.
+ import { MAX_ABS_COORD_M, deepFreezeClone } from '../../research/vw_633_635_r5/manualVectorPartPort.mjs';
+-import { computeArcLength, dist2D, makeStrokeError } from './stroke_preprocess.mjs';
++import {
++  HARD_MAX_ABS_COORD_M,
++  assertFiniteOption,
++  computeArcLength,
++  dist2D,
++  makeStrokeError,
++  validatePreprocessOptions,
++} from './stroke_preprocess.mjs';
+ import { fitStroke } from './stroke_fit.mjs';
+ 
++export const DEFAULT_PARALLEL_CORRIDOR_M = 0.12;
+ export const DEFAULT_RETRACT_OPTIONS = Object.freeze({
+-  retractCorridorM: 0.45,
+-  retractRadiusM: 0.45,
++  retractCorridorM: 0.12,
++  retractRadiusM: 0.12,
+   minStepM: 0.02,
+   minTangentSpanM: 0.05,
+   // Backward dot-product threshold: cos(110.5 deg) ~= -0.35.
+   // Forward curves, circles, arcs, and spirals always stay > -0.35 and NEVER false-retract.
+   backwardCosThreshold: -0.35,
++  // Segment alignment must genuinely oppose the tail drag (cos <= -0.70, i.e. >= 134.4 deg)
++  // so close parallel return lanes (e.g. 0.20-0.30m offset) preserve their corners.
++  minRetractSegCos: -0.70,
+   maxHistoryDepth: 512,
++  maxAbsCoordM: HARD_MAX_ABS_COORD_M,
+   fitOptions: Object.freeze({}),
+ });
+ 
++function validateRetractOptions(opts) {
++  if (!opts || typeof opts !== 'object') {
++    throw makeStrokeError('INVALID_CONFIG_OPTION', 'Retract options must be an object');
++  }
++  assertFiniteOption('retractCorridorM', opts.retractCorridorM, 0, 1.0);
++  assertFiniteOption('retractRadiusM', opts.retractRadiusM, 0, 1.0);
++  assertFiniteOption('minStepM', opts.minStepM, 0, 1.0);
++  assertFiniteOption('minTangentSpanM', opts.minTangentSpanM, 0.005, 2.0);
++  assertFiniteOption('backwardCosThreshold', opts.backwardCosThreshold, -1.0, -0.05);
++  assertFiniteOption('minRetractSegCos', opts.minRetractSegCos ?? -0.70, -1.0, -0.25);
++  assertFiniteOption('maxHistoryDepth', opts.maxHistoryDepth, 2, 4096, { integer: true });
++  assertFiniteOption('maxAbsCoordM', opts.maxAbsCoordM ?? HARD_MAX_ABS_COORD_M, 0, HARD_MAX_ABS_COORD_M, { minInclusive: false });
++  if (opts.fitOptions !== undefined) {
++    if (!opts.fitOptions || typeof opts.fitOptions !== 'object') {
++      throw makeStrokeError('INVALID_CONFIG_OPTION', 'fitOptions must be an object');
++    }
++    validatePreprocessOptions(opts.fitOptions);
++  }
++}
++
+ function validatePoint2D(pt, maxAbsCoordM = MAX_ABS_COORD_M) {
+   if (!Array.isArray(pt) || pt.length !== 2) {
+     throw makeStrokeError('INVALID_POINT_2D', 'Sample must be a 2-element [x, z] pair');
+@@ -84,6 +116,7 @@ export function createStrokeSession(userOpts = {}) {
+     ...userOpts,
+     fitOptions: { ...(userOpts.fitOptions ?? {}) },
+   };
++  validateRetractOptions(opts);
+   return {
+     options: opts,
+     activePoints: [],
+@@ -137,9 +170,31 @@ export function pushStrokeSample(session, samplePt) {
+   if (!session || !Array.isArray(session.activePoints)) {
+     throw makeStrokeError('INVALID_STROKE_SESSION', 'Expected stroke session object');
+   }
+-  const pt = validatePoint2D(samplePt, session.options.maxAbsCoordM ?? MAX_ABS_COORD_M);
+-  const corridorM = session.options.retractCorridorM ?? session.options.retractRadiusM ?? DEFAULT_RETRACT_OPTIONS.retractCorridorM;
++  validateRetractOptions(session.options);
++  const hardMaxCoordM = Math.min(session.options.maxAbsCoordM ?? HARD_MAX_ABS_COORD_M, HARD_MAX_ABS_COORD_M);
++  const pt = validatePoint2D(samplePt, hardMaxCoordM);
++  const corridorM = Math.min(
++    session.options.retractCorridorM ?? session.options.retractRadiusM ?? DEFAULT_RETRACT_OPTIONS.retractCorridorM,
++    DEFAULT_PARALLEL_CORRIDOR_M,
++  );
+   const { minStepM, minTangentSpanM, backwardCosThreshold, maxHistoryDepth } = session.options;
++  const minRetractSegCos = session.options.minRetractSegCos ?? DEFAULT_RETRACT_OPTIONS.minRetractSegCos;
++
++  // Snapshot pre-mutation state for atomic rollback if fit throws a hard error.
++  const backupActive = session.activePoints.map((p) => [p[0], p[1]]);
++  const backupRawLen = session.rawTrace.length;
++  const backupSnapshots = session.snapshots.map((s) => ({ ...s }));
++  const backupRetracted = session.retractedCount;
++  const backupPrevKind = session.prevKind;
++  const backupLastFit = session.lastFit;
++  const restoreBackup = () => {
++    session.activePoints = backupActive;
++    session.rawTrace.length = backupRawLen;
++    session.snapshots = backupSnapshots;
++    session.retractedCount = backupRetracted;
++    session.prevKind = backupPrevKind;
++    session.lastFit = backupLastFit;
++  };
+ 
+   session.rawTrace.push([pt[0], pt[1]]);
+   const active = session.activePoints;
+@@ -183,7 +238,11 @@ export function pushStrokeSample(session, samplePt) {
+       // Verify the segment itself is aligned opposite the backward step (not merely crossing
+       // a distant earlier stroke like a closed circle meeting its start).
+       const segCos = ((pt[0] - last[0]) * (b[0] - a[0]) + (pt[1] - last[1]) * (b[1] - a[1])) / (stepDist * segLen);
+-      if (segCos > 0.25) continue;
++      if (segCos > minRetractSegCos) continue;
++      // Reject lateral step-offs (e.g. [0,0]->[5,0]->[4,0.3]) whose tip-to-point vector
++      // diverges laterally from the target segment beyond the collinear corridor.
++      const tipProj = projectOntoSegment(last, a, b);
++      if (tipProj.distM > corridorM) continue;
+       if (!bestHit || proj.distM < bestHit.distM - 1e-6) {
+         bestHit = { segIdx: i, proj, projArc };
+       }
+@@ -213,7 +272,12 @@ export function pushStrokeSample(session, samplePt) {
+       if (restored) {
+         session.prevKind = restored.prevKind;
+       }
+-      trySafeFit(session);
++      try {
++        trySafeFit(session);
++      } catch (err) {
++        restoreBackup();
++        throw err;
++      }
+       return { action: 'retract', trimmedPoints: trimmed, snapshot: getStrokeSessionSnapshot(session) };
+     }
+   }
+@@ -223,7 +287,12 @@ export function pushStrokeSample(session, samplePt) {
+     session.snapshots.shift();
+   }
+   const prevKindBefore = session.prevKind;
+-  trySafeFit(session);
++  try {
++    trySafeFit(session);
++  } catch (err) {
++    restoreBackup();
++    throw err;
++  }
+   session.snapshots.push({ activeLen: active.length, prevKind: prevKindBefore, event: 'append' });
+   return { action: 'append', trimmedPoints: 0, snapshot: getStrokeSessionSnapshot(session) };
+ }
+@@ -239,6 +308,11 @@ export function retractToIndex(session, targetIndex) {
+       activeLength: session.activePoints.length,
+     });
+   }
++  const backupActive = session.activePoints.map((p) => [p[0], p[1]]);
++  const backupSnapshots = session.snapshots.map((s) => ({ ...s }));
++  const backupRetracted = session.retractedCount;
++  const backupPrevKind = session.prevKind;
++  const backupLastFit = session.lastFit;
+   const trimmed = session.activePoints.length - 1 - targetIndex;
+   session.activePoints.length = targetIndex + 1;
+   session.retractedCount += trimmed;
+@@ -247,7 +321,16 @@ export function retractToIndex(session, targetIndex) {
+   }
+   const restored = session.snapshots[session.snapshots.length - 1];
+   session.prevKind = restored ? restored.prevKind : null;
+-  trySafeFit(session);
++  try {
++    trySafeFit(session);
++  } catch (err) {
++    session.activePoints = backupActive;
++    session.snapshots = backupSnapshots;
++    session.retractedCount = backupRetracted;
++    session.prevKind = backupPrevKind;
++    session.lastFit = backupLastFit;
++    throw err;
++  }
+   return { action: 'retract_index', trimmedPoints: trimmed, snapshot: getStrokeSessionSnapshot(session) };
+ }
+ 
+-- 
+2.39.5
+

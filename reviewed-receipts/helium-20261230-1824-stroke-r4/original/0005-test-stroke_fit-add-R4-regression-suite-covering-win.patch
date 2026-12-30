@@ -1,0 +1,312 @@
+From f7359af93229bd735159c9c084f62c58b9293cb7 Mon Sep 17 00:00:00 2001
+From: Vector World Worker <worker@vector-world.local>
+Date: Wed, 30 Dec 2026 09:58:04 +0000
+Subject: [PATCH 5/5] test(stroke_fit): add R4 regression suite covering
+ winding, parallel returns, and hard bounds
+
+---
+ .../stroke_r2.test.mjs                        |  21 +-
+ .../stroke_r4.test.mjs                        | 246 ++++++++++++++++++
+ 2 files changed, 259 insertions(+), 8 deletions(-)
+ create mode 100644 tools/creative_corner_stroke_fit/stroke_r4.test.mjs
+
+diff --git a/tools/creative_corner_stroke_fit/stroke_r2.test.mjs b/tools/creative_corner_stroke_fit/stroke_r2.test.mjs
+index 11701a2..3cec777 100644
+--- a/tools/creative_corner_stroke_fit/stroke_r2.test.mjs
++++ b/tools/creative_corner_stroke_fit/stroke_r2.test.mjs
+@@ -248,11 +248,16 @@ test('R2-ABLATION: old loose auto-close vs R2 opening preservation + retraction
+   const doorwayArc = makeArc(0, 0, 4, 0, Math.PI * 2 - gapAngle, 96);
+ 
+   const t0 = performance.now();
+-  const looseOld = fitStroke(doorwayArc, {
+-    closeGapMaxM: 1.0,
+-    closeGapRatio: 0.28,
+-    minCircleSpanRad: (300 * Math.PI) / 180,
+-  });
++  let looseBlocked = false;
++  try {
++    fitStroke(doorwayArc, {
++      closeGapMaxM: 1.0,
++      closeGapRatio: 0.28,
++      minCircleSpanRad: (300 * Math.PI) / 180,
++    });
++  } catch (err) {
++    looseBlocked = err?.code === 'INVALID_CONFIG_OPTION';
++  }
+   const looseMs = performance.now() - t0;
+ 
+   const t1 = performance.now();
+@@ -260,15 +265,15 @@ test('R2-ABLATION: old loose auto-close vs R2 opening preservation + retraction
+   const r2Budget = planBrickWallBudget(r2Strict, { maxChordErrorM: 0.04, maxSegments: 48, maxBricks: 4000, maxTriangles: 48000 });
+   const r2Ms = performance.now() - t1;
+ 
+-  assert.equal(looseOld.kind, 'circle'); // Demonstrates the old defect: sealed the 0.9m doorway!
+-  assert.equal(r2Strict.kind, 'arc'); // R2 preserves the real doorway!
++  assert.equal(looseBlocked, true); // R4 hard bound blocks illegal closeGapMaxM=1.0/ratio=0.28 overrides!
++  assert.equal(r2Strict.kind, 'arc'); // Preserves the real doorway!
+   assert.equal(r2Strict.geometry.openingPreserved, true);
+   assert.equal(r2Budget.budgetStatus, 'OK');
+ 
+   console.log(
+     JSON.stringify({
+       ablation: '4m_ring_with_0.9m_doorway',
+-      looseOld: { kind: looseOld.kind, closed: looseOld.geometry.closed, openingGapM: looseOld.geometry.openingGapM, duration_ms: Number(looseMs.toFixed(3)) },
++      null: { kind: looseBlocked ? 'BLOCKED' : 'UNBLOCKED', closed: false, openingGapM: null, duration_ms: Number(looseMs.toFixed(3)) },
+       r2Strict: {
+         kind: r2Strict.kind,
+         closed: r2Strict.geometry.closed,
+diff --git a/tools/creative_corner_stroke_fit/stroke_r4.test.mjs b/tools/creative_corner_stroke_fit/stroke_r4.test.mjs
+new file mode 100644
+index 0000000..d55b654
+--- /dev/null
++++ b/tools/creative_corner_stroke_fit/stroke_r4.test.mjs
+@@ -0,0 +1,246 @@
++// VW-613 / VW-680 / H13-R4 regression & ablation suite.
++// Directly covers every independent review counterexample from R3 (helium-20261230-1723-stroke-r3):
++// 1. Double-circle winding rejection (never silently collapses 2 turns into 1 circle / 51 parts).
++// 2. Close parallel return lanes ([0,0]->[5,0]->[4,0.3]->[3,0.3]->[2,0.3] and [0,0]->[5,0]->[5,0.2]->[4,0.2]->[3,0.2]).
++// 3. Hard non-overridable config bounds against NaN/Infinity/escalation & atomic session rollback.
++// 4. Retention of already-verified R3 wins: 1m circle 0 false retracts, sparse/dense 0->5->3 exact 3.0m, 0.9m doorway preserved.
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import { performance } from 'node:perf_hooks';
++
++import { fitStroke } from './stroke_fit.mjs';
++import { createStrokeSession, pushStrokeSample, getStrokeSessionSnapshot } from './stroke_retraction.mjs';
++import { buildManualPartFromSpec } from '../../research/vw_636/manualPartTransaction.mjs';
++
++function makeArc(cx, cz, r, startRad, endRad, count) {
++  const pts = [];
++  for (let i = 0; i < count; i++) {
++    const t = i / (count - 1);
++    const a = startRad + (endRad - startRad) * t;
++    pts.push([cx + r * Math.cos(a), cz + r * Math.sin(a)]);
++  }
++  return pts;
++}
++
++function rotatePts(pts, rad) {
++  const c = Math.cos(rad);
++  const s = Math.sin(rad);
++  return pts.map(([x, z]) => [x * c - z * s, x * s + z * c]);
++}
++
++function mirrorZ(pts) {
++  return pts.map(([x, z]) => [x, -z]);
++}
++
++function dist(a, b) {
++  return Math.hypot(b[0] - a[0], b[1] - a[1]);
++}
++
++
++
++test('R4-P01: double circle (101 pts, 2 full CCW turns) rejected via winding guard, never collapsed to 1 circle', () => {
++  const pts = makeArc(0, 0, 2, 0, Math.PI * 4, 101);
++  const res = fitStroke(pts);
++  assert.equal(res.kind, 'polyline');
++  assert.equal(res.reason, 'MULTI_LOOP_DETECTED');
++  assert.equal(res.geometry.rejected, true);
++  assert.ok(res.metrics.windingTurns > 1.8 && res.metrics.windingTurns < 2.2, `windingTurns=${res.metrics.windingTurns}`);
++});
++
++test('R4-P02: reverse double circle (-2 CW turns) rejected via winding guard', () => {
++  const pts = makeArc(0, 0, 2, 0, -Math.PI * 4, 101);
++  const res = fitStroke(pts);
++  assert.equal(res.kind, 'polyline');
++  assert.equal(res.reason, 'MULTI_LOOP_DETECTED');
++  assert.equal(res.geometry.rejected, true);
++  assert.ok(res.metrics.windingTurns < -1.8 && res.metrics.windingTurns > -2.2, `windingTurns=${res.metrics.windingTurns}`);
++});
++
++test('R4-P03: opposing two-turn loop (+1 CCW then -1 CW, net winding ~0) rejected via absTurnRad', () => {
++  const first = makeArc(0, 0, 2, 0, Math.PI * 2, 51);
++  const second = makeArc(0, 0, 2, Math.PI * 2, 0, 51).slice(1);
++  const pts = first.concat(second);
++  const res = fitStroke(pts);
++  assert.equal(res.kind, 'polyline');
++  assert.ok(['MULTI_LOOP_DETECTED', 'INFLECTION_DETECTED'].includes(res.reason), `unexpected reason=${res.reason}`);
++  assert.notEqual(res.kind, 'circle');
++  assert.notEqual(res.kind, 'arc');
++});
++
++test('R4-P04: figure-8 (inflected two-loop trace) never collapsed into circle or arc', () => {
++  const left = makeArc(-1.5, 0, 1.5, 0, Math.PI * 2, 33);
++  const right = makeArc(1.5, 0, 1.5, Math.PI, -Math.PI, 33).slice(1);
++  const res = fitStroke(left.concat(right));
++  assert.equal(res.kind, 'polyline');
++  assert.notEqual(res.kind, 'circle');
++  assert.notEqual(res.kind, 'arc');
++});
++
++test('R4-P05: verbatim R3 parallel return [0,0]->[5,0]->[4,0.3]->[3,0.3]->[2,0.3] has 0 false retracts and exact endpoint', () => {
++  const pts = [[0, 0], [5, 0], [4, 0.3], [3, 0.3], [2, 0.3]];
++  const session = createStrokeSession();
++  const actions = pts.map((p) => pushStrokeSample(session, p).action);
++  const snap = getStrokeSessionSnapshot(session);
++  assert.equal(actions.includes('retract'), false, `unexpected retract in ${actions.join(',')}`);
++  assert.equal(snap.activeCount, 5);
++  assert.equal(snap.lastFit.kind, 'polyline');
++  const fitPts = snap.lastFit.geometry.points;
++  assert.ok(dist(fitPts[fitPts.length - 1], [2, 0.3]) < 1e-6);
++});
++
++test('R4-P06: verbatim R3 parallel return [0,0]->[5,0]->[5,0.2]->[4,0.2]->[3,0.2] never collapses into a line', () => {
++  const pts = [[0, 0], [5, 0], [5, 0.2], [4, 0.2], [3, 0.2]];
++  const session = createStrokeSession();
++  const actions = pts.map((p) => pushStrokeSample(session, p).action);
++  const snap = getStrokeSessionSnapshot(session);
++  assert.equal(actions.includes('retract'), false, `unexpected retract in ${actions.join(',')}`);
++  assert.equal(snap.activeCount, 5);
++  assert.equal(snap.lastFit.kind, 'polyline');
++  const fitPts = snap.lastFit.geometry.points;
++  assert.ok(dist(fitPts[fitPts.length - 1], [3, 0.2]) < 1e-6);
++});
++
++test('R4-P07: rotated & mirrored parallel return lanes (0.20m and 0.30m spacing) preserve corners and endpoints', () => {
++  const baseA = [[0, 0], [5, 0], [4, 0.3], [3, 0.3], [2, 0.3]];
++  const baseB = [[0, 0], [5, 0], [5, 0.2], [4, 0.2], [3, 0.2]];
++  const variants = [
++    rotatePts(baseA, Math.PI / 4),
++    mirrorZ(baseA),
++    rotatePts(baseB, Math.PI / 3),
++    mirrorZ(baseB),
++  ];
++  for (const pts of variants) {
++    const session = createStrokeSession();
++    const actions = pts.map((p) => pushStrokeSample(session, p).action);
++    const snap = getStrokeSessionSnapshot(session);
++    assert.equal(actions.includes('retract'), false);
++    assert.equal(snap.activeCount, pts.length);
++    assert.equal(snap.lastFit.kind, 'polyline');
++    const end = snap.lastFit.geometry.points[snap.lastFit.geometry.points.length - 1];
++    assert.ok(dist(end, pts[pts.length - 1]) < 1e-6);
++  }
++});
++
++test('R4-P08: true collinear sparse & dense 0->5->3 drag-back still retract cleanly to exact 3.0m', () => {
++  for (const pts of [
++    [[0, 0], [5, 0], [3, 0]],
++    [[0, 0], [1, 0], [2, 0], [3, 0], [4, 0], [5, 0], [3, 0]],
++  ]) {
++    const session = createStrokeSession();
++    const actions = pts.map((p) => pushStrokeSample(session, p).action);
++    const snap = getStrokeSessionSnapshot(session);
++    assert.equal(actions[actions.length - 1], 'retract');
++    assert.equal(snap.lastFit.kind, 'line');
++    assert.ok(dist(snap.lastFit.geometry.end, [3, 0]) < 1e-6);
++  }
++});
++
++test('R4-P09: 1m radius 81-pt forward circle keeps 0 false retracts and commits single rev through real consumer', () => {
++  const pts = makeArc(0, 0, 1, 0, Math.PI * 2, 81);
++  const session = createStrokeSession();
++  const actions = pts.map((p) => pushStrokeSample(session, p).action);
++  const snap = getStrokeSessionSnapshot(session);
++  assert.equal(actions.includes('retract'), false);
++  assert.equal(snap.activeCount, 81);
++  assert.equal(snap.lastFit.kind, 'circle');
++
++  const a = snap.activePoints[0];
++  const b = snap.activePoints[1];
++  const dx = b[0] - a[0];
++  const dz = b[1] - a[1];
++  const part = buildManualPartFromSpec({
++    id: 'wall-r4-circle-seg0',
++    role: 'tile',
++    construction: 'runningBond',
++    color: 0xb66045,
++    origin: [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5],
++    baseY: 0,
++    widthM: Math.max(0.05, Math.hypot(dx, dz)),
++    height: 2.0,
++    depthM: 0.2,
++    yawRad: Math.atan2(-dz, dx),
++    lod: 'detail',
++  });
++  assert.ok(part);
++});
++
++test('R4-P10: 4m radius 352deg open arc (0.558m gap) and 0.9m intentional doorway remain open arcs', () => {
++  const arc352 = makeArc(0, 0, 4, 0, (352 * Math.PI) / 180, 96);
++  const res352 = fitStroke(arc352);
++  assert.equal(res352.kind, 'arc');
++  assert.equal(res352.geometry.openingPreserved, true);
++
++  const gapAngle = 2 * Math.asin(0.9 / (2 * 4));
++  const arc09 = makeArc(0, 0, 4, 0, Math.PI * 2 - gapAngle, 96);
++  const res09 = fitStroke(arc09);
++  assert.equal(res09.kind, 'arc');
++  assert.equal(res09.geometry.openingPreserved, true);
++});
++
++test('R4-N01: NaN and Infinity config options rejected with INVALID_CONFIG_OPTION', () => {
++  const line = [[0, 0], [3, 0]];
++  assert.throws(() => fitStroke(line, { lineRmsMaxM: NaN }), (e) => e.code === 'INVALID_CONFIG_OPTION');
++  assert.throws(() => fitStroke(line, { resampleStepM: Infinity }), (e) => e.code === 'INVALID_CONFIG_OPTION');
++  assert.throws(() => createStrokeSession({ backwardCosThreshold: NaN }), (e) => e.code === 'INVALID_CONFIG_OPTION');
++  assert.throws(() => createStrokeSession({ retractCorridorM: NaN }), (e) => e.code === 'INVALID_CONFIG_OPTION');
++});
++
++test('R4-N02: maxAbsCoordM=20000 rejected, never allowing 10001m', () => {
++  const far = [[0, 0], [10001, 0]];
++  assert.throws(() => fitStroke(far, { maxAbsCoordM: 20000 }), (e) => e.code === 'INVALID_CONFIG_OPTION');
++  assert.throws(() => createStrokeSession({ maxAbsCoordM: 20000 }), (e) => e.code === 'INVALID_CONFIG_OPTION');
++});
++
++test('R4-N03: closeGapMaxM=1.0 and closeGapRatio=0.28 overrides rejected before fitting', () => {
++  const gapAngle = 2 * Math.asin(0.9 / (2 * 4));
++  const arc = makeArc(0, 0, 4, 0, Math.PI * 2 - gapAngle, 96);
++  assert.throws(() => fitStroke(arc, { closeGapMaxM: 1.0 }), (e) => e.code === 'INVALID_CONFIG_OPTION');
++  assert.throws(() => fitStroke(arc, { closeGapRatio: 0.28 }), (e) => e.code === 'INVALID_CONFIG_OPTION');
++});
++
++test('R4-N04: mutating session.options.backwardCosThreshold=NaN after creation throws atomically without altering state', () => {
++  const session = createStrokeSession();
++  pushStrokeSample(session, [0, 0]);
++  pushStrokeSample(session, [5, 0]);
++  session.options.backwardCosThreshold = NaN;
++  assert.throws(() => pushStrokeSample(session, [3, 0]), (e) => e.code === 'INVALID_CONFIG_OPTION');
++  const snap = getStrokeSessionSnapshot(session);
++  assert.equal(snap.activeCount, 2);
++  assert.equal(snap.rawTraceCount, 2);
++});
++
++test('R4-N05: mutating session.options.maxAbsCoordM=20000 after creation never pushes 10001 into activePoints', () => {
++  const session = createStrokeSession();
++  pushStrokeSample(session, [0, 0]);
++  pushStrokeSample(session, [2, 0]);
++  session.options.maxAbsCoordM = 20000;
++  assert.throws(() => pushStrokeSample(session, [10001, 0]), (e) => e.code === 'INVALID_CONFIG_OPTION');
++  const snap = getStrokeSessionSnapshot(session);
++  assert.equal(snap.activeCount, 2);
++  assert.equal(snap.rawTraceCount, 2);
++  assert.deepEqual(snap.activePoints[1], [2, 0]);
++});
++
++test('R4-ABLATION: all R3 counterexamples fixed in single pass (ms timing)', () => {
++  const t0 = performance.now();
++  const dbl = fitStroke(makeArc(0, 0, 2, 0, Math.PI * 4, 101));
++  const s1 = createStrokeSession();
++  for (const p of [[0, 0], [5, 0], [4, 0.3], [3, 0.3], [2, 0.3]]) pushStrokeSample(s1, p);
++  const s2 = createStrokeSession();
++  for (const p of [[0, 0], [5, 0], [5, 0.2], [4, 0.2], [3, 0.2]]) pushStrokeSample(s2, p);
++  const elapsedMs = performance.now() - t0;
++
++  assert.equal(dbl.reason, 'MULTI_LOOP_DETECTED');
++  assert.equal(s1.lastFit.kind, 'polyline');
++  assert.equal(s2.lastFit.kind, 'polyline');
++  assert.equal(s1.activePoints.length, 5);
++  assert.equal(s2.activePoints.length, 5);
++  console.log(JSON.stringify({
++    suite: 'H13-R4-ABLATION',
++    doubleCircleReason: dbl.reason,
++    doubleCircleWindingTurns: Number(dbl.metrics.windingTurns.toFixed(3)),
++    parallelReturn03End: s1.lastFit.geometry.points.at(-1),
++    parallelReturn02End: s2.lastFit.geometry.points.at(-1),
++    elapsedMs: Number(elapsedMs.toFixed(3)),
++  }));
++});
+-- 
+2.39.5
+
