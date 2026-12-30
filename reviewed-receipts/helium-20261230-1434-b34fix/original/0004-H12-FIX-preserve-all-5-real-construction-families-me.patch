@@ -1,0 +1,235 @@
+From 7c458a0dad6d55553d417ba8b8821b9834d5991a Mon Sep 17 00:00:00 2001
+From: Vector World Agent <agent@vectorworld.local>
+Date: Wed, 30 Dec 2026 06:14:38 +0000
+Subject: [PATCH 4/4] H12 FIX: preserve all 5 real construction families,
+ meta/poly/z/color, and yaw sign
+
+---
+ .../part_role_frame_guard_v3.mjs              | 137 ++++++++++++++++++
+ .../part_role_frame_guard_v3.test.mjs         |  70 +++++++++
+ 2 files changed, 207 insertions(+)
+ create mode 100644 tools/creative_corner_b34/part_role_frame_guard_v3.mjs
+ create mode 100644 tools/creative_corner_b34/part_role_frame_guard_v3.test.mjs
+
+diff --git a/tools/creative_corner_b34/part_role_frame_guard_v3.mjs b/tools/creative_corner_b34/part_role_frame_guard_v3.mjs
+new file mode 100644
+index 0000000..9fb285b
+--- /dev/null
++++ b/tools/creative_corner_b34/part_role_frame_guard_v3.mjs
+@@ -0,0 +1,137 @@
++// H12 REVISE v3: Real construction family & frame guard consuming actual-record-fixture.json.
++// - Fixes flattening of all 5 real construction families to 'default'
++// - Preserves exact meta, poly, z, color, origin, yaw, lod, seedVal, role
++// - Infers semantic usage from actual construction/role rather than hardcoding 'panel'
++// - Keeps right-handed rotateLocalXZ(x, z, yaw) matching Three.js Y-up convention
++
++import { CONSTRUCTION_LABELS } from '../creative_corner/creative_material_consumer.mjs';
++
++const CANONICAL_ROLES = new Set(['wood', 'tile', 'concrete', 'metal', 'glass']);
++
++const DEFAULT_FAMILY_BY_ROLE = Object.freeze({
++  wood: 'slats',
++  tile: 'runningBond',
++  concrete: 'precast',
++  metal: 'openFrame',
++  glass: 'glazedFrame',
++});
++
++const USAGE_BY_FAMILY = Object.freeze({
++  solid: 'wall',
++  slats: 'slat',
++  runningBond: 'masonry',
++  precast: 'panel',
++  thinRibs: 'rib',
++  openFrame: 'frame',
++  glazedFrame: 'glazing',
++});
++
++function isFiniteNum(v) {
++  return typeof v === 'number' && Number.isFinite(v);
++}
++
++/**
++ * Right-handed rotation around +Y axis: (1, 0) at yaw=0.43 -> (0.908966, -0.416871).
++ */
++export function rotateLocalXZ(x, z, yaw) {
++  if (!isFiniteNum(x) || !isFiniteNum(z) || !isFiniteNum(yaw)) {
++    return { ok: false, error: 'NON_FINITE_ROTATION_INPUT' };
++  }
++  const c = Math.cos(yaw);
++  const s = Math.sin(yaw);
++  return {
++    ok: true,
++    x: Number((x * c + z * s).toFixed(6)),
++    z: Number((-x * s + z * c).toFixed(6)),
++  };
++}
++
++/**
++ * Normalize a real Vector World part record WITHOUT losing its construction family,
++ * meta, poly, z, color, origin, yaw, lod, seedVal, or semantic usage.
++ */
++export function normalizeCreativePartRecord(part) {
++  if (!part || typeof part !== 'object') {
++    return { ok: false, error: 'INVALID_PART' };
++  }
++  if (typeof part.id !== 'string' || !part.id.trim()) {
++    return { ok: false, error: 'MISSING_PART_ID' };
++  }
++  const role = part.role;
++  if (!CANONICAL_ROLES.has(role)) {
++    return { ok: false, error: `UNKNOWN_ROLE:${String(role)}` };
++  }
++
++  // Validate real poly, z, color, origin, yaw
++  if (!Array.isArray(part.poly) || part.poly.length < 3) {
++    return { ok: false, error: 'MISSING_POLY' };
++  }
++  for (const v of part.poly) {
++    if (!Array.isArray(v) || v.length !== 2 || !isFiniteNum(v[0]) || !isFiniteNum(v[1])) {
++      return { ok: false, error: 'INVALID_POLY_VERTEX' };
++    }
++  }
++  if (!Array.isArray(part.z) || part.z.length !== 2 || !isFiniteNum(part.z[0]) || !isFiniteNum(part.z[1]) || part.z[1] <= part.z[0]) {
++    return { ok: false, error: 'INVALID_Z_RANGE' };
++  }
++  if (typeof part.color !== 'number' || !Number.isFinite(part.color)) {
++    return { ok: false, error: 'INVALID_COLOR' };
++  }
++  if (!Array.isArray(part.origin) || part.origin.length !== 2 || !isFiniteNum(part.origin[0]) || !isFiniteNum(part.origin[1])) {
++    return { ok: false, error: 'INVALID_ORIGIN' };
++  }
++  const yaw = isFiniteNum(part.yaw) ? part.yaw : (isFiniteNum(part.meta?.yawRad) ? part.meta.yawRad : 0);
++
++  // Preserve real construction family from meta.construction (never flatten to 'default'!)
++  const rawFamily = part.meta?.construction ?? DEFAULT_FAMILY_BY_ROLE[role];
++  if (!Object.hasOwn(CONSTRUCTION_LABELS, rawFamily)) {
++    return { ok: false, error: `UNKNOWN_CONSTRUCTION:${String(rawFamily)}` };
++  }
++
++  const usage = USAGE_BY_FAMILY[rawFamily] ?? 'wall';
++  const metaClone = { ...(part.meta ?? {}) };
++  const polyClone = part.poly.map(([x, y]) => [x, y]);
++  const zClone = [part.z[0], part.z[1]];
++  const originClone = [part.origin[0], part.origin[1]];
++
++  return {
++    ok: true,
++    id: part.id,
++    role,
++    pattern: rawFamily,
++    construction: rawFamily,
++    usage,
++    color: part.color,
++    poly: polyClone,
++    z: zClone,
++    origin: originClone,
++    yaw,
++    lod: part.lod ?? 'detail',
++    seedVal: isFiniteNum(part.seedVal) ? part.seedVal : 0,
++    meta: metaClone,
++  };
++}
++
++/**
++ * Batch normalize records from actual-record-fixture.json and verify all 5 canonical roles.
++ */
++export function normalizeFixtureRecords(records) {
++  if (!Array.isArray(records)) {
++    return { ok: false, error: 'RECORDS_MUST_BE_ARRAY' };
++  }
++  const out = [];
++  for (const entry of records) {
++    const part = entry?.part ?? entry;
++    const res = normalizeCreativePartRecord(part);
++    if (!res.ok) return res;
++    out.push(res);
++  }
++  return {
++    ok: true,
++    count: out.length,
++    roles: out.map((r) => r.role),
++    patterns: out.map((r) => r.pattern),
++    usages: out.map((r) => r.usage),
++    records: out,
++  };
++}
+diff --git a/tools/creative_corner_b34/part_role_frame_guard_v3.test.mjs b/tools/creative_corner_b34/part_role_frame_guard_v3.test.mjs
+new file mode 100644
+index 0000000..05462f8
+--- /dev/null
++++ b/tools/creative_corner_b34/part_role_frame_guard_v3.test.mjs
+@@ -0,0 +1,70 @@
++import assert from 'node:assert/strict';
++import fs from 'node:fs';
++import test from 'node:test';
++import {
++  normalizeCreativePartRecord,
++  normalizeFixtureRecords,
++  rotateLocalXZ,
++} from './part_role_frame_guard_v3.mjs';
++
++const FIXTURE = JSON.parse(
++  fs.readFileSync(new URL('../creative_corner/fixtures/actual-record-fixture.json', import.meta.url), 'utf8'),
++);
++
++test('H12-P1: actual-record-fixture preserves all 5 real construction families (never flattened to default)', () => {
++  const res = normalizeFixtureRecords(FIXTURE.records);
++  assert.equal(res.ok, true);
++  assert.equal(res.count, 5);
++  assert.deepEqual(res.roles, ['wood', 'tile', 'concrete', 'metal', 'glass']);
++  assert.deepEqual(res.patterns, ['slats', 'runningBond', 'precast', 'openFrame', 'glazedFrame']);
++  assert.deepEqual(res.usages, ['slat', 'masonry', 'panel', 'frame', 'glazing']);
++
++  for (let i = 0; i < FIXTURE.records.length; i++) {
++    const src = FIXTURE.records[i].part;
++    const out = res.records[i];
++    assert.deepEqual(out.meta, src.meta, `meta mismatch on ${src.role}`);
++    assert.deepEqual(out.poly, src.poly, `poly mismatch on ${src.role}`);
++    assert.deepEqual(out.z, src.z, `z mismatch on ${src.role}`);
++    assert.equal(out.color, src.color, `color mismatch on ${src.role}`);
++    assert.deepEqual(out.origin, src.origin, `origin mismatch on ${src.role}`);
++    assert.equal(out.yaw, src.yaw, `yaw mismatch on ${src.role}`);
++    assert.notEqual(out.pattern, 'default', `${src.role} must never flatten to default`);
++  }
++});
++
++test('H12-P2: right-handed rotateLocalXZ(1, 0, 0.43) matches Three.js Y-up sign (0.908966, -0.416871)', () => {
++  const r = rotateLocalXZ(1, 0, 0.43);
++  assert.equal(r.ok, true);
++  assert.equal(r.x, 0.908966);
++  assert.equal(r.z, -0.416871);
++});
++
++test('H12-N1: rejects unknown role', () => {
++  const bad = { ...FIXTURE.records[0].part, role: 'obsidian' };
++  const res = normalizeCreativePartRecord(bad);
++  assert.equal(res.ok, false);
++  assert.match(res.error, /UNKNOWN_ROLE/);
++});
++
++test('H12-N2: rejects unknown construction family', () => {
++  const bad = {
++    ...FIXTURE.records[0].part,
++    meta: { ...FIXTURE.records[0].part.meta, construction: 'magicBrick' },
++  };
++  const res = normalizeCreativePartRecord(bad);
++  assert.equal(res.ok, false);
++  assert.match(res.error, /UNKNOWN_CONSTRUCTION/);
++});
++
++test('H12-N3: rejects missing poly', () => {
++  const bad = { ...FIXTURE.records[0].part, poly: undefined };
++  const res = normalizeCreativePartRecord(bad);
++  assert.equal(res.ok, false);
++  assert.equal(res.error, 'MISSING_POLY');
++});
++
++test('H12-N4: rejects NaN yaw in rotateLocalXZ', () => {
++  const res = rotateLocalXZ(1, 0, NaN);
++  assert.equal(res.ok, false);
++  assert.equal(res.error, 'NON_FINITE_ROTATION_INPUT');
++});
+-- 
+2.39.5
+

@@ -1,0 +1,186 @@
+{
+  "h1": {
+    "orig": {
+      "tri": 12,
+      "sem": [
+        "13,0.405354,0,129",
+        "13,0.405354,0,193"
+      ],
+      "col": [
+        "0.284551,0.2714,0.234331"
+      ],
+      "uvRange": [
+        -0.20000000298023224,
+        2.4000000953674316
+      ]
+    },
+    "bevel": {
+      "ok": true,
+      "tri": 44,
+      "volume": 0.06642012396704328,
+      "originalVolume": 0.06720000000000007,
+      "watertight": true,
+      "sem": [
+        "1,0,0.1,1",
+        "1,0,0.1,2",
+        "1,0,0.1,3",
+        "1,0,0.1,4",
+        "1,0,0.1,5",
+        "1,0,0.1,6",
+        "1,1,0.1,10",
+        "1,1,0.1,11",
+        "1,1,0.1,12",
+        "1,2,0.1,20"
+      ],
+      "col": [
+        "0.627451,0.611765,0.564706"
+      ],
+      "uvRange": [
+        0,
+        1
+      ],
+      "actualRole": "wood"
+    },
+    "zero": {
+      "same": true,
+      "tri": 12
+    },
+    "parentZero": 168
+  },
+  "h10": {
+    "originalVolume": 0.9216000000000001,
+    "full": {
+      "ok": true,
+      "modified": 3,
+      "untouched": 11,
+      "total": 192,
+      "volume": 0.8067999999999999,
+      "realBaked": 192
+    },
+    "off": {
+      "ok": true,
+      "modified": 0,
+      "untouched": 14,
+      "total": 168,
+      "volume": 0.9216000000000001,
+      "realBaked": 168
+    },
+    "partialDepth": {
+      "ok": true,
+      "modified": 3,
+      "untouched": 11,
+      "total": 192,
+      "volume": 0.8067999999999999,
+      "realBaked": 192
+    },
+    "tiltSourceVolume": 0.06719999999999984,
+    "tiltCorner": {
+      "ok": true,
+      "modified": 1,
+      "untouched": 0,
+      "total": 48,
+      "volume": 0.6240180888437209,
+      "realBaked": 48
+    },
+    "tiltPoly": [
+      [
+        -2,
+        0.18
+      ],
+      [
+        -1.8885482682031323,
+        0.26472609680304554
+      ],
+      [
+        -3.340995641969627,
+        2.1753272133207795
+      ],
+      [
+        -3.452447373766495,
+        2.090601116517734
+      ]
+    ],
+    "tiltDoor": {
+      "cx": -1.9005482682031323,
+      "width": 0.02,
+      "yMin": 2.1503272133207796,
+      "yMax": 2.1703272133207796,
+      "zMin": -0.1,
+      "zMax": 0.1
+    }
+  },
+  "h11": {
+    "actualTop": 4.511346739461892,
+    "claimedTop": 2.58,
+    "roof": {
+      "ok": true,
+      "base": 2.58,
+      "closed": false,
+      "contact": true,
+      "revision": 2
+    },
+    "floorAsWall": {
+      "ok": true,
+      "contact": true,
+      "closed": false,
+      "revision": 2
+    }
+  },
+  "h12": {
+    "roles": [
+      {
+        "role": "wood",
+        "family": "slats",
+        "meta": true,
+        "poly": true,
+        "color": true,
+        "seedOriginal": 0.1,
+        "seedCandidate": 0.1
+      },
+      {
+        "role": "tile",
+        "family": "runningBond",
+        "meta": true,
+        "poly": true,
+        "color": true,
+        "seedOriginal": 0.1,
+        "seedCandidate": 0.1
+      },
+      {
+        "role": "concrete",
+        "family": "precast",
+        "meta": true,
+        "poly": true,
+        "color": true,
+        "seedOriginal": 0.1,
+        "seedCandidate": 0.1
+      },
+      {
+        "role": "metal",
+        "family": "openFrame",
+        "meta": true,
+        "poly": true,
+        "color": true,
+        "seedOriginal": 0.1,
+        "seedCandidate": 0.1
+      },
+      {
+        "role": "glass",
+        "family": "glazedFrame",
+        "meta": true,
+        "poly": true,
+        "color": true,
+        "seedOriginal": 0.1,
+        "seedCandidate": 0.1
+      }
+    ],
+    "actualDefault": "solid",
+    "reportedDefault": "slats",
+    "malformedYawAccepted": true,
+    "rotation": {
+      "ok": true,
+      "x": 0.908966,
+      "z": -0.416871
+    }
+  }
+}

@@ -1,0 +1,72 @@
+[B34-FIX] H1/H3/H10/H11/H12 Real Consumer Rework Verification Report
+Date: 2026-12-29T22:15:00-08:00 (Local PT)
+Authoritative Base Reference:
+  - handlast/agent-briefs main: ad2873127b698709c48d8d09ad2458f4ed0e3597 (B34 independent review)
+  - handlast/vector-world playable baseline (isolated local copy): tree 6419907613e2f81000c983add5cc6e52c00d6728 (CREATIVE-SAVE-1)
+  - Remote safety: zero git push, zero remote branch/PR created, remote main c24d267 and engine/world_game.py untouched.
+  - Runtime: Node.js v18.20.4 with real vendored Three.js r180 (--experimental-loader ./tools/vw138_three_loader.mjs).
+  - Timing unit: ms ONLY (zero FPS metrics).
+
+====================================================================
+1. 6-STEP VECTOR-WORLD-PROOF GATE SUMMARY
+====================================================================
+Step 1 (Define Expected Outcomes & Invariants):
+  - H1/H3: Full 12-edge + 8-corner local OBB bevel on real derived wood slats (44 tris, volume <= original, watertight 2-manifold, complete aUv/aCol/aSem, zero-bevel exact original reference passthrough).
+  - H10: Clip real 14-subpart walls by actual poly & z; finite integer totalTris (zero NaN); z=50..51m doorway clips 0 subparts; untouched neighbor & glass references strictly identical (===).
+  - H11: Extract real part.meta (widthM, depthM, height, baseY, origin, yawRad) from real ManualPartTransactionPort; preserve baseY=0.18 -> roofBaseY=2.58; distinguish 2D footprint closure (closed2D) vs 3D ray contact (contact3D).
+  - H12: Preserve all 5 real construction families from actual-record-fixture.json (slats, runningBond, precast, openFrame, glazedFrame), full meta/poly/z/color/origin/yaw, semantic usage, and right-handed rotateLocalXZ(1,0,0.43) = (0.908966, -0.416871).
+
+Step 2 (Reproduce Original Failures from ad28731 / B34 probe.json):
+  - H1/H3 (B34): only 4 X-axis bevels (28 tris), missing vertical Y-edge chamfers, hasUV=false, hasColor=false, chamfer=0 rebuilt 12 tris.
+  - H10 (B34): real 14 subparts returned modified=0, totalTris=NaN (null); z=50..51m false-clipped 4 subparts.
+  - H11 (B34): extractWallEnvelopeFromMeta -> NON_FINITE_WALL_GEOMETRY; attachRoofInSingleLedger -> INVALID_SINGLE_LEDGER.
+  - H12 (B34): all 5 real families flattened to 'default'; hasPoly=false, hasColor=false, hasDepth=false; usage hardcoded to 'panel'.
+
+Step 3 (Reuse Authoritative Real Consumers):
+  - ../../research/vw_636/manualPartTransaction.mjs (ManualPartTransactionPort)
+  - ../creative_corner/creative_material_consumer.mjs (deriveCreativeParts, bakeCreativeParts, CONSTRUCTION_LABELS)
+  - ../creative_corner/fixtures/actual-record-fixture.json (5 real canonical records)
+
+Step 4 (Root-Cause Fixes & Guarded Tests):
+  - 4 standalone patches in tools/creative_corner_b34/ (10 positive + 16 negative = 26 tests total, exceeding 8P + 12N minimum).
+
+Step 5 (Same-Condition Replay & Ablation):
+  - Clean probe runtime total: 29.455 ms
+    * H1/H3: 7.563 ms
+      - Positive (chamfer=0.012 on probe/wood/derived/panel/r0c0/whole): ok=true, triCount=44, volume=0.06642012 <= 0.0672 (-1.1605%), watertight=true, hasUV=true, hasColor=true, hasSem=true, edgeGroups=[px,nx,py,ny,pz,nz,chamfer:y,chamfer:z,chamfer:x,corner].
+      - Zero (chamfer=0): ok=true, passthrough=true, sameRef=true, triCount=12, hasUV=true, hasColor=true, hasSem=true.
+    * H10: 0.856 ms
+      - Real 14-subpart doorway clip (cx=-1, width=0.6, y=0.18..2.23): ok=true, modified=3, untouched=11, totalTris=192, watertight=true.
+      - False z=50..51m doorway: ok=true, modified=0, untouched=14, totalTris=168.
+    * H11: 3.546 ms
+      - Real wall meta envelope: ok=true, widthM=4, depthM=0.2, baseY=0.18, topY=2.58.
+      - Real ManualPartTransactionPort attach: ok=true, roofId=probe/r, roofBaseY=2.58, closed2D=false, contact3D=true, ledgerRevision=2.
+    * H12: 0.455 ms
+      - wood -> slats (usage=slat), tile -> runningBond (usage=masonry), concrete -> precast (usage=panel), metal -> openFrame (usage=frame), glass -> glazedFrame (usage=glazing).
+      - All 5: metaPreserved=true, hasPoly=true, hasColor=true, hasDepth=true.
+      - rotateLocalXZ(1, 0, 0.43) = { ok: true, x: 0.908966, z: -0.416871 }.
+  - New 26-test suite (10P + 16N): 26/26 PASS in 1169.086 ms.
+  - Replay existing save_roundtrip.test.mjs: 37/37 PASS (included in 63/64 run, 2105.701 ms).
+  - Clean git am & roundtrip:
+    * BASE_TREE:     6419907613e2f81000c983add5cc6e52c00d6728
+    * APPLIED_TREE:  ec8d06b33322bd74479dca63f46a083802c9ef4f
+    * WORK_TREE:     ec8d06b33322bd74479dca63f46a083802c9ef4f (MATCH=true)
+    * REVERTED_TREE: 6419907613e2f81000c983add5cc6e52c00d6728 (ROUNDTRIP=true)
+    * REAPPLY_OK:    true
+
+Step 6 (Evidence Status per Item):
+  - H1/H3 (bevel_local_obb_v5.mjs):           通过 (Node v18.20.4 + Three.js r180, 8 tests PASS; live app.mjs/WebGL2 render wiring remains WAIT)
+  - H10   (doorway_subpart_clip_v3.mjs):      通过 (Node v18.20.4 + real 14-subpart fixture, 6 tests PASS; live app.mjs wiring remains WAIT)
+  - H11   (roof_real_meta_port_v3.mjs):       通过 (Node v18.20.4 + real ManualPartTransactionPort, 6 tests PASS; live app.mjs wiring remains WAIT)
+  - H12   (part_role_frame_guard_v3.mjs):     通过 (Node v18.20.4 + real actual-record-fixture.json, 6 tests PASS)
+  - Existing save_roundtrip.test.mjs:         通过 (37/37 PASS)
+  - Existing creative_material_consumer.test.mjs: 未验证 (environment blocker: Node v18.20.4 lacks node:module registerHooks; requires Node 22/24)
+  - Live HTML/WebGL2 visual capture (H7/H8/UI-01~04): 未验证 (out of scope for this H1/H3/H10/H11/H12 patch batch)
+
+====================================================================
+2. STANDALONE PATCH MANIFEST (64-CHAR SHA256)
+====================================================================
+d24455953a3391904d328438f7f545809215dbc3f138da9308d2cf400d7d1883  0001-H1-H3-FIX-full-12-edge-local-OBB-bevel-with-UV-aCol-.patch (23965 bytes)
+da3ecfd154cc8ab9eed84add644e9539339d44f6bacdd1758a0e6e638eccd42d  0002-H10-FIX-real-poly-z-doorway-clipper-fixing-14-subpar.patch (12689 bytes)
+b81b25272c175b5e36ebdf043d70022ba691d3ed44dc595d115b8a6df303d896  0003-H11-FIX-align-roof-envelope-with-real-part.meta-and-.patch (14141 bytes)
+bd56f608db05e072c4a376e26841f2414adc0c605ad3245cb224b4a4bcb1de96  0004-H12-FIX-preserve-all-5-real-construction-families-me.patch (8594 bytes)
