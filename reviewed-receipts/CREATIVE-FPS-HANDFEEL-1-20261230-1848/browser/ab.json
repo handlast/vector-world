@@ -1,0 +1,171 @@
+{
+  "case": "ab",
+  "tree": "27e92b3a65f5cc31b84a2fb2b2bb34dd2f8935aa",
+  "htmlSha": "964013758123da92354f14d658bcb78722554160f207b60f02361cd7d25de847",
+  "checks": [
+    [
+      "P original orbit PNG matches candidate orbit",
+      true
+    ],
+    [
+      "P first-person changes the real rendering",
+      true
+    ],
+    [
+      "P restoring bird view equals A1",
+      true
+    ],
+    [
+      "P independent reversed A2 exact",
+      true
+    ],
+    [
+      "JN 0 GL errors, programs link",
+      true
+    ],
+    [
+      "JN no page errors or external requests",
+      true
+    ]
+  ],
+  "errors": [],
+  "external": [],
+  "states": {
+    "orbit": {
+      "view": null,
+      "blurCount": 0,
+      "buttonEvent": null,
+      "ghost": null,
+      "camera": [
+        5.2,
+        4.150000000000001,
+        6.449999999999999
+      ],
+      "facing": [
+        -0.5923930798157544,
+        -0.3303730637434016,
+        -0.734795262463772
+      ],
+      "target": [
+        0,
+        1.25,
+        0
+      ],
+      "revision": 7,
+      "history": 7,
+      "count": 7,
+      "sel": "corner/柜台",
+      "board": true,
+      "records": "5047cca4c53dc8ef12524e3d2eb4c54d27c016e4ff9c574aa421161fdb2ef63a",
+      "six": [
+        "a8285cb6159e01892934afa84a55acfbed614f69b85281468651aa5f9c4cd0b5",
+        "55ca92e1a375517f29f73bd587951627ad19c845178b2a9a7bbd6eab3ffa1f6d",
+        "63688bc0eab40525a9228a94a3bfaa78da99a741364435406bc7ea8824aaed6b",
+        "b63a9e57abf52ba900e2f881957a0e32c00f089a1d06ba68859c9bf4abbea5cb",
+        "25856f95fcbccc2304cffc513645f6fccee7d9ef392b43c6f63acc821eded789",
+        "3766ca9934fce31d7ea39cc580f8e50e513c4f0a03acea5f3075bda694c567da"
+      ],
+      "status": "WASD 移动视角（可同时拖绘） · 选择构件开始建造 · 点选已有构件可调整。",
+      "gesture": {
+        "active": false,
+        "visible": false,
+        "samples": 0,
+        "points": [],
+        "segmentCount": 0,
+        "newChildren": 0,
+        "totalChildren": 0,
+        "triangles": 0,
+        "host": null,
+        "code": null,
+        "previewStale": false,
+        "captured": false
+      },
+      "gl": 0,
+      "links": [
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "gpu": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)"
+    },
+    "B-orbit": {
+      "view": {
+        "active": false,
+        "edit": false,
+        "locked": false,
+        "canEdit": true,
+        "observing": false
+      },
+      "blurCount": 0,
+      "buttonEvent": null,
+      "ghost": null,
+      "camera": [
+        5.2,
+        4.150000000000001,
+        6.449999999999999
+      ],
+      "facing": [
+        -0.5923930798157544,
+        -0.3303730637434016,
+        -0.734795262463772
+      ],
+      "target": [
+        0,
+        1.25,
+        0
+      ],
+      "revision": 7,
+      "history": 7,
+      "count": 7,
+      "sel": "corner/柜台",
+      "board": true,
+      "records": "5047cca4c53dc8ef12524e3d2eb4c54d27c016e4ff9c574aa421161fdb2ef63a",
+      "six": [
+        "a8285cb6159e01892934afa84a55acfbed614f69b85281468651aa5f9c4cd0b5",
+        "55ca92e1a375517f29f73bd587951627ad19c845178b2a9a7bbd6eab3ffa1f6d",
+        "63688bc0eab40525a9228a94a3bfaa78da99a741364435406bc7ea8824aaed6b",
+        "b63a9e57abf52ba900e2f881957a0e32c00f089a1d06ba68859c9bf4abbea5cb",
+        "25856f95fcbccc2304cffc513645f6fccee7d9ef392b43c6f63acc821eded789",
+        "3766ca9934fce31d7ea39cc580f8e50e513c4f0a03acea5f3075bda694c567da"
+      ],
+      "status": "WASD 移动视角（可同时拖绘） · 选择构件开始建造 · 点选已有构件可调整。",
+      "gesture": {
+        "active": false,
+        "visible": false,
+        "samples": 0,
+        "points": [],
+        "segmentCount": 0,
+        "newChildren": 0,
+        "totalChildren": 0,
+        "triangles": 0,
+        "host": null,
+        "code": null,
+        "previewStale": false,
+        "captured": false
+      },
+      "gl": 0,
+      "links": [
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "gpu": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)"
+    }
+  },
+  "A1": "7b0624762987f79f740eb2f6e4b7a6eedd1e8d4b10ec9c91450cc2ee39a85cc9",
+  "B-orbit": "7b0624762987f79f740eb2f6e4b7a6eedd1e8d4b10ec9c91450cc2ee39a85cc9",
+  "B-first": "6e1aea278d7c5293eb704e5ee6221ae425a09bf8b897dbb267a81d684c91b4c5",
+  "B-return": "7b0624762987f79f740eb2f6e4b7a6eedd1e8d4b10ec9c91450cc2ee39a85cc9",
+  "A2": "7b0624762987f79f740eb2f6e4b7a6eedd1e8d4b10ec9c91450cc2ee39a85cc9",
+  "complete": true,
+  "inputs": [],
+  "rawInput": []
+}

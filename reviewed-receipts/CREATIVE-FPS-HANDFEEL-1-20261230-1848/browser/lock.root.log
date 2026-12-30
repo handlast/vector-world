@@ -1,0 +1,5 @@
+P first-person on same scene and selected ID at 1.8m True
+P file HTML accepts pointer lock after user click True
+P Tab builds with unlocked unchanged view True
+JN 0 GL errors, programs link True
+JN no page errors or external requests True

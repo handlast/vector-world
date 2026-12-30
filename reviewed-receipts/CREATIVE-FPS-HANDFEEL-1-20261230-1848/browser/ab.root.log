@@ -1,0 +1,6 @@
+P original orbit PNG matches candidate orbit True
+P first-person changes the real rendering True
+P restoring bird view equals A1 True
+P independent reversed A2 exact True
+JN 0 GL errors, programs link True
+JN no page errors or external requests True

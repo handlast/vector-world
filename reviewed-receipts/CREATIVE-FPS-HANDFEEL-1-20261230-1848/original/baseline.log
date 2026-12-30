@@ -1,0 +1,11 @@
+../inputs/00.patch: OK
+../inputs/00.patch 5dd4c1943d799a302a314c49ae98295d1d745831
+../inputs/01.patch be877b9b22679d4e270b4ed8cc42518af0345d64
+../inputs/02.patch da34bdeb4d674ec84f37944408cbb4d72bb2c499
+../inputs/03.patch dd5cc6f670139723b8c4f3823b859bb753e94c07
+../inputs/04.patch 75db890fb3a8557430a8454ddfdf7c083a34d8a7
+../inputs/05.patch 79bb1d5dfa0ee27a29c9c4fd9815f972a6f23017
+../inputs/06.patch 754fd43538a82a850921c900cc053cf67258cbfd
+../inputs/07.patch 6362b1f97723a99bd49b27b1a6cd4b782876c7af
+../inputs/08.patch 6419907613e2f81000c983add5cc6e52c00d6728
+../inputs/09.patch b80bae64408c29c8adb8d39c101fb9f82d9940c1

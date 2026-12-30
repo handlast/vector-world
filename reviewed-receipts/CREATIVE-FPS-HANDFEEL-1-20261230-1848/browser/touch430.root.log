@@ -1,0 +1,14 @@
+P first-person on same scene and selected ID at 1.8m True
+P free drag turns yaw and pitch at fixed position True
+N observation does not select or edit True
+P walks forward horizontally with view azimuth True
+N moving viewpoint never writes True
+P build mode keeps view and toggles free cursor True
+P real horizontal platform can be targeted True
+P real left drag draws a visible draft only True
+N no append to ledger during draft True
+P actual left release commits once True
+P bird view restores camera with FPS-created edits True
+P one ordinary undo restores six buffers and records True
+JN 0 GL errors, programs link True
+JN no page errors or external requests True

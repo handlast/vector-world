@@ -1,0 +1,1072 @@
+{
+  "case": "lock",
+  "tree": "27e92b3a65f5cc31b84a2fb2b2bb34dd2f8935aa",
+  "htmlSha": "964013758123da92354f14d658bcb78722554160f207b60f02361cd7d25de847",
+  "checks": [
+    [
+      "P first-person on same scene and selected ID at 1.8m",
+      true
+    ],
+    [
+      "P file HTML accepts pointer lock after user click",
+      true
+    ],
+    [
+      "P Tab builds with unlocked unchanged view",
+      true
+    ],
+    [
+      "JN 0 GL errors, programs link",
+      true
+    ],
+    [
+      "JN no page errors or external requests",
+      true
+    ]
+  ],
+  "errors": [],
+  "external": [],
+  "states": {
+    "orbit": {
+      "view": {
+        "active": false,
+        "edit": false,
+        "locked": false,
+        "canEdit": true,
+        "observing": false
+      },
+      "blurCount": 0,
+      "buttonEvent": null,
+      "ghost": null,
+      "camera": [
+        5.2,
+        4.150000000000001,
+        6.449999999999999
+      ],
+      "facing": [
+        -0.5923930798157544,
+        -0.3303730637434016,
+        -0.734795262463772
+      ],
+      "target": [
+        0,
+        1.25,
+        0
+      ],
+      "revision": 7,
+      "history": 7,
+      "count": 7,
+      "sel": "corner/柜台",
+      "board": true,
+      "records": "5047cca4c53dc8ef12524e3d2eb4c54d27c016e4ff9c574aa421161fdb2ef63a",
+      "six": [
+        "a8285cb6159e01892934afa84a55acfbed614f69b85281468651aa5f9c4cd0b5",
+        "55ca92e1a375517f29f73bd587951627ad19c845178b2a9a7bbd6eab3ffa1f6d",
+        "63688bc0eab40525a9228a94a3bfaa78da99a741364435406bc7ea8824aaed6b",
+        "b63a9e57abf52ba900e2f881957a0e32c00f089a1d06ba68859c9bf4abbea5cb",
+        "25856f95fcbccc2304cffc513645f6fccee7d9ef392b43c6f63acc821eded789",
+        "3766ca9934fce31d7ea39cc580f8e50e513c4f0a03acea5f3075bda694c567da"
+      ],
+      "status": "WASD 移动视角（可同时拖绘） · 选择构件开始建造 · 点选已有构件可调整。",
+      "gesture": {
+        "active": false,
+        "visible": false,
+        "samples": 0,
+        "points": [],
+        "segmentCount": 0,
+        "newChildren": 0,
+        "totalChildren": 0,
+        "triangles": 0,
+        "host": null,
+        "code": null,
+        "previewStale": false,
+        "captured": false
+      },
+      "gl": 0,
+      "links": [
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "gpu": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)"
+    },
+    "first": {
+      "view": {
+        "active": true,
+        "edit": false,
+        "locked": false,
+        "canEdit": false,
+        "observing": false
+      },
+      "blurCount": 0,
+      "buttonEvent": [
+        "mouseup",
+        "view-mode",
+        0,
+        0,
+        142,
+        99,
+        0,
+        0
+      ],
+      "ghost": null,
+      "camera": [
+        2.6,
+        1.8,
+        4.45
+      ],
+      "facing": [
+        -0.35748235328660716,
+        -0.2667314366888311,
+        -0.8950199482528763
+      ],
+      "target": [
+        2.242517646713393,
+        1.533268563311169,
+        3.554980051747124
+      ],
+      "revision": 7,
+      "history": 7,
+      "count": 7,
+      "sel": "corner/柜台",
+      "board": true,
+      "records": "5047cca4c53dc8ef12524e3d2eb4c54d27c016e4ff9c574aa421161fdb2ef63a",
+      "six": [
+        "a8285cb6159e01892934afa84a55acfbed614f69b85281468651aa5f9c4cd0b5",
+        "55ca92e1a375517f29f73bd587951627ad19c845178b2a9a7bbd6eab3ffa1f6d",
+        "63688bc0eab40525a9228a94a3bfaa78da99a741364435406bc7ea8824aaed6b",
+        "b63a9e57abf52ba900e2f881957a0e32c00f089a1d06ba68859c9bf4abbea5cb",
+        "25856f95fcbccc2304cffc513645f6fccee7d9ef392b43c6f63acc821eded789",
+        "3766ca9934fce31d7ea39cc580f8e50e513c4f0a03acea5f3075bda694c567da"
+      ],
+      "status": "WASD 移动视角（可同时拖绘） · 选择构件开始建造 · 点选已有构件可调整。",
+      "gesture": {
+        "active": false,
+        "visible": false,
+        "samples": 0,
+        "points": [],
+        "segmentCount": 0,
+        "newChildren": 0,
+        "totalChildren": 0,
+        "triangles": 0,
+        "host": null,
+        "code": null,
+        "previewStale": false,
+        "captured": false
+      },
+      "gl": 0,
+      "links": [
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "gpu": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)"
+    },
+    "locked": {
+      "view": {
+        "active": true,
+        "edit": false,
+        "locked": true,
+        "canEdit": false,
+        "observing": false
+      },
+      "blurCount": 0,
+      "buttonEvent": [
+        "pointermove",
+        "CANVAS",
+        -1,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "ghost": null,
+      "camera": [
+        2.6,
+        1.8,
+        4.45
+      ],
+      "facing": [
+        -0.35748235328660716,
+        -0.2667314366888311,
+        -0.8950199482528763
+      ],
+      "target": [
+        2.242517646713393,
+        1.533268563311169,
+        3.554980051747124
+      ],
+      "revision": 7,
+      "history": 7,
+      "count": 7,
+      "sel": "corner/柜台",
+      "board": true,
+      "records": "5047cca4c53dc8ef12524e3d2eb4c54d27c016e4ff9c574aa421161fdb2ef63a",
+      "six": [
+        "a8285cb6159e01892934afa84a55acfbed614f69b85281468651aa5f9c4cd0b5",
+        "55ca92e1a375517f29f73bd587951627ad19c845178b2a9a7bbd6eab3ffa1f6d",
+        "63688bc0eab40525a9228a94a3bfaa78da99a741364435406bc7ea8824aaed6b",
+        "b63a9e57abf52ba900e2f881957a0e32c00f089a1d06ba68859c9bf4abbea5cb",
+        "25856f95fcbccc2304cffc513645f6fccee7d9ef392b43c6f63acc821eded789",
+        "3766ca9934fce31d7ea39cc580f8e50e513c4f0a03acea5f3075bda694c567da"
+      ],
+      "status": "WASD 移动视角（可同时拖绘） · 选择构件开始建造 · 点选已有构件可调整。",
+      "gesture": {
+        "active": false,
+        "visible": false,
+        "samples": 0,
+        "points": [],
+        "segmentCount": 0,
+        "newChildren": 0,
+        "totalChildren": 0,
+        "triangles": 0,
+        "host": null,
+        "code": null,
+        "previewStale": false,
+        "captured": false
+      },
+      "gl": 0,
+      "links": [
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "gpu": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)"
+    },
+    "turned": {
+      "view": {
+        "active": true,
+        "edit": false,
+        "locked": true,
+        "canEdit": false,
+        "observing": false
+      },
+      "blurCount": 0,
+      "buttonEvent": [
+        "pointermove",
+        "CANVAS",
+        -1,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "ghost": null,
+      "camera": [
+        2.6,
+        1.8,
+        4.45
+      ],
+      "facing": [
+        -0.36843644970572076,
+        -0.11553771881219427,
+        -0.9224454553305134
+      ],
+      "target": [
+        2.2315635502942794,
+        1.6844622811878058,
+        3.5275545446694867
+      ],
+      "revision": 7,
+      "history": 7,
+      "count": 7,
+      "sel": "corner/柜台",
+      "board": true,
+      "records": "5047cca4c53dc8ef12524e3d2eb4c54d27c016e4ff9c574aa421161fdb2ef63a",
+      "six": [
+        "a8285cb6159e01892934afa84a55acfbed614f69b85281468651aa5f9c4cd0b5",
+        "55ca92e1a375517f29f73bd587951627ad19c845178b2a9a7bbd6eab3ffa1f6d",
+        "63688bc0eab40525a9228a94a3bfaa78da99a741364435406bc7ea8824aaed6b",
+        "b63a9e57abf52ba900e2f881957a0e32c00f089a1d06ba68859c9bf4abbea5cb",
+        "25856f95fcbccc2304cffc513645f6fccee7d9ef392b43c6f63acc821eded789",
+        "3766ca9934fce31d7ea39cc580f8e50e513c4f0a03acea5f3075bda694c567da"
+      ],
+      "status": "WASD 移动视角（可同时拖绘） · 选择构件开始建造 · 点选已有构件可调整。",
+      "gesture": {
+        "active": false,
+        "visible": false,
+        "samples": 0,
+        "points": [],
+        "segmentCount": 0,
+        "newChildren": 0,
+        "totalChildren": 0,
+        "triangles": 0,
+        "host": null,
+        "code": null,
+        "previewStale": false,
+        "captured": false
+      },
+      "gl": 0,
+      "links": [
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "gpu": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)"
+    },
+    "tabUnlocked": {
+      "view": {
+        "active": true,
+        "edit": true,
+        "locked": false,
+        "canEdit": true,
+        "observing": false
+      },
+      "blurCount": 0,
+      "buttonEvent": [
+        "pointermove",
+        "CANVAS",
+        -1,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "ghost": null,
+      "camera": [
+        2.6,
+        1.8,
+        4.45
+      ],
+      "facing": [
+        -0.36843644970572076,
+        -0.11553771881219427,
+        -0.9224454553305134
+      ],
+      "target": [
+        2.2315635502942794,
+        1.6844622811878058,
+        3.5275545446694867
+      ],
+      "revision": 7,
+      "history": 7,
+      "count": 7,
+      "sel": "corner/柜台",
+      "board": true,
+      "records": "5047cca4c53dc8ef12524e3d2eb4c54d27c016e4ff9c574aa421161fdb2ef63a",
+      "six": [
+        "a8285cb6159e01892934afa84a55acfbed614f69b85281468651aa5f9c4cd0b5",
+        "55ca92e1a375517f29f73bd587951627ad19c845178b2a9a7bbd6eab3ffa1f6d",
+        "63688bc0eab40525a9228a94a3bfaa78da99a741364435406bc7ea8824aaed6b",
+        "b63a9e57abf52ba900e2f881957a0e32c00f089a1d06ba68859c9bf4abbea5cb",
+        "25856f95fcbccc2304cffc513645f6fccee7d9ef392b43c6f63acc821eded789",
+        "3766ca9934fce31d7ea39cc580f8e50e513c4f0a03acea5f3075bda694c567da"
+      ],
+      "status": "WASD 移动视角（可同时拖绘） · 选择构件开始建造 · 点选已有构件可调整。",
+      "gesture": {
+        "active": false,
+        "visible": false,
+        "samples": 0,
+        "points": [],
+        "segmentCount": 0,
+        "newChildren": 0,
+        "totalChildren": 0,
+        "triangles": 0,
+        "host": null,
+        "code": null,
+        "previewStale": false,
+        "captured": false
+      },
+      "gl": 0,
+      "links": [
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "gpu": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)"
+    }
+  },
+  "lockedMotionObserved": true,
+  "complete": true,
+  "inputs": [
+    [
+      "pointerdown",
+      "view-mode",
+      0,
+      1,
+      null,
+      true
+    ],
+    [
+      "mousedown",
+      "view-mode",
+      0,
+      1,
+      null,
+      true
+    ],
+    [
+      "pointerup",
+      "view-mode",
+      0,
+      0,
+      null,
+      true
+    ],
+    [
+      "mouseup",
+      "view-mode",
+      0,
+      0,
+      null,
+      true
+    ],
+    [
+      "pointerdown",
+      "fps-lock",
+      0,
+      1,
+      null,
+      true
+    ],
+    [
+      "mousedown",
+      "fps-lock",
+      0,
+      1,
+      null,
+      true
+    ],
+    [
+      "blur",
+      "view-mode",
+      null,
+      null,
+      null,
+      true
+    ],
+    [
+      "pointerup",
+      "fps-lock",
+      0,
+      0,
+      null,
+      true
+    ],
+    [
+      "mouseup",
+      "fps-lock",
+      0,
+      0,
+      null,
+      true
+    ],
+    [
+      "pointerlockchange",
+      null,
+      null,
+      null,
+      null,
+      true
+    ],
+    [
+      "blur",
+      "fps-lock",
+      null,
+      null,
+      null,
+      true
+    ],
+    [
+      "keyup",
+      "BODY",
+      null,
+      null,
+      "Tab",
+      true
+    ],
+    [
+      "pointerlockchange",
+      null,
+      null,
+      null,
+      null,
+      true
+    ]
+  ],
+  "rawInput": [
+    [
+      "pointermove",
+      "view-mode",
+      -1,
+      0,
+      142,
+      99,
+      142,
+      99
+    ],
+    [
+      "mousemove",
+      "view-mode",
+      0,
+      0,
+      142,
+      99,
+      142,
+      99
+    ],
+    [
+      "mousedown",
+      "view-mode",
+      0,
+      1,
+      142,
+      99,
+      0,
+      0
+    ],
+    [
+      "pointerup",
+      "view-mode",
+      0,
+      0,
+      142,
+      99,
+      0,
+      0
+    ],
+    [
+      "mouseup",
+      "view-mode",
+      0,
+      0,
+      142,
+      99,
+      0,
+      0
+    ],
+    [
+      "pointermove",
+      "fps-lock",
+      -1,
+      0,
+      195.63999938964844,
+      148,
+      53,
+      49
+    ],
+    [
+      "mousemove",
+      "fps-lock",
+      0,
+      0,
+      195,
+      148,
+      53,
+      49
+    ],
+    [
+      "mousedown",
+      "fps-lock",
+      0,
+      1,
+      195,
+      148,
+      0,
+      0
+    ],
+    [
+      "pointerup",
+      "fps-lock",
+      0,
+      0,
+      195.63999938964844,
+      148,
+      0,
+      0
+    ],
+    [
+      "mouseup",
+      "fps-lock",
+      0,
+      0,
+      195,
+      148,
+      0,
+      0
+    ],
+    [
+      "pointermove",
+      "CANVAS",
+      -1,
+      0,
+      0,
+      0,
+      -195,
+      -148
+    ],
+    [
+      "mousemove",
+      "CANVAS",
+      0,
+      0,
+      0,
+      0,
+      -195,
+      -148
+    ],
+    [
+      "pointermove",
+      "CANVAS",
+      -1,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    [
+      "mousemove",
+      "CANVAS",
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    [
+      "pointermove",
+      "CANVAS",
+      -1,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    [
+      "mousemove",
+      "CANVAS",
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    [
+      "pointermove",
+      "CANVAS",
+      -1,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    [
+      "mousemove",
+      "CANVAS",
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    [
+      "pointermove",
+      "CANVAS",
+      -1,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    [
+      "mousemove",
+      "CANVAS",
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    [
+      "pointermove",
+      "CANVAS",
+      -1,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    [
+      "mousemove",
+      "CANVAS",
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    [
+      "pointermove",
+      "CANVAS",
+      -1,
+      0,
+      0,
+      0,
+      720,
+      435
+    ],
+    [
+      "mousemove",
+      "CANVAS",
+      0,
+      0,
+      0,
+      0,
+      720,
+      435
+    ],
+    [
+      "pointermove",
+      "CANVAS",
+      -1,
+      0,
+      0,
+      0,
+      -720,
+      -435
+    ],
+    [
+      "mousemove",
+      "CANVAS",
+      0,
+      0,
+      0,
+      0,
+      -720,
+      -435
+    ],
+    [
+      "pointermove",
+      "CANVAS",
+      -1,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    [
+      "mousemove",
+      "CANVAS",
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    [
+      "pointermove",
+      "CANVAS",
+      -1,
+      0,
+      0,
+      0,
+      735,
+      441
+    ],
+    [
+      "mousemove",
+      "CANVAS",
+      0,
+      0,
+      0,
+      0,
+      735,
+      441
+    ],
+    [
+      "pointermove",
+      "CANVAS",
+      -1,
+      0,
+      0,
+      0,
+      -735,
+      -441
+    ],
+    [
+      "mousemove",
+      "CANVAS",
+      0,
+      0,
+      0,
+      0,
+      -735,
+      -441
+    ],
+    [
+      "pointermove",
+      "CANVAS",
+      -1,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    [
+      "mousemove",
+      "CANVAS",
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    [
+      "pointermove",
+      "CANVAS",
+      -1,
+      0,
+      0,
+      0,
+      750,
+      448
+    ],
+    [
+      "mousemove",
+      "CANVAS",
+      0,
+      0,
+      0,
+      0,
+      750,
+      448
+    ],
+    [
+      "pointermove",
+      "CANVAS",
+      -1,
+      0,
+      0,
+      0,
+      -750,
+      -448
+    ],
+    [
+      "mousemove",
+      "CANVAS",
+      0,
+      0,
+      0,
+      0,
+      -750,
+      -448
+    ],
+    [
+      "pointermove",
+      "CANVAS",
+      -1,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    [
+      "mousemove",
+      "CANVAS",
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    [
+      "pointermove",
+      "CANVAS",
+      -1,
+      0,
+      0,
+      0,
+      765,
+      455
+    ],
+    [
+      "mousemove",
+      "CANVAS",
+      0,
+      0,
+      0,
+      0,
+      765,
+      455
+    ],
+    [
+      "pointermove",
+      "CANVAS",
+      -1,
+      0,
+      0,
+      0,
+      -765,
+      -455
+    ],
+    [
+      "mousemove",
+      "CANVAS",
+      0,
+      0,
+      0,
+      0,
+      -765,
+      -455
+    ],
+    [
+      "pointermove",
+      "CANVAS",
+      -1,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    [
+      "mousemove",
+      "CANVAS",
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    [
+      "pointermove",
+      "CANVAS",
+      -1,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    [
+      "mousemove",
+      "CANVAS",
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    [
+      "pointermove",
+      "CANVAS",
+      -1,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    [
+      "mousemove",
+      "CANVAS",
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    [
+      "pointermove",
+      "CANVAS",
+      -1,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    [
+      "mousemove",
+      "CANVAS",
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    [
+      "pointermove",
+      "CANVAS",
+      -1,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    [
+      "mousemove",
+      "CANVAS",
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    [
+      "pointermove",
+      "CANVAS",
+      -1,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    [
+      "mousemove",
+      "CANVAS",
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ]
+  ]
+}

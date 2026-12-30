@@ -1,0 +1,744 @@
+diff --git a/tools/creative_corner/app.mjs b/tools/creative_corner/app.mjs
+index ff305fd625ffad0059ded2d2e5f6c0c32202c575..a0564d89663ff1a00954cd7e245e3abefdc0c409 100644
+--- a/tools/creative_corner/app.mjs
++++ b/tools/creative_corner/app.mjs
+@@ -1,6 +1,7 @@
+ import * as T from 'three';
+ import {exportBoardState,importBoardState,MAX_PACKET_BYTES} from './scene_persistence_adapter.mjs';
+ import {bindCameraKeyboard} from './camera_keyboard.mjs';
++import {bindFirstPerson} from './first_person.mjs';
+ import {bindStrokeInput} from './stroke_input.mjs';
+ import {bindSelectedMove} from './selected_move.mjs';
+ import {clampControlsSlot,emptyBoardUiState,canRemoveSelected,removeSelectedPart,resolveSelectionAfterUndo,shouldIgnoreDeleteKey} from './edit_actions.mjs';
+@@ -236,7 +237,7 @@ function rotationUi(){
+   $('draw-path').setAttribute('aria-pressed',String(pathMode));
+   $('path-size').hidden=!pathMode;
+   $('rotate').hidden=$('tilt').hidden=pathMode;
+-  $('camera-tool').hidden=!placing||pathMode;$('camera-tool').setAttribute('aria-pressed',String(cameraMode));
++  $('camera-tool').hidden=!placing||pathMode||document.body.dataset.view?.startsWith('first');$('camera-tool').setAttribute('aria-pressed',String(cameraMode));
+   $('camera-tool').querySelector('small').textContent=cameraMode?'回建造':'转视角';
+   if(rotationOpen){const angle=placing?blueprintRotation(rotationKind):rotationDraft?partRotation(rotationDraft.part,rotationKind):rotationOriginal;
+     $('rotation-kind-label').textContent=rotationKind==='tilt'?'局部纵面倾斜':'水平旋转';$('tilt-limit-note').hidden=rotationKind!=='tilt';
+@@ -394,7 +395,7 @@ function updateHandles(){
+   if($('selected-move'))$('selected-move').disabled=!hasSel||!!(rotationOpen||resizing||selectedGesture);
+   if($('remove-selected')){$('remove-selected').hidden=placing;$('remove-selected').disabled=!hasSel||!!(rotationOpen||resizing||selectedGesture);}
+   if($('selected-remove'))$('selected-remove').disabled=!hasSel||!!(rotationOpen||resizing||selectedGesture);
+-  const visible=!placing&&!move.enabled&&board.has(selected);
++  const visible=document.body.dataset.view!=='first-look'&&!placing&&!move.enabled&&board.has(selected);
+   controlsBox.hidden=!visible;leaders.style.display=visible?'':'none';
+   for(const el of handleEls)el.hidden=!visible;
+   if(!visible){selectedLayout=null;$('measure').hidden=true;return;}
+@@ -402,7 +403,7 @@ function updateHandles(){
+   const frame=manualTiltFrame(part),center=projection(frameVector(frame.center)),top=projection(frameVector(frame.topCenter));
+   const fallback=[innerWidth/2,Math.max(100,innerHeight*.32)];
+   const c=center?[center.x,center.y]:fallback,t=top?[top.x,top.y]:c;
+-  const fixed=['tools','menu','advanced','touch-actions','rotation-panel','preview-size-panel'].map(visibleRect).filter(Boolean);
++  const fixed=['tools','menu','advanced','touch-actions','rotation-panel','preview-size-panel','fps-ui'].map(visibleRect).filter(Boolean);
+   fixed.push({left:0,right:innerWidth,top:$('tools').getBoundingClientRect().top-86,bottom:innerHeight});
+   const optional=['title','selection'].map(visibleRect).filter(Boolean);
+   const size=buttonFootprint(controlsBox);
+@@ -533,7 +534,7 @@ function updateGhostTools(){
+   const base=projection(frameVector(frame.lowestCenter)),top=projection(frameVector(frame.topCenter));
+   if(!base||!top){ui.hidden=true;ghostToolPosition=null;return;}
+   const width=ui.offsetWidth,height=ui.offsetHeight,hw=width/2,hh=height/2;
+-  const fixed=['tools','touch-actions','rotation-panel','menu','advanced'].map(id=>$(id)).filter(el=>!el.hidden&&el.offsetWidth).map(el=>el.getBoundingClientRect());
++  const fixed=['tools','touch-actions','rotation-panel','menu','advanced','fps-ui'].map(id=>$(id)).filter(el=>!el.hidden&&el.offsetWidth).map(el=>el.getBoundingClientRect());
+   const mid={x:(base.x+top.x)/2,y:(base.y+top.y)/2};
+   const options=[[base.x+hw+14,base.y-hh-5],[base.x-hw-14,base.y-hh-5],[top.x+hw+14,top.y-hh-6],[top.x-hw-14,top.y-hh-6],[top.x,top.y-hh-18],[mid.x+hw+15,mid.y],[mid.x-hw-15,mid.y],[base.x,base.y+hh+16]];
+   const pos=options.find(([px,py])=>px-hw>=5&&px+hw<=innerWidth-5&&py-hh>=5&&py+hh<=innerHeight-5&&!fixed.some(r=>px+hw>r.left-5&&px-hw<r.right+5&&py+hh>r.top-5&&py-hh<r.bottom+5));
+@@ -1093,10 +1094,11 @@ on($('district'),'submit',event=>{
+   catch { tell('无法生成该街区，请换一个种子。',true); }
+   sync();
+ });
+-on($('street'),'click',()=>{cancel(); view(true); tell('街面观察 · 拖动旋转');});
+-on($('home'),'click',()=>{cancel(); view(); tell('');});
++on($('street'),'click',()=>{if(firstPerson.state().active)firstPerson.toggle();cancel(); view(true); tell('街面观察 · 拖动旋转');});
++on($('home'),'click',()=>{if(firstPerson.state().active)firstPerson.toggle();cancel(); view(); tell('');});
+ on($('select-mode'),'click',()=>{cancel();tell('');draw();});
+ function chooseBlueprint(item){
++  firstPerson.enterEdit();
+   if(pathMode)cancel();
+   move.cancel();
+   if (placing && blueprint.id===item.id) { cancel(); tell('已取消放置'); draw(); return; }
+@@ -1117,7 +1119,7 @@ function chooseBlueprint(item){
+ mountCatalog($('catalog'),chooseBlueprint,on);
+ function mouseOnCanvas(e){
+   const r=canvas.getBoundingClientRect();
+-  return e && e.clientX>=r.left && e.clientX<r.right &&
++  return firstPerson.canEdit() && e && e.clientX>=r.left && e.clientX<r.right &&
+     e.clientY>=r.top && e.clientY<r.bottom &&
+     document.elementFromPoint(e.clientX,e.clientY)===canvas;
+ }
+@@ -1308,6 +1310,7 @@ on($('rotation-angle'),'input',e=>rotatePreview(Number(e.target.value)));
+ on($('rotate-minus'),'click',()=>rotatePreview(Number($('rotation-angle').value)-15));
+ on($('rotate-plus'),'click',()=>rotatePreview(Number($('rotation-angle').value)+15));
+ function toggleCameraMode(){
++  if(firstPerson.state().active){tell('第一人称下按住右键观察，或按 Tab 切换');return;}
+   if(!placing||directRotation||directSize)return;
+   if(sizePanelState)closeSizePanel(sizePanelState.valid);
+   if(rotationOpen)closeRotation(true);
+@@ -1360,7 +1363,7 @@ const stroke=bindStrokeInput({
+   on,canvas,camera,controls,board,marker,previewGood,previewBad,hit,surfaceFromHit,
+   mouseOnCanvas,rayAt,ray,clearPlacement,draw,tell,sound,legacyUV:()=>legacyManualUv,
+   enabled:()=>pathMode,
+-  ready:()=>!closed&&placing&&!rotationOpen&&!resizing&&!move.enabled&&
++  ready:()=>firstPerson.canEdit()&&!closed&&placing&&!rotationOpen&&!resizing&&!move.enabled&&
+     board.revision===revision&&board.historyHead===head&&manual.geometry===baked.geometry,
+   options:()=>({
+     idPrefix:board.hostScope+'/连绘 '+(board.revision+1),role:blueprintRole,construction:blueprintConstruction,
+@@ -1380,6 +1383,7 @@ const stroke=bindStrokeInput({
+ });
+ export function getGesturePreview(){return stroke.read();}
+ on($('draw-path'),'click',()=>{
++  firstPerson.enterEdit();
+   const wasDrawing=pathMode;
+   cancel();
+   if(wasDrawing){draw();tell('已退出连绘');return;}
+@@ -1512,15 +1516,40 @@ on(window,'keydown',e=>{
+   if (!shouldIgnoreDeleteKey(e)) {e.preventDefault();removeSelected();}
+ });
+ on(window,'blur',()=>{cancel(); tell(''); draw();});
++function navigationAvailable(){
++  return !closed&&!resizing&&!rotationOpen&&!selectedGesture&&
++    !directRotation&&!directSize&&!sizePanelState&&touchId===null&&!move.enabled&&
++    !adoptedSuggestion&&!$('menu').open&&!$('advanced').open;
++}
++const firstPerson=bindFirstPerson({
++  on,canvas,camera,controls,floorY,extent:4.62,canNavigate:navigationAvailable,
++  ui:{toggle:$('view-mode'),tools:$('fps-tools'),edit:$('fps-edit'),lock:$('fps-lock'),hint:$('fps-hint'),walk:$('fps-walk')},
++  onReset(){cancel();},
++  onChange(reason,e,observing){
++    if(reason==='abort'){stroke.cancel();pointer=null;draw();return;}
++    pointer=null;
++    if(observing){
++      stroke.observe();
++      draw();
++    }else if(stroke.read().active && (reason==='resume'||reason==='walk')){
++      stroke.pan(reason==='resume'?e:undefined,true);
++      draw();
++    }else{
++      if(reason==='mode')rotationUi();
++      if(reason==='resume'&&e)updateHover(e);
++      if(placing&&!pathMode)refreshPlacement();
++      draw();
++    }
++  }
++});
++export function getFirstPersonState(){return firstPerson.state();}
+ function viewChanged(){if(stroke.read().active)return;if(placing&&!cameraMode){refreshPlacement();}draw();}
+ controls.addEventListener('change',viewChanged);
+ const cameraKeyboard=bindCameraKeyboard({on,win:window,doc:document,camera,controls,
+   pointerNavigation:e=>e.pointerType==='mouse'&&e.target===canvas&&
+     (e.button===0||e.button===2)&&!resizing&&!move.enabled&&!rotationOpen,
+   onPan:()=>{pointer=null;stroke.pan();},
+-  canNavigate:()=>!closed&&!resizing&&!rotationOpen&&!selectedGesture&&
+-    !directRotation&&!directSize&&!sizePanelState&&touchId===null&&!move.enabled&&
+-    !adoptedSuggestion&&!$('menu').open&&!$('advanced').open
++  canNavigate:()=>!firstPerson.state().active&&navigationAvailable()
+ });
+ export function getCameraTarget(){return controls.target.toArray();}
+ // Window resize precedes the expensive WebGL resize/render in some mobile
+@@ -1541,7 +1570,7 @@ const observer=new ResizeObserver(size);
+ observer.observe(canvas);
+ export function close() {
+   if (closed) return;
+-  cameraKeyboard.close();
++  cameraKeyboard.close();firstPerson.reset();
+   stroke.cancel();
+   move.close();
+   stopDirectSize(false);closeSizePanel(false);stopDirectRotation(false);closeRotation(false);finishAppearance();
+diff --git a/tools/creative_corner/first_person.mjs b/tools/creative_corner/first_person.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..46a4797348a865b8f4e15e5f5607e200decbdef9
+--- /dev/null
++++ b/tools/creative_corner/first_person.mjs
+@@ -0,0 +1,294 @@
++import { Euler, Vector3 } from 'three';
++import { cameraPanDelta, CAMERA_SPEED_MPS } from './camera_keyboard.mjs';
++
++const WALK_SPEED = 3.6;
++const EYE_HEIGHT = 1.62;
++const LOOK_SENSITIVITY = .003;
++const PITCH_LIMIT = Math.PI / 2 - .09;
++const WALK_KEYS = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD']);
++const textEntry = target => target?.closest?.('input,select,textarea,[contenteditable],[role="textbox"]');
++
++export function bindFirstPerson({
++  on, canvas, camera, controls, ui, floorY, extent, canNavigate, onChange, onReset,
++}) {
++  const keys = new Set();
++  const touchKeys = new Map();
++  const aim = new Euler(0, 0, 0, 'YXZ');
++  const forward = new Vector3();
++  const limit = v => Math.max(-extent, Math.min(extent, v));
++  let orbit = null;
++  let edit = false;
++  let look = null;
++  let frame = 0;
++  let time = 0;
++  let lockRequest = 0;
++  let lockPending = false;
++  let locked = false;
++  let firstLockedMove = false;
++  const isLocked = () => document.pointerLockElement === canvas;
++  const canEdit = () => !orbit || (edit && !isLocked() && !lockPending);
++  const allowsMovement = () => orbit && !document.hidden && canNavigate() && !textEntry(document.activeElement);
++
++  function renderUi() {
++    document.body.dataset.view = orbit ? (edit ? 'first-edit' : 'first-look') : 'orbit';
++    ui.toggle.textContent = orbit ? '鸟瞰' : '第一人称';
++    ui.toggle.setAttribute('aria-pressed', String(!!orbit));
++    ui.tools.hidden = !orbit;
++    ui.edit.textContent = edit ? '观察' : '建造';
++    ui.edit.setAttribute('aria-pressed', String(edit));
++    ui.lock.hidden = edit;
++    ui.lock.textContent = isLocked() ? '释放鼠标' : '锁定鼠标';
++    ui.hint.textContent = edit
++      ? 'WASD 移动 · 左键建造 · 右键观察 · Tab 切换'
++      : isLocked() ? 'WASD 移动 · 鼠标转头 · Tab 建造'
++      : 'WASD 移动 · 拖动画面转头 · Tab 建造';
++  }
++  function clearKeys() {
++    keys.clear();
++    touchKeys.clear();
++    cancelAnimationFrame(frame);
++    frame = 0;
++  }
++  function unlock() {
++    lockRequest++;
++    if (isLocked()) document.exitPointerLock();
++  }
++  function reset() {
++    clearKeys();
++    look = null;
++    unlock();
++  }
++  function orient() {
++    camera.quaternion.setFromEuler(aim);
++    camera.getWorldDirection(forward);
++    controls.target.copy(camera.position).add(forward);
++    camera.updateMatrixWorld();
++  }
++  function refreshCamera(reason, event) {
++    orient();
++    onChange(reason, event, !!look?.temporary);
++  }
++  function tick(now) {
++    frame = 0;
++    if (!allowsMovement()) return clearKeys();
++    const held = new Set([...keys, ...touchKeys.values()]);
++    if (!held.size) return;
++    const [x, z] = cameraPanDelta(held, camera.position, controls.target, (now - time) / 1000);
++    time = now;
++    const nextX = limit(camera.position.x + x * WALK_SPEED / CAMERA_SPEED_MPS);
++    const nextZ = limit(camera.position.z + z * WALK_SPEED / CAMERA_SPEED_MPS);
++    if (nextX !== camera.position.x || nextZ !== camera.position.z) {
++      camera.position.set(nextX, floorY + EYE_HEIGHT, nextZ);
++      refreshCamera('walk');
++    }
++    if (keys.size || touchKeys.size) frame = requestAnimationFrame(tick);
++  }
++  function scheduleWalk() {
++    if (frame) return;
++    time = performance.now();
++    frame = requestAnimationFrame(tick);
++  }
++  function toggle() {
++    onReset();
++    reset();
++    edit = false;
++    if (orbit) {
++      const saved = orbit;
++      orbit = null;
++      camera.position.copy(saved.position);
++      camera.quaternion.copy(saved.quaternion);
++      controls.target.copy(saved.target);
++      Object.assign(controls, saved.options);
++      camera.updateMatrixWorld();
++    } else {
++      orbit = {
++        position: camera.position.clone(), quaternion: camera.quaternion.clone(), target: controls.target.clone(),
++        options: {enableRotate: controls.enableRotate, enableZoom: controls.enableZoom, enablePan: controls.enablePan},
++      };
++      Object.assign(controls, {enableRotate:false, enableZoom:false, enablePan:false});
++      camera.position.set(2.6, floorY + EYE_HEIGHT, 4.45);
++      aim.set(-.27, .38, 0, 'YXZ');
++      orient();
++    }
++    renderUi();
++    onChange('mode');
++  }
++  function toggleEdit() {
++    if (!orbit) return;
++    onReset();
++    reset();
++    edit = !edit;
++    renderUi();
++    onChange('mode');
++  }
++  function consume(event) {
++    event.preventDefault();
++    event.stopImmediatePropagation();
++  }
++  on(ui.toggle, 'click', toggle);
++  on(ui.edit, 'click', toggleEdit);
++  on(ui.lock, 'click', async () => {
++    if (!orbit || edit || lockPending || !canvas.requestPointerLock) return;
++    if (isLocked()) return unlock();
++    const request = ++lockRequest;
++    lockPending = true;
++    try {
++      const pending = canvas.requestPointerLock();
++      if (pending) await pending;
++      // Legacy browsers report completion only through pointerlockchange/error.
++      if (isLocked() && request !== lockRequest) document.exitPointerLock();
++    } catch {
++      lockPending = false;
++      renderUi();
++      ui.hint.textContent = '可直接拖动画面转头 · Tab 建造';
++    }
++  });
++  on(document, 'pointerlockchange', () => {
++    const owned = isLocked();
++    lockPending = false;
++    if (owned && (!orbit || edit)) return unlock();
++    if (locked && !owned) {
++      clearKeys();
++      look = null;
++    }
++    firstLockedMove = owned && !locked;
++    locked = owned;
++    if (orbit) renderUi();
++  });
++  on(document, 'pointerlockerror', () => {
++    lockPending = false;
++    if (orbit && !edit) ui.hint.textContent = '可直接拖动画面转头 · Tab 建造';
++  });
++
++  on(window, 'keydown', e => {
++    if (!orbit || !e.isTrusted) return;
++    if (e.key === 'Escape') {
++      reset();
++      if (edit) onReset();
++      return;
++    }
++    if (e.key === 'Tab' && !e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey &&
++        !textEntry(e.target) && allowsMovement()) {
++      consume(e);
++      if (!e.repeat) toggleEdit();
++      return;
++    }
++    if (!WALK_KEYS.has(e.code) || !allowsMovement() || e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return;
++    consume(e);
++    if (e.repeat && !keys.has(e.code)) return;
++    keys.add(e.code);
++    scheduleWalk();
++  }, true);
++  on(window, 'keyup', e => keys.delete(e.code), true);
++  on(window, 'blur', reset);
++  on(window, 'pagehide', reset);
++  on(document, 'visibilitychange', () => { if (document.hidden) reset(); });
++  on(document, 'focusin', e => { if (textEntry(e.target)) clearKeys(); });
++
++  // Pointer Events report only the first pressed mouse button and the last
++  // release. Capture mousedown/up as well for right-over-left observation.
++  function startObservation(e) {
++    if (!orbit || !edit || e.target !== canvas || e.button !== 2 || !e.isTrusted || !canNavigate()) return;
++    consume(e);
++    if (look) return;
++    look = {temporary:true, x:e.clientX, y:e.clientY};
++    onChange('observe', e, true);
++  }
++  function finishObservation(e) {
++    look = null;
++    onChange('resume', e);
++  }
++  on(window, 'mousedown', startObservation, true);
++  on(window, 'mouseup', e => {
++    if (!look?.temporary || !e.isTrusted) return;
++    if (e.button === 0) {
++      consume(e);
++      onChange('abort');
++    } else if (e.button === 2) {
++      consume(e);
++      finishObservation(e);
++    }
++  }, true);
++
++  on(window, 'pointerdown', e => {
++    if (!orbit || !e.isTrusted || e.target !== canvas) return;
++    if (edit) {
++      if (!canEdit()) return consume(e);
++      return startObservation(e);
++    }
++    consume(e);
++    if (!e.isPrimary || (e.button !== 0 && e.button !== 2) || !canNavigate() || isLocked()) return;
++    look = {id:e.pointerId, x:e.clientX, y:e.clientY};
++  }, true);
++  function turn(dx, dy, e) {
++    if (!Number.isFinite(dx + dy) || (dx === 0 && dy === 0)) return;
++    aim.y = (aim.y - dx * LOOK_SENSITIVITY) % (2 * Math.PI);
++    aim.x = Math.max(-PITCH_LIMIT, Math.min(PITCH_LIMIT, aim.x - dy * LOOK_SENSITIVITY));
++    refreshCamera('look', e);
++  }
++  on(window, 'mousemove', e => {
++    if (!orbit || edit || !e.isTrusted || !isLocked()) return;
++    // Chromium can issue a recentering move immediately after acquisition.
++    if (firstLockedMove) { firstLockedMove = false; return; }
++    turn(e.movementX, e.movementY, e);
++  }, true);
++  on(window, 'pointermove', e => {
++    if (edit && e.isTrusted && e.pointerType === 'mouse' && e.button === 2) {
++      if (e.buttons & 2) startObservation(e);
++      else if (look?.temporary) {
++        consume(e);
++        finishObservation(e);
++        return;
++      }
++    }
++    const isLook = look?.temporary ? e.pointerType === 'mouse' : look?.id === e.pointerId;
++    if (!orbit || !e.isTrusted || !isLook || isLocked()) return;
++    consume(e);
++    if (!look.temporary && e.buttons === 0) { look = null; return; }
++    if (look.temporary && e.button === 0 && (e.buttons & 1) === 0) onChange('abort');
++    const dx = e.clientX - look.x;
++    const dy = e.clientY - look.y;
++    Object.assign(look, {x:e.clientX, y:e.clientY});
++    turn(dx, dy, e);
++  }, true);
++  on(window, 'pointerup', e => {
++    if (look?.temporary && e.pointerType === 'mouse') {
++      consume(e);
++      if (e.button === 2) finishObservation(e);
++      else if (e.button === 0) {
++        look = null;
++        onChange('abort');
++      }
++      return;
++    }
++    if (!orbit || edit || e.target !== canvas) return;
++    consume(e);
++    if (look?.id === e.pointerId) look = null;
++  }, true);
++  for (const type of ['pointercancel', 'lostpointercapture']) {
++    on(window, type, e => {
++      if (look?.temporary && e.pointerType === 'mouse' && type === 'lostpointercapture' && (e.buttons & 2)) return;
++      if (look?.id === e.pointerId || (look?.temporary && e.pointerType === 'mouse')) {
++        look = null;
++        onChange('abort');
++      }
++    }, true);
++  }
++  for (const button of ui.walk.querySelectorAll('button')) {
++    on(button, 'pointerdown', e => {
++      if (!allowsMovement() || !e.isTrusted || e.button !== 0) return;
++      consume(e);
++      try { button.setPointerCapture(e.pointerId); } catch { return; }
++      touchKeys.set(e.pointerId, button.dataset.key);
++      scheduleWalk();
++    });
++    for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
++      on(button, type, e => touchKeys.delete(e.pointerId));
++    }
++  }
++
++  return {
++    toggle, reset, canEdit, enterEdit(){if(orbit&&!edit)toggleEdit();},
++    state: () => ({active:!!orbit, edit, locked:isLocked(), canEdit:canEdit(), observing:!!look?.temporary}),
++  };
++}
+diff --git a/tools/creative_corner/first_person.test.mjs b/tools/creative_corner/first_person.test.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..dc70f39a5e7d40b80ad2dc8478f271d85fd739cb
+--- /dev/null
++++ b/tools/creative_corner/first_person.test.mjs
+@@ -0,0 +1,149 @@
++import { test } from 'node:test';
++import assert from 'node:assert/strict';
++import { PerspectiveCamera, Vector3 } from 'three';
++import { bindFirstPerson } from './first_person.mjs';
++
++function fixture(t) {
++  const events = new Map();
++  const queued = new Map();
++  let tickTime = performance.now(), sequence = 0;
++  const win = {}, doc = {body:{dataset:{}}, activeElement:null, hidden:false};
++  const canvas = {setPointerCapture(){}, requestPointerLock(){doc.pointerLockElement=canvas;}};
++  doc.exitPointerLock = () => {doc.pointerLockElement=null;};
++  const keys = ['window','document','requestAnimationFrame','cancelAnimationFrame'];
++  const globals = keys.map(key=>[key,Object.getOwnPropertyDescriptor(globalThis,key)]);
++  Object.assign(globalThis, {
++    window:win, document:doc,
++    requestAnimationFrame(fn){queued.set(++sequence,fn);return sequence;},
++    cancelAnimationFrame(id){queued.delete(id);},
++  });
++  t.after(()=>{
++    for(const [key,descriptor] of globals) {
++      if(descriptor)Object.defineProperty(globalThis,key,descriptor);
++      else delete globalThis[key];
++    }
++  });
++  const uiElement = () => ({setAttribute(){}});
++  const walkButtons = ['KeyW','KeyA','KeyS','KeyD'].map(key=>({dataset:{key},setPointerCapture(){}}));
++  const ui = {toggle:uiElement(),tools:uiElement(),edit:uiElement(),lock:uiElement(),
++    hint:uiElement(),walk:{querySelectorAll:()=>walkButtons}};
++  const original = [5.2,4.15,6.45];
++  const camera = new PerspectiveCamera(52,1.6,.04,200);
++  camera.position.fromArray(original);
++  camera.lookAt(0,1.25,0);
++  const controls = {target:new Vector3(0,1.25,0),enableRotate:true,enableZoom:true,enablePan:false};
++  const originalAim = camera.quaternion.toArray();
++  const observed = [];
++  let enabled = true, resets = 0;
++  function on(target,type,fn) {
++    if(!events.has(target))events.set(target,new Map());
++    const handlers=events.get(target);
++    if(!handlers.has(type))handlers.set(type,[]);
++    handlers.get(type).push(fn);
++  }
++  function emit(target,type,data={}) {
++    const event={isTrusted:true,isPrimary:true,button:0,buttons:1,pointerId:1,pointerType:'mouse',
++      clientX:100,clientY:100,target:canvas,preventDefault(){},stopImmediatePropagation(){},...data};
++    for(const fn of events.get(target)?.get(type)??[])fn(event);
++  }
++  const mode=bindFirstPerson({on,canvas,camera,controls,ui,floorY:.18,extent:4.62,
++    canNavigate:()=>enabled,onChange(...args){observed.push(args);},onReset(){resets++;}});
++  return {
++    camera, controls, canvas, win, doc, ui, walkButtons, mode, observed, original, originalAim,
++    resets:()=>resets, block:()=>{enabled=false;},
++    emit, tick(ms=60){tickTime=Math.max(tickTime,performance.now())+ms;for(const [id,fn] of [...queued]){queued.delete(id);fn(tickTime);}},
++    key(code,extra={}){emit(win,'keydown',{code,...extra});},
++    pos:()=>camera.position.toArray(), direction:()=>camera.getWorldDirection(new Vector3()).toArray(),
++  };
++}
++
++test('P1 same camera enters at eye height with orbit controls switched off', t=>{
++  const f=fixture(t);f.mode.toggle();assert.deepEqual(f.pos(),[2.6,1.8,4.45]);assert.equal(f.controls.enableRotate,false);
++});
++test('P2 bird view restores exact camera and control settings',t=>{
++  const f=fixture(t);f.mode.toggle();f.mode.toggle();
++  assert.deepEqual(f.pos(),f.original);assert.deepEqual(f.camera.quaternion.toArray(),f.originalAim);
++  assert.deepEqual([f.controls.enablePan,f.controls.enableRotate,f.controls.enableZoom],[false,true,true]);
++});
++test('P3 Tab mode change keeps camera position and aim',t=>{
++  const f=fixture(t);f.mode.toggle();const q=f.direction();f.key('Tab',{key:'Tab'});
++  assert.equal(f.mode.state().edit,true);assert.deepEqual(q,f.direction());
++});
++test('P4 W advances along horizontal heading',t=>{
++  const f=fixture(t);f.mode.toggle();f.key('KeyW');f.tick();assert.ok(f.pos()[2]<4.45);assert.equal(f.pos()[1],1.8);
++});
++test('P5 S moves backwards',t=>{
++  const f=fixture(t);f.mode.toggle();f.key('KeyS');f.tick();assert.ok(f.pos()[2]>4.45);
++});
++test('P6 A and D strafe in opposite directions',t=>{
++  const f=fixture(t);f.mode.toggle();f.key('KeyA');f.tick();assert.ok(f.pos()[0]<2.6);
++  f.emit(f.win,'keyup',{code:'KeyA'});const x=f.pos()[0];f.key('KeyD');f.tick();assert.ok(f.pos()[0]>x);
++});
++test('P7 touch button walks then releases',t=>{
++  const f=fixture(t);f.mode.toggle();const button=f.walkButtons[0];f.emit(button,'pointerdown',{pointerType:'touch'});f.tick();
++  const at=f.pos();assert.ok(at[2]<4.45);f.emit(button,'pointerup');f.tick();assert.deepEqual(f.pos(),at);
++});
++test('P8 nonlocked drag adjusts yaw and pitch',t=>{
++  const f=fixture(t);f.mode.toggle();const before=f.direction();f.emit(f.win,'pointerdown');
++  f.emit(f.win,'pointermove',{clientX:132,clientY:116});const after=f.direction();
++  assert.notEqual(before[0],after[0]);assert.notEqual(before[1],after[1]);
++});
++
++test('N1 orbit mode ignores first person keyboard controls',t=>{
++  const f=fixture(t);f.key('KeyW');f.tick();assert.deepEqual(f.pos(),f.original);
++});
++test('N2 synthetic movement input cannot walk',t=>{
++  const f=fixture(t);f.mode.toggle();const pos=f.pos();f.key('KeyW',{isTrusted:false});f.tick();assert.deepEqual(f.pos(),pos);
++});
++test('N3 text inputs keep focus and prevent camera movement',t=>{
++  const f=fixture(t);f.mode.toggle();const pos=f.pos();f.doc.activeElement={closest:()=>({})};
++  f.key('KeyW');f.key('Tab',{key:'Tab'});f.tick();
++  assert.deepEqual(f.pos(),pos);assert.equal(f.mode.state().edit,false);
++});
++test('N4 modified keyboard shortcuts do not walk',t=>{
++  const f=fixture(t);f.mode.toggle();const pos=f.pos();f.key('KeyW',{ctrlKey:true});f.key('KeyS',{metaKey:true});f.tick();assert.deepEqual(f.pos(),pos);
++});
++test('N5 release stops further movement',t=>{
++  const f=fixture(t);f.mode.toggle();f.key('KeyW');f.tick();f.emit(f.win,'keyup',{code:'KeyW'});const pos=f.pos();f.tick();assert.deepEqual(f.pos(),pos);
++});
++test('N6 blur clears held keys and ignores auto-repeat',t=>{
++  const f=fixture(t);f.mode.toggle();f.key('KeyW');f.tick();f.emit(f.win,'blur');const pos=f.pos();
++  f.key('KeyW',{repeat:true});f.tick();assert.deepEqual(f.pos(),pos);
++});
++test('N7 Escape stops walking before another frame',t=>{
++  const f=fixture(t);f.mode.toggle();f.key('KeyW');f.tick();f.key('Escape',{key:'Escape'});const pos=f.pos();f.tick();assert.deepEqual(f.pos(),pos);
++});
++test('N8 hidden document clears held direction',t=>{
++  const f=fixture(t);f.mode.toggle();f.key('KeyW');f.doc.hidden=true;f.emit(f.doc,'visibilitychange');
++  const pos=f.pos();f.tick();assert.deepEqual(f.pos(),pos);
++});
++test('N9 fixed walking area and eye height survive long moves',t=>{
++  const f=fixture(t);f.mode.toggle();f.key('KeyS');for(let i=0;i<100;i++)f.tick(200);
++  assert.equal(f.pos()[2],4.62);assert.equal(f.pos()[0],4.62);assert.equal(f.pos()[1],1.8);
++});
++test('N10 runaway pitch stops short of vertical',t=>{
++  const f=fixture(t);f.mode.toggle();f.emit(f.win,'pointerdown');
++  f.emit(f.win,'pointermove',{clientY:123456});
++  assert.ok(f.direction()[1]<-.99&&f.direction()[1]>-1);assert.equal(f.pos()[1],1.8);
++});
++test('N11 no camera movement while an inspector owns input',t=>{
++  const f=fixture(t);f.mode.toggle();f.key('KeyW');f.block();const pos=f.pos();f.tick();assert.deepEqual(f.pos(),pos);
++});
++test('N12 edit left drag belongs to existing construction handlers',t=>{
++  const f=fixture(t);f.mode.toggle();f.mode.enterEdit();const before=f.direction();
++  f.emit(f.win,'pointerdown');f.emit(f.win,'pointermove',{clientX:150});
++  assert.deepEqual(f.direction(),before);assert.equal(f.mode.state().observing,false);
++});
++
++test('N13 Tab waits for actual pointer lock release before enabling absolute coordinates',t=>{
++  const f=fixture(t);f.mode.toggle();
++  f.doc.pointerLockElement=f.canvas;
++  f.doc.exitPointerLock=()=>{}; // Completion arrives asynchronously.
++  f.emit(f.doc,'pointerlockchange');
++  f.key('Tab',{key:'Tab'});
++  assert.equal(f.mode.state().edit,true);
++  assert.equal(f.mode.canEdit(),false);
++  f.doc.pointerLockElement=null;
++  f.emit(f.doc,'pointerlockchange');
++  assert.equal(f.mode.canEdit(),true);
++});
+diff --git a/tools/creative_corner/index.html b/tools/creative_corner/index.html
+index 1d1fd4720e88b908ec4a5a220f962466a436fb96..5faa8e4097dd30df6ee9a9c47b65b95e6d347d59 100644
+--- a/tools/creative_corner/index.html
++++ b/tools/creative_corner/index.html
+@@ -173,6 +173,27 @@ footer,body:has(#material-note:not([hidden])) footer{bottom:calc(var(--dock,180p
+   #tools .label-tool svg{width:14px}
+   #tools .utility-row{gap:3px}
+ }
++
++#fps-ui{position:fixed;z-index:2;top:77px;left:103px;display:grid;justify-items:start;gap:5px;max-width:265px}
++#fps-ui button{min-width:44px;min-height:44px;padding:6px 10px}
++#fps-tools{display:grid;gap:5px;justify-items:start}
++#fps-ui [hidden]{display:none}
++#fps-hint{font-size:11px;background:var(--paper);border-radius:8px;padding:3px 7px;pointer-events:none}
++#fps-walk{display:none}
++body[data-view=first-look] canvas{cursor:grab!important}
++body:has(details[open]) #fps-ui{visibility:hidden}
++@media(pointer:coarse){
++  #fps-lock{display:none}
++  #fps-walk{display:grid;grid-template-columns:repeat(3,44px);gap:3px;touch-action:none}
++  #fps-walk button:first-child{grid-column:2}
++  #fps-walk button:nth-child(2){grid-column:1}
++  #fps-walk button{touch-action:none}
++  #fps-hint{display:none}
++}
++@media(max-width:560px){
++  #fps-ui{top:55px;left:auto;right:9px;justify-items:end;max-width:174px}
++  #fps-tools{justify-items:end}
++}
+ </style>
+ <script type="importmap">{"imports":{"three":"../../web/vendor/three/build/three.module.min.js"}}</script>
+ </head>
+@@ -190,6 +211,19 @@ footer,body:has(#material-note:not([hidden])) footer{bottom:calc(var(--dock,180p
+ <div class="lighting"><button id="sound" aria-pressed="false">声音：开启</button><button id="material-sound" aria-pressed="false">材质声音：关</button></div>
+ <small id="camera-keys-hint">WASD 移动视角（8米/秒，可同时拖绘） · 鼠标拖动旋转 · 滚轮缩放</small><button id="street">街面视角</button><button id="home">回到全景</button><p id="info"></p>
+ </div></details>
++<div id="fps-ui" aria-label="视角">
++<button id="view-mode" aria-pressed="false">第一人称</button>
++<div id="fps-tools" hidden>
++<div><button id="fps-edit" aria-pressed="false">建造</button> <button id="fps-lock">锁定鼠标</button></div>
++<div id="fps-walk" aria-label="第一人称移动">
++<button data-key="KeyW" aria-label="向前走">↑</button>
++<button data-key="KeyA" aria-label="向左走">←</button>
++<button data-key="KeyS" aria-label="向后走">↓</button>
++<button data-key="KeyD" aria-label="向右走">→</button>
++</div>
++<small id="fps-hint"></small>
++</div>
++</div>
+ <details id="advanced" name="inspector"><summary>精确尺寸</summary><div class="surface">
+ <label for="parts">选中构件 <span id="count"></span></label><select id="parts" aria-label="选中构件"></select>
+ <label for="surface-finish-select">表面工艺</label><select id="surface-finish-select" aria-label="表面工艺"></select>
+diff --git a/tools/creative_corner/stroke_input.mjs b/tools/creative_corner/stroke_input.mjs
+index e0e9c4ada3f2b839381da40f365820170ecc4aa7..43a9680cb928f261ce7e95219e4e8cace24979a1 100644
+--- a/tools/creative_corner/stroke_input.mjs
++++ b/tools/creative_corner/stroke_input.mjs
+@@ -134,8 +134,13 @@ export function bindStrokeInput({on,canvas,camera,controls,board,marker,previewG
+     e.stopImmediatePropagation();
+     const g=stroke,up=e.type==='pointerup';
+     if(!g||e.pointerId!==g.id)return;
+-    if(!e.isTrusted||!e.isPrimary||e.pointerType!==g.type||!canvas.hasPointerCapture(g.id)||!live(g)||
+-        (up?e.button!==0||e.buttons!==0:e.buttons!==1))return cancel();
++    if(g.observing){
++      if(up||!(e.buttons&1))cancel();
++      return;
++    }
++    if(!e.isTrusted||!e.isPrimary||e.pointerType!==g.type||!canvas.hasPointerCapture(g.id))return cancel();
++    if(!live(g))return cancel('构件或工作视图已变，拖绘取消');
++    if(up?e.button!==0||e.buttons!==0:e.buttons!==1)return cancel('按键状态已变，拖绘取消');
+     try{
+       if(!up)for(const point of e.getCoalescedEvents?.()??[])append(g,point);
+       append(g,e);
+@@ -153,21 +158,60 @@ export function bindStrokeInput({on,canvas,camera,controls,board,marker,previewG
+   on(canvas,'pointermove',sample,true);
+   on(canvas,'pointerup',sample,true);
+   for(const event of ['pointercancel','lostpointercapture']){
+-    on(canvas,event,e=>{if(stroke?.id===e.pointerId){e.stopImmediatePropagation();cancel();}},true);
++    on(canvas,event,e=>{
++      if(stroke?.id!==e.pointerId)return;
++      e.stopImmediatePropagation();
++      // Right-over-left observation can drop capture in Chromium. Resume may
++      // reacquire it only while the same trusted contact still holds left.
++      if(event==='lostpointercapture'&&e.isTrusted&&(e.buttons&1)){
++        if(stroke.observing)return;
++        if(stroke.recoverCapture){
++          stroke.recoverCapture=false;
++          try{
++            canvas.setPointerCapture(stroke.id);
++            if(canvas.hasPointerCapture(stroke.id))return;
++          }catch{}
++        }
++      }
++      cancel();
++    },true);
+   }
+   on(window,'resize',()=>cancel(),true);
+   on(window,'pagehide',()=>cancel());
+   on(document,'visibilitychange',()=>{if(document.hidden)cancel();});
+-  return {cancel,pan(){
++  return {cancel,observe(){
++    if(stroke){
++      stroke.observing=true;
++      stroke.view=signature();
++    }
++  },pan(cursor, defer=false){
+     const g=stroke;
+     if(!g)return false;
+-    // Only the authorized keyboard-camera translation may refresh this view
+-    // signature. The held screen cursor is reprojected onto its original plane.
++    if(g.observing){
++      if(!cursor?.isTrusted || !(cursor.buttons&1))return cancel();
++      try{
++        canvas.setPointerCapture(g.id);
++        if(!canvas.hasPointerCapture(g.id))return cancel();
++      }catch{return cancel();}
++      g.observing=false;
++      g.recoverCapture=true;
++    }
++    // The held screen cursor is reprojected onto its original plane after
++    // keyboard translation or a completed observation gesture.
+     g.view=signature();
+     if(!live(g)){cancel();return true;}
+-    try{append(g,g.cursor);}catch{cancel('镜头移动使画笔离开工作区，拖绘取消');return true;}
+-    if(frame)cancelAnimationFrame(frame);
+-    preview();
++    try{
++      if(cursor && !mouseOnCanvas(cursor))throw Error('OUTSIDE_CANVAS');
++      const point=cursor??g.cursor;
++      append(g,point);
++      if(cursor)g.cursor={clientX:cursor.clientX,clientY:cursor.clientY};
++    }catch{cancel('镜头移动使画笔离开工作区，拖绘取消');return true;}
++    if(defer){
++      if(!frame)frame=requestAnimationFrame(preview);
++    }else{
++      if(frame)cancelAnimationFrame(frame);
++      preview();
++    }
+     return true;
+   },read(){
+     const g=stroke,p=g?.plan;

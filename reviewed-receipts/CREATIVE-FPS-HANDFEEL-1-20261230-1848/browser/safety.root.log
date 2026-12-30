@@ -1,0 +1,14 @@
+P first-person on same scene and selected ID at 1.8m True
+JN Tab releases held velocity without changing view again True
+JP actual captured draft before interrupted release True
+JN pause leaves board and geometry intact True
+P left and right are both still down True
+JN left released first cancels immediately with right held True
+JN right release never writes the discarded draft True
+JP valid stroke succeeds after the interrupted chord True
+JN one undo restores source and all six buffers True
+JN inspected input owns W, with no camera or geometry change True
+JN right alone looks with button 2 and never draws True
+JN blur aborts stroke and clears held movement True
+JN 0 GL errors, programs link True
+JN no page errors or external requests True
