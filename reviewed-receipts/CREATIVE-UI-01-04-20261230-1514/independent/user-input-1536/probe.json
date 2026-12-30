@@ -1,0 +1,1642 @@
+{
+  "A": {
+    "selectionPoint": [
+      570,
+      230,
+      "corner/顶棚"
+    ],
+    "selectLeft": {
+      "before": {
+        "rev": 7,
+        "n": 7,
+        "sel": "corner/柜台",
+        "cam": [
+          5.2,
+          4.150000000000001,
+          6.449999999999999
+        ],
+        "target": [
+          0,
+          1.25,
+          0
+        ],
+        "preview": null,
+        "note": "",
+        "rotation": {
+          "open": false,
+          "cameraMode": false,
+          "blueprintAngle": 0,
+          "blueprintTilt": 0,
+          "kind": "yaw",
+          "direct": false,
+          "selectedDirect": false,
+          "draft": null
+        },
+        "gl": 0
+      },
+      "after": {
+        "rev": 7,
+        "n": 7,
+        "sel": "corner/顶棚",
+        "cam": [
+          5.2,
+          4.150000000000001,
+          6.449999999999999
+        ],
+        "target": [
+          0,
+          1.25,
+          0
+        ],
+        "preview": null,
+        "note": "已选中顶棚",
+        "rotation": {
+          "open": false,
+          "cameraMode": false,
+          "blueprintAngle": 0,
+          "blueprintTilt": 0,
+          "kind": "yaw",
+          "direct": false,
+          "selectedDirect": false,
+          "draft": null
+        },
+        "gl": 0
+      },
+      "events": [
+        {
+          "type": "pointermove",
+          "target": "CANVAS",
+          "id": "",
+          "button": -1,
+          "buttons": 0,
+          "x": 570,
+          "y": 230,
+          "rev": 7
+        },
+        {
+          "type": "pointerdown",
+          "target": "CANVAS",
+          "id": "",
+          "button": 0,
+          "buttons": 1,
+          "x": 570,
+          "y": 230,
+          "rev": 7
+        },
+        {
+          "type": "pointerup",
+          "target": "CANVAS",
+          "id": "",
+          "button": 0,
+          "buttons": 0,
+          "x": 570,
+          "y": 230,
+          "rev": 7
+        },
+        {
+          "type": "lostpointercapture",
+          "target": "CANVAS",
+          "id": "",
+          "button": 0,
+          "buttons": 0,
+          "x": 570,
+          "y": 230,
+          "rev": 7
+        },
+        {
+          "type": "click",
+          "target": "CANVAS",
+          "id": "",
+          "button": 0,
+          "buttons": 0,
+          "x": 570,
+          "y": 230,
+          "rev": 7
+        }
+      ],
+      "camDelta": 0.0
+    },
+    "orbitPointleft": [
+      260,
+      180
+    ],
+    "cameraleft": {
+      "before": {
+        "rev": 7,
+        "n": 7,
+        "sel": "corner/顶棚",
+        "cam": [
+          5.2,
+          4.150000000000001,
+          6.449999999999999
+        ],
+        "target": [
+          0,
+          1.25,
+          0
+        ],
+        "preview": null,
+        "note": "",
+        "rotation": {
+          "open": false,
+          "cameraMode": false,
+          "blueprintAngle": 0,
+          "blueprintTilt": 0,
+          "kind": "yaw",
+          "direct": false,
+          "selectedDirect": false,
+          "draft": null
+        },
+        "gl": 0
+      },
+      "after": {
+        "rev": 7,
+        "n": 7,
+        "sel": "corner/顶棚",
+        "cam": [
+          0.3877951310219045,
+          5.410367767579793,
+          7.719679719705916
+        ],
+        "target": [
+          0,
+          1.25,
+          0
+        ],
+        "preview": null,
+        "note": "",
+        "rotation": {
+          "open": false,
+          "cameraMode": false,
+          "blueprintAngle": 0,
+          "blueprintTilt": 0,
+          "kind": "yaw",
+          "direct": false,
+          "selectedDirect": false,
+          "draft": null
+        },
+        "gl": 0
+      },
+      "events": [
+        {
+          "type": "pointermove",
+          "target": "CANVAS",
+          "id": "",
+          "button": -1,
+          "buttons": 0,
+          "x": 260,
+          "y": 180,
+          "rev": 7
+        },
+        {
+          "type": "pointerdown",
+          "target": "CANVAS",
+          "id": "",
+          "button": 0,
+          "buttons": 1,
+          "x": 260,
+          "y": 180,
+          "rev": 7
+        },
+        {
+          "type": "pointermove",
+          "target": "CANVAS",
+          "id": "",
+          "button": -1,
+          "buttons": 1,
+          "x": 276,
+          "y": 184,
+          "rev": 7
+        },
+        {
+          "type": "pointermove",
+          "target": "CANVAS",
+          "id": "",
+          "button": -1,
+          "buttons": 1,
+          "x": 292,
+          "y": 188,
+          "rev": 7
+        },
+        {
+          "type": "pointermove",
+          "target": "CANVAS",
+          "id": "",
+          "button": -1,
+          "buttons": 1,
+          "x": 308,
+          "y": 192,
+          "rev": 7
+        },
+        {
+          "type": "pointermove",
+          "target": "CANVAS",
+          "id": "",
+          "button": -1,
+          "buttons": 1,
+          "x": 324,
+          "y": 196,
+          "rev": 7
+        },
+        {
+          "type": "pointermove",
+          "target": "CANVAS",
+          "id": "",
+          "button": -1,
+          "buttons": 1,
+          "x": 340,
+          "y": 200,
+          "rev": 7
+        },
+        {
+          "type": "pointerup",
+          "target": "CANVAS",
+          "id": "",
+          "button": 0,
+          "buttons": 0,
+          "x": 340,
+          "y": 200,
+          "rev": 7
+        },
+        {
+          "type": "lostpointercapture",
+          "target": "CANVAS",
+          "id": "",
+          "button": 0,
+          "buttons": 0,
+          "x": 340,
+          "y": 200,
+          "rev": 7
+        },
+        {
+          "type": "click",
+          "target": "CANVAS",
+          "id": "",
+          "button": 0,
+          "buttons": 0,
+          "x": 340,
+          "y": 200,
+          "rev": 7
+        }
+      ],
+      "camDelta": 5.1339973900658595
+    },
+    "orbitPointright": [
+      260,
+      180
+    ],
+    "cameraright": {
+      "before": {
+        "rev": 7,
+        "n": 7,
+        "sel": "corner/顶棚",
+        "cam": [
+          5.2,
+          4.150000000000001,
+          6.449999999999999
+        ],
+        "target": [
+          0,
+          1.25,
+          0
+        ],
+        "preview": null,
+        "note": "",
+        "rotation": {
+          "open": false,
+          "cameraMode": false,
+          "blueprintAngle": 0,
+          "blueprintTilt": 0,
+          "kind": "yaw",
+          "direct": false,
+          "selectedDirect": false,
+          "draft": null
+        },
+        "gl": 0
+      },
+      "after": {
+        "rev": 7,
+        "n": 7,
+        "sel": "corner/顶棚",
+        "cam": [
+          5.2,
+          4.150000000000001,
+          6.449999999999999
+        ],
+        "target": [
+          0,
+          1.25,
+          0
+        ],
+        "preview": null,
+        "note": "",
+        "rotation": {
+          "open": false,
+          "cameraMode": false,
+          "blueprintAngle": 0,
+          "blueprintTilt": 0,
+          "kind": "yaw",
+          "direct": false,
+          "selectedDirect": false,
+          "draft": null
+        },
+        "gl": 0
+      },
+      "events": [
+        {
+          "type": "pointermove",
+          "target": "CANVAS",
+          "id": "",
+          "button": -1,
+          "buttons": 0,
+          "x": 260,
+          "y": 180,
+          "rev": 7
+        },
+        {
+          "type": "pointerdown",
+          "target": "CANVAS",
+          "id": "",
+          "button": 2,
+          "buttons": 2,
+          "x": 260,
+          "y": 180,
+          "rev": 7
+        },
+        {
+          "type": "contextmenu",
+          "target": "CANVAS",
+          "id": "",
+          "button": 2,
+          "buttons": 2,
+          "x": 260,
+          "y": 180,
+          "rev": 7
+        },
+        {
+          "type": "pointermove",
+          "target": "CANVAS",
+          "id": "",
+          "button": -1,
+          "buttons": 2,
+          "x": 276,
+          "y": 184,
+          "rev": 7
+        },
+        {
+          "type": "pointermove",
+          "target": "CANVAS",
+          "id": "",
+          "button": -1,
+          "buttons": 2,
+          "x": 292,
+          "y": 188,
+          "rev": 7
+        },
+        {
+          "type": "pointermove",
+          "target": "CANVAS",
+          "id": "",
+          "button": -1,
+          "buttons": 2,
+          "x": 308,
+          "y": 192,
+          "rev": 7
+        },
+        {
+          "type": "pointermove",
+          "target": "CANVAS",
+          "id": "",
+          "button": -1,
+          "buttons": 2,
+          "x": 324,
+          "y": 196,
+          "rev": 7
+        },
+        {
+          "type": "pointermove",
+          "target": "CANVAS",
+          "id": "",
+          "button": -1,
+          "buttons": 2,
+          "x": 340,
+          "y": 200,
+          "rev": 7
+        },
+        {
+          "type": "pointerup",
+          "target": "CANVAS",
+          "id": "",
+          "button": 2,
+          "buttons": 0,
+          "x": 340,
+          "y": 200,
+          "rev": 7
+        },
+        {
+          "type": "lostpointercapture",
+          "target": "CANVAS",
+          "id": "",
+          "button": 2,
+          "buttons": 0,
+          "x": 340,
+          "y": 200,
+          "rev": 7
+        }
+      ],
+      "camDelta": 0.0
+    },
+    "placePoint": [
+      580,
+      340
+    ],
+    "placeLeft": {
+      "before": {
+        "rev": 7,
+        "n": 7,
+        "sel": "corner/顶棚",
+        "cam": [
+          5.2,
+          4.150000000000001,
+          6.449999999999999
+        ],
+        "target": [
+          0,
+          1.25,
+          0
+        ],
+        "preview": {
+          "spec": {
+            "id": "corner/立柱 8",
+            "origin": [
+              -4.895392867979495,
+              -4.301317812438009
+            ],
+            "baseY": 0.18,
+            "widthM": 0.28,
+            "height": 2.4,
+            "depthM": 0.28,
+            "role": "wood",
+            "color": 13797961,
+            "yawRad": 0,
+            "grainAxis": "y"
+          },
+          "valid": true,
+          "support": {
+            "kind": "platform",
+            "id": "platform",
+            "topY": 0.18
+          },
+          "reason": "",
+          "revision": 7,
+          "rawSpec": {
+            "id": "corner/立柱 8",
+            "origin": [
+              -4.895392867979495,
+              -4.301317812438009
+            ],
+            "baseY": 0.18,
+            "widthM": 0.28,
+            "height": 2.4,
+            "depthM": 0.28,
+            "role": "wood",
+            "color": 13797961,
+            "yawRad": 0,
+            "grainAxis": "y"
+          },
+          "part": {
+            "id": "corner/立柱 8",
+            "role": "wood",
+            "color": 13797961,
+            "poly": [
+              [
+                -0.14,
+                0.18
+              ],
+              [
+                0.14,
+                0.18
+              ],
+              [
+                0.14,
+                2.58
+              ],
+              [
+                -0.14,
+                2.58
+              ]
+            ],
+            "z": [
+              -0.14,
+              0.14
+            ],
+            "origin": [
+              -4.895392867979495,
+              -4.301317812438009
+            ],
+            "yaw": 0,
+            "lod": "detail",
+            "seedVal": 0.1,
+            "meta": {
+              "yawRad": 0,
+              "widthM": 0.28,
+              "depthM": 0.28,
+              "height": 2.4,
+              "baseY": 0.18,
+              "origin": [
+                -4.895392867979495,
+                -4.301317812438009
+              ],
+              "grainAxis": "y"
+            }
+          },
+          "anchor": [
+            -4.895392867979495,
+            0.18,
+            -4.301317812438009
+          ],
+          "tiltRad": 0,
+          "lowestY": 0.18,
+          "topY": 2.58,
+          "childCount": 1
+        },
+        "note": "点击放置立柱 · Esc 退出",
+        "rotation": {
+          "open": false,
+          "cameraMode": false,
+          "blueprintAngle": 0,
+          "blueprintTilt": 0,
+          "kind": "yaw",
+          "direct": false,
+          "selectedDirect": false,
+          "draft": null
+        },
+        "gl": 0
+      },
+      "after": {
+        "rev": 8,
+        "n": 8,
+        "sel": "corner/立柱 8",
+        "cam": [
+          5.2,
+          4.150000000000001,
+          6.449999999999999
+        ],
+        "target": [
+          0,
+          1.25,
+          0
+        ],
+        "preview": null,
+        "note": "立柱已放置 · 继续移动预览下一块，Esc 退出",
+        "rotation": {
+          "open": false,
+          "cameraMode": false,
+          "blueprintAngle": 0,
+          "blueprintTilt": 0,
+          "kind": "yaw",
+          "direct": false,
+          "selectedDirect": false,
+          "draft": null
+        },
+        "gl": 0
+      },
+      "events": [
+        {
+          "type": "pointermove",
+          "target": "CANVAS",
+          "id": "",
+          "button": -1,
+          "buttons": 0,
+          "x": 580,
+          "y": 340,
+          "rev": 7
+        },
+        {
+          "type": "pointerdown",
+          "target": "CANVAS",
+          "id": "",
+          "button": 0,
+          "buttons": 1,
+          "x": 580,
+          "y": 340,
+          "rev": 7
+        },
+        {
+          "type": "pointerup",
+          "target": "CANVAS",
+          "id": "",
+          "button": 0,
+          "buttons": 0,
+          "x": 580,
+          "y": 340,
+          "rev": 7
+        },
+        {
+          "type": "lostpointercapture",
+          "target": "CANVAS",
+          "id": "",
+          "button": 0,
+          "buttons": 0,
+          "x": 580,
+          "y": 340,
+          "rev": 8
+        },
+        {
+          "type": "click",
+          "target": "CANVAS",
+          "id": "",
+          "button": 0,
+          "buttons": 0,
+          "x": 580,
+          "y": 340,
+          "rev": 8
+        }
+      ],
+      "camDelta": 0.0
+    },
+    "cameraAfterEscape": {
+      "before": {
+        "rev": 8,
+        "n": 8,
+        "sel": "corner/立柱 8",
+        "cam": [
+          5.2,
+          4.150000000000001,
+          6.449999999999999
+        ],
+        "target": [
+          0,
+          1.25,
+          0
+        ],
+        "preview": null,
+        "note": "已取消",
+        "rotation": {
+          "open": false,
+          "cameraMode": false,
+          "blueprintAngle": 0,
+          "blueprintTilt": 0,
+          "kind": "yaw",
+          "direct": false,
+          "selectedDirect": false,
+          "draft": null
+        },
+        "gl": 0
+      },
+      "after": {
+        "rev": 8,
+        "n": 8,
+        "sel": "corner/立柱 8",
+        "cam": [
+          0.3877951310219045,
+          5.410367767579793,
+          7.719679719705916
+        ],
+        "target": [
+          0,
+          1.25,
+          0
+        ],
+        "preview": null,
+        "note": "已取消",
+        "rotation": {
+          "open": false,
+          "cameraMode": false,
+          "blueprintAngle": 0,
+          "blueprintTilt": 0,
+          "kind": "yaw",
+          "direct": false,
+          "selectedDirect": false,
+          "draft": null
+        },
+        "gl": 0
+      },
+      "events": [
+        {
+          "type": "pointermove",
+          "target": "CANVAS",
+          "id": "",
+          "button": -1,
+          "buttons": 0,
+          "x": 220,
+          "y": 180,
+          "rev": 8
+        },
+        {
+          "type": "pointerdown",
+          "target": "CANVAS",
+          "id": "",
+          "button": 0,
+          "buttons": 1,
+          "x": 220,
+          "y": 180,
+          "rev": 8
+        },
+        {
+          "type": "pointermove",
+          "target": "CANVAS",
+          "id": "",
+          "button": -1,
+          "buttons": 1,
+          "x": 236,
+          "y": 184,
+          "rev": 8
+        },
+        {
+          "type": "pointermove",
+          "target": "CANVAS",
+          "id": "",
+          "button": -1,
+          "buttons": 1,
+          "x": 252,
+          "y": 188,
+          "rev": 8
+        },
+        {
+          "type": "pointermove",
+          "target": "CANVAS",
+          "id": "",
+          "button": -1,
+          "buttons": 1,
+          "x": 268,
+          "y": 192,
+          "rev": 8
+        },
+        {
+          "type": "pointermove",
+          "target": "CANVAS",
+          "id": "",
+          "button": -1,
+          "buttons": 1,
+          "x": 284,
+          "y": 196,
+          "rev": 8
+        },
+        {
+          "type": "pointermove",
+          "target": "CANVAS",
+          "id": "",
+          "button": -1,
+          "buttons": 1,
+          "x": 300,
+          "y": 200,
+          "rev": 8
+        },
+        {
+          "type": "pointerup",
+          "target": "CANVAS",
+          "id": "",
+          "button": 0,
+          "buttons": 0,
+          "x": 300,
+          "y": 200,
+          "rev": 8
+        },
+        {
+          "type": "lostpointercapture",
+          "target": "CANVAS",
+          "id": "",
+          "button": 0,
+          "buttons": 0,
+          "x": 300,
+          "y": 200,
+          "rev": 8
+        },
+        {
+          "type": "click",
+          "target": "CANVAS",
+          "id": "",
+          "button": 0,
+          "buttons": 0,
+          "x": 300,
+          "y": 200,
+          "rev": 8
+        }
+      ],
+      "camDelta": 5.1339973900658595
+    },
+    "pageErrors": [],
+    "external": []
+  },
+  "B": {
+    "selectionPoint": [
+      570,
+      230,
+      "corner/顶棚"
+    ],
+    "selectLeft": {
+      "before": {
+        "rev": 7,
+        "n": 7,
+        "sel": "corner/柜台",
+        "cam": [
+          5.2,
+          4.150000000000001,
+          6.449999999999999
+        ],
+        "target": [
+          0,
+          1.25,
+          0
+        ],
+        "preview": null,
+        "note": "",
+        "rotation": {
+          "open": false,
+          "cameraMode": false,
+          "blueprintAngle": 0,
+          "blueprintTilt": 0,
+          "kind": "yaw",
+          "direct": false,
+          "selectedDirect": false,
+          "draft": null
+        },
+        "gl": 0
+      },
+      "after": {
+        "rev": 7,
+        "n": 7,
+        "sel": "corner/顶棚",
+        "cam": [
+          5.2,
+          4.150000000000001,
+          6.449999999999999
+        ],
+        "target": [
+          0,
+          1.25,
+          0
+        ],
+        "preview": null,
+        "note": "已选中顶棚",
+        "rotation": {
+          "open": false,
+          "cameraMode": false,
+          "blueprintAngle": 0,
+          "blueprintTilt": 0,
+          "kind": "yaw",
+          "direct": false,
+          "selectedDirect": false,
+          "draft": null
+        },
+        "gl": 0
+      },
+      "events": [
+        {
+          "type": "pointermove",
+          "target": "CANVAS",
+          "id": "",
+          "button": -1,
+          "buttons": 0,
+          "x": 570,
+          "y": 230,
+          "rev": 7
+        },
+        {
+          "type": "pointerdown",
+          "target": "CANVAS",
+          "id": "",
+          "button": 0,
+          "buttons": 1,
+          "x": 570,
+          "y": 230,
+          "rev": 7
+        },
+        {
+          "type": "pointerup",
+          "target": "CANVAS",
+          "id": "",
+          "button": 0,
+          "buttons": 0,
+          "x": 570,
+          "y": 230,
+          "rev": 7
+        },
+        {
+          "type": "lostpointercapture",
+          "target": "CANVAS",
+          "id": "",
+          "button": 0,
+          "buttons": 0,
+          "x": 570,
+          "y": 230,
+          "rev": 7
+        },
+        {
+          "type": "click",
+          "target": "CANVAS",
+          "id": "",
+          "button": 0,
+          "buttons": 0,
+          "x": 570,
+          "y": 230,
+          "rev": 7
+        }
+      ],
+      "camDelta": 0.0
+    },
+    "orbitPointleft": [
+      220,
+      180
+    ],
+    "cameraleft": {
+      "before": {
+        "rev": 7,
+        "n": 7,
+        "sel": "corner/顶棚",
+        "cam": [
+          5.2,
+          4.150000000000001,
+          6.449999999999999
+        ],
+        "target": [
+          0,
+          1.25,
+          0
+        ],
+        "preview": null,
+        "note": "",
+        "rotation": {
+          "open": false,
+          "cameraMode": false,
+          "blueprintAngle": 0,
+          "blueprintTilt": 0,
+          "kind": "yaw",
+          "direct": false,
+          "selectedDirect": false,
+          "draft": null
+        },
+        "gl": 0
+      },
+      "after": {
+        "rev": 7,
+        "n": 7,
+        "sel": "corner/顶棚",
+        "cam": [
+          0.3877951310219045,
+          5.410367767579793,
+          7.719679719705916
+        ],
+        "target": [
+          0,
+          1.25,
+          0
+        ],
+        "preview": null,
+        "note": "",
+        "rotation": {
+          "open": false,
+          "cameraMode": false,
+          "blueprintAngle": 0,
+          "blueprintTilt": 0,
+          "kind": "yaw",
+          "direct": false,
+          "selectedDirect": false,
+          "draft": null
+        },
+        "gl": 0
+      },
+      "events": [
+        {
+          "type": "pointermove",
+          "target": "CANVAS",
+          "id": "",
+          "button": -1,
+          "buttons": 0,
+          "x": 220,
+          "y": 180,
+          "rev": 7
+        },
+        {
+          "type": "pointerdown",
+          "target": "CANVAS",
+          "id": "",
+          "button": 0,
+          "buttons": 1,
+          "x": 220,
+          "y": 180,
+          "rev": 7
+        },
+        {
+          "type": "pointermove",
+          "target": "CANVAS",
+          "id": "",
+          "button": -1,
+          "buttons": 1,
+          "x": 236,
+          "y": 184,
+          "rev": 7
+        },
+        {
+          "type": "pointermove",
+          "target": "CANVAS",
+          "id": "",
+          "button": -1,
+          "buttons": 1,
+          "x": 252,
+          "y": 188,
+          "rev": 7
+        },
+        {
+          "type": "pointermove",
+          "target": "CANVAS",
+          "id": "",
+          "button": -1,
+          "buttons": 1,
+          "x": 268,
+          "y": 192,
+          "rev": 7
+        },
+        {
+          "type": "pointermove",
+          "target": "CANVAS",
+          "id": "",
+          "button": -1,
+          "buttons": 1,
+          "x": 284,
+          "y": 196,
+          "rev": 7
+        },
+        {
+          "type": "pointermove",
+          "target": "CANVAS",
+          "id": "",
+          "button": -1,
+          "buttons": 1,
+          "x": 300,
+          "y": 200,
+          "rev": 7
+        },
+        {
+          "type": "pointerup",
+          "target": "CANVAS",
+          "id": "",
+          "button": 0,
+          "buttons": 0,
+          "x": 300,
+          "y": 200,
+          "rev": 7
+        },
+        {
+          "type": "lostpointercapture",
+          "target": "CANVAS",
+          "id": "",
+          "button": 0,
+          "buttons": 0,
+          "x": 300,
+          "y": 200,
+          "rev": 7
+        },
+        {
+          "type": "click",
+          "target": "CANVAS",
+          "id": "",
+          "button": 0,
+          "buttons": 0,
+          "x": 300,
+          "y": 200,
+          "rev": 7
+        }
+      ],
+      "camDelta": 5.1339973900658595
+    },
+    "orbitPointright": [
+      220,
+      180
+    ],
+    "cameraright": {
+      "before": {
+        "rev": 7,
+        "n": 7,
+        "sel": "corner/顶棚",
+        "cam": [
+          5.2,
+          4.150000000000001,
+          6.449999999999999
+        ],
+        "target": [
+          0,
+          1.25,
+          0
+        ],
+        "preview": null,
+        "note": "",
+        "rotation": {
+          "open": false,
+          "cameraMode": false,
+          "blueprintAngle": 0,
+          "blueprintTilt": 0,
+          "kind": "yaw",
+          "direct": false,
+          "selectedDirect": false,
+          "draft": null
+        },
+        "gl": 0
+      },
+      "after": {
+        "rev": 7,
+        "n": 7,
+        "sel": "corner/顶棚",
+        "cam": [
+          5.2,
+          4.150000000000001,
+          6.449999999999999
+        ],
+        "target": [
+          0,
+          1.25,
+          0
+        ],
+        "preview": null,
+        "note": "",
+        "rotation": {
+          "open": false,
+          "cameraMode": false,
+          "blueprintAngle": 0,
+          "blueprintTilt": 0,
+          "kind": "yaw",
+          "direct": false,
+          "selectedDirect": false,
+          "draft": null
+        },
+        "gl": 0
+      },
+      "events": [
+        {
+          "type": "pointermove",
+          "target": "CANVAS",
+          "id": "",
+          "button": -1,
+          "buttons": 0,
+          "x": 220,
+          "y": 180,
+          "rev": 7
+        },
+        {
+          "type": "pointerdown",
+          "target": "CANVAS",
+          "id": "",
+          "button": 2,
+          "buttons": 2,
+          "x": 220,
+          "y": 180,
+          "rev": 7
+        },
+        {
+          "type": "contextmenu",
+          "target": "CANVAS",
+          "id": "",
+          "button": 2,
+          "buttons": 2,
+          "x": 220,
+          "y": 180,
+          "rev": 7
+        },
+        {
+          "type": "pointermove",
+          "target": "CANVAS",
+          "id": "",
+          "button": -1,
+          "buttons": 2,
+          "x": 236,
+          "y": 184,
+          "rev": 7
+        },
+        {
+          "type": "pointermove",
+          "target": "CANVAS",
+          "id": "",
+          "button": -1,
+          "buttons": 2,
+          "x": 252,
+          "y": 188,
+          "rev": 7
+        },
+        {
+          "type": "pointermove",
+          "target": "CANVAS",
+          "id": "",
+          "button": -1,
+          "buttons": 2,
+          "x": 268,
+          "y": 192,
+          "rev": 7
+        },
+        {
+          "type": "pointermove",
+          "target": "CANVAS",
+          "id": "",
+          "button": -1,
+          "buttons": 2,
+          "x": 284,
+          "y": 196,
+          "rev": 7
+        },
+        {
+          "type": "pointermove",
+          "target": "CANVAS",
+          "id": "",
+          "button": -1,
+          "buttons": 2,
+          "x": 300,
+          "y": 200,
+          "rev": 7
+        },
+        {
+          "type": "pointerup",
+          "target": "CANVAS",
+          "id": "",
+          "button": 2,
+          "buttons": 0,
+          "x": 300,
+          "y": 200,
+          "rev": 7
+        },
+        {
+          "type": "lostpointercapture",
+          "target": "CANVAS",
+          "id": "",
+          "button": 2,
+          "buttons": 0,
+          "x": 300,
+          "y": 200,
+          "rev": 7
+        }
+      ],
+      "camDelta": 0.0
+    },
+    "placePoint": [
+      580,
+      340
+    ],
+    "placeLeft": {
+      "before": {
+        "rev": 7,
+        "n": 7,
+        "sel": "corner/顶棚",
+        "cam": [
+          5.2,
+          4.150000000000001,
+          6.449999999999999
+        ],
+        "target": [
+          0,
+          1.25,
+          0
+        ],
+        "preview": {
+          "spec": {
+            "id": "corner/立柱 8",
+            "origin": [
+              -4.895392867979495,
+              -4.301317812438009
+            ],
+            "baseY": 0.18,
+            "widthM": 0.28,
+            "height": 2.4,
+            "depthM": 0.28,
+            "role": "wood",
+            "color": 13797961,
+            "yawRad": 0,
+            "grainAxis": "y"
+          },
+          "valid": true,
+          "support": {
+            "kind": "platform",
+            "id": "platform",
+            "topY": 0.18
+          },
+          "reason": "",
+          "revision": 7,
+          "rawSpec": {
+            "id": "corner/立柱 8",
+            "origin": [
+              -4.895392867979495,
+              -4.301317812438009
+            ],
+            "baseY": 0.18,
+            "widthM": 0.28,
+            "height": 2.4,
+            "depthM": 0.28,
+            "role": "wood",
+            "color": 13797961,
+            "yawRad": 0,
+            "grainAxis": "y"
+          },
+          "part": {
+            "id": "corner/立柱 8",
+            "role": "wood",
+            "color": 13797961,
+            "poly": [
+              [
+                -0.14,
+                0.18
+              ],
+              [
+                0.14,
+                0.18
+              ],
+              [
+                0.14,
+                2.58
+              ],
+              [
+                -0.14,
+                2.58
+              ]
+            ],
+            "z": [
+              -0.14,
+              0.14
+            ],
+            "origin": [
+              -4.895392867979495,
+              -4.301317812438009
+            ],
+            "yaw": 0,
+            "lod": "detail",
+            "seedVal": 0.1,
+            "meta": {
+              "yawRad": 0,
+              "widthM": 0.28,
+              "depthM": 0.28,
+              "height": 2.4,
+              "baseY": 0.18,
+              "origin": [
+                -4.895392867979495,
+                -4.301317812438009
+              ],
+              "grainAxis": "y"
+            }
+          },
+          "anchor": [
+            -4.895392867979495,
+            0.18,
+            -4.301317812438009
+          ],
+          "tiltRad": 0,
+          "lowestY": 0.18,
+          "topY": 2.58,
+          "childCount": 1
+        },
+        "note": "点击放置立柱 · Esc 退出",
+        "rotation": {
+          "open": false,
+          "cameraMode": false,
+          "blueprintAngle": 0,
+          "blueprintTilt": 0,
+          "kind": "yaw",
+          "direct": false,
+          "selectedDirect": false,
+          "draft": null
+        },
+        "gl": 0
+      },
+      "after": {
+        "rev": 8,
+        "n": 8,
+        "sel": "corner/立柱 8",
+        "cam": [
+          5.2,
+          4.150000000000001,
+          6.449999999999999
+        ],
+        "target": [
+          0,
+          1.25,
+          0
+        ],
+        "preview": null,
+        "note": "立柱已放置 · 继续移动预览下一块，Esc 退出",
+        "rotation": {
+          "open": false,
+          "cameraMode": false,
+          "blueprintAngle": 0,
+          "blueprintTilt": 0,
+          "kind": "yaw",
+          "direct": false,
+          "selectedDirect": false,
+          "draft": null
+        },
+        "gl": 0
+      },
+      "events": [
+        {
+          "type": "pointermove",
+          "target": "CANVAS",
+          "id": "",
+          "button": -1,
+          "buttons": 0,
+          "x": 580,
+          "y": 340,
+          "rev": 7
+        },
+        {
+          "type": "pointerdown",
+          "target": "CANVAS",
+          "id": "",
+          "button": 0,
+          "buttons": 1,
+          "x": 580,
+          "y": 340,
+          "rev": 7
+        },
+        {
+          "type": "pointerup",
+          "target": "CANVAS",
+          "id": "",
+          "button": 0,
+          "buttons": 0,
+          "x": 580,
+          "y": 340,
+          "rev": 7
+        },
+        {
+          "type": "lostpointercapture",
+          "target": "CANVAS",
+          "id": "",
+          "button": 0,
+          "buttons": 0,
+          "x": 580,
+          "y": 340,
+          "rev": 8
+        },
+        {
+          "type": "click",
+          "target": "CANVAS",
+          "id": "",
+          "button": 0,
+          "buttons": 0,
+          "x": 580,
+          "y": 340,
+          "rev": 8
+        }
+      ],
+      "camDelta": 0.0
+    },
+    "cameraAfterEscape": {
+      "before": {
+        "rev": 8,
+        "n": 8,
+        "sel": "corner/立柱 8",
+        "cam": [
+          5.2,
+          4.150000000000001,
+          6.449999999999999
+        ],
+        "target": [
+          0,
+          1.25,
+          0
+        ],
+        "preview": null,
+        "note": "已取消",
+        "rotation": {
+          "open": false,
+          "cameraMode": false,
+          "blueprintAngle": 0,
+          "blueprintTilt": 0,
+          "kind": "yaw",
+          "direct": false,
+          "selectedDirect": false,
+          "draft": null
+        },
+        "gl": 0
+      },
+      "after": {
+        "rev": 8,
+        "n": 8,
+        "sel": "corner/立柱 8",
+        "cam": [
+          0.3877951310219045,
+          5.410367767579793,
+          7.719679719705916
+        ],
+        "target": [
+          0,
+          1.25,
+          0
+        ],
+        "preview": null,
+        "note": "已取消",
+        "rotation": {
+          "open": false,
+          "cameraMode": false,
+          "blueprintAngle": 0,
+          "blueprintTilt": 0,
+          "kind": "yaw",
+          "direct": false,
+          "selectedDirect": false,
+          "draft": null
+        },
+        "gl": 0
+      },
+      "events": [
+        {
+          "type": "pointermove",
+          "target": "CANVAS",
+          "id": "",
+          "button": -1,
+          "buttons": 0,
+          "x": 220,
+          "y": 180,
+          "rev": 8
+        },
+        {
+          "type": "pointerdown",
+          "target": "CANVAS",
+          "id": "",
+          "button": 0,
+          "buttons": 1,
+          "x": 220,
+          "y": 180,
+          "rev": 8
+        },
+        {
+          "type": "pointermove",
+          "target": "CANVAS",
+          "id": "",
+          "button": -1,
+          "buttons": 1,
+          "x": 236,
+          "y": 184,
+          "rev": 8
+        },
+        {
+          "type": "pointermove",
+          "target": "CANVAS",
+          "id": "",
+          "button": -1,
+          "buttons": 1,
+          "x": 252,
+          "y": 188,
+          "rev": 8
+        },
+        {
+          "type": "pointermove",
+          "target": "CANVAS",
+          "id": "",
+          "button": -1,
+          "buttons": 1,
+          "x": 268,
+          "y": 192,
+          "rev": 8
+        },
+        {
+          "type": "pointermove",
+          "target": "CANVAS",
+          "id": "",
+          "button": -1,
+          "buttons": 1,
+          "x": 284,
+          "y": 196,
+          "rev": 8
+        },
+        {
+          "type": "pointermove",
+          "target": "CANVAS",
+          "id": "",
+          "button": -1,
+          "buttons": 1,
+          "x": 300,
+          "y": 200,
+          "rev": 8
+        },
+        {
+          "type": "pointerup",
+          "target": "CANVAS",
+          "id": "",
+          "button": 0,
+          "buttons": 0,
+          "x": 300,
+          "y": 200,
+          "rev": 8
+        },
+        {
+          "type": "lostpointercapture",
+          "target": "CANVAS",
+          "id": "",
+          "button": 0,
+          "buttons": 0,
+          "x": 300,
+          "y": 200,
+          "rev": 8
+        },
+        {
+          "type": "click",
+          "target": "CANVAS",
+          "id": "",
+          "button": 0,
+          "buttons": 0,
+          "x": 300,
+          "y": 200,
+          "rev": 8
+        }
+      ],
+      "camDelta": 5.1339973900658595
+    },
+    "pageErrors": [],
+    "external": []
+  }
+}

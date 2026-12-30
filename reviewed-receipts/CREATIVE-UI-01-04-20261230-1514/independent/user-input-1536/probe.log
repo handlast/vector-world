@@ -1,0 +1,10 @@
+A selectLeft 0.0 corner/柜台 corner/顶棚 7 7 已选中顶棚
+A cameraleft 5.1339973900658595 corner/顶棚 corner/顶棚 7 7 
+A cameraright 0.0 corner/顶棚 corner/顶棚 7 7 
+A placeLeft 0.0 corner/顶棚 corner/立柱 8 7 8 立柱已放置 · 继续移动预览下一块，Esc 退出
+A cameraAfterEscape 5.1339973900658595 corner/立柱 8 corner/立柱 8 8 8 已取消
+B selectLeft 0.0 corner/柜台 corner/顶棚 7 7 已选中顶棚
+B cameraleft 5.1339973900658595 corner/顶棚 corner/顶棚 7 7 
+B cameraright 0.0 corner/顶棚 corner/顶棚 7 7 
+B placeLeft 0.0 corner/顶棚 corner/立柱 8 7 8 立柱已放置 · 继续移动预览下一块，Esc 退出
+B cameraAfterEscape 5.1339973900658595 corner/立柱 8 corner/立柱 8 8 8 已取消
