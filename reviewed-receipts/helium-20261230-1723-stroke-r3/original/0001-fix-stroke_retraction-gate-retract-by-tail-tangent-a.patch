@@ -1,0 +1,238 @@
+From 190bff6f2b1f93b74a9ffc03dd15f63565c6c3df Mon Sep 17 00:00:00 2001
+From: Vector World Worker <worker@vector-world.local>
+Date: Wed, 30 Dec 2026 09:05:36 +0000
+Subject: [PATCH 1/3] fix(stroke_retraction): gate retract by tail tangent and
+ project onto all segments
+
+---
+ .../stroke_retraction.mjs                     | 161 ++++++++++++------
+ 1 file changed, 111 insertions(+), 50 deletions(-)
+
+diff --git a/tools/creative_corner_stroke_fit/stroke_retraction.mjs b/tools/creative_corner_stroke_fit/stroke_retraction.mjs
+index 00067c1..75f79cd 100644
+--- a/tools/creative_corner_stroke_fit/stroke_retraction.mjs
++++ b/tools/creative_corner_stroke_fit/stroke_retraction.mjs
+@@ -1,15 +1,23 @@
+-// VW-613 / VW-680 / H13-R2: pure CPU drag-back / stroke retraction state contract.
+-// Allows a player dragging backward along their own active stroke to smoothly trim
+-// back recent segments with ZERO ghost segments, while preserving prevKind hysteresis
+-// and the full lossless raw trace history. Zero DOM / WebGL deps.
++// VW-613 / VW-680 / H13-R3: pure CPU drag-back / stroke retraction state contract.
++// Fixes two independent review counterexamples from R2:
++// 1. Small/dense circles (e.g. 81 pts) no longer trigger false retractions on forward steps:
++//    requires genuine backward motion relative to the local tail tangent (cosAngle <= -0.35).
++// 2. Fast large-jump drag-back (e.g. 5m -> 3m in one pointer event, even on a 2-point stroke)
++//    projects orthogonally onto ALL historical segments [active[i], active[i+1]] within the
++//    retraction corridor and trims accurately to ~3.0m with ZERO ghost segments.
++// Preserves prevKind hysteresis snapshots and lossless rawTrace. Zero DOM / WebGL deps.
+ import { MAX_ABS_COORD_M, deepFreezeClone } from '../../research/vw_633_635_r5/manualVectorPartPort.mjs';
+-import { dist2D, makeStrokeError } from './stroke_preprocess.mjs';
++import { computeArcLength, dist2D, makeStrokeError } from './stroke_preprocess.mjs';
+ import { fitStroke } from './stroke_fit.mjs';
+ 
+ export const DEFAULT_RETRACT_OPTIONS = Object.freeze({
+-  retractRadiusM: 0.35,
++  retractCorridorM: 0.45,
++  retractRadiusM: 0.45,
+   minStepM: 0.02,
+-  minTurnBackRad: (125 * Math.PI) / 180,
++  minTangentSpanM: 0.05,
++  // Backward dot-product threshold: cos(110.5 deg) ~= -0.35.
++  // Forward curves, circles, arcs, and spirals always stay > -0.35 and NEVER false-retract.
++  backwardCosThreshold: -0.35,
+   maxHistoryDepth: 512,
+   fitOptions: Object.freeze({}),
+ });
+@@ -28,15 +36,46 @@ function validatePoint2D(pt, maxAbsCoordM = MAX_ABS_COORD_M) {
+   return [x, z];
+ }
+ 
+-function turnAngleRad(a, b, c) {
+-  const v1x = b[0] - a[0];
+-  const v1z = b[1] - a[1];
+-  const v2x = c[0] - b[0];
+-  const v2z = c[1] - b[1];
+-  const l1 = Math.hypot(v1x, v1z);
+-  const l2 = Math.hypot(v2x, v2z);
+-  if (l1 < 1e-9 || l2 < 1e-9) return 0;
+-  return Math.abs(Math.atan2(v1x * v2z - v1z * v2x, v1x * v2x + v1z * v2z));
++// Compute unit tangent pointing FORWARD at the tail of `active`, looking back at least `spanM`
++// arc length so tiny jitter segments cannot corrupt the heading direction.
++function computeTailForwardTangent(active, spanM) {
++  const last = active[active.length - 1];
++  let acc = 0;
++  for (let i = active.length - 2; i >= 0; i--) {
++    const a = active[i];
++    const d = dist2D(a, active[i + 1]);
++    acc += d;
++    if (acc >= spanM || i === 0) {
++      const vx = last[0] - a[0];
++      const vz = last[1] - a[1];
++      const len = Math.hypot(vx, vz);
++      if (len > 1e-9) return [vx / len, vz / len];
++    }
++  }
++  return null;
++}
++
++function projectOntoSegment(pt, a, b) {
++  const dx = b[0] - a[0];
++  const dz = b[1] - a[1];
++  const lenSq = dx * dx + dz * dz;
++  if (lenSq <= 1e-12) {
++    return { t: 0, point: [a[0], a[1]], distM: dist2D(pt, a) };
++  }
++  const rawT = ((pt[0] - a[0]) * dx + (pt[1] - a[1]) * dz) / lenSq;
++  const t = Math.max(0, Math.min(1, rawT));
++  const px = a[0] + t * dx;
++  const pz = a[1] + t * dz;
++  return { t, point: [px, pz], distM: Math.hypot(pt[0] - px, pt[1] - pz) };
++}
++
++function computePrefixArcLengths(active) {
++  const s = new Array(active.length);
++  s[0] = 0;
++  for (let i = 1; i < active.length; i++) {
++    s[i] = s[i - 1] + dist2D(active[i - 1], active[i]);
++  }
++  return s;
+ }
+ 
+ export function createStrokeSession(userOpts = {}) {
+@@ -49,7 +88,7 @@ export function createStrokeSession(userOpts = {}) {
+     options: opts,
+     activePoints: [],
+     rawTrace: [],
+-    // Each snapshot captures { activeLen, prevKind, fitKind, event } so retraction restores hysteresis cleanly.
++    // Each snapshot captures { activeLen, prevKind, event } so retraction restores hysteresis cleanly.
+     snapshots: [],
+     retractedCount: 0,
+     prevKind: opts.fitOptions.prevKind ?? null,
+@@ -92,14 +131,15 @@ function trySafeFit(session) {
+   }
+ }
+ 
+-// Push a new live pointer sample; automatically detects drag-back over the recent
+-// tail of the active stroke and trims retracted segments without leaving ghost points.
++// Push a live pointer sample; detects genuine backward drag-back via tail tangent opposition
++// + orthogonal projection onto historical segments, trimming accurately without false retracts.
+ export function pushStrokeSample(session, samplePt) {
+   if (!session || !Array.isArray(session.activePoints)) {
+     throw makeStrokeError('INVALID_STROKE_SESSION', 'Expected stroke session object');
+   }
+   const pt = validatePoint2D(samplePt, session.options.maxAbsCoordM ?? MAX_ABS_COORD_M);
+-  const { retractRadiusM, minStepM, minTurnBackRad, maxHistoryDepth } = session.options;
++  const corridorM = session.options.retractCorridorM ?? session.options.retractRadiusM ?? DEFAULT_RETRACT_OPTIONS.retractCorridorM;
++  const { minStepM, minTangentSpanM, backwardCosThreshold, maxHistoryDepth } = session.options;
+ 
+   session.rawTrace.push([pt[0], pt[1]]);
+   const active = session.activePoints;
+@@ -112,36 +152,60 @@ export function pushStrokeSample(session, samplePt) {
+ 
+   const last = active[active.length - 1];
+   const stepDist = dist2D(last, pt);
++  if (stepDist < minStepM) {
++    return { action: 'ignore_micro', trimmedPoints: 0, snapshot: getStrokeSessionSnapshot(session) };
++  }
+ 
+-  // Detect drag-back onto an earlier point on the recent tail (never trigger on a valid
+-  // full closed loop where index 0 is far away in arc order from the tip and moving forward).
+-  if (active.length >= 3) {
+-    const prev = active[active.length - 2];
+-    const turn = turnAngleRad(prev, last, pt);
+-    // Search backward over the tail (excluding index 0 so intentional loop closure isn't eaten as retract).
+-    const minIdx = 1;
+-    let retractIdx = -1;
+-    let bestDist = Infinity;
+-    for (let i = active.length - 2; i >= minIdx; i--) {
+-      const d = dist2D(active[i], pt);
+-      if (d <= retractRadiusM && d < bestDist) {
+-        bestDist = d;
+-        retractIdx = i;
+-      }
+-      // Also catch sharp reversal strictly back toward the immediately preceding segment.
+-      if (retractIdx === -1 && i === active.length - 2 && turn >= minTurnBackRad && stepDist >= minStepM) {
+-        if (dist2D(pt, active[i]) < dist2D(last, active[i])) {
+-          retractIdx = i;
+-          bestDist = d;
+-        }
++  // Hard direction gate: retraction ONLY triggers when the move genuinely opposes
++  // the local forward tangent of the stroke tail. Forward motion along dense small
++  // circles, arcs, and spirals ALWAYS passes through to append (0 false retractions).
++  const tTail = computeTailForwardTangent(active, minTangentSpanM);
++  const moveCos = tTail
++    ? ((pt[0] - last[0]) * tTail[0] + (pt[1] - last[1]) * tTail[1]) / stepDist
++    : 1;
++
++  if (moveCos <= backwardCosThreshold && active.length >= 2) {
++    const prefix = computePrefixArcLengths(active);
++    const totalArc = prefix[prefix.length - 1];
++    // Scan backward from the tip segment down to segment 0 so fast large-jump drag-backs
++    // (e.g. 5m -> 3m across a 2-point or multi-point wall) land on the exact projected spot.
++    let bestHit = null;
++    for (let i = active.length - 2; i >= 0; i--) {
++      const a = active[i];
++      const b = active[i + 1];
++      const segLen = dist2D(a, b);
++      if (segLen <= 1e-9) continue;
++      const proj = projectOntoSegment(pt, a, b);
++      if (proj.distM > corridorM) continue;
++      const projArc = prefix[i] + proj.t * segLen;
++      // Must move strictly backward in arc length from the current tip.
++      if (projArc >= totalArc - minStepM) continue;
++      // Verify the segment itself is aligned opposite the backward step (not merely crossing
++      // a distant earlier stroke like a closed circle meeting its start).
++      const segCos = ((pt[0] - last[0]) * (b[0] - a[0]) + (pt[1] - last[1]) * (b[1] - a[1])) / (stepDist * segLen);
++      if (segCos > 0.25) continue;
++      if (!bestHit || proj.distM < bestHit.distM - 1e-6) {
++        bestHit = { segIdx: i, proj, projArc };
+       }
++      // Prefer the closest hit along the most recent contiguous backward tail once found tightly.
++      if (proj.distM <= corridorM * 0.25) break;
+     }
+-    if (retractIdx >= minIdx && retractIdx < active.length - 1) {
+-      const trimmed = active.length - 1 - retractIdx;
+-      active.length = retractIdx + 1;
+-      active[retractIdx] = [pt[0], pt[1]];
++
++    if (bestHit) {
++      const { segIdx, proj } = bestHit;
++      const oldLen = active.length;
++      const segLenAtHit = dist2D(active[segIdx], active[segIdx + 1]);
++      if (proj.t <= 1e-4 || proj.t * segLenAtHit <= minStepM + 1e-6) {
++        // Snapped to vertex i (avoid sub-minStepM micro-sliver tail segment)
++        active.length = segIdx + 1;
++        active[segIdx] = [active[segIdx][0], active[segIdx][1]];
++      } else {
++        // Truncate inside segment [i, i+1] at exact projected point
++        active.length = segIdx + 2;
++        active[segIdx + 1] = [proj.point[0], proj.point[1]];
++      }
++      const trimmed = Math.max(1, oldLen - active.length);
+       session.retractedCount += trimmed;
+-      // Roll back hysteresis prevKind to the matching snapshot depth when available.
+       while (session.snapshots.length > active.length) {
+         session.snapshots.pop();
+       }
+@@ -154,10 +218,6 @@ export function pushStrokeSample(session, samplePt) {
+     }
+   }
+ 
+-  if (stepDist < minStepM) {
+-    return { action: 'ignore_micro', trimmedPoints: 0, snapshot: getStrokeSessionSnapshot(session) };
+-  }
+-
+   active.push([pt[0], pt[1]]);
+   if (session.snapshots.length >= maxHistoryDepth) {
+     session.snapshots.shift();
+@@ -194,6 +254,7 @@ export function retractToIndex(session, targetIndex) {
+ export function getStrokeSessionSnapshot(session) {
+   return deepFreezeClone({
+     activeCount: session.activePoints.length,
++    activeArcLengthM: computeArcLength(session.activePoints),
+     rawTraceCount: session.rawTrace.length,
+     retractedCount: session.retractedCount,
+     prevKind: session.prevKind,
+-- 
+2.39.5
+

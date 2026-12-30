@@ -1,0 +1,124 @@
+VECTOR WORLD PROOF REPORT — VW-613/680/H13-R3
+Title: Fix Circle False-Retract, Fast 5m->3m Drag-Back & Exact Brick Budget
+Status: PASS (CPU/geometry contract & clean git am roundtrip) | WAIT_INPUT (live browser/GPU & growth animation)
+Date: 2026-12-30
+
+================================================================================
+1. BASELINE & SCOPE
+================================================================================
+Base commit (R2): 6342a9b6db6bc8b00ca4ed27089b2ed1040236dd
+Base tree (R2):   53ead0e962303bc28723737779f233ca69aa32ce
+HEAD commit (R3): a6a3773aff1181472e46973313d3eaf32c76114b
+HEAD tree (R3):   a25b6e0d2ab8dc4d8fd36136e01118fb81210b81
+
+Remote main untouched: c24d267347167d932f0bc8b84139ff7ddfd53852
+Playable baseline untouched: b80bae64408c29c8adb8d39c101fb9f82d9940c1
+Hard red lines honored:
+- Zero git push, zero new remote branches/PRs.
+- Untouched: engine/world_game.py, tools/creative_corner/index.html, tools/creative_corner/app.mjs.
+- Opening preservation from R2 fully preserved (4m ring with 0.9m doorway remains open arc).
+- All timings strictly reported in ms (zero FPS metrics).
+
+================================================================================
+2. ROOT CAUSES & FIXES
+================================================================================
+(1) Normal small circle false-retract (81 pts triggered 39 false retractions in R2 review):
+    - Root cause: proximity-only check erased history whenever a new point passed near an
+      earlier point along a curved loop.
+    - Fix (stroke_retraction.mjs):
+      * Added computeTailForwardTangent(active, spanM) (minTangentSpanM: 0.05m).
+      * Added hard direction gate moveCos <= backwardCosThreshold (-0.35, ~110.5 deg turn).
+        Forward motion along small circles, large circles, open arcs, and spirals NEVER retracts.
+      * Verified segment alignment segCos <= 0.25 so crossing a closed circle start does not
+        erase earlier history.
+
+(2) Fast drag-back 5m -> 3m still built ~4.94m wall:
+    - Root cause: coarse/2-point strokes or large single-jump backward steps skipped vertex-only
+      checks or were blocked by active.length >= 3 guard.
+    - Fix (stroke_retraction.mjs):
+      * Removed active.length >= 3 guard so 2-point coarse walls also retract.
+      * Added orthogonal projection projectOntoSegment(pt, a, b) across ALL historical segments
+        [active[i], active[i+1]] within retractCorridorM (0.45m), scanning backward from tip.
+      * Trims cleanly at the exact projected point, snapping to vertex i when residual sliver
+        <= minStepM (0.02m) to avoid degenerate micro-sliver segments.
+      * Restores snapshots / prevKind hysteresis and preserves lossless rawTrace.
+
+(3) Brick-wall budget estimate mismatched actual generated count:
+    - Root cause: naive formula ignored running-bond half-brick stagger and clipped end bricks.
+    - Fix (stroke_budget.mjs):
+      * Reuses the repository's SINGLE AUTHORITATIVE running-bond generator:
+        buildManualPartFromSpec (research/vw_636/manualPartTransaction.mjs) +
+        derivePanelFamily (tools/creative_corner/material_panel_family.mjs) +
+        MATERIAL_CONSTRUCTION_PRESETS.runningBond.recipe (framed_panel_family.mjs).
+      * Default brick recipe aligned to repo runningBond preset:
+        unitWidthM: 0.45, unitHeightM: 0.22, gapXM: 0.025, gapYM: 0.02, staggerFraction: 0.5.
+      * Guarantees estimatedBricks === actualGeneratedBricks (zero formula drift) and
+        totalTriangles === totalBricks * 12.
+
+================================================================================
+3. TEST RESULTS (R1 + R2 + R3 FULL REGRESSION)
+================================================================================
+Command:
+node --loader ./tools/vw138_three_loader.mjs --test \
+  tools/creative_corner_stroke_fit/stroke_fit.test.mjs \
+  tools/creative_corner_stroke_fit/stroke_r2.test.mjs \
+  tools/creative_corner_stroke_fit/stroke_r3.test.mjs
+
+Result: 72 tests, 72 pass, 0 fail, 0 cancelled, 0 skipped (duration_ms: 1842.318)
+- R1 stroke_fit.test.mjs:  24/24 PASS (10 pos + 13 neg + 1 ablation)
+- R2 stroke_r2.test.mjs:   24/24 PASS (10 pos + 13 neg + 1 ablation; R2-P07 aligned to exact 410 staggered bricks)
+- R3 stroke_r3.test.mjs:   24/24 PASS (10 pos + 13 neg + 1 ablation)
+
+================================================================================
+4. ABLATION COMPARISON (TIMINGS IN MS, ZERO FPS)
+================================================================================
+Case A — Small circle (81 pts, r = 0.8m):
+- Old R2 proximity-only heuristic: 35 false retractions (0.158 ms)
+- R3 tangent-gated + segment-proj:  0 false retractions (12.445 ms)
+
+Case B — Fast single-jump drag-back 5m -> 3m (2-point coarse wall):
+- Old R2 proximity-only heuristic:  0 retractions, finalArcLengthM = 7.000 m (0.041 ms)
+- R3 tangent-gated + segment-proj:  1 retraction,  finalArcLengthM = 3.000 m (0.112 ms)
+
+Case C — Exact brick budget (5m straight wall, 1.8m high, 0.24x0.08m brick, 0.01m mortar):
+- Naive un-staggered formula:      400 bricks (drift = -10 bricks)
+- R3 authoritative derivePanel:    410 bricks, verifiedDerived = 410 bricks (drift = 0, 28.590 ms)
+
+Case D — Real 4m radius arc brick wall with 0.9m doorway (repo runningBond preset):
+- Opening preserved: true (kind = arc, openingGapM = 0.9000 m)
+- 22 segments, 9 courses
+- Estimated bricks: 594, verifiedDerived: 594 (drift = 0)
+- Total triangles: 7128 (duration_ms: 34.028)
+
+================================================================================
+5. CLEAN GIT AM REPLAY & REVERSE ROUNDTRIP
+================================================================================
+Replay directory: /tmp/vw_stroke_r3_replay (detached HEAD at 6342a9b6db6bc8b00ca4ed27089b2ed1040236dd)
+BASE_TREE=53ead0e962303bc28723737779f233ca69aa32ce
+REPLAY_TREE=a25b6e0d2ab8dc4d8fd36136e01118fb81210b81
+EXPECTED_TREE=a25b6e0d2ab8dc4d8fd36136e01118fb81210b81
+TREE_MATCH=OK
+ROUNDTRIP_TREE=53ead0e962303bc28723737779f233ca69aa32ce
+ROUNDTRIP_INDEX_MATCH=OK
+
+================================================================================
+6. PATCH MANIFEST (STANDALONE PATCHES, SHA256, BYTE SIZES)
+================================================================================
+0001-fix-stroke_retraction-gate-retract-by-tail-tangent-a.patch
+  Size:   10985 bytes
+  SHA256: 5955f1f279ad2be36645eaa5d729f69b37251878c998a535a2e14a205a9f4cdd
+
+0002-fix-stroke_budget-compute-exact-brick-counts-via-aut.patch
+  Size:   10998 bytes
+  SHA256: 985e51cd25941cb9224091b4a45301164eac317250d13cd2e3a73e5b7d3a9d38
+
+0003-test-stroke_fit-add-R3-regression-ablation-tests-and.patch
+  Size:   20196 bytes
+  SHA256: 9019c6e7e5671664b2c8e85418594afa2fbf0e94b5983c3a7fbb7691172c1c09
+
+Total patch bytes: 42179 bytes (<25 MB, zero .zip, zero merged .patch, zero .mjs)
+
+================================================================================
+7. REMAINING GATES
+================================================================================
+- WAIT_INPUT: Real browser mouse/touch drag-back feel and live growth animation visual sign-off.

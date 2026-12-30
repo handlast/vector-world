@@ -1,0 +1,262 @@
+From ff594aec20246d1577c8515bb62aaf8232aa6f69 Mon Sep 17 00:00:00 2001
+From: Vector World Worker <worker@vector-world.local>
+Date: Wed, 30 Dec 2026 09:05:36 +0000
+Subject: [PATCH 2/3] fix(stroke_budget): compute exact brick counts via
+ authoritative derivePanelFamily
+
+---
+ .../stroke_budget.mjs                         | 164 ++++++++++++------
+ 1 file changed, 113 insertions(+), 51 deletions(-)
+
+diff --git a/tools/creative_corner_stroke_fit/stroke_budget.mjs b/tools/creative_corner_stroke_fit/stroke_budget.mjs
+index 42be8e7..4c0b7fe 100644
+--- a/tools/creative_corner_stroke_fit/stroke_budget.mjs
++++ b/tools/creative_corner_stroke_fit/stroke_budget.mjs
+@@ -1,55 +1,37 @@
+-// VW-613 / VW-680 / H13-R2: deterministic brick-wall & segment budget planner.
+-// Couples fitStroke geometry (line / arc / circle / polyline) to curvature-adaptive
+-// subdivision, MIN_SEG_M (0.05m), brick count, and triangle budget (12 tri/brick).
+-// Never silently overflows: either explicitly rejects ('reject') or deterministically
+-// downsamples with exact before/after metrics ('downsample').
++// VW-613 / VW-680 / H13-R3: deterministic brick-wall & segment budget planner.
++// Reuses the repository's SINGLE AUTHORITATIVE running-bond brick generator
++// (buildManualPartFromSpec + derivePanelFamily from material_panel_family.mjs)
++// so estimatedBricks === actualGeneratedBricks (100% exact, zero formula drift,
++// including alternating stagger, clipped start/end half-bricks, and exact courses).
++import { buildManualPartFromSpec } from '../../research/vw_636/manualPartTransaction.mjs';
+ import { deepFreezeClone } from '../../research/vw_633_635_r5/manualVectorPartPort.mjs';
++import { derivePanelFamily } from '../creative_corner/material_panel_family.mjs';
++import { MATERIAL_CONSTRUCTION_PRESETS } from '../creative_corner/framed_panel_family.mjs';
+ import { computeArcLength, dist2D, makeStrokeError } from './stroke_preprocess.mjs';
+ 
+ export const MIN_SEG_M = 0.05;
+ export const TRIANGLES_PER_BRICK = 12;
+ 
++const REPO_RB = MATERIAL_CONSTRUCTION_PRESETS.runningBond.recipe;
++
+ export const DEFAULT_BRICK_BUDGET = Object.freeze({
+   wallHeightM: 2.0,
+-  brickLengthM: 0.24,
+-  brickHeightM: 0.08,
+-  mortarM: 0.01,
++  wallDepthM: 0.18,
++  baseY: 0,
++  brickLengthM: REPO_RB.unitWidthM,
++  brickHeightM: REPO_RB.unitHeightM,
++  gapXM: REPO_RB.gapXM,
++  gapYM: REPO_RB.gapYM,
++  mortarM: null, // Optional shorthand overriding both gapXM and gapYM when provided.
++  staggerFraction: REPO_RB.staggerFraction,
+   maxChordErrorM: 0.04,
+   maxSegments: 64,
+   maxBricks: 1200,
+   maxTriangles: 14400,
++  maxChildrenPerSegment: 4096,
+   budgetMode: 'reject', // 'reject' | 'downsample'
+ });
+ 
+-function estimateCourseCount(wallHeightM, brickHeightM, mortarM) {
+-  const pitch = brickHeightM + mortarM;
+-  if (!Number.isFinite(pitch) || pitch <= 0) return 1;
+-  return Math.max(1, Math.ceil(wallHeightM / pitch));
+-}
+-
+-function estimateBricksForPoints(points, courses, brickLengthM, mortarM) {
+-  const pitch = brickLengthM + mortarM;
+-  let totalBricks = 0;
+-  let segmentCount = 0;
+-  let minSegLenM = Infinity;
+-  let maxSegLenM = 0;
+-  for (let i = 1; i < points.length; i++) {
+-    const segLen = dist2D(points[i - 1], points[i]);
+-    if (segLen <= 1e-9) continue;
+-    segmentCount++;
+-    if (segLen < minSegLenM) minSegLenM = segLen;
+-    if (segLen > maxSegLenM) maxSegLenM = segLen;
+-    totalBricks += courses * Math.max(1, Math.ceil(segLen / pitch));
+-  }
+-  return {
+-    segmentCount,
+-    totalBricks,
+-    totalTriangles: totalBricks * TRIANGLES_PER_BRICK,
+-    minSegLenM: segmentCount > 0 ? minSegLenM : 0,
+-    maxSegLenM,
+-  };
+-}
+-
+ function chordErrorForArc(radius, segSweepRad) {
+   if (!Number.isFinite(radius) || radius <= 0) return 0;
+   const half = Math.min(Math.PI / 2, Math.abs(segSweepRad) / 2);
+@@ -65,7 +47,6 @@ function sampleArcPoints(center, radius, startAngleRad, sweepRad, segments) {
+   return pts;
+ }
+ 
+-// Compute minimum segment count required to stay within maxChordErrorM while keeping segLen >= MIN_SEG_M.
+ function adaptiveArcSegmentCount(radius, absSweepRad, maxChordErrorM, isClosedCircle) {
+   const arcLen = radius * absSweepRad;
+   const maxByMinLen = Math.max(isClosedCircle ? 12 : 2, Math.floor(arcLen / MIN_SEG_M));
+@@ -79,15 +60,100 @@ function adaptiveArcSegmentCount(radius, absSweepRad, maxChordErrorM, isClosedCi
+   return Math.max(floorSegs, Math.min(maxByMinLen, needed));
+ }
+ 
++// Authoritative brick count via the exact same derivePanelFamily generator used by
++// creative_material_consumer.mjs. Guarantees estimatedBricks === actualGeneratedBricks.
++export function generateWallSegmentBricks(a, b, segIndex, opts) {
++  const dx = b[0] - a[0];
++  const dz = b[1] - a[1];
++  const segLen = Math.hypot(dx, dz);
++  if (segLen < MIN_SEG_M - 1e-6) {
++    throw makeStrokeError('SEGMENT_TOO_SHORT', `Subdivided segment ${segLen.toFixed(4)}m < MIN_SEG_M (0.05m)`, {
++      minSegLenM: segLen,
++    });
++  }
++  const gapX = opts.mortarM !== null && opts.mortarM !== undefined ? opts.mortarM : opts.gapXM;
++  const gapY = opts.mortarM !== null && opts.mortarM !== undefined ? opts.mortarM : opts.gapYM;
++  const recipe = {
++    unitWidthM: opts.brickLengthM,
++    unitHeightM: opts.brickHeightM,
++    gapXM: gapX,
++    gapYM: gapY,
++    staggerFraction: opts.staggerFraction,
++  };
++  const part = buildManualPartFromSpec({
++    id: `budget_probe/seg_${segIndex}`,
++    role: 'tile',
++    construction: 'runningBond',
++    color: 0xb66045,
++    origin: [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5],
++    baseY: opts.baseY ?? 0,
++    widthM: segLen,
++    height: opts.wallHeightM,
++    depthM: opts.wallDepthM ?? 0.18,
++    yawRad: Math.atan2(-dz, dx),
++    lod: 'detail',
++  });
++  const family = derivePanelFamily(part, recipe, { maxChildren: opts.maxChildrenPerSegment ?? 4096 });
++  return {
++    segLen,
++    brickCount: family.children.length,
++    rowCount: new Set(family.children.map((c) => c.row)).size,
++    triangleCount: family.children.length * TRIANGLES_PER_BRICK,
++    recipe,
++  };
++}
++
++function measureAuthoritativeBricks(points, opts) {
++  let totalBricks = 0;
++  let totalTriangles = 0;
++  let segmentCount = 0;
++  let minSegLenM = Infinity;
++  let maxSegLenM = 0;
++  let courses = 0;
++  const perSegmentBricks = [];
++  let usedRecipe = null;
++
++  for (let i = 1; i < points.length; i++) {
++    const a = points[i - 1];
++    const b = points[i];
++    if (dist2D(a, b) <= 1e-9) continue;
++    const seg = generateWallSegmentBricks(a, b, segmentCount, opts);
++    segmentCount++;
++    if (seg.segLen < minSegLenM) minSegLenM = seg.segLen;
++    if (seg.segLen > maxSegLenM) maxSegLenM = seg.segLen;
++    if (seg.rowCount > courses) courses = seg.rowCount;
++    totalBricks += seg.brickCount;
++    totalTriangles += seg.triangleCount;
++    perSegmentBricks.push(seg.brickCount);
++    usedRecipe = seg.recipe;
++  }
++
++  return {
++    segmentCount,
++    courses,
++    totalBricks,
++    totalTriangles,
++    minSegLenM: segmentCount > 0 ? minSegLenM : 0,
++    maxSegLenM,
++    perSegmentBricks,
++    recipe: usedRecipe,
++  };
++}
++
+ export function planBrickWallBudget(fitResult, userOpts = {}) {
+   const g = fitResult?.geometry;
+   if (!g || typeof g.kind !== 'string') {
+     throw makeStrokeError('INVALID_FIT_RESULT', 'Expected a fitStroke result with geometry');
+   }
+   const opts = { ...DEFAULT_BRICK_BUDGET, ...userOpts };
+-  if (!(opts.wallHeightM > 0 && opts.brickLengthM > 0 && opts.brickHeightM > 0 && opts.mortarM >= 0)) {
++  if (!(opts.wallHeightM > 0 && opts.brickLengthM > 0 && opts.brickHeightM > 0)) {
+     throw makeStrokeError('INVALID_BRICK_DIMENSIONS', 'Brick and wall dimensions must be positive finite numbers');
+   }
++  const effGapX = opts.mortarM !== null && opts.mortarM !== undefined ? opts.mortarM : opts.gapXM;
++  const effGapY = opts.mortarM !== null && opts.mortarM !== undefined ? opts.mortarM : opts.gapYM;
++  if (!(effGapX >= 0 && effGapY >= 0)) {
++    throw makeStrokeError('INVALID_BRICK_DIMENSIONS', 'Mortar gaps must be non-negative finite numbers');
++  }
+   if (!Number.isInteger(opts.maxSegments) || opts.maxSegments < 1) {
+     throw makeStrokeError('INVALID_BUDGET_CONFIG', 'maxSegments must be a positive integer');
+   }
+@@ -101,7 +167,6 @@ export function planBrickWallBudget(fitResult, userOpts = {}) {
+     throw makeStrokeError('INVALID_BUDGET_MODE', `Unsupported budgetMode: ${opts.budgetMode}`);
+   }
+ 
+-  const courses = estimateCourseCount(opts.wallHeightM, opts.brickHeightM, opts.mortarM);
+   let points;
+   let requestedSegments;
+   let chordErrorM = 0;
+@@ -157,7 +222,6 @@ export function planBrickWallBudget(fitResult, userOpts = {}) {
+           { requestedSegments, maxSegments: opts.maxSegments, kind: 'polyline' },
+         );
+       }
+-      // Safe deterministic endpoint-preserving thinning down to maxSegments.
+       const thinned = [points[0]];
+       const step = (points.length - 1) / opts.maxSegments;
+       for (let i = 1; i < opts.maxSegments; i++) {
+@@ -170,23 +234,18 @@ export function planBrickWallBudget(fitResult, userOpts = {}) {
+     }
+   }
+ 
+-  const stats = estimateBricksForPoints(points, courses, opts.brickLengthM, opts.mortarM);
+-  if (stats.minSegLenM < MIN_SEG_M - 1e-6) {
+-    throw makeStrokeError('SEGMENT_TOO_SHORT', `Subdivided segment ${stats.minSegLenM.toFixed(4)}m < MIN_SEG_M (0.05m)`, {
+-      minSegLenM: stats.minSegLenM,
+-    });
+-  }
++  const stats = measureAuthoritativeBricks(points, opts);
+   if (stats.totalBricks > opts.maxBricks) {
+     throw makeStrokeError(
+       'STROKE_BRICK_BUDGET_EXCEEDED',
+-      `Estimated ${stats.totalBricks} bricks exceeds maxBricks ${opts.maxBricks}`,
+-      { totalBricks: stats.totalBricks, maxBricks: opts.maxBricks, courses },
++      `Exact generated ${stats.totalBricks} bricks exceeds maxBricks ${opts.maxBricks}`,
++      { totalBricks: stats.totalBricks, maxBricks: opts.maxBricks, courses: stats.courses },
+     );
+   }
+   if (stats.totalTriangles > opts.maxTriangles) {
+     throw makeStrokeError(
+       'STROKE_TRIANGLE_BUDGET_EXCEEDED',
+-      `Estimated ${stats.totalTriangles} triangles exceeds maxTriangles ${opts.maxTriangles}`,
++      `Exact generated ${stats.totalTriangles} triangles exceeds maxTriangles ${opts.maxTriangles}`,
+       { totalTriangles: stats.totalTriangles, maxTriangles: opts.maxTriangles },
+     );
+   }
+@@ -197,11 +256,14 @@ export function planBrickWallBudget(fitResult, userOpts = {}) {
+     openingPreserved: g.openingPreserved ?? !g.closed,
+     budgetStatus: downsampled ? 'DOWNSAMPLED' : 'OK',
+     budgetReason,
+-    courses,
++    brickSource: 'authoritative_derivePanelFamily',
++    courses: stats.courses,
+     requestedSegments,
+     segmentCount: stats.segmentCount,
+     totalBricks: stats.totalBricks,
+     totalTriangles: stats.totalTriangles,
++    perSegmentBricks: stats.perSegmentBricks,
++    recipe: stats.recipe,
+     arcLengthM: computeArcLength(points),
+     minSegLenM: stats.minSegLenM,
+     maxSegLenM: stats.maxSegLenM,
+-- 
+2.39.5
+

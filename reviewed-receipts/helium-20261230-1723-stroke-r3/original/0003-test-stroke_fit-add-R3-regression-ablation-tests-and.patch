@@ -1,0 +1,481 @@
+From a6a3773aff1181472e46973313d3eaf32c76114b Mon Sep 17 00:00:00 2001
+From: Vector World Worker <worker@vector-world.local>
+Date: Wed, 30 Dec 2026 09:05:36 +0000
+Subject: [PATCH 3/3] test(stroke_fit): add R3 regression/ablation tests and
+ align R2-P07 to staggered count
+
+---
+ .../stroke_r2.test.mjs                        |   2 +-
+ .../stroke_r3.test.mjs                        | 447 ++++++++++++++++++
+ 2 files changed, 448 insertions(+), 1 deletion(-)
+ create mode 100644 tools/creative_corner_stroke_fit/stroke_r3.test.mjs
+
+diff --git a/tools/creative_corner_stroke_fit/stroke_r2.test.mjs b/tools/creative_corner_stroke_fit/stroke_r2.test.mjs
+index b1a25dc..11701a2 100644
+--- a/tools/creative_corner_stroke_fit/stroke_r2.test.mjs
++++ b/tools/creative_corner_stroke_fit/stroke_r2.test.mjs
+@@ -106,7 +106,7 @@ test('R2-P07: straight line brick-wall budget computes deterministic courses & 1
+   assert.equal(plan.budgetStatus, 'OK');
+   assert.equal(plan.segmentCount, 1);
+   assert.equal(plan.courses, Math.ceil(1.8 / 0.09)); // 20
+-  assert.equal(plan.totalBricks, 20 * Math.ceil(5.0 / 0.25)); // 20 * 20 = 400
++  assert.equal(plan.totalBricks, 410); // authoritative staggered running-bond: 10*20 + 10*21 = 410
+   assert.equal(plan.totalTriangles, plan.totalBricks * TRIANGLES_PER_BRICK);
+ });
+ 
+diff --git a/tools/creative_corner_stroke_fit/stroke_r3.test.mjs b/tools/creative_corner_stroke_fit/stroke_r3.test.mjs
+new file mode 100644
+index 0000000..e4b74b8
+--- /dev/null
++++ b/tools/creative_corner_stroke_fit/stroke_r3.test.mjs
+@@ -0,0 +1,447 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import { performance } from 'node:perf_hooks';
++import { buildManualPartFromSpec } from '../../research/vw_636/manualPartTransaction.mjs';
++import { derivePanelFamily } from '../creative_corner/material_panel_family.mjs';
++import { MATERIAL_CONSTRUCTION_PRESETS } from '../creative_corner/framed_panel_family.mjs';
++import { computeArcLength, dist2D } from './stroke_preprocess.mjs';
++import { fitStroke } from './stroke_fit.mjs';
++import {
++  createStrokeSession,
++  pushStrokeSample,
++  retractToIndex,
++  getStrokeSessionSnapshot,
++} from './stroke_retraction.mjs';
++import {
++  MIN_SEG_M,
++  TRIANGLES_PER_BRICK,
++  planBrickWallBudget,
++} from './stroke_budget.mjs';
++
++function makeArc(cx, cz, r, a0, a1, n) {
++  const pts = [];
++  for (let i = 0; i < n; i++) {
++    const t = i / (n - 1);
++    const a = a0 + t * (a1 - a0);
++    pts.push([cx + r * Math.cos(a), cz + r * Math.sin(a)]);
++  }
++  return pts;
++}
++
++function makeSpiral(cx, cz, rStart, rEnd, turns, n) {
++  const pts = [];
++  for (let i = 0; i < n; i++) {
++    const t = i / (n - 1);
++    const a = t * turns * Math.PI * 2;
++    const r = rStart + t * (rEnd - rStart);
++    pts.push([cx + r * Math.cos(a), cz + r * Math.sin(a)]);
++  }
++  return pts;
++}
++
++// Independent authoritative verification helper calling the repo's exact generator directly.
++function countAuthoritativeBricksForPlan(plan, { wallHeightM = 2.0, wallDepthM = 0.18, baseY = 0 } = {}) {
++  let total = 0;
++  for (let i = 1; i < plan.points.length; i++) {
++    const a = plan.points[i - 1];
++    const b = plan.points[i];
++    const dx = b[0] - a[0];
++    const dz = b[1] - a[1];
++    const segLen = Math.hypot(dx, dz);
++    if (segLen <= 1e-9) continue;
++    const part = buildManualPartFromSpec({
++      id: `verify_probe/seg_${i - 1}`,
++      role: 'tile',
++      construction: 'runningBond',
++      color: 0xb66045,
++      origin: [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5],
++      baseY,
++      widthM: segLen,
++      height: wallHeightM,
++      depthM: wallDepthM,
++      yawRad: Math.atan2(-dz, dx),
++      lod: 'detail',
++    });
++    const family = derivePanelFamily(part, plan.recipe, { maxChildren: 4096 });
++    total += family.children.length;
++  }
++  return total;
++}
++
++// Old R2-style naive proximity-only retraction simulator (for ablation contrast).
++function oldR2ProximityRetractCount(points, retractRadiusM = 0.45, minStepM = 0.02) {
++  const active = [];
++  let retracts = 0;
++  for (const pt of points) {
++    if (active.length === 0) {
++      active.push(pt);
++      continue;
++    }
++    const last = active[active.length - 1];
++    if (dist2D(last, pt) < minStepM) continue;
++    let matched = -1;
++    if (active.length >= 3) {
++      for (let i = active.length - 2; i >= 0; i--) {
++        if (dist2D(active[i], pt) <= retractRadiusM) {
++          matched = i;
++          break;
++        }
++      }
++    }
++    if (matched >= 0) {
++      active.length = matched + 1;
++      retracts++;
++    } else {
++      active.push(pt);
++    }
++  }
++  return { retracts, finalArcLengthM: computeArcLength(active), finalCount: active.length };
++}
++
++// ---------- POSITIVE TESTS (10) ----------
++
++test('R3-P01: normal small circle (81 pts, r=0.8m) produces ZERO false retractions', () => {
++  const session = createStrokeSession();
++  const pts = makeArc(0, 0, 0.8, 0, Math.PI * 2, 81);
++  for (const pt of pts) {
++    const r = pushStrokeSample(session, pt);
++    assert.ok(r.action === 'start' || r.action === 'append' || r.action === 'ignore_micro', `unexpected action ${r.action}`);
++  }
++  const snap = getStrokeSessionSnapshot(session);
++  assert.equal(snap.retractedCount, 0);
++  assert.equal(snap.rawTraceCount, 81);
++  assert.equal(snap.activeCount, 81);
++  assert.equal(snap.lastFit?.kind, 'circle');
++});
++
++test('R3-P02: normal small circle (81 pts, r=1.0m) produces ZERO false retractions', () => {
++  const session = createStrokeSession();
++  const pts = makeArc(0, 0, 1.0, 0, Math.PI * 2, 81);
++  for (const pt of pts) {
++    const r = pushStrokeSample(session, pt);
++    assert.notEqual(r.action, 'retract');
++  }
++  const snap = getStrokeSessionSnapshot(session);
++  assert.equal(snap.retractedCount, 0);
++  assert.equal(snap.activeCount, 81);
++});
++
++test('R3-P03: large circle (r=6.0m) and open arc produce ZERO false retractions', () => {
++  const s1 = createStrokeSession();
++  for (const pt of makeArc(0, 0, 6.0, 0, Math.PI * 2, 128)) {
++    assert.notEqual(pushStrokeSample(s1, pt).action, 'retract');
++  }
++  assert.equal(s1.retractedCount, 0);
++
++  const s2 = createStrokeSession();
++  const gapAngle = 2 * Math.asin(0.9 / (2 * 4));
++  for (const pt of makeArc(0, 0, 4.0, 0, Math.PI * 2 - gapAngle, 96)) {
++    assert.notEqual(pushStrokeSample(s2, pt).action, 'retract');
++  }
++  assert.equal(s2.retractedCount, 0);
++  assert.equal(s2.lastFit?.kind, 'arc');
++  assert.equal(s2.lastFit?.geometry?.openingPreserved, true);
++});
++
++test('R3-P04: dense inward and outward spirals produce ZERO false retractions', () => {
++  const sOut = createStrokeSession();
++  for (const pt of makeSpiral(0, 0, 0.5, 2.5, 2.5, 160)) {
++    assert.notEqual(pushStrokeSample(sOut, pt).action, 'retract');
++  }
++  assert.equal(sOut.retractedCount, 0);
++
++  const sIn = createStrokeSession();
++  for (const pt of makeSpiral(0, 0, 2.5, 0.5, 2.5, 160)) {
++    assert.notEqual(pushStrokeSample(sIn, pt).action, 'retract');
++  }
++  assert.equal(sIn.retractedCount, 0);
++});
++
++test('R3-P05: fast single-jump drag-back 5m -> 3m on 2-point coarse wall trims accurately to ~3.0m', () => {
++  const session = createStrokeSession();
++  pushStrokeSample(session, [0, 0]);
++  pushStrokeSample(session, [5, 0]);
++  const r = pushStrokeSample(session, [3.0, 0.0]);
++  assert.equal(r.action, 'retract');
++  assert.ok(Math.abs(r.snapshot.activeArcLengthM - 3.0) < 0.01, `expected ~3.0m, got ${r.snapshot.activeArcLengthM}`);
++  assert.equal(r.snapshot.activeCount, 2);
++  assert.equal(r.snapshot.rawTraceCount, 3);
++  assert.ok(r.snapshot.lastFit?.kind === 'line');
++});
++
++test('R3-P06: fast single-jump drag-back 5m -> 3m on multi-point wall trims accurately to ~3.0m', () => {
++  const session = createStrokeSession();
++  for (let x = 0; x <= 5; x += 1) pushStrokeSample(session, [x, 0]);
++  const r = pushStrokeSample(session, [3.0, 0.05]);
++  assert.equal(r.action, 'retract');
++  assert.ok(Math.abs(r.snapshot.activeArcLengthM - 3.0) < 0.05, `expected ~3.0m, got ${r.snapshot.activeArcLengthM}`);
++  assert.equal(r.snapshot.rawTraceCount, 7);
++});
++
++test('R3-P07: repeated zig-zag drag-back 5 -> 3 -> 4 -> 2m tracks exact endpoint with no ghost segments', () => {
++  const session = createStrokeSession();
++  pushStrokeSample(session, [0, 0]);
++  pushStrokeSample(session, [5, 0]);
++  const r1 = pushStrokeSample(session, [3, 0]);
++  assert.equal(r1.action, 'retract');
++  assert.ok(Math.abs(r1.snapshot.activeArcLengthM - 3.0) < 0.01);
++
++  const r2 = pushStrokeSample(session, [4, 0]);
++  assert.equal(r2.action, 'append');
++  assert.ok(Math.abs(r2.snapshot.activeArcLengthM - 4.0) < 0.01);
++
++  const r3 = pushStrokeSample(session, [2, 0]);
++  assert.equal(r3.action, 'retract');
++  assert.ok(Math.abs(r3.snapshot.activeArcLengthM - 2.0) < 0.01);
++  assert.equal(r3.snapshot.lastFit?.kind, 'line');
++  assert.ok(Math.abs(r3.snapshot.lastFit.geometry.lengthM - 2.0) < 0.01);
++});
++
++test('R3-P08: slow step-by-step drag-back along a straight line and curve trims cleanly', () => {
++  const sLine = createStrokeSession();
++  for (let i = 0; i <= 10; i++) pushStrokeSample(sLine, [i * 0.5, 0]);
++  for (let i = 9; i >= 4; i--) {
++    const r = pushStrokeSample(sLine, [i * 0.5, 0.02]);
++    assert.equal(r.action, 'retract');
++  }
++  assert.ok(Math.abs(getStrokeSessionSnapshot(sLine).activeArcLengthM - 2.0) < 0.05);
++
++  const sArc = createStrokeSession();
++  const arcPts = makeArc(0, 0, 3.0, 0, Math.PI * 0.75, 24);
++  for (const pt of arcPts) pushStrokeSample(sArc, pt);
++  const fullArcLen = getStrokeSessionSnapshot(sArc).activeArcLengthM;
++  // Walk back along the last 6 samples
++  for (let i = arcPts.length - 2; i >= arcPts.length - 7; i--) {
++    const r = pushStrokeSample(sArc, arcPts[i]);
++    assert.equal(r.action, 'retract');
++  }
++  assert.ok(getStrokeSessionSnapshot(sArc).activeArcLengthM < fullArcLen - 0.5);
++});
++
++test('R3-P09: straight wall exact brick count matches authoritative derivePanelFamily 100%', () => {
++  const fit = fitStroke([[0, 0], [5.0, 0]]);
++  const plan = planBrickWallBudget(fit, { wallHeightM: 2.0 });
++  const actual = countAuthoritativeBricksForPlan(plan, { wallHeightM: 2.0 });
++  assert.equal(plan.brickSource, 'authoritative_derivePanelFamily');
++  assert.equal(plan.totalBricks, actual);
++  assert.equal(plan.totalTriangles, actual * TRIANGLES_PER_BRICK);
++  assert.deepEqual(plan.recipe, MATERIAL_CONSTRUCTION_PRESETS.runningBond.recipe);
++});
++
++test('R3-P10: 4m radius arc brick wall with 0.9m doorway matches authoritative derivePanelFamily 100%', () => {
++  const gapAngle = 2 * Math.asin(0.9 / (2 * 4));
++  const fit = fitStroke(makeArc(0, 0, 4, 0, Math.PI * 2 - gapAngle, 96));
++  assert.equal(fit.kind, 'arc');
++  assert.equal(fit.geometry.openingPreserved, true);
++  const plan = planBrickWallBudget(fit, {
++    wallHeightM: 2.0,
++    maxChordErrorM: 0.04,
++    maxSegments: 48,
++    maxBricks: 4000,
++    maxTriangles: 48000,
++  });
++  const actual = countAuthoritativeBricksForPlan(plan, { wallHeightM: 2.0 });
++  assert.equal(plan.budgetStatus, 'OK');
++  assert.equal(plan.totalBricks, actual);
++  assert.equal(plan.totalTriangles, actual * TRIANGLES_PER_BRICK);
++  assert.equal(
++    plan.perSegmentBricks.reduce((sum, n) => sum + n, 0),
++    plan.totalBricks,
++  );
++});
++
++// ---------- NEGATIVE / COUNTEREXAMPLE TESTS (13) ----------
++
++test('R3-N01: crossing closed circle start does NOT trigger false retraction', () => {
++  const session = createStrokeSession();
++  const circle = makeArc(0, 0, 1.5, 0, Math.PI * 2, 65);
++  // Continue another 20 deg past the start along the circle
++  const extra = makeArc(0, 0, 1.5, 0.08, 0.35, 10);
++  for (const pt of [...circle, ...extra]) {
++    assert.notEqual(pushStrokeSample(session, pt).action, 'retract');
++  }
++  assert.equal(session.retractedCount, 0);
++});
++
++test('R3-N02: pushStrokeSample rejects NaN and Infinity', () => {
++  const s = createStrokeSession();
++  assert.throws(() => pushStrokeSample(s, [NaN, 0]), (e) => e.code === 'NON_FINITE_COORDINATE');
++  assert.throws(() => pushStrokeSample(s, [0, -Infinity]), (e) => e.code === 'NON_FINITE_COORDINATE');
++});
++
++test('R3-N03: pushStrokeSample rejects coordinate exceeding MAX_ABS_COORD_M', () => {
++  const s = createStrokeSession();
++  assert.throws(() => pushStrokeSample(s, [10001, 0]), (e) => e.code === 'COORD_OUT_OF_RANGE');
++});
++
++test('R3-N04: pushStrokeSample rejects malformed point', () => {
++  const s = createStrokeSession();
++  assert.throws(() => pushStrokeSample(s, [1]), (e) => e.code === 'INVALID_POINT_2D');
++  assert.throws(() => pushStrokeSample(s, '0,0'), (e) => e.code === 'INVALID_POINT_2D');
++});
++
++test('R3-N05: invalid session rejected cleanly', () => {
++  assert.throws(() => pushStrokeSample(undefined, [0, 0]), (e) => e.code === 'INVALID_STROKE_SESSION');
++  assert.throws(() => retractToIndex(null, 0), (e) => e.code === 'INVALID_STROKE_SESSION');
++});
++
++test('R3-N06: retractToIndex rejects negative, non-integer, or out-of-range index', () => {
++  const s = createStrokeSession();
++  pushStrokeSample(s, [0, 0]);
++  pushStrokeSample(s, [2, 0]);
++  assert.throws(() => retractToIndex(s, -1), (e) => e.code === 'INVALID_RETRACT_INDEX');
++  assert.throws(() => retractToIndex(s, 0.5), (e) => e.code === 'INVALID_RETRACT_INDEX');
++  assert.throws(() => retractToIndex(s, 2), (e) => e.code === 'INVALID_RETRACT_INDEX');
++});
++
++test('R3-N07: backward move OUTSIDE retraction corridor does not falsely erase distant stroke', () => {
++  const s = createStrokeSession({ retractCorridorM: 0.35 });
++  pushStrokeSample(s, [0, 0]);
++  pushStrokeSample(s, [5, 0]);
++  // Sharp hairpin turn 2m away laterally — outside the 0.35m corridor
++  const r = pushStrokeSample(s, [3, 2.0]);
++  assert.equal(r.action, 'append');
++  assert.equal(s.retractedCount, 0);
++});
++
++test('R3-N08: brick budget overflow throws STROKE_BRICK_BUDGET_EXCEEDED with exact count', () => {
++  const fit = fitStroke([[0, 0], [10, 0]]);
++  assert.throws(
++    () => planBrickWallBudget(fit, { wallHeightM: 3.0, maxBricks: 150, maxTriangles: 50000 }),
++    (e) => e.code === 'STROKE_BRICK_BUDGET_EXCEEDED',
++  );
++});
++
++test('R3-N09: triangle budget overflow throws STROKE_TRIANGLE_BUDGET_EXCEEDED', () => {
++  const fit = fitStroke([[0, 0], [5, 0]]);
++  assert.throws(
++    () => planBrickWallBudget(fit, { wallHeightM: 2.0, maxBricks: 2000, maxTriangles: 500 }),
++    (e) => e.code === 'STROKE_TRIANGLE_BUDGET_EXCEEDED',
++  );
++});
++
++test('R3-N10: segment budget overflow in reject mode throws STROKE_SEGMENT_BUDGET_EXCEEDED', () => {
++  const fit = fitStroke(makeArc(0, 0, 4, 0, Math.PI * 2, 96));
++  assert.throws(
++    () => planBrickWallBudget(fit, { maxChordErrorM: 0.01, maxSegments: 16, budgetMode: 'reject' }),
++    (e) => e.code === 'STROKE_SEGMENT_BUDGET_EXCEEDED',
++  );
++});
++
++test('R3-N11: downsample floor rejects maxSegments < 12 for closed circle', () => {
++  const fit = fitStroke(makeArc(0, 0, 3, 0, Math.PI * 2, 64));
++  assert.throws(
++    () => planBrickWallBudget(fit, { maxChordErrorM: 0.01, maxSegments: 8, budgetMode: 'downsample' }),
++    (e) => e.code === 'STROKE_SEGMENT_BUDGET_EXCEEDED',
++  );
++});
++
++test('R3-N12: line shorter than MIN_SEG_M (0.05m) rejected', () => {
++  const fake = { geometry: { kind: 'line', closed: false, start: [0, 0], end: [MIN_SEG_M * 0.5, 0] } };
++  assert.throws(() => planBrickWallBudget(fake), (e) => e.code === 'SEGMENT_TOO_SHORT');
++});
++
++test('R3-N13: non-positive dimensions and negative mortar rejected', () => {
++  const fit = fitStroke([[0, 0], [2, 0]]);
++  assert.throws(() => planBrickWallBudget(fit, { wallHeightM: 0 }), (e) => e.code === 'INVALID_BRICK_DIMENSIONS');
++  assert.throws(() => planBrickWallBudget(fit, { brickLengthM: -0.2 }), (e) => e.code === 'INVALID_BRICK_DIMENSIONS');
++  assert.throws(() => planBrickWallBudget(fit, { mortarM: -0.01 }), (e) => e.code === 'INVALID_BRICK_DIMENSIONS');
++});
++
++// ---------- ABLATION COMPARISON (timings strictly in ms, zero FPS) ----------
++
++test('R3-ABLATION: R2 defects vs R3 fixes (circle false-retract, fast 5m->3m drag-back, exact brick budget)', () => {
++  // 1) Small circle (81 pts, r=0.8m)
++  const smallCircle = makeArc(0, 0, 0.8, 0, Math.PI * 2, 81);
++  const t0 = performance.now();
++  const r2Circle = oldR2ProximityRetractCount(smallCircle, 0.45, 0.02);
++  const r2CircleMs = performance.now() - t0;
++
++  const t1 = performance.now();
++  const s3Circle = createStrokeSession();
++  for (const pt of smallCircle) pushStrokeSample(s3Circle, pt);
++  const r3CircleMs = performance.now() - t1;
++
++  assert.ok(r2Circle.retracts > 0, `expected old R2 proximity heuristic to false-retract, got ${r2Circle.retracts}`);
++  assert.equal(s3Circle.retractedCount, 0);
++
++  // 2) Fast single-jump drag-back 5m -> 3m on 2-point coarse wall
++  const fastJump = [[0, 0], [5, 0], [3, 0]];
++  const t2 = performance.now();
++  const r2Fast = oldR2ProximityRetractCount(fastJump, 0.45, 0.02);
++  const r2FastMs = performance.now() - t2;
++
++  const t3 = performance.now();
++  const s3Fast = createStrokeSession();
++  for (const pt of fastJump) pushStrokeSample(s3Fast, pt);
++  const r3FastSnap = getStrokeSessionSnapshot(s3Fast);
++  const r3FastMs = performance.now() - t3;
++
++  assert.equal(r2Fast.retracts, 0); // Demonstrates old defect: missed the 5m -> 3m jump!
++  assert.ok(r2Fast.finalArcLengthM > 6.5);
++  assert.ok(Math.abs(r3FastSnap.activeArcLengthM - 3.0) < 0.01);
++
++  // 3) Authoritative brick budget vs naive un-staggered formula on 5m straight wall
++  const wallFit = fitStroke([[0, 0], [5.0, 0]]);
++  const wallOpts = { wallHeightM: 1.8, brickLengthM: 0.24, brickHeightM: 0.08, mortarM: 0.01 };
++  const naiveBricks = Math.ceil(1.8 / 0.09) * Math.ceil(5.0 / 0.25); // 20 * 20 = 400 (ignores stagger half-bricks)
++
++  const t4 = performance.now();
++  const exactPlan = planBrickWallBudget(wallFit, wallOpts);
++  const r3BudgetMs = performance.now() - t4;
++  const actualDerived = countAuthoritativeBricksForPlan(exactPlan, wallOpts);
++  assert.equal(exactPlan.totalBricks, actualDerived);
++  assert.notEqual(naiveBricks, actualDerived); // Proves naive formula drifted from real staggered count!
++
++  // 4) Real 4m radius arc with 0.9m doorway
++  const gapAngle = 2 * Math.asin(0.9 / (2 * 4));
++  const arcFit = fitStroke(makeArc(0, 0, 4, 0, Math.PI * 2 - gapAngle, 96));
++  const t5 = performance.now();
++  const arcPlan = planBrickWallBudget(arcFit, {
++    wallHeightM: 2.0,
++    maxChordErrorM: 0.04,
++    maxSegments: 48,
++    maxBricks: 4000,
++    maxTriangles: 48000,
++  });
++  const arcBudgetMs = performance.now() - t5;
++  const arcActual = countAuthoritativeBricksForPlan(arcPlan, { wallHeightM: 2.0 });
++  assert.equal(arcPlan.totalBricks, arcActual);
++
++  console.log(
++    JSON.stringify({
++      ablation: 'VW-613/680/H13-R3',
++      smallCircle81Pts: {
++        r2ProximityFalseRetracts: r2Circle.retracts,
++        r2Duration_ms: Number(r2CircleMs.toFixed(3)),
++        r3TangentFalseRetracts: s3Circle.retractedCount,
++        r3Duration_ms: Number(r3CircleMs.toFixed(3)),
++      },
++      fastDragBack5mTo3m: {
++        r2Retracts: r2Fast.retracts,
++        r2FinalArcLengthM: Number(r2Fast.finalArcLengthM.toFixed(3)),
++        r2Duration_ms: Number(r2FastMs.toFixed(3)),
++        r3Retracts: s3Fast.retractedCount,
++        r3FinalArcLengthM: Number(r3FastSnap.activeArcLengthM.toFixed(3)),
++        r3Duration_ms: Number(r3FastMs.toFixed(3)),
++      },
++      brickBudget5mWall: {
++        naiveFormulaBricks: naiveBricks,
++        authoritativeBricks: exactPlan.totalBricks,
++        verifiedDerivedBricks: actualDerived,
++        naiveDrift: naiveBricks - actualDerived,
++        r3Drift: exactPlan.totalBricks - actualDerived,
++        duration_ms: Number(r3BudgetMs.toFixed(3)),
++      },
++      arc4mDoorwayWall: {
++        segmentCount: arcPlan.segmentCount,
++        courses: arcPlan.courses,
++        estimatedBricks: arcPlan.totalBricks,
++        verifiedDerivedBricks: arcActual,
++        drift: arcPlan.totalBricks - arcActual,
++        totalTriangles: arcPlan.totalTriangles,
++        duration_ms: Number(arcBudgetMs.toFixed(3)),
++      },
++    }),
++  );
++});
+-- 
+2.39.5
+

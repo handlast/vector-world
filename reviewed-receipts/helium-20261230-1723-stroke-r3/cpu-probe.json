@@ -1,0 +1,217 @@
+{
+  "output": [
+    {
+      "name": "sparse",
+      "actions": {
+        "start": 1,
+        "append": 1,
+        "retract": 1
+      },
+      "activeCount": 2,
+      "kind": "line",
+      "rawEnd": [
+        3,
+        0
+      ],
+      "activeEnd": [
+        3,
+        0
+      ],
+      "sampledEnd": [
+        3,
+        0
+      ],
+      "sampledDrift": 0
+    },
+    {
+      "name": "dense",
+      "actions": {
+        "start": 1,
+        "append": 5,
+        "retract": 1
+      },
+      "activeCount": 4,
+      "kind": "line",
+      "rawEnd": [
+        3,
+        0
+      ],
+      "activeEnd": [
+        3,
+        0
+      ],
+      "sampledEnd": [
+        3,
+        0
+      ],
+      "sampledDrift": 0
+    },
+    {
+      "name": "tightForwardCircle",
+      "actions": {
+        "start": 1,
+        "append": 80
+      },
+      "activeCount": 81,
+      "kind": "circle",
+      "rawEnd": [
+        1,
+        -2.4492935982947064e-16
+      ],
+      "activeEnd": [
+        1,
+        -2.4492935982947064e-16
+      ],
+      "sampledEnd": [
+        0.9995215136775797,
+        5.130992753838691e-20
+      ],
+      "sampledDrift": 0.00047848632242031286
+    },
+    {
+      "name": "doubleCircle",
+      "actions": {
+        "start": 1,
+        "append": 100
+      },
+      "activeCount": 101,
+      "kind": "circle",
+      "rawEnd": [
+        2,
+        -9.797174393178826e-16
+      ],
+      "activeEnd": [
+        2,
+        -9.797174393178826e-16
+      ],
+      "sampledEnd": [
+        1.9974330613085696,
+        4.202748599025702e-20
+      ],
+      "sampledDrift": 0.0025669386914304315
+    },
+    {
+      "name": "nearEarlier",
+      "actions": {
+        "start": 1,
+        "append": 5
+      },
+      "activeCount": 6,
+      "kind": "polyline",
+      "rawEnd": [
+        2,
+        0.1
+      ],
+      "activeEnd": [
+        2,
+        0.1
+      ],
+      "sampledEnd": [
+        2,
+        0.1
+      ],
+      "sampledDrift": 0
+    },
+    {
+      "name": "U turn close parallel",
+      "actions": {
+        "start": 1,
+        "append": 1,
+        "retract": 3
+      },
+      "activeCount": 2,
+      "kind": "line",
+      "rawEnd": [
+        2,
+        0.3
+      ],
+      "activeEnd": [
+        2,
+        0
+      ],
+      "sampledEnd": [
+        2,
+        0
+      ],
+      "sampledDrift": 0.3
+    },
+    {
+      "name": "tail change direction close parallel",
+      "actions": {
+        "start": 1,
+        "append": 4
+      },
+      "activeCount": 5,
+      "kind": "line",
+      "rawEnd": [
+        3,
+        0.2
+      ],
+      "activeEnd": [
+        3,
+        0.2
+      ],
+      "sampledEnd": [
+        4.999453550702697,
+        0.11875339408218305
+      ],
+      "sampledDrift": 2.001103573629008
+    },
+    {
+      "name": "hardCoordOverride",
+      "actions": {
+        "start": 1,
+        "COORD_OUT_OF_RANGE": 1
+      },
+      "activeCount": 2,
+      "rawEnd": [
+        10001,
+        0
+      ],
+      "activeEnd": [
+        10001,
+        0
+      ],
+      "sampledDrift": null
+    },
+    {
+      "name": "nanThreshold",
+      "actions": {
+        "start": 1,
+        "append": 2
+      },
+      "activeCount": 3,
+      "kind": "line",
+      "rawEnd": [
+        3,
+        0
+      ],
+      "activeEnd": [
+        3,
+        0
+      ],
+      "sampledEnd": [
+        4.9361702127659575,
+        0
+      ],
+      "sampledDrift": 1.9361702127659575
+    }
+  ],
+  "opts": [
+    {
+      "k": "nan",
+      "kind": "line",
+      "closed": false
+    },
+    {
+      "k": "cap",
+      "kind": "line",
+      "closed": false
+    },
+    {
+      "k": "closeCap",
+      "kind": "circle",
+      "closed": true
+    }
+  ]
+}
