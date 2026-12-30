@@ -1,0 +1,71 @@
+From 4b0195d8b443f6240e32d0ee9a1996860e244a78 Mon Sep 17 00:00:00 2001
+From: Vector World Worker <worker@vector-world.local>
+Date: Wed, 30 Dec 2026 10:23:59 +0000
+Subject: [PATCH 1/3] fix(stroke_retraction): tighten corridor to 0.18m and
+ guard perpendicular corner legs
+
+---
+ .../stroke_retraction.mjs                     | 20 ++++++++++++++++---
+ 1 file changed, 17 insertions(+), 3 deletions(-)
+
+diff --git a/tools/creative_corner_stroke_fit/stroke_retraction.mjs b/tools/creative_corner_stroke_fit/stroke_retraction.mjs
+index 75f79cd..d7dc3ca 100644
+--- a/tools/creative_corner_stroke_fit/stroke_retraction.mjs
++++ b/tools/creative_corner_stroke_fit/stroke_retraction.mjs
+@@ -11,10 +11,14 @@ import { computeArcLength, dist2D, makeStrokeError } from './stroke_preprocess.m
+ import { fitStroke } from './stroke_fit.mjs';
+ 
+ export const DEFAULT_RETRACT_OPTIONS = Object.freeze({
+-  retractCorridorM: 0.45,
+-  retractRadiusM: 0.45,
++  // Tight 0.18m corridor protects 0.25m / 0.30m / 0.35m parallel switchback walls
++  // while still catching true drag-back along the same wall (including fast 5m -> 3m jumps).
++  retractCorridorM: 0.18,
++  retractRadiusM: 0.18,
+   minStepM: 0.02,
+   minTangentSpanM: 0.05,
++  cornerLegMinM: 0.15,
++  cornerPerpCosMax: 0.45,
+   // Backward dot-product threshold: cos(110.5 deg) ~= -0.35.
+   // Forward curves, circles, arcs, and spirals always stay > -0.35 and NEVER false-retract.
+   backwardCosThreshold: -0.35,
+@@ -164,17 +168,28 @@ export function pushStrokeSample(session, samplePt) {
+     ? ((pt[0] - last[0]) * tTail[0] + (pt[1] - last[1]) * tTail[1]) / stepDist
+     : 1;
+ 
++  const cornerLegMinM = session.options.cornerLegMinM ?? DEFAULT_RETRACT_OPTIONS.cornerLegMinM;
++  const cornerPerpCosMax = session.options.cornerPerpCosMax ?? DEFAULT_RETRACT_OPTIONS.cornerPerpCosMax;
++
+   if (moveCos <= backwardCosThreshold && active.length >= 2) {
+     const prefix = computePrefixArcLengths(active);
+     const totalArc = prefix[prefix.length - 1];
++    const moveUx = (pt[0] - last[0]) / stepDist;
++    const moveUz = (pt[1] - last[1]) / stepDist;
+     // Scan backward from the tip segment down to segment 0 so fast large-jump drag-backs
+     // (e.g. 5m -> 3m across a 2-point or multi-point wall) land on the exact projected spot.
++    // Stop scanning if we encounter a valid perpendicular corner leg joining parallel walls.
+     let bestHit = null;
+     for (let i = active.length - 2; i >= 0; i--) {
+       const a = active[i];
+       const b = active[i + 1];
+       const segLen = dist2D(a, b);
+       if (segLen <= 1e-9) continue;
++      const segCos = (moveUx * (b[0] - a[0]) + moveUz * (b[1] - a[1])) / segLen;
++      if (segLen >= cornerLegMinM && Math.abs(segCos) < cornerPerpCosMax) {
++        // Crossed a distinct corner/U-turn leg; never retract into an earlier parallel wall.
++        break;
++      }
+       const proj = projectOntoSegment(pt, a, b);
+       if (proj.distM > corridorM) continue;
+       const projArc = prefix[i] + proj.t * segLen;
+@@ -182,7 +197,6 @@ export function pushStrokeSample(session, samplePt) {
+       if (projArc >= totalArc - minStepM) continue;
+       // Verify the segment itself is aligned opposite the backward step (not merely crossing
+       // a distant earlier stroke like a closed circle meeting its start).
+-      const segCos = ((pt[0] - last[0]) * (b[0] - a[0]) + (pt[1] - last[1]) * (b[1] - a[1])) / (stepDist * segLen);
+       if (segCos > 0.25) continue;
+       if (!bestHit || proj.distM < bestHit.distM - 1e-6) {
+         bestHit = { segIdx: i, proj, projArc };
+-- 
+2.39.5
+

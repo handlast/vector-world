@@ -1,0 +1,116 @@
+VECTOR WORLD PROOF REPORT — VW-613/680/H13-R4
+Title: Fix 30cm Switchback False-Retract & Two-Loop Collapse
+Status: PASS (CPU/geometry contract & clean git am roundtrip) | WAIT_INPUT (NOT a complete building tool; real browser/touch feel & live-growth visuals remain pending)
+Date: 2026-12-30
+
+================================================================================
+1. BASELINE & SCOPE
+================================================================================
+Base commit (R3): a6a3773aff1181472e46973313d3eaf32c76114b
+Base tree (R3):   a25b6e0d2ab8dc4d8fd36136e01118fb81210b81
+HEAD commit (R4): e6bce503df4b32c0a3376df1b5b609bcd3b9801d
+HEAD tree (R4):   d6a5875c4131c88ebb51272b53286558b6810bf5
+
+Remote main untouched: c24d267347167d932f0bc8b84139ff7ddfd53852
+Playable baseline untouched: b80bae64408c29c8adb8d39c101fb9f82d9940c1
+Hard red lines honored:
+- Zero git push, zero new remote branches/PRs.
+- Untouched: engine/world_game.py, tools/creative_corner/index.html, tools/creative_corner/app.mjs.
+- All valid R3 fixes kept intact (0 false retractions on circles/arcs/spirals, fast 5m -> 3m trim,
+  exact authoritative derivePanelFamily brick counts, doorway opening preservation).
+- IMPORTANT: This module is STILL a pure CPU/geometry prerequisite contract, NOT a complete
+  end-user building tool. Do not mark full completion until browser/touch feel and live-growth
+  visuals are accepted.
+- All timings strictly reported in ms (zero FPS metrics).
+
+================================================================================
+2. ROOT CAUSES & FIXES
+================================================================================
+(1) 30 cm (0.30 m) parallel switchback walls falsely deleted (stroke_retraction.mjs):
+    - Root cause: R3 retractCorridorM (0.45 m) swallowed parallel return walls spaced 0.25-0.35 m
+      apart, and backward segment scanning could cross a perpendicular corner leg into an earlier
+      parallel wall.
+    - Fix:
+      * Tightened default retractCorridorM / retractRadiusM from 0.45 m to 0.18 m.
+      * Added corner-leg protection (cornerLegMinM: 0.15 m, cornerPerpCosMax: 0.45): backward
+        scanning stops before crossing a distinct perpendicular corner leg joining parallel walls.
+      * True drag-back along the same wall (including fast 5m -> 3m with <= 0.12 m jitter) still
+        retracts cleanly to ~3.000 m with no phantom stub.
+
+(2) Drawing two loops collapsing into one loop (stroke_fit.mjs):
+    - Root cause: fitStroke had no upper winding cap on circlePass/arcPass, so a 2-loop (720 deg)
+      or 1.5-loop (540 deg) stroke passed circlePass and silently collapsed into one 360 deg circle.
+    - Fix:
+      * Added maxCircleSpanRad: (450 * Math.PI) / 180 (1.25 turns).
+      * When spanRad > maxCircleSpanRad or totalSpanRad > maxCircleSpanRad, both circlePass and
+        arcPass are rejected and fitStroke returns an explicit polyline fallback with
+        reason: 'MULTI_LOOP_DETECTED', preserving full multi-loop arc length (~2x circumference).
+      * Small single-circle overshoots (e.g. 363 deg) continue to fit cleanly as one circle.
+
+================================================================================
+3. TEST RESULTS (R1 + R2 + R3 + R4 FULL REGRESSION)
+================================================================================
+Command:
+node --loader ./tools/vw138_three_loader.mjs --test \
+  tools/creative_corner_stroke_fit/stroke_fit.test.mjs \
+  tools/creative_corner_stroke_fit/stroke_r2.test.mjs \
+  tools/creative_corner_stroke_fit/stroke_r3.test.mjs \
+  tools/creative_corner_stroke_fit/stroke_r4.test.mjs
+
+Result: 94 tests, 94 pass, 0 fail, 0 cancelled, 0 skipped (duration_ms: 2064.260)
+- R1 stroke_fit.test.mjs:  24/24 PASS
+- R2 stroke_r2.test.mjs:   24/24 PASS
+- R3 stroke_r3.test.mjs:   24/24 PASS
+- R4 stroke_r4.test.mjs:   22/22 PASS (9 pos + 12 neg + 1 ablation)
+
+================================================================================
+4. ABLATION COMPARISON (TIMINGS IN MS, ZERO FPS)
+================================================================================
+Case A — 0.30 m diagonal switchback ([0,0] -> [5,0] -> [4,0.30] -> [0,0.30]):
+- R3 wide corridor (0.45 m):  2 retractions (1.392 ms)
+- R4 tight corridor (0.18 m): 0 retractions, activeArcLengthM = 10.044 m (0.165 ms)
+
+Case B — Two full loops (0 -> 4*PI, r = 2.0 m, 161 pts):
+- R3 unbounded winding: kind = 'circle',   arcLengthM = 12.560 m (0.261 ms) [COLLAPSED]
+- R4 max 450 deg cap:   kind = 'polyline', reason = 'MULTI_LOOP_DETECTED',
+                        arcLengthM = 25.051 m (0.303 ms) [PRESERVED]
+
+Case C — Fast drag-back 5 m -> 3 m (preserved from R3):
+- R4: 1 retraction, finalArcLengthM = 3.000 m (0.073 ms)
+
+Case D — 4 m radius arc brick wall with 0.9 m doorway (preserved from R3):
+- Opening preserved: true (kind = 'arc'), 594 bricks, 7128 triangles (exact derivePanelFamily)
+
+================================================================================
+5. CLEAN GIT AM REPLAY & REVERSE ROUNDTRIP
+================================================================================
+Replay directory: /tmp/vw_stroke_r4_replay (detached HEAD at a6a3773aff1181472e46973313d3eaf32c76114b)
+BASE_TREE=a25b6e0d2ab8dc4d8fd36136e01118fb81210b81
+REPLAY_TREE=d6a5875c4131c88ebb51272b53286558b6810bf5
+EXPECTED_TREE=d6a5875c4131c88ebb51272b53286558b6810bf5
+TREE_MATCH=OK
+ROUNDTRIP_TREE=a25b6e0d2ab8dc4d8fd36136e01118fb81210b81
+ROUNDTRIP_INDEX_MATCH=OK
+
+================================================================================
+6. PATCH MANIFEST (STANDALONE PATCHES, SHA256, BYTE SIZES)
+================================================================================
+0001-fix-stroke_retraction-tighten-corridor-to-0.18m-and-.patch
+  Size:   3578 bytes
+  SHA256: d5710eee2e5f59160711ba7e577395a226c8d323bf42fb59bca486705969c963
+
+0002-fix-stroke_fit-prevent-multi-loop-strokes-450-deg-fr.patch
+  Size:   3132 bytes
+  SHA256: 9ae8c7217d4c8ca3c8da1f8755445f2a190ca01ac288e6f4ca5a36a781ac3de7
+
+0003-test-stroke_fit-add-R4-switchback-two-loop-and-ablat.patch
+  Size:   14469 bytes
+  SHA256: a71d1992296a22e83e149a8d8013391c6dad1a85f58d275d64e97195ff7b4df2
+
+Total patch bytes: 21179 bytes (<25 MB, zero .zip, zero merged .patch, zero .mjs)
+
+================================================================================
+7. REMAINING GATES / NOT A COMPLETE BUILDING TOOL
+================================================================================
+- WAIT_INPUT: Real browser mouse/touch drag-back feel and live growth animation visuals.
+- Explicitly NOT marked complete as an end-user building tool.

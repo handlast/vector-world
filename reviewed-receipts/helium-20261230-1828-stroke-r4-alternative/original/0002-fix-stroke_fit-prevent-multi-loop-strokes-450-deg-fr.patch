@@ -1,0 +1,71 @@
+From 5d2bf9cbc4009760a60f4e3cc8a08ba404ddead3 Mon Sep 17 00:00:00 2001
+From: Vector World Worker <worker@vector-world.local>
+Date: Wed, 30 Dec 2026 10:23:59 +0000
+Subject: [PATCH 2/3] fix(stroke_fit): prevent multi-loop strokes (>450 deg)
+ from collapsing into one circle
+
+---
+ .../creative_corner_stroke_fit/stroke_fit.mjs | 24 +++++++++++++------
+ 1 file changed, 17 insertions(+), 7 deletions(-)
+
+diff --git a/tools/creative_corner_stroke_fit/stroke_fit.mjs b/tools/creative_corner_stroke_fit/stroke_fit.mjs
+index e28a7fa..67b3e3b 100644
+--- a/tools/creative_corner_stroke_fit/stroke_fit.mjs
++++ b/tools/creative_corner_stroke_fit/stroke_fit.mjs
+@@ -33,6 +33,9 @@ export const DEFAULT_FIT_OPTIONS = Object.freeze({
+   circleRmsRatioMax: 0.055,
+   minArcSpanRad: (35 * Math.PI) / 180,
+   minCircleSpanRad: (340 * Math.PI) / 180,
++  // Reject multi-loop strokes (e.g. drawing 2 full loops = 720 deg) so they are never
++  // silently collapsed into a single 360 deg circle. Allows slight overshoot up to 450 deg.
++  maxCircleSpanRad: (450 * Math.PI) / 180,
+   minRadiusM: 0.20,
+   maxRadiusM: 500.0,
+   minSagittaM: 0.08,
+@@ -365,8 +368,12 @@ export function fitStroke(rawPoints, userOpts = {}) {
+   const circleInput = cleanPoints.length <= 24 ? cleanPoints : resampled;
+   const circle = circleInput.length >= 4 && inflections === 0 ? fitCircleTaubin(circleInput, opts) : null;
+ 
++  const isMultiLoop =
++    !!circle &&
++    (circle.spanRad > opts.maxCircleSpanRad || circle.totalSpanRad > opts.maxCircleSpanRad);
+   const isCircleSpan =
+     !!circle &&
++    !isMultiLoop &&
+     (circle.spanRad >= opts.minCircleSpanRad - (opts.prevKind === 'circle' ? 0.06 : 0) ||
+       circle.totalSpanRad >= opts.minCircleSpanRad - (opts.prevKind === 'circle' ? 0.06 : 0));
+   // Hard cap: never scale auto-close limit above opts.closeGapMaxM (prevents sealing doorways on large rings).
+@@ -394,6 +401,7 @@ export function fitStroke(rawPoints, userOpts = {}) {
+ 
+   const arcPass =
+     !!circle &&
++    !isMultiLoop &&
+     !circlePass &&
+     circle.spanRad >= opts.minArcSpanRad - (opts.prevKind === 'arc' ? 0.08 : 0) &&
+     circle.spanRad < TWO_PI &&
+@@ -466,13 +474,15 @@ export function fitStroke(rawPoints, userOpts = {}) {
+     reason = nearClosedOpening ? 'OPEN_ARC_GAP_PRESERVED' : (!opts.allowAutoClose && isCircleSpan ? 'OPEN_ARC_NO_AUTOCLOSE' : 'ARC_FIT');
+   } else {
+     const fbReason =
+-      inflections > 0
+-        ? 'INFLECTION_DETECTED'
+-        : sharpCorner >= 1.15
+-          ? 'SHARP_CORNER_DETECTED'
+-          : isCircleSpan && circle && circle.endpointGapM > circleCloseLimitM
+-            ? 'OPEN_GAP_TOO_LARGE'
+-            : 'RESIDUAL_EXCEEDED';
++      isMultiLoop
++        ? 'MULTI_LOOP_DETECTED'
++        : inflections > 0
++          ? 'INFLECTION_DETECTED'
++          : sharpCorner >= 1.15
++            ? 'SHARP_CORNER_DETECTED'
++            : isCircleSpan && circle && circle.endpointGapM > circleCloseLimitM
++              ? 'OPEN_GAP_TOO_LARGE'
++              : 'RESIDUAL_EXCEEDED';
+     chosen = buildPolylineFallback(cleanPoints, resampled, opts, fbReason);
+     reason = fbReason;
+   }
+-- 
+2.39.5
+
