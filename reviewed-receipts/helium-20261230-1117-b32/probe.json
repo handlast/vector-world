@@ -1,0 +1,118 @@
+{
+  "scope": "actual 6362b1f first derived wood slat vs B32 isolated helpers, not actual app",
+  "actual": {
+    "tris": 12,
+    "vertices": 24,
+    "degenerateTris": 0,
+    "windingVsStoredNormalOpposed": 0,
+    "signedVolume": 0.045219994494915094,
+    "nonManifoldOrBoundaryEdges": 0,
+    "sem": [
+      "13,0.420833945274353,0,129",
+      "13,0.420833945274353,0,193"
+    ],
+    "indexType": "Uint32Array",
+    "semType": "Float32Array",
+    "role": "wood",
+    "lod": "detail"
+  },
+  "originalFake": {
+    "tris": 12,
+    "vertices": 24,
+    "degenerateTris": 0,
+    "windingVsStoredNormalOpposed": 0,
+    "signedVolume": 0.04521999608039847,
+    "nonManifoldOrBoundaryEdges": 0,
+    "sem": [
+      "1,0,0,129",
+      "1,0,0,193"
+    ],
+    "semType": "Uint16Array"
+  },
+  "zeroRawWrapper": {
+    "ok": true,
+    "sameRef": true,
+    "helperInvoked": 0
+  },
+  "zeroDirectGeometry": {
+    "ok": false,
+    "errors": [
+      "INVALID_ORIGINAL_MESH"
+    ]
+  },
+  "positiveJoint": {
+    "ok": false,
+    "errors": [
+      "ASEM_LENGTH_MISMATCH"
+    ]
+  },
+  "candidate": {
+    "tris": 52,
+    "vertices": 96,
+    "degenerateTris": 12,
+    "windingVsStoredNormalOpposed": 0,
+    "signedVolume": 0.04407466577203295,
+    "nonManifoldOrBoundaryEdges": 12,
+    "sem": [
+      "1,0,0,129",
+      "1,0,0,193"
+    ],
+    "semType": "Uint16Array"
+  },
+  "rays": {
+    "verticalCorner": 0,
+    "topEdge": 0,
+    "bottomEdge": 0,
+    "center": 2
+  },
+  "lockClassification": {
+    "ok": true,
+    "errors": [],
+    "allowed": [
+      "back"
+    ],
+    "locked": [
+      {
+        "edgeId": "top-front",
+        "reason": "floor_base"
+      }
+    ]
+  },
+  "lockIgnored": true,
+  "invalidParallelGuard": {
+    "ok": true,
+    "errors": []
+  },
+  "recipes": [
+    [
+      "wood",
+      false
+    ],
+    [
+      "tile",
+      false
+    ],
+    [
+      "concrete",
+      false
+    ],
+    [
+      "metal",
+      false
+    ],
+    [
+      "glass",
+      false
+    ]
+  ],
+  "budget": {
+    "suppliedActual80": {
+      "ok": true,
+      "deltaTris": 0,
+      "viewBytes": 5304,
+      "uniqueBufferBytes": 5304,
+      "errors": []
+    },
+    "realCandidateTris": 52
+  }
+}

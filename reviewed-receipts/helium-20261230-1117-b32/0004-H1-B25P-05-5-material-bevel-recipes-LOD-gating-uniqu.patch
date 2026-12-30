@@ -1,0 +1,273 @@
+From 22a40efbf58d0380aa8cbceb424739c237c9f091 Mon Sep 17 00:00:00 2001
+From: Vector World Bot <bot@vector-world.local>
+Date: Wed, 30 Dec 2026 02:56:16 +0000
+Subject: [PATCH 4/4] H1/B25P-05: 5-material bevel recipes, LOD gating, unique
+ buffer bytes, and A/B/A digests
+
+---
+ .../bevel_material_recipe_budget.mjs          |  97 ++++++++++++
+ .../bevel_material_recipe_budget.test.mjs     | 148 ++++++++++++++++++
+ 2 files changed, 245 insertions(+)
+ create mode 100644 tools/creative_corner_b32/bevel_material_recipe_budget.mjs
+ create mode 100644 tools/creative_corner_b32/bevel_material_recipe_budget.test.mjs
+
+diff --git a/tools/creative_corner_b32/bevel_material_recipe_budget.mjs b/tools/creative_corner_b32/bevel_material_recipe_budget.mjs
+new file mode 100644
+index 0000000..a2fb1da
+--- /dev/null
++++ b/tools/creative_corner_b32/bevel_material_recipe_budget.mjs
+@@ -0,0 +1,97 @@
++// H1/B25P-05 (8b506a0): 5-material bevel recipes, LOD/near-far gating (far falls back
++// to original bake), logical view vs unique ArrayBuffer byte accounting, and buffer hash A/B/A.
++
++import { createHash } from 'node:crypto';
++
++export const MATERIAL_BEVEL_RECIPES = Object.freeze({
++  'wood-slat': Object.freeze({ bevelWidthM: 0.0168, maxLod: 1, minDimensionM: 0.08 }),
++  'brick': Object.freeze({ bevelWidthM: 0.012, maxLod: 1, minDimensionM: 0.06 }),
++  'stone-ashlar': Object.freeze({ bevelWidthM: 0.022, maxLod: 1, minDimensionM: 0.1 }),
++  'lime-plaster': Object.freeze({ bevelWidthM: 0.01, maxLod: 0, minDimensionM: 0.08 }),
++  'tile-roof': Object.freeze({ bevelWidthM: 0.008, maxLod: 0, minDimensionM: 0.05 }),
++});
++
++export function selectBevelRecipe(materialId, lod = 0) {
++  const recipe = MATERIAL_BEVEL_RECIPES[materialId];
++  if (!recipe) {
++    return { ok: false, applyBevel: false, errors: [`UNKNOWN_MATERIAL:${String(materialId)}`] };
++  }
++  if (!Number.isInteger(lod) || lod < 0) {
++    return { ok: false, applyBevel: false, errors: ['INVALID_LOD'] };
++  }
++  if (lod > recipe.maxLod) {
++    return {
++      ok: true,
++      applyBevel: false,
++      mode: 'FAR_LOD_ORIGINAL_PASSTHROUGH',
++      bevelWidthM: 0,
++      errors: [],
++    };
++  }
++  return {
++    ok: true,
++    applyBevel: true,
++    mode: 'MATERIAL_RECIPE_BEVEL',
++    bevelWidthM: recipe.bevelWidthM,
++    minDimensionM: recipe.minDimensionM,
++    errors: [],
++  };
++}
++
++export function measureMeshBufferBytes(mesh) {
++  if (!mesh || typeof mesh !== 'object') {
++    return { ok: false, errors: ['INVALID_MESH'] };
++  }
++  const fields = ['positions', 'normals', 'uvs', 'aCol', 'aSem', 'indices'];
++  let viewBytes = 0;
++  const seenBuffers = new Map();
++  for (const k of fields) {
++    const arr = mesh[k];
++    if (!arr || !ArrayBuffer.isView(arr)) {
++      return { ok: false, errors: [`MISSING_TYPED_ARRAY:${k}`] };
++    }
++    viewBytes += arr.byteLength;
++    if (!seenBuffers.has(arr.buffer)) {
++      seenBuffers.set(arr.buffer, arr.buffer.byteLength);
++    }
++  }
++  let uniqueBufferBytes = 0;
++  for (const sz of seenBuffers.values()) uniqueBufferBytes += sz;
++  return { ok: true, viewBytes, uniqueBufferBytes, errors: [] };
++}
++
++export function checkBevelBudget(baseTris, beveledTris, budgetTris, byteLimit, mesh) {
++  if (!Number.isSafeInteger(baseTris) || !Number.isSafeInteger(beveledTris) || !Number.isSafeInteger(budgetTris)) {
++    return { ok: false, errors: ['INVALID_TRI_INPUT'] };
++  }
++  if (baseTris < 0 || beveledTris < 0 || budgetTris < 0) {
++    return { ok: false, errors: ['NEGATIVE_TRI_INPUT'] };
++  }
++  if (!Number.isSafeInteger(byteLimit) || byteLimit <= 0) {
++    return { ok: false, errors: ['INVALID_BYTE_LIMIT'] };
++  }
++  const bytes = measureMeshBufferBytes(mesh);
++  if (!bytes.ok) return { ok: false, errors: bytes.errors };
++
++  const errors = [];
++  if (beveledTris > budgetTris) errors.push('TRI_BUDGET_EXCEEDED');
++  if (bytes.uniqueBufferBytes > byteLimit) errors.push('UNIQUE_BYTES_EXCEEDED');
++
++  return {
++    ok: errors.length === 0,
++    deltaTris: beveledTris - baseTris,
++    viewBytes: bytes.viewBytes,
++    uniqueBufferBytes: bytes.uniqueBufferBytes,
++    errors,
++  };
++}
++
++export function digestMeshBuffers(mesh) {
++  const h = createHash('sha256');
++  for (const k of ['positions', 'normals', 'uvs', 'aCol', 'aSem', 'indices']) {
++    const arr = mesh[k];
++    h.update(k);
++    h.update(new Uint8Array(arr.buffer, arr.byteOffset, arr.byteLength));
++  }
++  return h.digest('hex');
++}
+diff --git a/tools/creative_corner_b32/bevel_material_recipe_budget.test.mjs b/tools/creative_corner_b32/bevel_material_recipe_budget.test.mjs
+new file mode 100644
+index 0000000..110493c
+--- /dev/null
++++ b/tools/creative_corner_b32/bevel_material_recipe_budget.test.mjs
+@@ -0,0 +1,148 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import { buildOriginalWoodSlat } from './bevel_zero_passthrough.mjs';
++import { buildChamferedWoodSlat3D } from './bevel_3d_chamfer_slat.mjs';
++import {
++  MATERIAL_BEVEL_RECIPES,
++  selectBevelRecipe,
++  measureMeshBufferBytes,
++  checkBevelBudget,
++  digestMeshBuffers,
++} from './bevel_material_recipe_budget.mjs';
++
++// 8 Positive tests
++test('P1: defines distinct recipes for all 5 real materials', () => {
++  const keys = Object.keys(MATERIAL_BEVEL_RECIPES);
++  assert.equal(keys.length, 5);
++  const widths = new Set(keys.map((k) => MATERIAL_BEVEL_RECIPES[k].bevelWidthM));
++  assert.equal(widths.size, 5);
++});
++
++test('P2: near LOD=0 applies bevel for wood-slat', () => {
++  const res = selectBevelRecipe('wood-slat', 0);
++  assert.equal(res.ok, true);
++  assert.equal(res.applyBevel, true);
++  assert.equal(res.bevelWidthM, 0.0168);
++});
++
++test('P3: far LOD=2 falls back to original bake passthrough', () => {
++  const res = selectBevelRecipe('wood-slat', 2);
++  assert.equal(res.ok, true);
++  assert.equal(res.applyBevel, false);
++  assert.equal(res.mode, 'FAR_LOD_ORIGINAL_PASSTHROUGH');
++});
++
++test('P4: measures exact logical viewBytes vs uniqueBufferBytes', () => {
++  const slat = buildOriginalWoodSlat();
++  const res = measureMeshBufferBytes(slat);
++  assert.equal(res.ok, true);
++  assert.equal(res.viewBytes, res.uniqueBufferBytes);
++});
++
++test('P5: deduplicates shared ArrayBuffer in uniqueBufferBytes', () => {
++  const buf = new ArrayBuffer(256);
++  const view = new Float32Array(buf, 0, 12);
++  const shared = {
++    positions: view,
++    normals: view,
++    uvs: view,
++    aCol: view,
++    aSem: new Uint16Array(buf, 0, 16),
++    indices: new Uint16Array(buf, 0, 6),
++  };
++  const res = measureMeshBufferBytes(shared);
++  assert.equal(res.ok, true);
++  assert.equal(res.uniqueBufferBytes, 256);
++  assert.ok(res.viewBytes < res.uniqueBufferBytes);
++});
++
++test('P6: checkBevelBudget passes when beveled tris and unique bytes are within limits', () => {
++  const m = buildChamferedWoodSlat3D({ width: 0.14, height: 1.7, depth: 0.19, bevelWidth: 0.0168 });
++  const res = checkBevelBudget(12, m.triCount, 200, 16384, m);
++  assert.equal(res.ok, true);
++  assert.ok(res.deltaTris > 0);
++});
++
++test('P7: deterministic A1 === A2 buffer digest on original wood slat', () => {
++  const a1 = digestMeshBuffers(buildOriginalWoodSlat());
++  const a2 = digestMeshBuffers(buildOriginalWoodSlat());
++  assert.equal(a1, a2);
++  assert.equal(a1.length, 64);
++});
++
++test('P8: A1 !== B digest difference between original slat and 3D chamfered slat', () => {
++  const a1 = digestMeshBuffers(buildOriginalWoodSlat());
++  const b = digestMeshBuffers(buildChamferedWoodSlat3D({ width: 0.14, height: 1.7, depth: 0.19, bevelWidth: 0.0168 }));
++  assert.notEqual(a1, b);
++});
++
++// 12 Negative tests
++test('N1: rejects unknown materialId', () => {
++  const res = selectBevelRecipe('glass-magic', 0);
++  assert.equal(res.ok, false);
++  assert.ok(res.errors.some((e) => e.startsWith('UNKNOWN_MATERIAL')));
++});
++
++test('N2: rejects negative LOD', () => {
++  const res = selectBevelRecipe('brick', -1);
++  assert.equal(res.ok, false);
++  assert.ok(res.errors.includes('INVALID_LOD'));
++});
++
++test('N3: rejects non-integer LOD', () => {
++  assert.equal(selectBevelRecipe('brick', 0.5).ok, false);
++});
++
++test('N4: tile-roof LOD=1 falls back to passthrough (maxLod=0)', () => {
++  const res = selectBevelRecipe('tile-roof', 1);
++  assert.equal(res.ok, true);
++  assert.equal(res.applyBevel, false);
++});
++
++test('N5: lime-plaster LOD=1 falls back to passthrough (maxLod=0)', () => {
++  const res = selectBevelRecipe('lime-plaster', 1);
++  assert.equal(res.applyBevel, false);
++});
++
++test('N6: rejects triangle budget exceeded', () => {
++  const slat = buildOriginalWoodSlat();
++  const res = checkBevelBudget(12, 80, 64, 16384, slat);
++  assert.equal(res.ok, false);
++  assert.ok(res.errors.includes('TRI_BUDGET_EXCEEDED'));
++});
++
++test('N7: rejects unique byte limit exceeded', () => {
++  const slat = buildOriginalWoodSlat();
++  const res = checkBevelBudget(12, 12, 64, 128, slat);
++  assert.equal(res.ok, false);
++  assert.ok(res.errors.includes('UNIQUE_BYTES_EXCEEDED'));
++});
++
++test('N8: rejects negative triangle counts', () => {
++  const res = checkBevelBudget(-1, 12, 64, 4096, buildOriginalWoodSlat());
++  assert.equal(res.ok, false);
++  assert.ok(res.errors.includes('NEGATIVE_TRI_INPUT'));
++});
++
++test('N9: rejects non-safe-integer budgetTris', () => {
++  const res = checkBevelBudget(12, 12, 2e17, 4096, buildOriginalWoodSlat());
++  assert.equal(res.ok, false);
++  assert.ok(res.errors.includes('INVALID_TRI_INPUT'));
++});
++
++test('N10: rejects zero byteLimit', () => {
++  const res = checkBevelBudget(12, 12, 64, 0, buildOriginalWoodSlat());
++  assert.equal(res.ok, false);
++  assert.ok(res.errors.includes('INVALID_BYTE_LIMIT'));
++});
++
++test('N11: measureMeshBufferBytes rejects missing typed array field', () => {
++  const bad = { ...buildOriginalWoodSlat(), uvs: null };
++  const res = measureMeshBufferBytes(bad);
++  assert.equal(res.ok, false);
++  assert.ok(res.errors.includes('MISSING_TYPED_ARRAY:uvs'));
++});
++
++test('N12: measureMeshBufferBytes rejects null mesh', () => {
++  assert.equal(measureMeshBufferBytes(null).ok, false);
++});
+-- 
+2.39.5
+

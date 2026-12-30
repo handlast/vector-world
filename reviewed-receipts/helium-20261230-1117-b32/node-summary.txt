@@ -1,0 +1,24 @@
+✔ N9: rejects aSem length mismatch (0.489906ms)
+✔ N10: rejects UV length mismatch (0.328353ms)
+✔ N11: rejects altered non-end-grain aSem.w value (3.558736ms)
+✔ N12: rejects missing original mesh aSem buffer (0.148017ms)
+ℹ tests 80
+ℹ suites 0
+ℹ pass 80
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 516.828577
+✔ H4 NEG-9: non-string shaderSource throws (0.49228ms)
+✔ H4 NEG-10: non-boolean lightsEnabled throws (0.239939ms)
+✔ H4 NEG-11: non-boolean receiveShadow throws (0.123621ms)
+✔ H4 NEG-12: non-boolean castShadow throws (0.12871ms)
+ℹ tests 1552
+ℹ suites 0
+ℹ pass 1552
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 11258.189492

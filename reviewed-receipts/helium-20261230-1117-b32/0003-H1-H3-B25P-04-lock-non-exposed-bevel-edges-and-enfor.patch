@@ -1,0 +1,235 @@
+From 6fa5d6775a3d21ff9c95d22a0c4284cd5895205a Mon Sep 17 00:00:00 2001
+From: Vector World Bot <bot@vector-world.local>
+Date: Wed, 30 Dec 2026 02:56:16 +0000
+Subject: [PATCH 3/4] H1/H3/B25P-04: lock non-exposed bevel edges and enforce
+ ownership/attribute parity
+
+---
+ .../bevel_exposure_and_attribute_guard.mjs    |  65 ++++++++
+ ...evel_exposure_and_attribute_guard.test.mjs | 142 ++++++++++++++++++
+ 2 files changed, 207 insertions(+)
+ create mode 100644 tools/creative_corner_b32/bevel_exposure_and_attribute_guard.mjs
+ create mode 100644 tools/creative_corner_b32/bevel_exposure_and_attribute_guard.test.mjs
+
+diff --git a/tools/creative_corner_b32/bevel_exposure_and_attribute_guard.mjs b/tools/creative_corner_b32/bevel_exposure_and_attribute_guard.mjs
+new file mode 100644
+index 0000000..a127d77
+--- /dev/null
++++ b/tools/creative_corner_b32/bevel_exposure_and_attribute_guard.mjs
+@@ -0,0 +1,65 @@
++// H1/H3/B25P-04 (8b506a0): Lock contact seams, openings, floor bases, and preserve
++// intentional gaps; allow bevel ONLY on verified independently exposed outer edges.
++// Validates ownership (sourceId/childId), pick/LOD parity, and attribute integrity.
++
++const LOCKED_REASONS = new Set(['contact_seam', 'opening_reveal', 'floor_base', 'intentional_gap']);
++
++export function classifyBevelEdges(edges) {
++  if (!Array.isArray(edges)) {
++    return { ok: false, errors: ['INVALID_EDGE_LIST'], allowed: [], locked: [] };
++  }
++  const allowed = [];
++  const locked = [];
++  const seen = new Set();
++
++  for (const e of edges) {
++    if (!e || typeof e !== 'object' || typeof e.edgeId !== 'string' || !e.edgeId.trim()) {
++      return { ok: false, errors: ['INVALID_EDGE_DESCRIPTOR'], allowed: [], locked: [] };
++    }
++    if (seen.has(e.edgeId)) {
++      return { ok: false, errors: [`DUPLICATE_EDGE_ID:${e.edgeId}`], allowed: [], locked: [] };
++    }
++    seen.add(e.edgeId);
++
++    if (LOCKED_REASONS.has(e.lockReason) || e.inContact === true || e.touchesOpening === true || e.touchesFloor === true || e.intentionalGap === true) {
++      locked.push({ edgeId: e.edgeId, reason: e.lockReason || (e.inContact ? 'contact_seam' : e.touchesOpening ? 'opening_reveal' : e.touchesFloor ? 'floor_base' : 'intentional_gap') });
++    } else if (e.exposed === true) {
++      allowed.push(e.edgeId);
++    } else {
++      locked.push({ edgeId: e.edgeId, reason: 'unverified_exposure' });
++    }
++  }
++
++  return { ok: true, errors: [], allowed, locked };
++}
++
++export function validateBevelOwnershipAndAttributes(originalMeta, candidateMeta, mesh) {
++  const errors = [];
++  if (!originalMeta || typeof originalMeta !== 'object' || !candidateMeta || typeof candidateMeta !== 'object') {
++    return { ok: false, errors: ['MISSING_METADATA'] };
++  }
++  if (candidateMeta.sourceId !== originalMeta.sourceId) errors.push('SOURCE_ID_MISMATCH');
++  if (candidateMeta.childId !== originalMeta.childId) errors.push('CHILD_ID_MISMATCH');
++  if (candidateMeta.pickId !== originalMeta.pickId) errors.push('PICK_ID_MISMATCH');
++  if (candidateMeta.lod !== originalMeta.lod) errors.push('LOD_MISMATCH');
++
++  if (!mesh || !mesh.positions || !mesh.normals || !mesh.uvs || !mesh.aCol || !mesh.aSem || !mesh.indices) {
++    errors.push('MISSING_PARALLEL_BUFFERS');
++    return { ok: false, errors };
++  }
++  const vCount = mesh.positions.length / 3;
++  if (!Number.isInteger(vCount) || vCount <= 0) errors.push('INVALID_VERTEX_COUNT');
++  if (mesh.normals.length !== vCount * 3) errors.push('NORMALS_LENGTH_MISMATCH');
++  if (mesh.uvs.length !== vCount * 2) errors.push('UVS_LENGTH_MISMATCH');
++  if (mesh.aCol.length !== vCount * 3) errors.push('ACOL_LENGTH_MISMATCH');
++  if (mesh.aSem.length !== vCount * 4) errors.push('ASEM_LENGTH_MISMATCH');
++  if (mesh.indices.length === 0 || mesh.indices.length % 3 !== 0) errors.push('INVALID_INDEX_COUNT');
++
++  for (let i = 0; i < mesh.indices.length; i += 1) {
++    if (mesh.indices[i] >= vCount) {
++      errors.push(`INDEX_OUT_OF_RANGE@${i}`);
++      break;
++    }
++  }
++  return { ok: errors.length === 0, errors };
++}
+diff --git a/tools/creative_corner_b32/bevel_exposure_and_attribute_guard.test.mjs b/tools/creative_corner_b32/bevel_exposure_and_attribute_guard.test.mjs
+new file mode 100644
+index 0000000..f70ff45
+--- /dev/null
++++ b/tools/creative_corner_b32/bevel_exposure_and_attribute_guard.test.mjs
+@@ -0,0 +1,142 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import { buildOriginalWoodSlat } from './bevel_zero_passthrough.mjs';
++import {
++  classifyBevelEdges,
++  validateBevelOwnershipAndAttributes,
++} from './bevel_exposure_and_attribute_guard.mjs';
++
++const META = { sourceId: 'wall-wood-1', childId: 'slat-0', pickId: 101, lod: 0 };
++
++// 8 Positive tests
++test('P1: allows explicitly exposed outer edge', () => {
++  const res = classifyBevelEdges([{ edgeId: 'e-top-front', exposed: true }]);
++  assert.equal(res.ok, true);
++  assert.deepEqual(res.allowed, ['e-top-front']);
++  assert.equal(res.locked.length, 0);
++});
++
++test('P2: locks contact seam edge even if exposed=true', () => {
++  const res = classifyBevelEdges([{ edgeId: 'e-seam', exposed: true, inContact: true }]);
++  assert.equal(res.ok, true);
++  assert.equal(res.allowed.length, 0);
++  assert.equal(res.locked[0].reason, 'contact_seam');
++});
++
++test('P3: locks door/window opening reveal edge', () => {
++  const res = classifyBevelEdges([{ edgeId: 'e-win', exposed: true, touchesOpening: true }]);
++  assert.equal(res.ok, true);
++  assert.equal(res.locked[0].reason, 'opening_reveal');
++});
++
++test('P4: locks floor base edge', () => {
++  const res = classifyBevelEdges([{ edgeId: 'e-floor', exposed: true, touchesFloor: true }]);
++  assert.equal(res.ok, true);
++  assert.equal(res.locked[0].reason, 'floor_base');
++});
++
++test('P5: preserves intentional ventilation/slat gap edge', () => {
++  const res = classifyBevelEdges([{ edgeId: 'e-gap', exposed: true, intentionalGap: true }]);
++  assert.equal(res.ok, true);
++  assert.equal(res.locked[0].reason, 'intentional_gap');
++});
++
++test('P6: classifies mixed slat edge set cleanly', () => {
++  const res = classifyBevelEdges([
++    { edgeId: 'e1', exposed: true },
++    { edgeId: 'e2', lockReason: 'contact_seam' },
++    { edgeId: 'e3', exposed: true },
++    { edgeId: 'e4', exposed: false },
++  ]);
++  assert.equal(res.ok, true);
++  assert.deepEqual(res.allowed, ['e1', 'e3']);
++  assert.equal(res.locked.length, 2);
++});
++
++test('P7: accepts matching ownership metadata and parallel buffers', () => {
++  const mesh = buildOriginalWoodSlat();
++  const res = validateBevelOwnershipAndAttributes(META, { ...META }, mesh);
++  assert.equal(res.ok, true);
++  assert.deepEqual(res.errors, []);
++});
++
++test('P8: empty edge list returns ok with no allowed edges', () => {
++  const res = classifyBevelEdges([]);
++  assert.equal(res.ok, true);
++  assert.equal(res.allowed.length, 0);
++});
++
++// 12 Negative tests
++test('N1: rejects non-array edge list', () => {
++  assert.equal(classifyBevelEdges(null).ok, false);
++});
++
++test('N2: rejects edge descriptor missing edgeId', () => {
++  assert.equal(classifyBevelEdges([{ exposed: true }]).ok, false);
++});
++
++test('N3: rejects duplicate edgeId', () => {
++  const res = classifyBevelEdges([
++    { edgeId: 'e1', exposed: true },
++    { edgeId: 'e1', exposed: true },
++  ]);
++  assert.equal(res.ok, false);
++  assert.ok(res.errors.includes('DUPLICATE_EDGE_ID:e1'));
++});
++
++test('N4: locks edge when exposed flag is omitted', () => {
++  const res = classifyBevelEdges([{ edgeId: 'e-unknown' }]);
++  assert.equal(res.allowed.length, 0);
++  assert.equal(res.locked[0].reason, 'unverified_exposure');
++});
++
++test('N5: rejects sourceId mismatch', () => {
++  const res = validateBevelOwnershipAndAttributes(META, { ...META, sourceId: 'other' }, buildOriginalWoodSlat());
++  assert.equal(res.ok, false);
++  assert.ok(res.errors.includes('SOURCE_ID_MISMATCH'));
++});
++
++test('N6: rejects childId mismatch', () => {
++  const res = validateBevelOwnershipAndAttributes(META, { ...META, childId: 'slat-99' }, buildOriginalWoodSlat());
++  assert.equal(res.ok, false);
++  assert.ok(res.errors.includes('CHILD_ID_MISMATCH'));
++});
++
++test('N7: rejects pickId mismatch', () => {
++  const res = validateBevelOwnershipAndAttributes(META, { ...META, pickId: 999 }, buildOriginalWoodSlat());
++  assert.equal(res.ok, false);
++  assert.ok(res.errors.includes('PICK_ID_MISMATCH'));
++});
++
++test('N8: rejects LOD mismatch', () => {
++  const res = validateBevelOwnershipAndAttributes(META, { ...META, lod: 2 }, buildOriginalWoodSlat());
++  assert.equal(res.ok, false);
++  assert.ok(res.errors.includes('LOD_MISMATCH'));
++});
++
++test('N9: rejects missing parallel buffer', () => {
++  const bad = { ...buildOriginalWoodSlat(), aCol: null };
++  const res = validateBevelOwnershipAndAttributes(META, META, bad);
++  assert.equal(res.ok, false);
++  assert.ok(res.errors.includes('MISSING_PARALLEL_BUFFERS'));
++});
++
++test('N10: rejects normals length mismatch', () => {
++  const bad = { ...buildOriginalWoodSlat(), normals: new Float32Array(3) };
++  const res = validateBevelOwnershipAndAttributes(META, META, bad);
++  assert.equal(res.ok, false);
++  assert.ok(res.errors.includes('NORMALS_LENGTH_MISMATCH'));
++});
++
++test('N11: rejects out-of-range triangle index', () => {
++  const orig = buildOriginalWoodSlat();
++  const idx = new Uint16Array(orig.indices);
++  idx[0] = 999;
++  const res = validateBevelOwnershipAndAttributes(META, META, { ...orig, indices: idx });
++  assert.equal(res.ok, false);
++  assert.ok(res.errors.some((e) => e.startsWith('INDEX_OUT_OF_RANGE')));
++});
++
++test('N12: rejects missing metadata object', () => {
++  assert.equal(validateBevelOwnershipAndAttributes(null, META, buildOriginalWoodSlat()).ok, false);
++});
+-- 
+2.39.5
+

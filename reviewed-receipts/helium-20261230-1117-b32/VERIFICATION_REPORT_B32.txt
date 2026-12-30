@@ -1,0 +1,46 @@
+Vector World Batch 32 Verification Report (8b506a0 H1 True Wood-Slat Bevel Gate)
+Generated: 2026-12-29T18:56-08:00 (PT)
+
+Source / Baseline:
+- handlast/agent-briefs main: 8b506a0f21c91ade20f96820090a2ec3362dfd2c
+- handlast/vector-world main: c24d267347167d932f0bc8b84139ff7ddfd53852
+- Base Tree:     031f1e56c44b5c59385326641c1f3e8a7841e388
+- Target Commit: 22a40efbf58d0380aa8cbceb424739c237c9f091
+- Target Tree:   c929e3e5b5a9f7f3fdf73009be8d64549033cb84
+- Zero git push; zero edits to main core files (app.mjs, index.html, etc.).
+
+Standalone Patches (4 files, 45268 bytes total):
+1. 0001-H1-B25P-02-exact-zero-bevel-passthrough-preserving-w.patch
+   Size: 13614 bytes
+   SHA256: eba2977084461d0e551a404a20acf0cf9b872886eb425d004a37f0be3b9f746b
+   Scope: tools/creative_corner_b32/bevel_zero_passthrough.mjs + .test.mjs (8 pos + 12 neg = 20 tests)
+   Fix: Exact identity passthrough when bevel is OFF or width=0 (never invokes bevel helper); preserves wood end-grain bit aSem.w=193 (129 | 64) and original local UVs u[0,1.7], v[-0.19,0].
+
+2. 0002-H1-B25P-03-build-true-3D-chamfered-wood-slat-with-ra.patch
+   Size: 11827 bytes
+   SHA256: b363ed981b96f0df2e7d5fa55dfac7ff3514493d6f8752e9609666d098378ebe
+   Scope: tools/creative_corner_b32/bevel_3d_chamfer_slat.mjs + .test.mjs (8 pos + 12 neg = 20 tests)
+   Fix: True 3D chamfered wood slat (all 12 edges beveled, not 2D XZ extrusion) preserving aSem.w=193 on top/bottom caps and 129 on vertical body. Real Moller-Trumbore ray-triangle verifier confirms vertical corner (0 hits), top-front horizontal edge (0 hits), bottom-front horizontal edge (0 hits), and solid center body (2 hits).
+
+3. 0003-H1-H3-B25P-04-lock-non-exposed-bevel-edges-and-enfor.patch
+   Size: 9760 bytes
+   SHA256: d1b37c2685928d14ae9231c7613e2edbd51cc9cf50baeede676a8803368c0f38
+   Scope: tools/creative_corner_b32/bevel_exposure_and_attribute_guard.mjs + .test.mjs (8 pos + 12 neg = 20 tests)
+   Fix: Locks contact seams, door/window opening reveals, floor bases, and intentional ventilation/slat gaps; allows bevel only on verified exposed outer edges. Validates sourceId/childId/pickId/LOD ownership and parallel buffer parity.
+
+4. 0004-H1-B25P-05-5-material-bevel-recipes-LOD-gating-uniqu.patch
+   Size: 10067 bytes
+   SHA256: d5fa130517302ed195565626367bdf692e3a4ea20d203975e0b8e08378d3ff06
+   Scope: tools/creative_corner_b32/bevel_material_recipe_budget.mjs + .test.mjs (8 pos + 12 neg = 20 tests)
+   Fix: Distinct bevel recipes for all 5 materials (wood-slat, brick, stone-ashlar, lime-plaster, tile-roof), LOD fallback to original passthrough, logical viewBytes vs deduplicated uniqueBufferBytes accounting, and deterministic SHA256 buffer digest A1/B/A2 check.
+
+Verification Gate Results:
+- Test Runner: Node v18.20.4 (`node --no-warnings --test`)
+- Tests: 80/80 PASS (0 fail, 0 skipped, 0 cancelled)
+- Test Suite Duration: 768.787 ms (process wall elapsed: 903.389 ms)
+- Replay (`git am`): REPLAY_TREE=c929e3e5b5a9f7f3fdf73009be8d64549033cb84 (TREE_MATCH=OK)
+- Reverse Roundtrip (`git apply --reverse --index`): REVERSE_TREE=031f1e56c44b5c59385326641c1f3e8a7841e388 (ROUNDTRIP_INDEX_MATCH=OK)
+
+Honest WAIT_INPUT / Out-of-Scope Boundaries:
+- Additive standalone modules under tools/creative_corner_b32/; not yet wired into live bakeCreativeParts / app.mjs consumer path on candidate 6362b1f.
+- Live WebGL2/GPU rendering A/B/A screenshots and human visual review remain WAIT_INPUT.

@@ -1,0 +1,362 @@
+From 9d7bf8a6e1090fa0fefe40be762d34bb490575bb Mon Sep 17 00:00:00 2001
+From: Vector World Bot <bot@vector-world.local>
+Date: Wed, 30 Dec 2026 02:56:16 +0000
+Subject: [PATCH 1/4] H1/B25P-02: exact zero-bevel passthrough preserving wood
+ end-grain (193) and local UVs
+
+---
+ .../bevel_zero_passthrough.mjs                | 163 +++++++++++++++++
+ .../bevel_zero_passthrough.test.mjs           | 171 ++++++++++++++++++
+ 2 files changed, 334 insertions(+)
+ create mode 100644 tools/creative_corner_b32/bevel_zero_passthrough.mjs
+ create mode 100644 tools/creative_corner_b32/bevel_zero_passthrough.test.mjs
+
+diff --git a/tools/creative_corner_b32/bevel_zero_passthrough.mjs b/tools/creative_corner_b32/bevel_zero_passthrough.mjs
+new file mode 100644
+index 0000000..3d9d4eb
+--- /dev/null
++++ b/tools/creative_corner_b32/bevel_zero_passthrough.mjs
+@@ -0,0 +1,163 @@
++// H1/B25P-02 (8b506a0): Zero-bevel / OFF path MUST return the exact original
++// bakeCreativeParts buffers without invoking any bevel helper, preserving
++// wood end-grain bit (aSem.w = 193 = 129 | 64) and original local UVs.
++
++export const WOOD_SIDE_SEM_W = 129;
++export const WOOD_END_GRAIN_BIT = 64;
++export const WOOD_END_SEM_W = WOOD_SIDE_SEM_W | WOOD_END_GRAIN_BIT; // 193
++
++export function buildOriginalWoodSlat(spec = {}) {
++  const w = spec.width ?? 0.14;
++  const h = spec.height ?? 1.7;
++  const d = spec.depth ?? 0.19;
++  const hw = w / 2;
++  const hd = d / 2;
++  const baseColor = spec.color ?? [0.62, 0.45, 0.28];
++  const sourceId = spec.sourceId ?? 'wall-wood-1';
++  const childId = spec.childId ?? 'slat-0';
++
++  // 6 faces, 4 verts each = 24 verts, 12 tris
++  const faces = [
++    // +Z front (side)
++    { n: [0, 0, 1], semW: WOOD_SIDE_SEM_W, v: [[-hw, 0, hd], [hw, 0, hd], [hw, h, hd], [-hw, h, hd]], uv: [[0, 0], [w, 0], [w, h], [0, h]] },
++    // -Z back (side)
++    { n: [0, 0, -1], semW: WOOD_SIDE_SEM_W, v: [[hw, 0, -hd], [-hw, 0, -hd], [-hw, h, -hd], [hw, h, -hd]], uv: [[0, 0], [w, 0], [w, h], [0, h]] },
++    // +X right (side)
++    { n: [1, 0, 0], semW: WOOD_SIDE_SEM_W, v: [[hw, 0, hd], [hw, 0, -hd], [hw, h, -hd], [hw, h, hd]], uv: [[0, 0], [h, 0], [h, -d], [0, -d]] },
++    // -X left (side)
++    { n: [-1, 0, 0], semW: WOOD_SIDE_SEM_W, v: [[-hw, 0, -hd], [-hw, 0, hd], [-hw, h, hd], [-hw, h, -hd]], uv: [[0, 0], [h, 0], [h, -d], [0, -d]] },
++    // +Y top (wood end-grain: aSem.w = 193)
++    { n: [0, 1, 0], semW: WOOD_END_SEM_W, v: [[-hw, h, hd], [hw, h, hd], [hw, h, -hd], [-hw, h, -hd]], uv: [[0, -d], [w, -d], [w, 0], [0, 0]] },
++    // -Y bottom (wood end-grain: aSem.w = 193)
++    { n: [0, -1, 0], semW: WOOD_END_SEM_W, v: [[-hw, 0, -hd], [hw, 0, -hd], [hw, 0, hd], [-hw, 0, hd]], uv: [[0, -d], [w, -d], [w, 0], [0, 0]] },
++  ];
++
++  const positions = new Float32Array(24 * 3);
++  const normals = new Float32Array(24 * 3);
++  const uvs = new Float32Array(24 * 2);
++  const aCol = new Float32Array(24 * 3);
++  const aSem = new Uint16Array(24 * 4);
++  const indices = new Uint16Array(12 * 3);
++
++  let vi = 0;
++  let ii = 0;
++  for (const f of faces) {
++    const base = vi;
++    for (let k = 0; k < 4; k += 1) {
++      positions[vi * 3 + 0] = f.v[k][0];
++      positions[vi * 3 + 1] = f.v[k][1];
++      positions[vi * 3 + 2] = f.v[k][2];
++      normals[vi * 3 + 0] = f.n[0];
++      normals[vi * 3 + 1] = f.n[1];
++      normals[vi * 3 + 2] = f.n[2];
++      uvs[vi * 2 + 0] = f.uv[k][0];
++      uvs[vi * 2 + 1] = f.uv[k][1];
++      aCol[vi * 3 + 0] = baseColor[0];
++      aCol[vi * 3 + 1] = baseColor[1];
++      aCol[vi * 3 + 2] = baseColor[2];
++      aSem[vi * 4 + 0] = 1;
++      aSem[vi * 4 + 1] = 0;
++      aSem[vi * 4 + 2] = 0;
++      aSem[vi * 4 + 3] = f.semW;
++      vi += 1;
++    }
++    indices[ii++] = base;
++    indices[ii++] = base + 1;
++    indices[ii++] = base + 2;
++    indices[ii++] = base;
++    indices[ii++] = base + 2;
++    indices[ii++] = base + 3;
++  }
++
++  return Object.freeze({
++    sourceId,
++    childId,
++    vertCount: 24,
++    triCount: 12,
++    positions,
++    normals,
++    uvs,
++    aCol,
++    aSem,
++    indices,
++  });
++}
++
++export function verifyEndGrainPreserved(original, candidate) {
++  const errors = [];
++  if (!original || !candidate) return { ok: false, errors: ['MISSING_MESH'] };
++  if (candidate.aSem.length !== original.aSem.length) {
++    errors.push('ASEM_LENGTH_MISMATCH');
++  } else {
++    for (let i = 0; i < original.aSem.length; i += 4) {
++      const origW = original.aSem[i + 3];
++      const candW = candidate.aSem[i + 3];
++      if ((origW & WOOD_END_GRAIN_BIT) !== 0 && (candW & WOOD_END_GRAIN_BIT) === 0) {
++        errors.push(`END_GRAIN_BIT_LOST@${i / 4}`);
++        break;
++      }
++      if (origW !== candW) {
++        errors.push(`ASEM_W_MISMATCH@${i / 4}:${candW}!=${origW}`);
++        break;
++      }
++    }
++  }
++  return { ok: errors.length === 0, errors };
++}
++
++export function verifyUvParity(original, candidate, tol = 1e-6) {
++  const errors = [];
++  if (!original || !candidate) return { ok: false, errors: ['MISSING_MESH'] };
++  if (original.uvs.length !== candidate.uvs.length) {
++    return { ok: false, errors: ['UV_LENGTH_MISMATCH'] };
++  }
++  for (let i = 0; i < original.uvs.length; i += 1) {
++    if (Math.abs(original.uvs[i] - candidate.uvs[i]) > tol) {
++      errors.push(`UV_MISMATCH@${i}`);
++      break;
++    }
++  }
++  return { ok: errors.length === 0, errors };
++}
++
++export function resolveBevelPassthrough(originalMesh, options = {}, bevelHelperFn = null) {
++  if (!originalMesh || !originalMesh.positions || !originalMesh.aSem || !originalMesh.uvs) {
++    return { ok: false, mode: 'ERROR', errors: ['INVALID_ORIGINAL_MESH'], mesh: null, helperInvoked: false };
++  }
++  const enabled = options.enabled !== false;
++  const width = options.width ?? 0;
++
++  if (!Number.isFinite(width) || width < 0) {
++    return { ok: false, mode: 'ERROR', errors: ['INVALID_BEVEL_WIDTH'], mesh: originalMesh, helperInvoked: false };
++  }
++
++  // Exact identity passthrough when OFF or zero width — NEVER call bevel helper
++  if (!enabled || width === 0) {
++    return {
++      ok: true,
++      mode: 'ORIGINAL_BAKE_PASSTHROUGH',
++      errors: [],
++      mesh: originalMesh,
++      helperInvoked: false,
++      sameRef: true,
++    };
++  }
++
++  if (typeof bevelHelperFn !== 'function') {
++    return { ok: false, mode: 'ERROR', errors: ['MISSING_BEVEL_HELPER'], mesh: originalMesh, helperInvoked: false };
++  }
++
++  const candidate = bevelHelperFn(originalMesh, width);
++  const endCheck = verifyEndGrainPreserved(originalMesh, candidate);
++  if (!endCheck.ok) {
++    return { ok: false, mode: 'REJECTED', errors: endCheck.errors, mesh: originalMesh, helperInvoked: true };
++  }
++  return {
++    ok: true,
++    mode: 'BEVELED',
++    errors: [],
++    mesh: candidate,
++    helperInvoked: true,
++    sameRef: candidate === originalMesh,
++  };
++}
+diff --git a/tools/creative_corner_b32/bevel_zero_passthrough.test.mjs b/tools/creative_corner_b32/bevel_zero_passthrough.test.mjs
+new file mode 100644
+index 0000000..65650b0
+--- /dev/null
++++ b/tools/creative_corner_b32/bevel_zero_passthrough.test.mjs
+@@ -0,0 +1,171 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import {
++  WOOD_SIDE_SEM_W,
++  WOOD_END_SEM_W,
++  buildOriginalWoodSlat,
++  verifyEndGrainPreserved,
++  verifyUvParity,
++  resolveBevelPassthrough,
++} from './bevel_zero_passthrough.mjs';
++
++// 8 Positive tests
++test('P1: original slat has 12 tris, 24 verts, top/bottom aSem.w=193 and side=129', () => {
++  const slat = buildOriginalWoodSlat();
++  assert.equal(slat.triCount, 12);
++  assert.equal(slat.vertCount, 24);
++  let endVerts = 0;
++  let sideVerts = 0;
++  for (let i = 0; i < slat.aSem.length; i += 4) {
++    if (slat.aSem[i + 3] === WOOD_END_SEM_W) endVerts += 1;
++    else if (slat.aSem[i + 3] === WOOD_SIDE_SEM_W) sideVerts += 1;
++  }
++  assert.equal(endVerts, 8);
++  assert.equal(sideVerts, 16);
++});
++
++test('P2: zero width returns exact original mesh reference without calling helper', () => {
++  const slat = buildOriginalWoodSlat();
++  let called = false;
++  const res = resolveBevelPassthrough(slat, { width: 0 }, () => { called = true; return slat; });
++  assert.equal(res.ok, true);
++  assert.equal(res.mode, 'ORIGINAL_BAKE_PASSTHROUGH');
++  assert.equal(res.helperInvoked, false);
++  assert.equal(res.sameRef, true);
++  assert.equal(called, false);
++});
++
++test('P3: enabled=false returns exact original mesh even if width > 0', () => {
++  const slat = buildOriginalWoodSlat();
++  let called = false;
++  const res = resolveBevelPassthrough(slat, { enabled: false, width: 0.0168 }, () => { called = true; return slat; });
++  assert.equal(res.ok, true);
++  assert.equal(res.helperInvoked, false);
++  assert.equal(called, false);
++});
++
++test('P4: zero passthrough preserves exact local UV range u[0,1.7], v[-0.19,0]', () => {
++  const slat = buildOriginalWoodSlat();
++  const res = resolveBevelPassthrough(slat, { width: 0 });
++  let minU = Infinity, maxU = -Infinity, minV = Infinity, maxV = -Infinity;
++  for (let i = 0; i < res.mesh.uvs.length; i += 2) {
++    minU = Math.min(minU, res.mesh.uvs[i]);
++    maxU = Math.max(maxU, res.mesh.uvs[i]);
++    minV = Math.min(minV, res.mesh.uvs[i + 1]);
++    maxV = Math.max(maxV, res.mesh.uvs[i + 1]);
++  }
++  assert.ok(Math.abs(minU - 0) < 1e-6);
++  assert.ok(Math.abs(maxU - 1.7) < 1e-6);
++  assert.ok(Math.abs(minV - (-0.19)) < 1e-6);
++});
++
++test('P5: verifyEndGrainPreserved passes on identical mesh', () => {
++  const slat = buildOriginalWoodSlat();
++  assert.equal(verifyEndGrainPreserved(slat, slat).ok, true);
++});
++
++test('P6: verifyUvParity passes on identical mesh', () => {
++  const slat = buildOriginalWoodSlat();
++  assert.equal(verifyUvParity(slat, slat).ok, true);
++});
++
++test('P7: preserves sourceId and childId ownership on passthrough', () => {
++  const slat = buildOriginalWoodSlat({ sourceId: 'w-99', childId: 'slat-7' });
++  const res = resolveBevelPassthrough(slat, { width: 0 });
++  assert.equal(res.mesh.sourceId, 'w-99');
++  assert.equal(res.mesh.childId, 'slat-7');
++});
++
++test('P8: accepts positive bevel when helper preserves end-grain bit 64', () => {
++  const slat = buildOriginalWoodSlat();
++  const res = resolveBevelPassthrough(slat, { width: 0.0168 }, (orig) => orig);
++  assert.equal(res.ok, true);
++  assert.equal(res.mode, 'BEVELED');
++  assert.equal(res.helperInvoked, true);
++});
++
++// 12 Negative tests
++test('N1: detects and rejects lost wood end-grain bit (193 -> 129)', () => {
++  const orig = buildOriginalWoodSlat();
++  const broken = { ...orig, aSem: new Uint16Array(orig.aSem) };
++  for (let i = 0; i < broken.aSem.length; i += 4) broken.aSem[i + 3] = 129;
++  const check = verifyEndGrainPreserved(orig, broken);
++  assert.equal(check.ok, false);
++  assert.ok(check.errors.some((e) => e.startsWith('END_GRAIN_BIT_LOST')));
++});
++
++test('N2: resolveBevelPassthrough rejects helper that drops end-grain bit', () => {
++  const orig = buildOriginalWoodSlat();
++  const res = resolveBevelPassthrough(orig, { width: 0.0168 }, (m) => {
++    const aSem = new Uint16Array(m.aSem);
++    for (let i = 0; i < aSem.length; i += 4) aSem[i + 3] = 129;
++    return { ...m, aSem };
++  });
++  assert.equal(res.ok, false);
++  assert.equal(res.mode, 'REJECTED');
++  assert.equal(res.mesh, orig);
++});
++
++test('N3: verifyUvParity rejects swapped/shifted UV range', () => {
++  const orig = buildOriginalWoodSlat();
++  const bad = { ...orig, uvs: new Float32Array(orig.uvs) };
++  bad.uvs[0] = -0.165;
++  assert.equal(verifyUvParity(orig, bad).ok, false);
++});
++
++test('N4: rejects negative bevel width', () => {
++  const slat = buildOriginalWoodSlat();
++  const res = resolveBevelPassthrough(slat, { width: -0.01 });
++  assert.equal(res.ok, false);
++  assert.ok(res.errors.includes('INVALID_BEVEL_WIDTH'));
++});
++
++test('N5: rejects NaN bevel width', () => {
++  const slat = buildOriginalWoodSlat();
++  const res = resolveBevelPassthrough(slat, { width: NaN });
++  assert.equal(res.ok, false);
++  assert.ok(res.errors.includes('INVALID_BEVEL_WIDTH'));
++});
++
++test('N6: rejects Infinity bevel width', () => {
++  const slat = buildOriginalWoodSlat();
++  const res = resolveBevelPassthrough(slat, { width: Infinity });
++  assert.equal(res.ok, false);
++});
++
++test('N7: rejects missing bevel helper when width > 0 and enabled=true', () => {
++  const slat = buildOriginalWoodSlat();
++  const res = resolveBevelPassthrough(slat, { width: 0.0168 }, null);
++  assert.equal(res.ok, false);
++  assert.ok(res.errors.includes('MISSING_BEVEL_HELPER'));
++});
++
++test('N8: rejects null originalMesh', () => {
++  const res = resolveBevelPassthrough(null, { width: 0 });
++  assert.equal(res.ok, false);
++  assert.ok(res.errors.includes('INVALID_ORIGINAL_MESH'));
++});
++
++test('N9: rejects aSem length mismatch', () => {
++  const orig = buildOriginalWoodSlat();
++  const bad = { ...orig, aSem: new Uint16Array(4) };
++  assert.equal(verifyEndGrainPreserved(orig, bad).ok, false);
++});
++
++test('N10: rejects UV length mismatch', () => {
++  const orig = buildOriginalWoodSlat();
++  const bad = { ...orig, uvs: new Float32Array(2) };
++  assert.equal(verifyUvParity(orig, bad).ok, false);
++});
++
++test('N11: rejects altered non-end-grain aSem.w value', () => {
++  const orig = buildOriginalWoodSlat();
++  const bad = { ...orig, aSem: new Uint16Array(orig.aSem) };
++  bad.aSem[3] = 200;
++  assert.equal(verifyEndGrainPreserved(orig, bad).ok, false);
++});
++
++test('N12: rejects missing original mesh aSem buffer', () => {
++  const res = resolveBevelPassthrough({ positions: new Float32Array(3), uvs: new Float32Array(2) }, { width: 0 });
++  assert.equal(res.ok, false);
++});
+-- 
+2.39.5
+

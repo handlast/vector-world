@@ -1,0 +1,325 @@
+From 954f65003e9ccf0d7e908f3753137f6b5789ef62 Mon Sep 17 00:00:00 2001
+From: Vector World Bot <bot@vector-world.local>
+Date: Wed, 30 Dec 2026 02:56:16 +0000
+Subject: [PATCH 2/4] H1/B25P-03: build true 3D chamfered wood slat with
+ ray-verified vertical and top edges
+
+---
+ .../bevel_3d_chamfer_slat.mjs                 | 162 ++++++++++++++++++
+ .../bevel_3d_chamfer_slat.test.mjs            | 135 +++++++++++++++
+ 2 files changed, 297 insertions(+)
+ create mode 100644 tools/creative_corner_b32/bevel_3d_chamfer_slat.mjs
+ create mode 100644 tools/creative_corner_b32/bevel_3d_chamfer_slat.test.mjs
+
+diff --git a/tools/creative_corner_b32/bevel_3d_chamfer_slat.mjs b/tools/creative_corner_b32/bevel_3d_chamfer_slat.mjs
+new file mode 100644
+index 0000000..ecfe05e
+--- /dev/null
++++ b/tools/creative_corner_b32/bevel_3d_chamfer_slat.mjs
+@@ -0,0 +1,162 @@
++// H1/B25P-03 (8b506a0): True 3D chamfered wood slat (all 12 edges beveled, not just 2D XZ extrusion),
++// preserving wood end-grain bit (aSem.w=193 on top/bottom faces, 129 on sides), outward normals,
++// and real Möller–Trumbore ray-triangle verification on vertical AND top-front horizontal edges.
++
++import { WOOD_SIDE_SEM_W, WOOD_END_SEM_W } from './bevel_zero_passthrough.mjs';
++
++function sub(a, b) { return [a[0] - b[0], a[1] - b[1], a[2] - b[2]]; }
++function cross(a, b) {
++  return [
++    a[1] * b[2] - a[2] * b[1],
++    a[2] * b[0] - a[0] * b[2],
++    a[0] * b[1] - a[1] * b[0],
++  ];
++}
++function dot(a, b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
++function normalize(v) {
++  const l = Math.hypot(v[0], v[1], v[2]) || 1;
++  return [v[0] / l, v[1] / l, v[2] / l];
++}
++
++function pushQuadOrTriFan(verts, norms, uvs, cols, sems, idxs, pts, normal, color, semW) {
++  if (pts.length < 3) return;
++  const base = verts.length / 3;
++  const n = normalize(normal);
++  for (const p of pts) {
++    verts.push(p[0], p[1], p[2]);
++    norms.push(n[0], n[1], n[2]);
++    uvs.push(Math.abs(n[1]) > 0.7 ? p[0] : p[1], Math.abs(n[2]) > 0.7 ? p[0] : p[2]);
++    cols.push(color[0], color[1], color[2]);
++    sems.push(1, 0, 0, semW);
++  }
++  for (let i = 1; i < pts.length - 1; i += 1) {
++    idxs.push(base, base + i, base + i + 1);
++  }
++}
++
++export function buildChamferedWoodSlat3D(spec = {}) {
++  const w = spec.width ?? 0.14;
++  const h = spec.height ?? 1.7;
++  const d = spec.depth ?? 0.19;
++  const b = spec.bevelWidth ?? 0.0168;
++  const color = spec.color ?? [0.62, 0.45, 0.28];
++
++  if (!Number.isFinite(w) || !Number.isFinite(h) || !Number.isFinite(d) || w <= 0 || h <= 0 || d <= 0) {
++    return { ok: false, errors: ['INVALID_DIMENSIONS'] };
++  }
++  if (!Number.isFinite(b) || b <= 0) {
++    return { ok: false, errors: ['INVALID_BEVEL_WIDTH'] };
++  }
++  const minHalf = Math.min(w, h, d) * 0.5;
++  if (b >= minHalf) {
++    return { ok: false, errors: ['BEVEL_EXCEEDS_HALF_DIMENSION'] };
++  }
++
++  const hw = w / 2;
++  const hd = d / 2;
++  const ix = hw - b;
++  const iz = hd - b;
++  const yLo = 0;
++  const yLoIn = b;
++  const yHiIn = h - b;
++  const yHi = h;
++
++  const verts = [];
++  const norms = [];
++  const uvs = [];
++  const cols = [];
++  const sems = [];
++  const idxs = [];
++
++  function octRing(y, rx, rz, c) {
++    return [
++      [rx - c, y, rz],      // 0: front-right on +Z
++      [rx, y, rz - c],      // 1: front-right on +X
++      [rx, y, -(rz - c)],   // 2: back-right on +X
++      [rx - c, y, -rz],     // 3: back-right on -Z
++      [-(rx - c), y, -rz],  // 4: back-left on -Z
++      [-rx, y, -(rz - c)],  // 5: back-left on -X
++      [-rx, y, rz - c],     // 6: front-left on -X
++      [-(rx - c), y, rz],   // 7: front-left on +Z
++    ];
++  }
++
++  const r0 = octRing(yLo, ix, iz, 0);
++  const r1 = octRing(yLoIn, hw, hd, b);
++  const r2 = octRing(yHiIn, hw, hd, b);
++  const r3 = octRing(yHi, ix, iz, 0);
++
++  // Bottom cap (wood end-grain: aSem.w = 193)
++  pushQuadOrTriFan(verts, norms, uvs, cols, sems, idxs, [...r0].reverse(), [0, -1, 0], color, WOOD_END_SEM_W);
++  // Top cap (wood end-grain: aSem.w = 193)
++  pushQuadOrTriFan(verts, norms, uvs, cols, sems, idxs, r3, [0, 1, 0], color, WOOD_END_SEM_W);
++
++  const ringPairs = [
++    { a: r0, b: r1, semW: WOOD_END_SEM_W },  // bottom chamfer band
++    { a: r1, b: r2, semW: WOOD_SIDE_SEM_W }, // vertical body & 4 vertical corner chamfers
++    { a: r2, b: r3, semW: WOOD_END_SEM_W },  // top chamfer band (top-front horizontal edge beveled!)
++  ];
++
++  for (const pair of ringPairs) {
++    for (let i = 0; i < 8; i += 1) {
++      const ni = (i + 1) % 8;
++      const p0 = pair.a[i];
++      const p1 = pair.a[ni];
++      const p2 = pair.b[ni];
++      const p3 = pair.b[i];
++      const n = cross(sub(p1, p0), sub(p3, p0));
++      const len = Math.hypot(n[0], n[1], n[2]);
++      if (len < 1e-10) continue;
++      pushQuadOrTriFan(verts, norms, uvs, cols, sems, idxs, [p0, p1, p2, p3], n, color, pair.semW);
++    }
++  }
++
++  return {
++    ok: true,
++    errors: [],
++    bevelWidth: b,
++    vertCount: verts.length / 3,
++    triCount: idxs.length / 3,
++    positions: new Float32Array(verts),
++    normals: new Float32Array(norms),
++    uvs: new Float32Array(uvs),
++    aCol: new Float32Array(cols),
++    aSem: new Uint16Array(sems),
++    indices: new Uint16Array(idxs),
++  };
++}
++
++// Real Möller–Trumbore ray-triangle hit counter (deduplicates shared diagonal seam distances)
++export function countRayHits(mesh, origin, dir) {
++  const d = normalize(dir);
++  const pos = mesh.positions;
++  const idx = mesh.indices;
++  const ts = [];
++  const eps = 1e-7;
++
++  for (let i = 0; i < idx.length; i += 3) {
++    const i0 = idx[i] * 3;
++    const i1 = idx[i + 1] * 3;
++    const i2 = idx[i + 2] * 3;
++    const v0 = [pos[i0], pos[i0 + 1], pos[i0 + 2]];
++    const v1 = [pos[i1], pos[i1 + 1], pos[i1 + 2]];
++    const v2 = [pos[i2], pos[i2 + 1], pos[i2 + 2]];
++    const e1 = sub(v1, v0);
++    const e2 = sub(v2, v0);
++    const h = cross(d, e2);
++    const a = dot(e1, h);
++    if (a > -eps && a < eps) continue;
++    const f = 1 / a;
++    const s = sub(origin, v0);
++    const u = f * dot(s, h);
++    if (u < -eps || u > 1 + eps) continue;
++    const q = cross(s, e1);
++    const v = f * dot(d, q);
++    if (v < -eps || u + v > 1 + eps) continue;
++    const t = f * dot(e2, q);
++    if (t > eps && !ts.some((prev) => Math.abs(prev - t) < 1e-5)) {
++      ts.push(t);
++    }
++  }
++  return ts.length;
++}
+diff --git a/tools/creative_corner_b32/bevel_3d_chamfer_slat.test.mjs b/tools/creative_corner_b32/bevel_3d_chamfer_slat.test.mjs
+new file mode 100644
+index 0000000..388781e
+--- /dev/null
++++ b/tools/creative_corner_b32/bevel_3d_chamfer_slat.test.mjs
+@@ -0,0 +1,135 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import { WOOD_END_SEM_W, WOOD_SIDE_SEM_W } from './bevel_zero_passthrough.mjs';
++import { buildChamferedWoodSlat3D, countRayHits } from './bevel_3d_chamfer_slat.mjs';
++
++const SPEC = { width: 0.14, height: 1.7, depth: 0.19, bevelWidth: 0.0168 };
++
++// 8 Positive tests
++test('P1: builds valid 3D chamfered wood slat with finite positions/normals', () => {
++  const m = buildChamferedWoodSlat3D(SPEC);
++  assert.equal(m.ok, true);
++  assert.ok(m.triCount > 12);
++  assert.ok(m.positions.every(Number.isFinite));
++  assert.ok(m.normals.every(Number.isFinite));
++});
++
++test('P2: vertical corner grazing ray misses chamfered corner (hits=0, not sharp 2)', () => {
++  const m = buildChamferedWoodSlat3D(SPEC);
++  // At +X,+Z sharp corner (x=0.069, z=0.094), travelling along -Y passes outside chamfer!
++  const hits = countRayHits(m, [0.069, 2.0, 0.094], [0, -1, 0]);
++  assert.equal(hits, 0);
++});
++
++test('P3: top-front horizontal edge grazing ray misses chamfered top edge (hits=0, not sharp 2)', () => {
++  const m = buildChamferedWoodSlat3D(SPEC);
++  // Travelling along -X right along top-front edge (y=1.699, z=0.094) misses beveled edge!
++  const hits = countRayHits(m, [0.5, 1.699, 0.094], [-1, 0, 0]);
++  assert.equal(hits, 0);
++});
++
++test('P4: bottom-front horizontal edge grazing ray misses chamfered bottom edge (hits=0)', () => {
++  const m = buildChamferedWoodSlat3D(SPEC);
++  // Travelling along -X right along bottom-front edge (y=0.001, z=0.094) misses beveled edge!
++  const hits = countRayHits(m, [0.5, 0.001, 0.094], [-1, 0, 0]);
++  assert.equal(hits, 0);
++});
++
++test('P5: center-body ray still hits both front and back faces (hits=2)', () => {
++  const m = buildChamferedWoodSlat3D(SPEC);
++  const hits = countRayHits(m, [0, 0.85, 0.5], [0, 0, -1]);
++  assert.equal(hits, 2);
++});
++
++test('P6: preserves wood end-grain aSem.w=193 on top/bottom caps and 129 on vertical body', () => {
++  const m = buildChamferedWoodSlat3D(SPEC);
++  let has193 = false;
++  let has129 = false;
++  for (let i = 0; i < m.aSem.length; i += 4) {
++    if (m.aSem[i + 3] === WOOD_END_SEM_W) has193 = true;
++    if (m.aSem[i + 3] === WOOD_SIDE_SEM_W) has129 = true;
++  }
++  assert.equal(has193, true);
++  assert.equal(has129, true);
++});
++
++test('P7: all emitted vertex normals are unit length', () => {
++  const m = buildChamferedWoodSlat3D(SPEC);
++  for (let i = 0; i < m.normals.length; i += 3) {
++    const len = Math.hypot(m.normals[i], m.normals[i + 1], m.normals[i + 2]);
++    assert.ok(Math.abs(len - 1) < 1e-5);
++  }
++});
++
++test('P8: parallel attribute arrays match vertCount', () => {
++  const m = buildChamferedWoodSlat3D(SPEC);
++  assert.equal(m.positions.length, m.vertCount * 3);
++  assert.equal(m.normals.length, m.vertCount * 3);
++  assert.equal(m.uvs.length, m.vertCount * 2);
++  assert.equal(m.aCol.length, m.vertCount * 3);
++  assert.equal(m.aSem.length, m.vertCount * 4);
++});
++
++// 12 Negative tests
++test('N1: rejects bevelWidth >= half min dimension', () => {
++  const m = buildChamferedWoodSlat3D({ ...SPEC, bevelWidth: 0.07 });
++  assert.equal(m.ok, false);
++  assert.ok(m.errors.includes('BEVEL_EXCEEDS_HALF_DIMENSION'));
++});
++
++test('N2: rejects bevelWidth > half min dimension (0.12m on 0.14m slat)', () => {
++  const m = buildChamferedWoodSlat3D({ ...SPEC, bevelWidth: 0.12 });
++  assert.equal(m.ok, false);
++});
++
++test('N3: rejects zero bevelWidth (use zero passthrough instead)', () => {
++  const m = buildChamferedWoodSlat3D({ ...SPEC, bevelWidth: 0 });
++  assert.equal(m.ok, false);
++  assert.ok(m.errors.includes('INVALID_BEVEL_WIDTH'));
++});
++
++test('N4: rejects negative bevelWidth', () => {
++  const m = buildChamferedWoodSlat3D({ ...SPEC, bevelWidth: -0.01 });
++  assert.equal(m.ok, false);
++});
++
++test('N5: rejects NaN bevelWidth', () => {
++  const m = buildChamferedWoodSlat3D({ ...SPEC, bevelWidth: NaN });
++  assert.equal(m.ok, false);
++});
++
++test('N6: rejects zero width dimension', () => {
++  const m = buildChamferedWoodSlat3D({ ...SPEC, width: 0 });
++  assert.equal(m.ok, false);
++  assert.ok(m.errors.includes('INVALID_DIMENSIONS'));
++});
++
++test('N7: rejects negative height dimension', () => {
++  const m = buildChamferedWoodSlat3D({ ...SPEC, height: -1.7 });
++  assert.equal(m.ok, false);
++});
++
++test('N8: rejects Infinity depth dimension', () => {
++  const m = buildChamferedWoodSlat3D({ ...SPEC, depth: Infinity });
++  assert.equal(m.ok, false);
++});
++
++test('N9: ray completely outside bounds hits 0 triangles', () => {
++  const m = buildChamferedWoodSlat3D(SPEC);
++  assert.equal(countRayHits(m, [1.0, 0.85, 0.5], [0, 0, -1]), 0);
++});
++
++test('N10: ray above top height hits 0 triangles', () => {
++  const m = buildChamferedWoodSlat3D(SPEC);
++  assert.equal(countRayHits(m, [0, 2.0, 0.5], [0, 0, -1]), 0);
++});
++
++test('N11: ray below floor hits 0 triangles', () => {
++  const m = buildChamferedWoodSlat3D(SPEC);
++  assert.equal(countRayHits(m, [0, -0.2, 0.5], [0, 0, -1]), 0);
++});
++
++test('N12: ray pointing away from slat hits 0 triangles', () => {
++  const m = buildChamferedWoodSlat3D(SPEC);
++  assert.equal(countRayHits(m, [0, 0.85, 0.5], [0, 0, 1]), 0);
++});
+-- 
+2.39.5
+
