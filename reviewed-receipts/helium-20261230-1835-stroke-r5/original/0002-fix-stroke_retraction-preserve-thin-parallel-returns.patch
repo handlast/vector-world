@@ -1,0 +1,91 @@
+From 23d72c56f76ad659211421fb5617b7411461a2a0 Mon Sep 17 00:00:00 2001
+From: Vector World Worker <worker@vector-world.local>
+Date: Wed, 30 Dec 2026 10:28:07 +0000
+Subject: [PATCH 2/4] fix(stroke_retraction): preserve thin parallel returns
+ >=0.04m, bound rawTrace by maxSamples, add intent
+
+---
+ .../stroke_retraction.mjs                     | 31 ++++++++++++++++++-
+ 1 file changed, 30 insertions(+), 1 deletion(-)
+
+diff --git a/tools/creative_corner_stroke_fit/stroke_retraction.mjs b/tools/creative_corner_stroke_fit/stroke_retraction.mjs
+index aba9716..3683353 100644
+--- a/tools/creative_corner_stroke_fit/stroke_retraction.mjs
++++ b/tools/creative_corner_stroke_fit/stroke_retraction.mjs
+@@ -8,7 +8,9 @@
+ // Preserves prevKind hysteresis snapshots and lossless rawTrace. Zero DOM / WebGL deps.
+ import { MAX_ABS_COORD_M, deepFreezeClone } from '../../research/vw_633_635_r5/manualVectorPartPort.mjs';
+ import {
++  DEFAULT_MAX_RAW_SAMPLES,
+   HARD_MAX_ABS_COORD_M,
++  HARD_MAX_RAW_SAMPLES,
+   assertFiniteOption,
+   computeArcLength,
+   dist2D,
+@@ -29,6 +31,11 @@ export const DEFAULT_RETRACT_OPTIONS = Object.freeze({
+   // Segment alignment must genuinely oppose the tail drag (cos <= -0.70, i.e. >= 134.4 deg)
+   // so close parallel return lanes (e.g. 0.20-0.30m offset) preserve their corners.
+   minRetractSegCos: -0.70,
++  // Thinnest legal wood wall is 0.04m; short parallel backward steps offset >= 0.04m
++  // (e.g. [0,0]->[5,0]->[4,0.05]->[3,0.05]->[2,0.05]) are preserved instead of retracted.
++  thinWallLateralGuardM: 0.04,
++  minSnapJumpForOffsetRetractM: 1.5,
++  intent: 'auto',
+   maxHistoryDepth: 512,
+   maxAbsCoordM: HARD_MAX_ABS_COORD_M,
+   fitOptions: Object.freeze({}),
+@@ -46,6 +53,11 @@ function validateRetractOptions(opts) {
+   assertFiniteOption('minRetractSegCos', opts.minRetractSegCos ?? -0.70, -1.0, -0.25);
+   assertFiniteOption('maxHistoryDepth', opts.maxHistoryDepth, 2, 4096, { integer: true });
+   assertFiniteOption('maxAbsCoordM', opts.maxAbsCoordM ?? HARD_MAX_ABS_COORD_M, 0, HARD_MAX_ABS_COORD_M, { minInclusive: false });
++  assertFiniteOption('thinWallLateralGuardM', opts.thinWallLateralGuardM ?? 0.04, 0, 0.5);
++  assertFiniteOption('minSnapJumpForOffsetRetractM', opts.minSnapJumpForOffsetRetractM ?? 1.5, 0.05, 50.0);
++  if (opts.intent !== undefined && !['auto', 'retract', 'freeform'].includes(opts.intent)) {
++    throw makeStrokeError('INVALID_CONFIG_OPTION', `Invalid intent option: ${opts.intent}`, { intent: opts.intent });
++  }
+   if (opts.fitOptions !== undefined) {
+     if (!opts.fitOptions || typeof opts.fitOptions !== 'object') {
+       throw makeStrokeError('INVALID_CONFIG_OPTION', 'fitOptions must be an object');
+@@ -196,6 +208,16 @@ export function pushStrokeSample(session, samplePt) {
+     session.lastFit = backupLastFit;
+   };
+ 
++  const maxRaw = Math.min(
++    session.options.fitOptions?.maxSamples ?? DEFAULT_MAX_RAW_SAMPLES,
++    HARD_MAX_RAW_SAMPLES,
++  );
++  if (session.rawTrace.length >= maxRaw) {
++    throw makeStrokeError('STROKE_SAMPLE_LIMIT', `Raw trace count ${session.rawTrace.length + 1} exceeds maxSamples ${maxRaw}`, {
++      count: session.rawTrace.length + 1,
++      maxSamples: maxRaw,
++    });
++  }
+   session.rawTrace.push([pt[0], pt[1]]);
+   const active = session.activePoints;
+ 
+@@ -219,7 +241,10 @@ export function pushStrokeSample(session, samplePt) {
+     ? ((pt[0] - last[0]) * tTail[0] + (pt[1] - last[1]) * tTail[1]) / stepDist
+     : 1;
+ 
+-  if (moveCos <= backwardCosThreshold && active.length >= 2) {
++  const intent = session.options.intent ?? 'auto';
++  const thinGuardM = session.options.thinWallLateralGuardM ?? 0.04;
++  const minSnapJumpM = session.options.minSnapJumpForOffsetRetractM ?? 1.5;
++  if (intent !== 'freeform' && moveCos <= backwardCosThreshold && active.length >= 2) {
+     const prefix = computePrefixArcLengths(active);
+     const totalArc = prefix[prefix.length - 1];
+     // Scan backward from the tip segment down to segment 0 so fast large-jump drag-backs
+@@ -244,6 +269,10 @@ export function pushStrokeSample(session, samplePt) {
+       // so fast collinear jumps like 5m->3m across multiple segments still retract).
+       const perpLast = Math.abs((last[0] - a[0]) * (b[1] - a[1]) - (last[1] - a[1]) * (b[0] - a[0])) / segLen;
+       if (perpLast > corridorM) continue;
++      // Preserve legal thin-wall narrow parallel return lanes (e.g. z=0.05..0.12m) in auto mode:
++      // only allow offset retraction (0.04m..0.12m) on a single large snap-back jump (>=1.5m),
++      // or when the caller explicitly selects intent='retract'.
++      if (intent === 'auto' && proj.distM >= thinGuardM && stepDist < minSnapJumpM) continue;
+       if (!bestHit || proj.distM < bestHit.distM - 1e-6) {
+         bestHit = { segIdx: i, proj, projArc };
+       }
+-- 
+2.39.5
+

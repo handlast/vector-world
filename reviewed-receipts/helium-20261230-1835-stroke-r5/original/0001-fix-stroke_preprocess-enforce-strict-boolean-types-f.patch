@@ -1,0 +1,32 @@
+From f2035bd5240420548ae1923faae0932d5ce72f21 Mon Sep 17 00:00:00 2001
+From: Vector World Worker <worker@vector-world.local>
+Date: Wed, 30 Dec 2026 10:28:07 +0000
+Subject: [PATCH 1/4] fix(stroke_preprocess): enforce strict boolean types for
+ allowAutoClose and forceFreeform
+
+---
+ tools/creative_corner_stroke_fit/stroke_preprocess.mjs | 8 ++++++++
+ 1 file changed, 8 insertions(+)
+
+diff --git a/tools/creative_corner_stroke_fit/stroke_preprocess.mjs b/tools/creative_corner_stroke_fit/stroke_preprocess.mjs
+index b24baf6..62e808d 100644
+--- a/tools/creative_corner_stroke_fit/stroke_preprocess.mjs
++++ b/tools/creative_corner_stroke_fit/stroke_preprocess.mjs
+@@ -78,6 +78,14 @@ export function validatePreprocessOptions(opts = {}) {
+       maxRadiusM: opts.maxRadiusM,
+     });
+   }
++  for (const bKey of ['allowAutoClose', 'forceFreeform']) {
++    if (opts[bKey] !== undefined && typeof opts[bKey] !== 'boolean') {
++      throw makeStrokeError('INVALID_CONFIG_OPTION', `Option ${bKey} must be a boolean`, {
++        name: bKey,
++        value: opts[bKey],
++      });
++    }
++  }
+ }
+ 
+ export function validateRawPoints(rawPoints, opts = {}) {
+-- 
+2.39.5
+

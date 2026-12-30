@@ -1,0 +1,1467 @@
+{
+  "parallel": [
+    {
+      "z": 0.05,
+      "case": "short",
+      "kind": "polyline",
+      "reason": "SHARP_CORNER_DETECTED",
+      "rejected": false,
+      "sample": {
+        "ok": true,
+        "pts": 4,
+        "end": [
+          2,
+          0.05
+        ],
+        "drift": 0,
+        "actual": {
+          "ok": true,
+          "children": 3,
+          "triangles": 36,
+          "revision": 1
+        }
+      },
+      "budget": {
+        "status": "OK",
+        "points": 4,
+        "bricks": 175
+      },
+      "actions": {
+        "start": 1,
+        "append": 4
+      },
+      "active": 5,
+      "rawCount": 5,
+      "activeEnd": [
+        2,
+        0.05
+      ],
+      "rawActual": {
+        "ok": true,
+        "children": 3,
+        "triangles": 36,
+        "revision": 1
+      }
+    },
+    {
+      "z": 0.05,
+      "case": "long",
+      "kind": "line",
+      "reason": "LINE_FIT",
+      "rejected": false,
+      "sample": {
+        "ok": true,
+        "pts": 2,
+        "end": [
+          1,
+          0
+        ],
+        "drift": 0.05,
+        "actual": {
+          "ok": true,
+          "children": 1,
+          "triangles": 12,
+          "revision": 1
+        }
+      },
+      "budget": {
+        "status": "OK",
+        "points": 2,
+        "bricks": 27
+      },
+      "actions": {
+        "start": 1,
+        "append": 1,
+        "retract": 2
+      },
+      "active": 2,
+      "rawCount": 4,
+      "activeEnd": [
+        1,
+        0
+      ],
+      "rawActual": {
+        "ok": true,
+        "children": 3,
+        "triangles": 36,
+        "revision": 1
+      }
+    },
+    {
+      "z": 0.05,
+      "case": "elbow",
+      "kind": "polyline",
+      "reason": "SHARP_CORNER_DETECTED",
+      "rejected": false,
+      "sample": {
+        "ok": true,
+        "pts": 4,
+        "end": [
+          3,
+          0.05
+        ],
+        "drift": 0,
+        "actual": {
+          "ok": true,
+          "children": 3,
+          "triangles": 36,
+          "revision": 1
+        }
+      },
+      "budget": {
+        "status": "OK",
+        "points": 4,
+        "bricks": 157
+      },
+      "actions": {
+        "start": 1,
+        "append": 4
+      },
+      "active": 5,
+      "rawCount": 5,
+      "activeEnd": [
+        3,
+        0.05
+      ],
+      "rawActual": {
+        "ok": true,
+        "children": 3,
+        "triangles": 36,
+        "revision": 1
+      }
+    },
+    {
+      "z": 0.08,
+      "case": "short",
+      "kind": "polyline",
+      "reason": "SHARP_CORNER_DETECTED",
+      "rejected": false,
+      "sample": {
+        "ok": true,
+        "pts": 4,
+        "end": [
+          2,
+          0.08
+        ],
+        "drift": 0,
+        "actual": {
+          "ok": true,
+          "children": 3,
+          "triangles": 36,
+          "revision": 1
+        }
+      },
+      "budget": {
+        "status": "OK",
+        "points": 4,
+        "bricks": 175
+      },
+      "actions": {
+        "start": 1,
+        "append": 4
+      },
+      "active": 5,
+      "rawCount": 5,
+      "activeEnd": [
+        2,
+        0.08
+      ],
+      "rawActual": {
+        "ok": true,
+        "children": 3,
+        "triangles": 36,
+        "revision": 1
+      }
+    },
+    {
+      "z": 0.08,
+      "case": "long",
+      "kind": "line",
+      "reason": "LINE_FIT",
+      "rejected": false,
+      "sample": {
+        "ok": true,
+        "pts": 2,
+        "end": [
+          1,
+          0
+        ],
+        "drift": 0.08,
+        "actual": {
+          "ok": true,
+          "children": 1,
+          "triangles": 12,
+          "revision": 1
+        }
+      },
+      "budget": {
+        "status": "OK",
+        "points": 2,
+        "bricks": 27
+      },
+      "actions": {
+        "start": 1,
+        "append": 1,
+        "retract": 2
+      },
+      "active": 2,
+      "rawCount": 4,
+      "activeEnd": [
+        1,
+        0
+      ],
+      "rawActual": {
+        "ok": true,
+        "children": 3,
+        "triangles": 36,
+        "revision": 1
+      }
+    },
+    {
+      "z": 0.08,
+      "case": "elbow",
+      "kind": "polyline",
+      "reason": "SHARP_CORNER_DETECTED",
+      "rejected": false,
+      "sample": {
+        "ok": true,
+        "pts": 4,
+        "end": [
+          3,
+          0.08
+        ],
+        "drift": 0,
+        "actual": {
+          "ok": true,
+          "children": 3,
+          "triangles": 36,
+          "revision": 1
+        }
+      },
+      "budget": {
+        "status": "OK",
+        "points": 4,
+        "bricks": 157
+      },
+      "actions": {
+        "start": 1,
+        "append": 4
+      },
+      "active": 5,
+      "rawCount": 5,
+      "activeEnd": [
+        3,
+        0.08
+      ],
+      "rawActual": {
+        "ok": true,
+        "children": 3,
+        "triangles": 36,
+        "revision": 1
+      }
+    },
+    {
+      "z": 0.1,
+      "case": "short",
+      "kind": "polyline",
+      "reason": "SHARP_CORNER_DETECTED",
+      "rejected": false,
+      "sample": {
+        "ok": true,
+        "pts": 4,
+        "end": [
+          2,
+          0.1
+        ],
+        "drift": 0,
+        "actual": {
+          "ok": true,
+          "children": 3,
+          "triangles": 36,
+          "revision": 1
+        }
+      },
+      "budget": {
+        "status": "OK",
+        "points": 4,
+        "bricks": 175
+      },
+      "actions": {
+        "start": 1,
+        "append": 4
+      },
+      "active": 5,
+      "rawCount": 5,
+      "activeEnd": [
+        2,
+        0.1
+      ],
+      "rawActual": {
+        "ok": true,
+        "children": 3,
+        "triangles": 36,
+        "revision": 1
+      }
+    },
+    {
+      "z": 0.1,
+      "case": "long",
+      "kind": "line",
+      "reason": "LINE_FIT",
+      "rejected": false,
+      "sample": {
+        "ok": true,
+        "pts": 2,
+        "end": [
+          1,
+          0
+        ],
+        "drift": 0.1,
+        "actual": {
+          "ok": true,
+          "children": 1,
+          "triangles": 12,
+          "revision": 1
+        }
+      },
+      "budget": {
+        "status": "OK",
+        "points": 2,
+        "bricks": 27
+      },
+      "actions": {
+        "start": 1,
+        "append": 1,
+        "retract": 2
+      },
+      "active": 2,
+      "rawCount": 4,
+      "activeEnd": [
+        1,
+        0
+      ],
+      "rawActual": {
+        "ok": true,
+        "children": 3,
+        "triangles": 36,
+        "revision": 1
+      }
+    },
+    {
+      "z": 0.1,
+      "case": "elbow",
+      "kind": "polyline",
+      "reason": "SHARP_CORNER_DETECTED",
+      "rejected": false,
+      "sample": {
+        "ok": true,
+        "pts": 4,
+        "end": [
+          3,
+          0.1
+        ],
+        "drift": 0,
+        "actual": {
+          "ok": true,
+          "children": 3,
+          "triangles": 36,
+          "revision": 1
+        }
+      },
+      "budget": {
+        "status": "OK",
+        "points": 4,
+        "bricks": 157
+      },
+      "actions": {
+        "start": 1,
+        "append": 4
+      },
+      "active": 5,
+      "rawCount": 5,
+      "activeEnd": [
+        3,
+        0.1
+      ],
+      "rawActual": {
+        "ok": true,
+        "children": 3,
+        "triangles": 36,
+        "revision": 1
+      }
+    },
+    {
+      "z": 0.12,
+      "case": "short",
+      "kind": "polyline",
+      "reason": "SHARP_CORNER_DETECTED",
+      "rejected": false,
+      "sample": {
+        "ok": true,
+        "pts": 4,
+        "end": [
+          2,
+          0.12
+        ],
+        "drift": 0,
+        "actual": {
+          "ok": true,
+          "children": 3,
+          "triangles": 36,
+          "revision": 1
+        }
+      },
+      "budget": {
+        "status": "OK",
+        "points": 4,
+        "bricks": 175
+      },
+      "actions": {
+        "start": 1,
+        "append": 4
+      },
+      "active": 5,
+      "rawCount": 5,
+      "activeEnd": [
+        2,
+        0.12
+      ],
+      "rawActual": {
+        "ok": true,
+        "children": 3,
+        "triangles": 36,
+        "revision": 1
+      }
+    },
+    {
+      "z": 0.12,
+      "case": "long",
+      "kind": "line",
+      "reason": "LINE_FIT",
+      "rejected": false,
+      "sample": {
+        "ok": true,
+        "pts": 2,
+        "end": [
+          1,
+          0
+        ],
+        "drift": 0.12,
+        "actual": {
+          "ok": true,
+          "children": 1,
+          "triangles": 12,
+          "revision": 1
+        }
+      },
+      "budget": {
+        "status": "OK",
+        "points": 2,
+        "bricks": 27
+      },
+      "actions": {
+        "start": 1,
+        "append": 1,
+        "retract": 2
+      },
+      "active": 2,
+      "rawCount": 4,
+      "activeEnd": [
+        1,
+        0
+      ],
+      "rawActual": {
+        "ok": true,
+        "children": 3,
+        "triangles": 36,
+        "revision": 1
+      }
+    },
+    {
+      "z": 0.12,
+      "case": "elbow",
+      "kind": "polyline",
+      "reason": "SHARP_CORNER_DETECTED",
+      "rejected": false,
+      "sample": {
+        "ok": true,
+        "pts": 4,
+        "end": [
+          3,
+          0.12
+        ],
+        "drift": 0,
+        "actual": {
+          "ok": true,
+          "children": 3,
+          "triangles": 36,
+          "revision": 1
+        }
+      },
+      "budget": {
+        "status": "OK",
+        "points": 4,
+        "bricks": 157
+      },
+      "actions": {
+        "start": 1,
+        "append": 4
+      },
+      "active": 5,
+      "rawCount": 5,
+      "activeEnd": [
+        3,
+        0.12
+      ],
+      "rawActual": {
+        "ok": true,
+        "children": 3,
+        "triangles": 36,
+        "revision": 1
+      }
+    },
+    {
+      "z": 0.13,
+      "case": "short",
+      "kind": "polyline",
+      "reason": "SHARP_CORNER_DETECTED",
+      "rejected": false,
+      "sample": {
+        "ok": true,
+        "pts": 4,
+        "end": [
+          2,
+          0.13
+        ],
+        "drift": 0,
+        "actual": {
+          "ok": true,
+          "children": 3,
+          "triangles": 36,
+          "revision": 1
+        }
+      },
+      "budget": {
+        "status": "OK",
+        "points": 4,
+        "bricks": 175
+      },
+      "actions": {
+        "start": 1,
+        "append": 4
+      },
+      "active": 5,
+      "rawCount": 5,
+      "activeEnd": [
+        2,
+        0.13
+      ],
+      "rawActual": {
+        "ok": true,
+        "children": 3,
+        "triangles": 36,
+        "revision": 1
+      }
+    },
+    {
+      "z": 0.13,
+      "case": "long",
+      "kind": "polyline",
+      "reason": "SHARP_CORNER_DETECTED",
+      "rejected": false,
+      "sample": {
+        "ok": true,
+        "pts": 4,
+        "end": [
+          1,
+          0.13
+        ],
+        "drift": 0,
+        "actual": {
+          "ok": true,
+          "children": 3,
+          "triangles": 36,
+          "revision": 1
+        }
+      },
+      "budget": {
+        "status": "OK",
+        "points": 4,
+        "bricks": 193
+      },
+      "actions": {
+        "start": 1,
+        "append": 3
+      },
+      "active": 4,
+      "rawCount": 4,
+      "activeEnd": [
+        1,
+        0.13
+      ],
+      "rawActual": {
+        "ok": true,
+        "children": 3,
+        "triangles": 36,
+        "revision": 1
+      }
+    },
+    {
+      "z": 0.13,
+      "case": "elbow",
+      "kind": "polyline",
+      "reason": "SHARP_CORNER_DETECTED",
+      "rejected": false,
+      "sample": {
+        "ok": true,
+        "pts": 4,
+        "end": [
+          3,
+          0.13
+        ],
+        "drift": 0,
+        "actual": {
+          "ok": true,
+          "children": 3,
+          "triangles": 36,
+          "revision": 1
+        }
+      },
+      "budget": {
+        "status": "OK",
+        "points": 4,
+        "bricks": 157
+      },
+      "actions": {
+        "start": 1,
+        "append": 4
+      },
+      "active": 5,
+      "rawCount": 5,
+      "activeEnd": [
+        3,
+        0.13
+      ],
+      "rawActual": {
+        "ok": true,
+        "children": 3,
+        "triangles": 36,
+        "revision": 1
+      }
+    },
+    {
+      "z": 0.2,
+      "case": "short",
+      "kind": "polyline",
+      "reason": "SHARP_CORNER_DETECTED",
+      "rejected": false,
+      "sample": {
+        "ok": true,
+        "pts": 4,
+        "end": [
+          2,
+          0.2
+        ],
+        "drift": 0,
+        "actual": {
+          "ok": true,
+          "children": 3,
+          "triangles": 36,
+          "revision": 1
+        }
+      },
+      "budget": {
+        "status": "OK",
+        "points": 4,
+        "bricks": 175
+      },
+      "actions": {
+        "start": 1,
+        "append": 4
+      },
+      "active": 5,
+      "rawCount": 5,
+      "activeEnd": [
+        2,
+        0.2
+      ],
+      "rawActual": {
+        "ok": true,
+        "children": 3,
+        "triangles": 36,
+        "revision": 1
+      }
+    },
+    {
+      "z": 0.2,
+      "case": "long",
+      "kind": "polyline",
+      "reason": "SHARP_CORNER_DETECTED",
+      "rejected": false,
+      "sample": {
+        "ok": true,
+        "pts": 4,
+        "end": [
+          1,
+          0.2
+        ],
+        "drift": 0,
+        "actual": {
+          "ok": true,
+          "children": 3,
+          "triangles": 36,
+          "revision": 1
+        }
+      },
+      "budget": {
+        "status": "OK",
+        "points": 4,
+        "bricks": 193
+      },
+      "actions": {
+        "start": 1,
+        "append": 3
+      },
+      "active": 4,
+      "rawCount": 4,
+      "activeEnd": [
+        1,
+        0.2
+      ],
+      "rawActual": {
+        "ok": true,
+        "children": 3,
+        "triangles": 36,
+        "revision": 1
+      }
+    },
+    {
+      "z": 0.2,
+      "case": "elbow",
+      "kind": "polyline",
+      "reason": "SHARP_CORNER_DETECTED",
+      "rejected": false,
+      "sample": {
+        "ok": true,
+        "pts": 4,
+        "end": [
+          3,
+          0.2
+        ],
+        "drift": 0,
+        "actual": {
+          "ok": true,
+          "children": 3,
+          "triangles": 36,
+          "revision": 1
+        }
+      },
+      "budget": {
+        "status": "OK",
+        "points": 4,
+        "bricks": 157
+      },
+      "actions": {
+        "start": 1,
+        "append": 4
+      },
+      "active": 5,
+      "rawCount": 5,
+      "activeEnd": [
+        3,
+        0.2
+      ],
+      "rawActual": {
+        "ok": true,
+        "children": 3,
+        "triangles": 36,
+        "revision": 1
+      }
+    },
+    {
+      "z": 0.3,
+      "case": "short",
+      "kind": "polyline",
+      "reason": "SHARP_CORNER_DETECTED",
+      "rejected": false,
+      "sample": {
+        "ok": true,
+        "pts": 4,
+        "end": [
+          2,
+          0.3
+        ],
+        "drift": 0,
+        "actual": {
+          "ok": true,
+          "children": 3,
+          "triangles": 36,
+          "revision": 1
+        }
+      },
+      "budget": {
+        "status": "OK",
+        "points": 4,
+        "bricks": 175
+      },
+      "actions": {
+        "start": 1,
+        "append": 4
+      },
+      "active": 5,
+      "rawCount": 5,
+      "activeEnd": [
+        2,
+        0.3
+      ],
+      "rawActual": {
+        "ok": true,
+        "children": 3,
+        "triangles": 36,
+        "revision": 1
+      }
+    },
+    {
+      "z": 0.3,
+      "case": "long",
+      "kind": "polyline",
+      "reason": "SHARP_CORNER_DETECTED",
+      "rejected": false,
+      "sample": {
+        "ok": true,
+        "pts": 4,
+        "end": [
+          1,
+          0.3
+        ],
+        "drift": 0,
+        "actual": {
+          "ok": true,
+          "children": 3,
+          "triangles": 36,
+          "revision": 1
+        }
+      },
+      "budget": {
+        "status": "OK",
+        "points": 4,
+        "bricks": 193
+      },
+      "actions": {
+        "start": 1,
+        "append": 3
+      },
+      "active": 4,
+      "rawCount": 4,
+      "activeEnd": [
+        1,
+        0.3
+      ],
+      "rawActual": {
+        "ok": true,
+        "children": 3,
+        "triangles": 36,
+        "revision": 1
+      }
+    },
+    {
+      "z": 0.3,
+      "case": "elbow",
+      "kind": "polyline",
+      "reason": "SHARP_CORNER_DETECTED",
+      "rejected": false,
+      "sample": {
+        "ok": true,
+        "pts": 4,
+        "end": [
+          3,
+          0.3
+        ],
+        "drift": 0,
+        "actual": {
+          "ok": true,
+          "children": 3,
+          "triangles": 36,
+          "revision": 1
+        }
+      },
+      "budget": {
+        "status": "OK",
+        "points": 4,
+        "bricks": 161
+      },
+      "actions": {
+        "start": 1,
+        "append": 4
+      },
+      "active": 5,
+      "rawCount": 5,
+      "activeEnd": [
+        3,
+        0.3
+      ],
+      "rawActual": {
+        "ok": true,
+        "children": 3,
+        "triangles": 36,
+        "revision": 1
+      }
+    }
+  ],
+  "loop": [
+    {
+      "deg": 360,
+      "kind": "circle",
+      "reason": "CIRCLE_FIT",
+      "rejected": false,
+      "sample": {
+        "ok": true,
+        "pts": 52,
+        "end": [
+          1.9993663137029503,
+          -4.0713879496981775e-20
+        ],
+        "drift": 0.0006336862970497403,
+        "actual": {
+          "ok": true,
+          "children": 51,
+          "triangles": 612,
+          "revision": 1
+        }
+      },
+      "budget": {
+        "status": "OK",
+        "points": 17,
+        "bricks": 352
+      }
+    },
+    {
+      "deg": 400,
+      "kind": "polyline",
+      "reason": "PATH_REVERSAL_OR_CORNER",
+      "rejected": false,
+      "sample": {
+        "ok": true,
+        "pts": 33,
+        "end": [
+          1.5320888862379562,
+          1.2855752193730783
+        ],
+        "drift": 0,
+        "actual": {
+          "ok": false,
+          "error": "SELF_INTERSECTION",
+          "revision": 0
+        }
+      },
+      "budget": {
+        "status": "OK",
+        "points": 33,
+        "bricks": 436
+      }
+    },
+    {
+      "deg": 410,
+      "kind": "polyline",
+      "reason": "MULTI_LOOP_DETECTED",
+      "rejected": true,
+      "sample": {
+        "ok": false,
+        "error": "FIT_REJECTED"
+      },
+      "budget": {
+        "error": "FIT_REJECTED"
+      }
+    },
+    {
+      "deg": 420,
+      "kind": "polyline",
+      "reason": "MULTI_LOOP_DETECTED",
+      "rejected": true,
+      "sample": {
+        "ok": false,
+        "error": "FIT_REJECTED"
+      },
+      "budget": {
+        "error": "FIT_REJECTED"
+      }
+    },
+    {
+      "deg": 450,
+      "kind": "polyline",
+      "reason": "MULTI_LOOP_DETECTED",
+      "rejected": true,
+      "sample": {
+        "ok": false,
+        "error": "FIT_REJECTED"
+      },
+      "budget": {
+        "error": "FIT_REJECTED"
+      }
+    },
+    {
+      "deg": 540,
+      "kind": "polyline",
+      "reason": "MULTI_LOOP_DETECTED",
+      "rejected": true,
+      "sample": {
+        "ok": false,
+        "error": "FIT_REJECTED"
+      },
+      "budget": {
+        "error": "FIT_REJECTED"
+      }
+    },
+    {
+      "deg": 720,
+      "kind": "polyline",
+      "reason": "MULTI_LOOP_DETECTED",
+      "rejected": true,
+      "sample": {
+        "ok": false,
+        "error": "FIT_REJECTED"
+      },
+      "budget": {
+        "error": "FIT_REJECTED"
+      },
+      "diagnostic": {
+        "kind": "polyline",
+        "reason": "MULTI_LOOP_DETECTED",
+        "rejected": true,
+        "sample": {
+          "ok": true,
+          "pts": 60,
+          "end": [
+            2,
+            -9.797174393178826e-16
+          ],
+          "drift": 0,
+          "actual": {
+            "ok": false,
+            "error": "SELF_INTERSECTION",
+            "revision": 0
+          }
+        },
+        "budget": {
+          "status": "OK",
+          "points": 60,
+          "bricks": 972
+        }
+      }
+    }
+  ],
+  "opts": [
+    {
+      "k": "stringAuto",
+      "error": "INVALID_CONFIG_OPTION"
+    },
+    {
+      "k": "stringFree",
+      "error": "INVALID_CONFIG_OPTION"
+    },
+    {
+      "k": "nan",
+      "error": "INVALID_CONFIG_OPTION"
+    },
+    {
+      "k": "cap",
+      "error": "INVALID_CONFIG_OPTION"
+    },
+    {
+      "k": "closeCap",
+      "error": "INVALID_CONFIG_OPTION"
+    }
+  ],
+  "cap": {
+    "kind": "line",
+    "reason": "LINE_FIT",
+    "rejected": false,
+    "sample": {
+      "ok": true,
+      "pts": 2,
+      "end": [
+        1,
+        0
+      ],
+      "drift": 0,
+      "actual": {
+        "ok": true,
+        "children": 1,
+        "triangles": 12,
+        "revision": 1
+      }
+    },
+    "budget": {
+      "status": "OK",
+      "points": 2,
+      "bricks": 27
+    },
+    "actions": {
+      "start": 1,
+      "append": 1,
+      "ignore_micro": 2,
+      "STROKE_SAMPLE_LIMIT": 3
+    },
+    "active": 2,
+    "rawCount": 4,
+    "activeEnd": [
+      1,
+      0
+    ],
+    "rawActual": {
+      "ok": true,
+      "children": 1,
+      "triangles": 12,
+      "revision": 1
+    }
+  },
+  "cases": {
+    "sparse": {
+      "kind": "line",
+      "reason": "LINE_FIT",
+      "rejected": false,
+      "sample": {
+        "ok": true,
+        "pts": 2,
+        "end": [
+          3,
+          0
+        ],
+        "drift": 0,
+        "actual": {
+          "ok": true,
+          "children": 1,
+          "triangles": 12,
+          "revision": 1
+        }
+      },
+      "budget": {
+        "status": "OK",
+        "points": 2,
+        "bricks": 63
+      },
+      "actions": {
+        "start": 1,
+        "append": 1,
+        "retract": 1
+      },
+      "active": 2,
+      "rawCount": 3,
+      "activeEnd": [
+        3,
+        0
+      ],
+      "rawActual": {
+        "ok": false,
+        "error": "COLLAPSED_BACKTRACK",
+        "revision": 0
+      }
+    },
+    "dense": {
+      "kind": "line",
+      "reason": "LINE_FIT",
+      "rejected": false,
+      "sample": {
+        "ok": true,
+        "pts": 2,
+        "end": [
+          3,
+          0
+        ],
+        "drift": 0,
+        "actual": {
+          "ok": true,
+          "children": 1,
+          "triangles": 12,
+          "revision": 1
+        }
+      },
+      "budget": {
+        "status": "OK",
+        "points": 2,
+        "bricks": 63
+      },
+      "actions": {
+        "start": 1,
+        "append": 5,
+        "retract": 1
+      },
+      "active": 4,
+      "rawCount": 7,
+      "activeEnd": [
+        3,
+        0
+      ],
+      "rawActual": {
+        "ok": false,
+        "error": "COLLAPSED_BACKTRACK",
+        "revision": 0
+      }
+    },
+    "oneCircle": {
+      "kind": "circle",
+      "reason": "CIRCLE_FIT",
+      "rejected": false,
+      "sample": {
+        "ok": true,
+        "pts": 27,
+        "end": [
+          0.9995215136775797,
+          5.130992753838691e-20
+        ],
+        "drift": 0.00047848632242031286,
+        "actual": {
+          "ok": true,
+          "children": 26,
+          "triangles": 312,
+          "revision": 1
+        }
+      },
+      "budget": {
+        "status": "OK",
+        "points": 13,
+        "bricks": 216
+      },
+      "actions": {
+        "start": 1,
+        "append": 80
+      },
+      "active": 81,
+      "rawCount": 81,
+      "activeEnd": [
+        1,
+        -2.4492935982947064e-16
+      ],
+      "rawActual": {
+        "ok": true,
+        "children": 32,
+        "triangles": 384,
+        "revision": 1
+      }
+    },
+    "doubleCircle": {
+      "kind": "polyline",
+      "reason": "MULTI_LOOP_DETECTED",
+      "rejected": true,
+      "sample": {
+        "ok": false,
+        "error": "FIT_REJECTED"
+      },
+      "budget": {
+        "error": "FIT_REJECTED"
+      },
+      "actions": {
+        "start": 1,
+        "append": 100
+      },
+      "active": 101,
+      "rawCount": 101,
+      "activeEnd": [
+        2,
+        -9.797174393178826e-16
+      ],
+      "rawActual": {
+        "ok": false,
+        "error": "SELF_INTERSECTION",
+        "revision": 0
+      }
+    },
+    "freeform": {
+      "kind": "polyline",
+      "reason": "SHARP_CORNER_DETECTED",
+      "rejected": false,
+      "sample": {
+        "ok": true,
+        "pts": 4,
+        "end": [
+          1,
+          0.08
+        ],
+        "drift": 0,
+        "actual": {
+          "ok": true,
+          "children": 3,
+          "triangles": 36,
+          "revision": 1
+        }
+      },
+      "budget": {
+        "status": "OK",
+        "points": 4,
+        "bricks": 193
+      },
+      "actions": {
+        "start": 1,
+        "append": 3
+      },
+      "active": 4,
+      "rawCount": 4,
+      "activeEnd": [
+        1,
+        0.08
+      ],
+      "rawActual": {
+        "ok": true,
+        "children": 3,
+        "triangles": 36,
+        "revision": 1
+      }
+    },
+    "explicitRetract": {
+      "kind": "line",
+      "reason": "LINE_FIT",
+      "rejected": false,
+      "sample": {
+        "ok": true,
+        "pts": 2,
+        "end": [
+          1,
+          0
+        ],
+        "drift": 0.08,
+        "actual": {
+          "ok": true,
+          "children": 1,
+          "triangles": 12,
+          "revision": 1
+        }
+      },
+      "budget": {
+        "status": "OK",
+        "points": 2,
+        "bricks": 27
+      },
+      "actions": {
+        "start": 1,
+        "append": 1,
+        "retract": 2
+      },
+      "active": 2,
+      "rawCount": 4,
+      "activeEnd": [
+        1,
+        0
+      ],
+      "rawActual": {
+        "ok": true,
+        "children": 3,
+        "triangles": 36,
+        "revision": 1
+      }
+    },
+    "overrideGuard": {
+      "kind": "line",
+      "reason": "LINE_FIT",
+      "rejected": false,
+      "sample": {
+        "ok": true,
+        "pts": 2,
+        "end": [
+          2,
+          0
+        ],
+        "drift": 0.08,
+        "actual": {
+          "ok": true,
+          "children": 1,
+          "triangles": 12,
+          "revision": 1
+        }
+      },
+      "budget": {
+        "status": "OK",
+        "points": 2,
+        "bricks": 45
+      },
+      "actions": {
+        "start": 1,
+        "append": 1,
+        "retract": 3
+      },
+      "active": 2,
+      "rawCount": 5,
+      "activeEnd": [
+        2,
+        0
+      ],
+      "rawActual": {
+        "ok": true,
+        "children": 3,
+        "triangles": 36,
+        "revision": 1
+      }
+    }
+  },
+  "brick": [
+    {
+      "L": 0.2,
+      "estimate": 10,
+      "actual": {
+        "ok": true,
+        "children": 10,
+        "triangles": 120,
+        "revision": 1
+      }
+    },
+    {
+      "L": 1,
+      "estimate": 30,
+      "actual": {
+        "ok": true,
+        "children": 30,
+        "triangles": 360,
+        "revision": 1
+      }
+    },
+    {
+      "L": 3,
+      "estimate": 70,
+      "actual": {
+        "ok": true,
+        "children": 70,
+        "triangles": 840,
+        "revision": 1
+      }
+    },
+    {
+      "L": 5,
+      "estimate": 115,
+      "actual": {
+        "ok": true,
+        "children": 115,
+        "triangles": 1380,
+        "revision": 1
+      }
+    },
+    {
+      "L": 8,
+      "estimate": 175,
+      "actual": {
+        "ok": true,
+        "children": 175,
+        "triangles": 2100,
+        "revision": 1
+      }
+    },
+    {
+      "gap": 0.558,
+      "estimate": 594,
+      "actual": {
+        "ok": true,
+        "children": 594,
+        "triangles": 7128,
+        "revision": 1
+      }
+    },
+    {
+      "gap": 0.9,
+      "estimate": 594,
+      "actual": {
+        "ok": true,
+        "children": 594,
+        "triangles": 7128,
+        "revision": 1
+      }
+    }
+  ]
+}

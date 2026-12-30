@@ -1,0 +1,48 @@
+From 89077968223ff7107cf11436c4e50dc5544d55b3 Mon Sep 17 00:00:00 2001
+From: Vector World Worker <worker@vector-world.local>
+Date: Wed, 30 Dec 2026 10:28:07 +0000
+Subject: [PATCH 3/4] fix(stroke_fit,stroke_budget): reject geometry.rejected
+ in sampling and budget planning
+
+---
+ tools/creative_corner_stroke_fit/stroke_budget.mjs | 6 ++++++
+ tools/creative_corner_stroke_fit/stroke_fit.mjs    | 6 ++++++
+ 2 files changed, 12 insertions(+)
+
+diff --git a/tools/creative_corner_stroke_fit/stroke_budget.mjs b/tools/creative_corner_stroke_fit/stroke_budget.mjs
+index 4c0b7fe..d967aff 100644
+--- a/tools/creative_corner_stroke_fit/stroke_budget.mjs
++++ b/tools/creative_corner_stroke_fit/stroke_budget.mjs
+@@ -145,6 +145,12 @@ export function planBrickWallBudget(fitResult, userOpts = {}) {
+   if (!g || typeof g.kind !== 'string') {
+     throw makeStrokeError('INVALID_FIT_RESULT', 'Expected a fitStroke result with geometry');
+   }
++  if (g.rejected === true && userOpts.allowRejected !== true) {
++    throw makeStrokeError('FIT_REJECTED', `Cannot budget rejected stroke fit (${fitResult.reason || 'REJECTED'})`, {
++      reason: fitResult.reason ?? 'REJECTED',
++      windingTurns: g.windingTurns ?? null,
++    });
++  }
+   const opts = { ...DEFAULT_BRICK_BUDGET, ...userOpts };
+   if (!(opts.wallHeightM > 0 && opts.brickLengthM > 0 && opts.brickHeightM > 0)) {
+     throw makeStrokeError('INVALID_BRICK_DIMENSIONS', 'Brick and wall dimensions must be positive finite numbers');
+diff --git a/tools/creative_corner_stroke_fit/stroke_fit.mjs b/tools/creative_corner_stroke_fit/stroke_fit.mjs
+index 40db516..68ddb44 100644
+--- a/tools/creative_corner_stroke_fit/stroke_fit.mjs
++++ b/tools/creative_corner_stroke_fit/stroke_fit.mjs
+@@ -574,6 +574,12 @@ export function sampleFittedGeometry(fitResult, opts = {}) {
+   if (!g || typeof g.kind !== 'string') {
+     throw makeStrokeError('INVALID_FIT_RESULT', 'Expected a fitStroke result with geometry');
+   }
++  if (g.rejected === true && opts.allowRejected !== true) {
++    throw makeStrokeError('FIT_REJECTED', `Cannot sample rejected stroke fit (${fitResult.reason || 'REJECTED'})`, {
++      reason: fitResult.reason ?? 'REJECTED',
++      windingTurns: g.windingTurns ?? null,
++    });
++  }
+   const stepM = Math.max(MIN_SEG_M, opts.stepM ?? 0.25);
+ 
+   if (g.kind === 'line') {
+-- 
+2.39.5
+

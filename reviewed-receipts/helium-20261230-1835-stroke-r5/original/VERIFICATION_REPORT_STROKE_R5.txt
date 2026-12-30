@@ -1,0 +1,47 @@
+Vector World VW-613 / VW-680 / H13-R5 Verification Report
+=========================================================
+Date: 2026-12-30
+Track: P0 REVISE — Thin Parallel Returns (0.05..0.12m), Rejected Budget/Sampling, maxSamples & Strict Booleans
+
+1. Anchors & Scope
+------------------
+- handlast/agent-briefs main: 676e84a27a729ed53bc8aa64cb38909b1a94875f
+- handlast/vector-world main (untouched): c24d267347167d932f0bc8b84139ff7ddfd53852
+- handlast/vector-world archive/verified-tools: 04c9558709553c188e7d5dccbd84e243cd38f5f6
+- Sol/Helium R4 review receipt: https://github.com/handlast/vector-world/blob/04c9558709553c188e7d5dccbd84e243cd38f5f6/reviewed-receipts/helium-20261230-1824-stroke-r4/INDEPENDENT.md
+- Base commit (R4): f7359af93229bd735159c9c084f62c58b9293cb7
+- Base tree: 9e774c0e2784a4d75ac5b34e898571c1bb2192b7
+- Candidate commit (R5): 902c51a958e59044d3713adb69e6342864d5f8cd
+- Candidate tree: a39b4919c15a4d95925439baa4d18ee84bb7fa2b
+
+2. Summary of Fixes (All R4 REVISE Counterexamples Addressed)
+--------------------------------------------------------------
+1. Thin legal 0.04m wood-wall parallel returns (z=0.05 / 0.08 / 0.10 / 0.12m):
+   - Added thinWallLateralGuardM=0.04, minSnapJumpForOffsetRetractM=1.5, and explicit intent: 'auto' | 'retract' | 'freeform' in stroke_retraction.mjs.
+   - In 'auto' mode, short parallel backward steps offset >= 0.04m never falsely retract (0 retracts, 5 points preserved, polyline ending exactly at [2, z]); fast single-jump drag-back (5m->3.0,0.05) and collinear sparse/dense 0->5->3 still retract accurately to exact 3.0m.
+2. Rejected multi-loop budget & sampling parity:
+   - sampleFittedGeometry (stroke_fit.mjs) and planBrickWallBudget (stroke_budget.mjs) now reject geometry.rejected === true with FIT_REJECTED (420/450/540/720deg multi-loop traces blocked consistently across fit, sample, and budget).
+3. Bounded rawTrace & strict boolean option validation:
+   - pushStrokeSample enforces fitOptions.maxSamples atomically before appending to rawTrace (maxSamples=4 rejects the 5th sample with STROKE_SAMPLE_LIMIT, leaving rawTraceCount=4 and activeCount=3).
+   - validatePreprocessOptions rejects non-boolean values (e.g. allowAutoClose='false', forceFreeform='false', allowAutoClose='true') with INVALID_CONFIG_OPTION.
+
+3. Standalone Patch Manifest (4 files, 15817 B total; zero .zip/.mjs/merged patches)
+-----------------------------------------------------------------------------------
+1. 0001-fix-stroke_preprocess-enforce-strict-boolean-types-f.patch | 1157 B | SHA256: 33faf9a0e13db4fff404584ff2a48194663538a64bc4a372845f1cb2676cfb69
+2. 0002-fix-stroke_retraction-preserve-thin-parallel-returns.patch | 4795 B | SHA256: 4fcdce5dd3a82129e1bc8e6d5fe6cbef241f5201f37a64c2f626609fd65e4afb
+3. 0003-fix-stroke_fit-stroke_budget-reject-geometry.rejecte.patch | 2336 B | SHA256: 05098c6076d57a5b6ea6417dae879799da948cac9896a961bb032a14b50618f5
+4. 0004-test-stroke_fit-add-R5-regression-suite-for-thin-par.patch | 7529 B | SHA256: 1e570eb779050b98bbeae25fc5e8a97a076223c26af80c68895c931f4055d890
+
+4. Verification Gate Results
+----------------------------
+- Test command: node --loader ./tools/vw138_three_loader.mjs --test tools/creative_corner_stroke_fit/stroke_fit.test.mjs tools/creative_corner_stroke_fit/stroke_r2.test.mjs tools/creative_corner_stroke_fit/stroke_r3.test.mjs tools/creative_corner_stroke_fit/stroke_r4.test.mjs tools/creative_corner_stroke_fit/stroke_r5.test.mjs
+- Result: 98/98 PASS, 0 FAIL, 0 SKIP
+- Total duration: 2336.94 ms (strictly in ms)
+- Clean git am replay (/tmp/vw_stroke_r5_replay): REPLAY_TREE=a39b4919c15a4d95925439baa4d18ee84bb7fa2b -> TREE_MATCH=OK
+- Reverse git apply -R --index roundtrip: RT_TREE=9e774c0e2784a4d75ac5b34e898571c1bb2192b7 -> ROUNDTRIP_INDEX_MATCH=OK
+- Hard constraints: zero git push, zero new remote branches/PRs, zero edits to main/engine/world_game.py/index.html/app.mjs.
+
+5. Status & Honest Boundaries (WAIT_INPUT / Excluded)
+-----------------------------------------------------
+- First-person playable trial narrow slice (assigned to cloud Sol Standard on b80bae644 per agent-briefs 676e84a), live board inventory/preview budget, real browser pointer events, Track A/B art assets, and hardware GPU/WebGL2 screenshots remain WAIT_INPUT (not claimed here to avoid competing with Sol on app/index).
+- Excluded/paused untouched: VW-088, VW-100-103, VW-039, VW-017/031/032/037/053/059.

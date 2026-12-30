@@ -1,0 +1,171 @@
+From 902c51a958e59044d3713adb69e6342864d5f8cd Mon Sep 17 00:00:00 2001
+From: Vector World Worker <worker@vector-world.local>
+Date: Wed, 30 Dec 2026 10:28:18 +0000
+Subject: [PATCH 4/4] test(stroke_fit): add R5 regression suite for thin
+ parallel returns, rejected budgets, maxSamples, and booleans
+
+---
+ .../stroke_r5.test.mjs                        | 151 ++++++++++++++++++
+ 1 file changed, 151 insertions(+)
+ create mode 100644 tools/creative_corner_stroke_fit/stroke_r5.test.mjs
+
+diff --git a/tools/creative_corner_stroke_fit/stroke_r5.test.mjs b/tools/creative_corner_stroke_fit/stroke_r5.test.mjs
+new file mode 100644
+index 0000000..d249360
+--- /dev/null
++++ b/tools/creative_corner_stroke_fit/stroke_r5.test.mjs
+@@ -0,0 +1,151 @@
++// VW-613 / VW-680 / H13-R5 regression & ablation suite.
++// Directly covers every independent review counterexample from R4 (helium-20261230-1824-stroke-r4):
++// 1. Thin legal 0.04m wood-wall parallel returns at z=0.05/0.08/0.10/0.12m: 0 false retracts, exact endpoints.
++// 2. Explicit intent='freeform' / intent='retract' control.
++// 3. Budget & sampleFittedGeometry reject geometry.rejected === true (410-720deg multi-loop traces).
++// 4. fitOptions.maxSamples=4 enforces bounded rawTrace atomically (rejects 5th sample with STROKE_SAMPLE_LIMIT).
++// 5. Strict boolean validation for allowAutoClose='false' and forceFreeform='false'.
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import { performance } from 'node:perf_hooks';
++
++import { fitStroke, sampleFittedGeometry } from './stroke_fit.mjs';
++import { createStrokeSession, pushStrokeSample, getStrokeSessionSnapshot } from './stroke_retraction.mjs';
++import { planBrickWallBudget } from './stroke_budget.mjs';
++
++function makeArc(cx, cz, r, startRad, endRad, count) {
++  const pts = [];
++  for (let i = 0; i < count; i++) {
++    const t = i / (count - 1);
++    const a = startRad + (endRad - startRad) * t;
++    pts.push([cx + r * Math.cos(a), cz + r * Math.sin(a)]);
++  }
++  return pts;
++}
++
++function dist(a, b) {
++  return Math.hypot(b[0] - a[0], b[1] - a[1]);
++}
++
++test('R5-P01: thin legal parallel returns z=0.05/0.08/0.10/0.12m preserve all 5 points with 0 false retracts', () => {
++  for (const z of [0.05, 0.08, 0.10, 0.12]) {
++    const pts = [[0, 0], [5, 0], [4, z], [3, z], [2, z]];
++    const session = createStrokeSession();
++    const actions = pts.map((p) => pushStrokeSample(session, p).action);
++    const snap = getStrokeSessionSnapshot(session);
++    assert.equal(actions.includes('retract'), false, `unexpected retract at z=${z}: ${actions.join(',')}`);
++    assert.equal(snap.activeCount, 5, `z=${z}`);
++    assert.equal(snap.lastFit.kind, 'polyline', `z=${z}`);
++    const end = snap.lastFit.geometry.points[snap.lastFit.geometry.points.length - 1];
++    assert.ok(dist(end, [2, z]) < 1e-6, `z=${z} endpoint drift=${dist(end, [2, z])}`);
++  }
++});
++
++test('R5-P02: wider parallel returns z=0.13/0.20/0.30m remain 0 false retracts', () => {
++  for (const z of [0.13, 0.20, 0.30]) {
++    const pts = [[0, 0], [5, 0], [4, z], [3, z], [2, z]];
++    const session = createStrokeSession();
++    const actions = pts.map((p) => pushStrokeSample(session, p).action);
++    assert.equal(actions.includes('retract'), false, `unexpected retract at z=${z}`);
++    assert.equal(session.activePoints.length, 5);
++  }
++});
++
++test('R5-P03: explicit intent=freeform disables retraction even on exact collinear drag-back', () => {
++  const session = createStrokeSession({ intent: 'freeform' });
++  const actions = [[0, 0], [5, 0], [3, 0]].map((p) => pushStrokeSample(session, p).action);
++  assert.deepEqual(actions, ['start', 'append', 'append']);
++  assert.equal(session.activePoints.length, 3);
++});
++
++test('R5-P04: explicit intent=retract allows offset retraction inside corridorM', () => {
++  const session = createStrokeSession({ intent: 'retract' });
++  pushStrokeSample(session, [0, 0]);
++  pushStrokeSample(session, [5, 0]);
++  const r = pushStrokeSample(session, [4, 0.08]);
++  assert.equal(r.action, 'retract');
++});
++
++test('R5-P05: fast single-jump 5m->3.0,0.05 still retracts accurately to ~3.0m in auto mode', () => {
++  const session = createStrokeSession();
++  for (let x = 0; x <= 5; x += 1) pushStrokeSample(session, [x, 0]);
++  const r = pushStrokeSample(session, [3.0, 0.05]);
++  assert.equal(r.action, 'retract');
++  assert.ok(Math.abs(r.snapshot.activeArcLengthM - 3.0) < 0.05);
++});
++
++test('R5-N01: 420/450/540/720deg multi-loop traces rejected by BOTH sampleFittedGeometry and planBrickWallBudget', () => {
++  for (const deg of [420, 450, 540, 720]) {
++    const pts = makeArc(0, 0, 2, 0, (deg * Math.PI) / 180, Math.max(40, Math.round(deg / 7)));
++    const fit = fitStroke(pts);
++    assert.equal(fit.geometry.rejected, true, `expected rejected=true at ${deg}deg`);
++    assert.throws(() => sampleFittedGeometry(fit), (e) => e.code === 'FIT_REJECTED');
++    assert.throws(() => planBrickWallBudget(fit), (e) => e.code === 'FIT_REJECTED');
++  }
++});
++
++test('R5-N02: fitOptions.maxSamples=4 enforces bounded rawTrace atomically (rejects 5th sample)', () => {
++  const session = createStrokeSession({ fitOptions: { maxSamples: 4 } });
++  pushStrokeSample(session, [0, 0]);
++  pushStrokeSample(session, [1, 0]);
++  pushStrokeSample(session, [1, 0]); // duplicate still occupies 1 rawTrace slot
++  pushStrokeSample(session, [2, 0]);
++  assert.equal(session.rawTrace.length, 4);
++  assert.throws(
++    () => pushStrokeSample(session, [3, 0]),
++    (e) => e.code === 'STROKE_SAMPLE_LIMIT',
++  );
++  const snap = getStrokeSessionSnapshot(session);
++  assert.equal(snap.rawTraceCount, 4);
++  assert.equal(snap.activeCount, 3);
++});
++
++test('R5-N03: string boolean values allowAutoClose="false" and forceFreeform="false" rejected', () => {
++  const line = [[0, 0], [3, 0]];
++  assert.throws(
++    () => fitStroke(line, { allowAutoClose: 'false' }),
++    (e) => e.code === 'INVALID_CONFIG_OPTION',
++  );
++  assert.throws(
++    () => fitStroke(line, { forceFreeform: 'false' }),
++    (e) => e.code === 'INVALID_CONFIG_OPTION',
++  );
++  assert.throws(
++    () => createStrokeSession({ fitOptions: { allowAutoClose: 'true' } }),
++    (e) => e.code === 'INVALID_CONFIG_OPTION',
++  );
++});
++
++test('R5-N04: invalid intent option rejected with INVALID_CONFIG_OPTION', () => {
++  assert.throws(
++    () => createStrokeSession({ intent: 'maybe' }),
++    (e) => e.code === 'INVALID_CONFIG_OPTION',
++  );
++});
++
++test('R5-ABLATION: all R4 counterexamples fixed in single pass (ms timing)', () => {
++  const t0 = performance.now();
++  let narrowPass = 0;
++  for (const z of [0.05, 0.08, 0.10, 0.12]) {
++    const s = createStrokeSession();
++    for (const p of [[0, 0], [5, 0], [4, z], [3, z], [2, z]]) pushStrokeSample(s, p);
++    if (s.activePoints.length === 5 && s.retractedCount === 0) narrowPass++;
++  }
++  const dbl = fitStroke(makeArc(0, 0, 2, 0, Math.PI * 4, 101));
++  let budgetBlocked = false;
++  try { planBrickWallBudget(dbl); } catch (e) { budgetBlocked = e.code === 'FIT_REJECTED'; }
++  let sampleBlocked = false;
++  try { sampleFittedGeometry(dbl); } catch (e) { sampleBlocked = e.code === 'FIT_REJECTED'; }
++  const elapsedMs = performance.now() - t0;
++
++  assert.equal(narrowPass, 4);
++  assert.equal(budgetBlocked, true);
++  assert.equal(sampleBlocked, true);
++  console.log(JSON.stringify({
++    suite: 'H13-R5-ABLATION',
++    narrowParallelPassed: narrowPass,
++    budgetBlocked,
++    sampleBlocked,
++    elapsedMs: Number(elapsedMs.toFixed(3)),
++  }));
++});
+-- 
+2.39.5
+
