@@ -1,0 +1,71 @@
+VERIFICATION REPORT — B34-FIX-V3 (H1/H3, H10, H11, H12 Counterexample Rework)
+Generated: 2026-12-30 (America/Los_Angeles 2026-12-29T23:29-08:00)
+
+=== 1. ANCHORS & ISOLATION ===
+- handlast/agent-briefs main: 6eafe8efd4b2052b952cc4f7a8452efefb88aeea
+- handlast/vector-world main (untouched): c24d267347167d932f0bc8b84139ff7ddfd53852
+- handlast/vector-world archive/verified-tools: f48398706df853fb8f1c54171ff5dd34d70a6011
+- Review receipt addressed: helium-20261230-1505-b34fix-v2/INDEPENDENT.md
+- Playable base (9-step reconstruction): 6419907613e2f81000c983add5cc6e52c00d6728
+- Prior B34-FIX tree: ec8d06b33322bd74479dca63f46a083802c9ef4f
+- Prior B34-FIX-V2 base commit / tree: 9f1b86cf9e4aba3880d8fbdaa7d5e1973edb2340 / a924578ef35c4738d3bfed8ce1d39fa801d2b290
+- Candidate commit / tree: ef04413ae6f16408673be2a752785617a1c70cd4 / fbdb9a5dd3874b118268dde7b49197b29a6b645c
+- Isolation: ZERO git push, ZERO remote branches/PRs, ZERO changes to product main, engine/world_game.py, tools/creative_corner/index.html, or tools/creative_corner/app.mjs (Astra active narrow UI lane untouched).
+
+=== 2. FOUR COUNTEREXAMPLE FIXES (NO REWRITE FROM SCRATCH) ===
+1. H1/H3 (bevel_local_obb_v5.mjs + bevel_local_obb_v6.test.mjs):
+   - Projects bevel vertices onto the exact matching bakeSector([part]).geometry source triangle via barycentric world-point coordinates (no [min,max] UV re-normalization/stretching).
+   - Copies exact matchTri.sem (preserving cap 193 vs side 129) and matchTri.col.
+   - Verified probe results:
+     - upright_slat: checked=24 maxUvErr=7.857e-8m semMismatch=0 origSemW=[129,193] bevSemW=[129,193]
+     - tilted_slat:  checked=24 maxUvErr=1.296e-7m semMismatch=0 origSemW=[129,193] bevSemW=[129,193]
+     - grainX_slat:  checked=24 maxUvErr=7.857e-8m semMismatch=0 origSemW=[129,193] bevSemW=[129,193]
+2. H10 (doorway_subpart_clip_v3.mjs):
+   - Preserves original source.id on surviving split pieces (meta.clippedFrom + meta.clipPiece keep lineage) so bakeSector does not re-hash stable material seeds.
+   - Verified probe result: kept=16 seedChanges=0.
+3. H11 (roof_real_meta_port_v3.mjs + roof_real_meta_port_v3.test.mjs):
+   - Enforces closure.closed2D before mutating ManualPartTransactionPort; returns { ok: false, error: 'OPEN_WALL_FOOTPRINT', closed2D: false, contact3D, ledgerRevision: port.revision }.
+   - Verified probe result: single open upright wall ok=false error=OPEN_WALL_FOOTPRINT closed2D=false contact3D=true rev=1->1.
+4. H12 (part_role_frame_guard_v3.mjs):
+   - Explicitly rejects conflicting finite part.yaw vs part.meta.yawRad (|diff| > 1e-6) with { ok: false, error: 'CONFLICTING_YAW', partYaw, metaYawRad }.
+   - Verified probe result: yaw=+0.43 vs meta.yawRad=-0.43 ok=false error=CONFLICTING_YAW; agreeing 0.43/0.43 ok=true canonical yaw=0.43.
+
+=== 3. 6-STEP VERIFICATION GATE ===
+- Test suite (Node v18.20.4, --loader ./tools/vw138_three_loader.mjs --test):
+  - Suites: tools/creative_corner_b34/*.test.mjs (incl. b34fix_v3_counterexamples.test.mjs) + 4 core regressions (save_roundtrip, default_cel_ablation, night_cel_retention, direct_move_handles)
+  - Full run: 226 tests, 225 pass / 1 fail (test field typo res.part.yaw -> res.yaw in new V3-H12-P1), duration_ms: 5731.14 ms
+  - Targeted rerun after fixing res.yaw typo: b34fix_v3_counterexamples.test.mjs 7/7 pass, duration_ms: 366.92 ms
+- Clean git am replay against BASE_COMMIT (9f1b86cf9e4aba3880d8fbdaa7d5e1973edb2340):
+  - REPLAY_TREE=fbdb9a5dd3874b118268dde7b49197b29a6b645c
+  - TREE_MATCH=OK
+- Reverse git apply -R --index roundtrip:
+  - RT_TREE=a924578ef35c4738d3bfed8ce1d39fa801d2b290
+  - ROUNDTRIP_INDEX_MATCH=OK
+- Timings unit: all timings strictly in ms (zero FPS metrics).
+- WAIT_INPUT / Out-of-scope notes:
+  - Hardware GPU/WebGL2 visual sign-off and real Chromium DOM/screenshot checks remain WAIT_INPUT in this headless sandbox.
+  - Real app.mjs/index.html/CITY_FS wiring of B34 helpers remains intentionally separated from Astra's active narrow UI lane.
+  - Excluded/paused tasks untouched: VW-088, VW-100-103, VW-039, VW-017/031/032/037/053/059.
+
+=== 4. PATCH MANIFEST (SHA256 & BYTES) ===
+0001-fix-H1-H3-preserve-exact-bakeSector-barycentric-UV-a.patch
+  bytes:  8565
+  sha256: 3579c836e137f220fd0591ca761401d13fffbd499f252c85cb0a469c9060644e
+
+0002-fix-H10-preserve-source.id-and-bakeSector-seed01-acr.patch
+  bytes:  1079
+  sha256: 5275cf81a56c6b451dbbb8fbf8d46de339ec0854a51113f3bc5b8c2264b317ad
+
+0003-fix-H11-reject-open-wall-footprints-before-roof-ledg.patch
+  bytes:  2501
+  sha256: 5550d8e727aeb448e50f0ee3c3a2c56b77223b43e365c25537a6b898ff5e2aea
+
+0004-fix-H12-reject-conflicting-finite-part.yaw-and-meta..patch
+  bytes:  1284
+  sha256: 38e23778b9774e3af380c5cf7e8067ad490e50eb544f877f66d093544944a529
+
+0005-test-B34-FIX-V3-add-exact-UV-drift-H10-seed-H11-clos.patch
+  bytes:  8822
+  sha256: b2a7e6669bf927f4e2577e8b079b96aaa0c832d9865148ed07e42450f4cfd036
+
+Total patch payload: 22251 bytes (well under 25 MB; zero .zip / merged .patch / .mjs).

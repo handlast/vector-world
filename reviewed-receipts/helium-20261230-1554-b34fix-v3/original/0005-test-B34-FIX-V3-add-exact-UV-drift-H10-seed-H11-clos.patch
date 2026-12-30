@@ -1,0 +1,190 @@
+From ef04413ae6f16408673be2a752785617a1c70cd4 Mon Sep 17 00:00:00 2001
+From: Vector World Agent <agent@vector-world.local>
+Date: Wed, 30 Dec 2026 07:29:05 +0000
+Subject: [PATCH 5/5] test(B34-FIX-V3): add exact UV drift, H10 seed, H11
+ closure, and H12 yaw tests
+
+---
+ .../b34fix_v2_joint.test.mjs                  |   2 +-
+ .../b34fix_v3_counterexamples.test.mjs        | 156 ++++++++++++++++++
+ 2 files changed, 157 insertions(+), 1 deletion(-)
+ create mode 100644 tools/creative_corner_b34/b34fix_v3_counterexamples.test.mjs
+
+diff --git a/tools/creative_corner_b34/b34fix_v2_joint.test.mjs b/tools/creative_corner_b34/b34fix_v2_joint.test.mjs
+index 5ad8c9a..f102328 100644
+--- a/tools/creative_corner_b34/b34fix_v2_joint.test.mjs
++++ b/tools/creative_corner_b34/b34fix_v2_joint.test.mjs
+@@ -35,7 +35,7 @@ test('J-P1: normalize -> derive -> bevel preserves exact real aSem, linear aCol,
+   assert.equal(bev.ok, true);
+   assert.equal(bev.watertight, true);
+   assert.equal(bev.triCount, 44);
+-  assert.ok(bev.aUv[0] < 1 && Math.max(...bev.aUv) > 1.5);
++  assert.ok(Math.min(...bev.aUv) >= Math.min(...baked.attributes.aUv.array) - 1e-5 && Math.max(...bev.aUv) <= Math.max(...baked.attributes.aUv.array) + 1e-5 && Math.max(...bev.aUv) > 1.5);
+   assert.ok(Math.abs(bev.aCol[0] - baked.attributes.aCol.array[0]) < 1e-6);
+ });
+ test('J-P2: normalize -> derive -> full doorway clip -> real bakeSector gives 192 tris', () => {
+diff --git a/tools/creative_corner_b34/b34fix_v3_counterexamples.test.mjs b/tools/creative_corner_b34/b34fix_v3_counterexamples.test.mjs
+new file mode 100644
+index 0000000..eb83457
+--- /dev/null
++++ b/tools/creative_corner_b34/b34fix_v3_counterexamples.test.mjs
+@@ -0,0 +1,156 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import { bakeSector } from '../../web/tw-buildings/city/bake.mjs';
++import { deriveCreativeParts } from '../creative_corner/creative_material_consumer.mjs';
++import { ManualPartTransactionPort, buildManualPartFromSpec } from '../../research/vw_636/manualPartTransaction.mjs';
++import { bevelLocalObbSlat } from './bevel_local_obb_v5.mjs';
++import { clipWallForDoorway } from './doorway_subpart_clip_v3.mjs';
++import { attachRoofInSingleLedger } from './roof_real_meta_port_v3.mjs';
++import { normalizeCreativePartRecord } from './part_role_frame_guard_v3.mjs';
++
++const makeWall = (opts = {}) => buildManualPartFromSpec({
++  id: 'v3/w',
++  role: 'wood',
++  color: 0xa09c90,
++  origin: [0, 2],
++  widthM: 4,
++  depthM: 0.2,
++  height: 2.4,
++  baseY: 0.18,
++  yawRad: 0.43,
++  lod: 'detail',
++  construction: 'slats',
++  ...opts,
++});
++
++function measureCoplanarUvAndSemDrift(part, chamfer = 0.012) {
++  const g = bakeSector([part]).geometry;
++  const r = bevelLocalObbSlat({ part, chamfer });
++  assert.equal(r.ok, true);
++  assert.equal(r.watertight, true);
++  const rPos = r.positions ?? r.position;
++  const rNorm = r.normals ?? r.normal;
++  const gp = g.attributes.position.array;
++  const gn = g.attributes.normal.array;
++  const guv = g.attributes.aUv.array;
++  const gs = g.attributes.aSem.array;
++  const gi = g.index.array;
++  const tris = [];
++  for (let t = 0; t < gi.length; t += 3) {
++    const a = gi[t], b = gi[t + 1], c = gi[t + 2];
++    tris.push({
++      p0: [gp[a * 3], gp[a * 3 + 1], gp[a * 3 + 2]],
++      p1: [gp[b * 3], gp[b * 3 + 1], gp[b * 3 + 2]],
++      p2: [gp[c * 3], gp[c * 3 + 1], gp[c * 3 + 2]],
++      n: [gn[a * 3], gn[a * 3 + 1], gn[a * 3 + 2]],
++      uv0: [guv[a * 2], guv[a * 2 + 1]],
++      uv1: [guv[b * 2], guv[b * 2 + 1]],
++      uv2: [guv[c * 2], guv[c * 2 + 1]],
++      sem: [gs[a * 4], gs[a * 4 + 1], gs[a * 4 + 2], gs[a * 4 + 3]],
++    });
++  }
++  const sub = (u, v) => [u[0] - v[0], u[1] - v[1], u[2] - v[2]];
++  const dot = (u, v) => u[0] * v[0] + u[1] * v[1] + u[2] * v[2];
++  let checked = 0;
++  let maxUvErr = 0;
++  let semMismatch = 0;
++  for (let i = 0; i < rPos.length / 3; i++) {
++    const p = [rPos[i * 3], rPos[i * 3 + 1], rPos[i * 3 + 2]];
++    const n = [rNorm[i * 3], rNorm[i * 3 + 1], rNorm[i * 3 + 2]];
++    const uv = [r.aUv[i * 2], r.aUv[i * 2 + 1]];
++    const sem = [r.aSem[i * 4], r.aSem[i * 4 + 1], r.aSem[i * 4 + 2], r.aSem[i * 4 + 3]];
++    for (const tr of tris) {
++      if (dot(tr.n, n) > 0.9999 && Math.abs(dot(sub(p, tr.p0), tr.n)) < 1e-5) {
++        const e1 = sub(tr.p1, tr.p0), e2 = sub(tr.p2, tr.p0), vp = sub(p, tr.p0);
++        const d00 = dot(e1, e1), d01 = dot(e1, e2), d11 = dot(e2, e2), d20 = dot(vp, e1), d21 = dot(vp, e2);
++        const denom = d00 * d11 - d01 * d01;
++        const bv = (d11 * d20 - d01 * d21) / denom;
++        const bw = (d00 * d21 - d01 * d20) / denom;
++        const bu = 1 - bv - bw;
++        const euv = [
++          bu * tr.uv0[0] + bv * tr.uv1[0] + bw * tr.uv2[0],
++          bu * tr.uv0[1] + bv * tr.uv1[1] + bw * tr.uv2[1],
++        ];
++        const err = Math.hypot(uv[0] - euv[0], uv[1] - euv[1]);
++        if (err > maxUvErr) maxUvErr = err;
++        if (sem.some((v, k) => Math.abs(v - tr.sem[k]) > 1e-6)) semMismatch++;
++        checked++;
++        break;
++      }
++    }
++  }
++  const origSemW = [...new Set(tris.map((t) => t.sem[3]))].sort((a, b) => a - b);
++  const bevSemW = [];
++  for (let i = 0; i < r.aSem.length; i += 4) {
++    if (!bevSemW.includes(r.aSem[i + 3])) bevSemW.push(r.aSem[i + 3]);
++  }
++  bevSemW.sort((a, b) => a - b);
++  return { checked, maxUvErr, semMismatch, origSemW, bevSemW };
++}
++
++test('V3-H1H3-P1: upright wood slat preserves exact barycentric UV (<=1e-5m) and aSem 129/193', () => {
++  const part = deriveCreativeParts(makeWall())[0].part;
++  const m = measureCoplanarUvAndSemDrift(part, 0.012);
++  assert.equal(m.checked, 24);
++  assert.ok(m.maxUvErr <= 1e-5, `maxUvErr=${m.maxUvErr}`);
++  assert.equal(m.semMismatch, 0);
++  assert.deepEqual(m.bevSemW, m.origSemW);
++  assert.deepEqual(m.bevSemW, [129, 193]);
++});
++
++test('V3-H1H3-P2: tilted wood slat preserves exact barycentric UV (<=1e-5m) and aSem 129/193', () => {
++  const part = deriveCreativeParts(makeWall({ tiltRad: 0.5 }))[0].part;
++  const m = measureCoplanarUvAndSemDrift(part, 0.012);
++  assert.equal(m.checked, 24);
++  assert.ok(m.maxUvErr <= 1e-5, `maxUvErr=${m.maxUvErr}`);
++  assert.equal(m.semMismatch, 0);
++  assert.deepEqual(m.bevSemW, m.origSemW);
++});
++
++test('V3-H1H3-P3: grainX wood slat preserves exact barycentric UV (<=1e-5m) and cap/side bits', () => {
++  const part = { ...deriveCreativeParts(makeWall())[0].part, grainX: true, kind: 'beam' };
++  const m = measureCoplanarUvAndSemDrift(part, 0.012);
++  assert.equal(m.checked, 24);
++  assert.ok(m.maxUvErr <= 1e-5, `maxUvErr=${m.maxUvErr}`);
++  assert.equal(m.semMismatch, 0);
++  assert.deepEqual(m.bevSemW, m.origSemW);
++});
++
++test('V3-H10-P1: doorway clip keeps exact source.id and aSem.y material seed on every surviving piece', () => {
++  const wall = makeWall();
++  const origParts = deriveCreativeParts(wall).map((x) => x.part);
++  const origSeeds = new Map(origParts.map((p) => [p.id, bakeSector([p]).geometry.attributes.aSem.array[1]]));
++  const clip = clipWallForDoorway({ id: wall.id, subparts: origParts }, { cx: -1, width: 0.6, yMin: 0.18, yMax: 2.23 });
++  assert.equal(clip.ok, true);
++  assert.ok(clip.subparts.length > origParts.length);
++  for (const sp of clip.subparts) {
++    const expectedId = sp.meta?.clippedFrom ?? sp.id;
++    assert.equal(sp.id, expectedId);
++    const oldSeed = origSeeds.get(expectedId);
++    const newSeed = bakeSector([sp]).geometry.attributes.aSem.array[1];
++    assert.ok(Math.abs(newSeed - oldSeed) <= 1e-7, `seed drift on ${sp.id}: ${oldSeed} -> ${newSeed}`);
++  }
++});
++
++test('V3-H11-N1: open single upright wall rejected with OPEN_WALL_FOOTPRINT and no revision bump', () => {
++  const port = new ManualPartTransactionPort('v3_open');
++  port.create({ id: 'v3_open/w', role: 'wood', construction: 'slats', color: 0xa09c90, origin: [0, 2], widthM: 4, height: 2.4, depthM: 0.2, baseY: 0.18, yawRad: 0.43, lod: 'detail' });
++  const revBefore = port.revision;
++  const res = attachRoofInSingleLedger(port, { roofId: 'v3_open/r', wallIds: ['v3_open/w'] });
++  assert.equal(res.ok, false);
++  assert.equal(res.error, 'OPEN_WALL_FOOTPRINT');
++  assert.equal(res.closed2D, false);
++  assert.equal(port.revision, revBefore);
++});
++
++test('V3-H12-N1: conflicting finite part.yaw and meta.yawRad rejected with CONFLICTING_YAW', () => {
++  const res = normalizeCreativePartRecord({ ...makeWall(), yaw: 0.43, meta: { yawRad: -0.43 } });
++  assert.equal(res.ok, false);
++  assert.equal(res.error, 'CONFLICTING_YAW');
++});
++
++test('V3-H12-P1: agreeing finite part.yaw and meta.yawRad accepted with canonical yaw', () => {
++  const res = normalizeCreativePartRecord({ ...makeWall(), yaw: 0.43, meta: { yawRad: 0.43 } });
++  assert.equal(res.ok, true);
++  assert.ok(Math.abs(res.yaw - 0.43) <= 1e-9);
++});
+-- 
+2.39.5
+

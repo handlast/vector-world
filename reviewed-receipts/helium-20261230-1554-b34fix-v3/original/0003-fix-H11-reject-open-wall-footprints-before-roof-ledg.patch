@@ -1,0 +1,48 @@
+From 6c5dc46b16c404ee7ec46295e6fd4499567cdf64 Mon Sep 17 00:00:00 2001
+From: Vector World Agent <agent@vector-world.local>
+Date: Wed, 30 Dec 2026 07:29:05 +0000
+Subject: [PATCH 3/5] fix(H11): reject open wall footprints before roof ledger
+ mutation
+
+---
+ tools/creative_corner_b34/roof_real_meta_port_v3.mjs      | 4 ++++
+ tools/creative_corner_b34/roof_real_meta_port_v3.test.mjs | 5 ++++-
+ 2 files changed, 8 insertions(+), 1 deletion(-)
+
+diff --git a/tools/creative_corner_b34/roof_real_meta_port_v3.mjs b/tools/creative_corner_b34/roof_real_meta_port_v3.mjs
+index e0aa5c6..423a9eb 100644
+--- a/tools/creative_corner_b34/roof_real_meta_port_v3.mjs
++++ b/tools/creative_corner_b34/roof_real_meta_port_v3.mjs
+@@ -191,6 +191,10 @@ export function attachRoofInSingleLedger(port, {
+   const closure = test2DFootprintClosure(envelopes);
+   const contact = test3DRoofWallContact(envelopes, roofBaseY);
+ 
++  if (!closure.closed2D) {
++    return { ok: false, error: 'OPEN_WALL_FOOTPRINT', roofBaseY, closed2D: false, contact3D: contact.contact3D, closure, contact, ledgerRevision: port.revision };
++  }
++
+   if (!contact.contact3D) {
+     return { ok: false, error: 'ROOF_WALL_CONTACT_FAILED', roofBaseY, closed2D: closure.closed2D, contact3D: false, closure, contact, ledgerRevision: port.revision };
+   }
+diff --git a/tools/creative_corner_b34/roof_real_meta_port_v3.test.mjs b/tools/creative_corner_b34/roof_real_meta_port_v3.test.mjs
+index 1e0701f..96cb27e 100644
+--- a/tools/creative_corner_b34/roof_real_meta_port_v3.test.mjs
++++ b/tools/creative_corner_b34/roof_real_meta_port_v3.test.mjs
+@@ -65,10 +65,13 @@ test('H11-P2: attachRoofInSingleLedger accepts real ManualPartTransactionPort an
+ test('H11-N1: single wall is NOT 2D-closed even when 3D roof height matches', () => {
+   const port = new ManualPartTransactionPort('h11_single');
+   port.create({ id: 'h11_single/w', role: 'wood', construction: 'slats', color: 0xa09c90, origin: [0, 2], widthM: 4, height: 2.4, depthM: 0.2, baseY: 0.18, yawRad: 0.43, lod: 'detail' });
++  const revBefore = port.revision;
+   const res = attachRoofInSingleLedger(port, { roofId: 'h11_single/r', wallIds: ['h11_single/w'] });
+-  assert.equal(res.ok, true);
++  assert.equal(res.ok, false);
++  assert.equal(res.error, 'OPEN_WALL_FOOTPRINT');
+   assert.equal(res.closed2D, false);
+   assert.equal(res.contact3D, true);
++  assert.equal(port.revision, revBefore);
+ });
+ 
+ test('H11-N2: 3D ray contact fails when roof hovers 0.5m above wall top', () => {
+-- 
+2.39.5
+

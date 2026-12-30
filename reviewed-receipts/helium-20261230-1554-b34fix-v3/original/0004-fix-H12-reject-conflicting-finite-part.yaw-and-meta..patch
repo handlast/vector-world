@@ -1,0 +1,27 @@
+From 3fedf713d3998b4ef2def44f8fb56d8f1660bfdc Mon Sep 17 00:00:00 2001
+From: Vector World Agent <agent@vector-world.local>
+Date: Wed, 30 Dec 2026 07:29:05 +0000
+Subject: [PATCH 4/5] fix(H12): reject conflicting finite part.yaw and
+ meta.yawRad
+
+---
+ tools/creative_corner_b34/part_role_frame_guard_v3.mjs | 3 +++
+ 1 file changed, 3 insertions(+)
+
+diff --git a/tools/creative_corner_b34/part_role_frame_guard_v3.mjs b/tools/creative_corner_b34/part_role_frame_guard_v3.mjs
+index f11069f..a1a88bc 100644
+--- a/tools/creative_corner_b34/part_role_frame_guard_v3.mjs
++++ b/tools/creative_corner_b34/part_role_frame_guard_v3.mjs
+@@ -48,6 +48,9 @@ export function normalizeCreativePartRecord(part) {
+ 
+   if (part.yaw !== undefined && !isFiniteNum(part.yaw)) return { ok: false, error: 'INVALID_YAW' };
+   if (part.meta?.yawRad !== undefined && !isFiniteNum(part.meta.yawRad)) return { ok: false, error: 'INVALID_META_YAW' };
++  if (part.yaw !== undefined && part.meta?.yawRad !== undefined && Math.abs(part.yaw - part.meta.yawRad) > 1e-6) {
++    return { ok: false, error: 'CONFLICTING_YAW', partYaw: part.yaw, metaYawRad: part.meta.yawRad };
++  }
+   const yaw = part.yaw !== undefined ? part.yaw : (part.meta?.yawRad !== undefined ? part.meta.yawRad : 0);
+ 
+   let rawFamily;
+-- 
+2.39.5
+

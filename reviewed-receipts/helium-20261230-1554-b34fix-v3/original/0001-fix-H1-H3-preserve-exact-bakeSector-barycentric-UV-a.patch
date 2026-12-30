@@ -1,0 +1,199 @@
+From c2036a00173171a0e36a89f047bac3ce54051fb4 Mon Sep 17 00:00:00 2001
+From: Vector World Agent <agent@vector-world.local>
+Date: Wed, 30 Dec 2026 07:29:05 +0000
+Subject: [PATCH 1/5] fix(H1/H3): preserve exact bakeSector barycentric UV and
+ aSem bits on bevel
+
+---
+ .../bevel_local_obb_v5.mjs                    | 128 ++++++++++++------
+ .../bevel_local_obb_v6.test.mjs               |   5 +-
+ 2 files changed, 91 insertions(+), 42 deletions(-)
+
+diff --git a/tools/creative_corner_b34/bevel_local_obb_v5.mjs b/tools/creative_corner_b34/bevel_local_obb_v5.mjs
+index 93d981a..1b36c64 100644
+--- a/tools/creative_corner_b34/bevel_local_obb_v5.mjs
++++ b/tools/creative_corner_b34/bevel_local_obb_v5.mjs
+@@ -115,46 +115,85 @@ export function checkWatertightManifold(positions, indices, tol = 1e-5) {
+ 
+ export function extractRealBakeProfile(part) {
+   const geom = bakeSector([part]).geometry;
++  const posArr = geom.attributes.position.array;
++  const normArr = geom.attributes.normal.array;
++  const uvArr = geom.attributes.aUv.array;
+   const semArr = geom.attributes.aSem.array;
+   const colArr = geom.attributes.aCol.array;
+-  const uvArr = geom.attributes.aUv.array;
+-  const normArr = geom.attributes.normal.array;
++  const idxArr = geom.index.array;
++
++  const sourceTris = [];
++  for (let t = 0; t < idxArr.length; t += 3) {
++    const a = idxArr[t], b = idxArr[t + 1], c = idxArr[t + 2];
++    const p0 = [posArr[a * 3], posArr[a * 3 + 1], posArr[a * 3 + 2]];
++    const p1 = [posArr[b * 3], posArr[b * 3 + 1], posArr[b * 3 + 2]];
++    const p2 = [posArr[c * 3], posArr[c * 3 + 1], posArr[c * 3 + 2]];
++    const n = vec3Norm([normArr[a * 3], normArr[a * 3 + 1], normArr[a * 3 + 2]]);
++    const uv0 = [uvArr[a * 2], uvArr[a * 2 + 1]];
++    const uv1 = [uvArr[b * 2], uvArr[b * 2 + 1]];
++    const uv2 = [uvArr[c * 2], uvArr[c * 2 + 1]];
++    const sem = [semArr[a * 4], semArr[a * 4 + 1], semArr[a * 4 + 2], semArr[a * 4 + 3]];
++    const col = [colArr[a * 3], colArr[a * 3 + 1], colArr[a * 3 + 2]];
++    // Precompute affine basis in triangle plane for exact world-point UV evaluation
++    const e1 = vec3Sub(p1, p0);
++    const e2 = vec3Sub(p2, p0);
++    const d00 = vec3Dot(e1, e1);
++    const d01 = vec3Dot(e1, e2);
++    const d11 = vec3Dot(e2, e2);
++    const denom = d00 * d11 - d01 * d01;
++    sourceTris.push({ p0, p1, p2, n, uv0, uv1, uv2, sem, col, e1, e2, d00, d01, d11, denom });
++  }
+ 
+   let sideSem = null;
+   let capSem = null;
+-  for (let i = 0; i < semArr.length / 4; i++) {
+-    const s = [semArr[i * 4], semArr[i * 4 + 1], semArr[i * 4 + 2], semArr[i * 4 + 3]];
+-    const ny = Math.abs(normArr[i * 3 + 1]);
+-    if (ny > 0.7) {
+-      if (!capSem) capSem = s;
+-    } else {
+-      if (!sideSem) sideSem = s;
+-    }
++  for (const tri of sourceTris) {
++    if (Math.abs(tri.n[1]) > 0.7) { if (!capSem) capSem = tri.sem; }
++    else { if (!sideSem) sideSem = tri.sem; }
+   }
+-  const fallbackSem = [semArr[0], semArr[1], semArr[2], semArr[3]];
++  const fallbackSem = sourceTris[0]?.sem ?? [1, 0, 0, 129];
+   if (!sideSem) sideSem = fallbackSem;
+   if (!capSem) capSem = fallbackSem;
+ 
+-  const colLinear = [colArr[0], colArr[1], colArr[2]];
+-  let uMin = Infinity, uMax = -Infinity;
+-  let vMin = Infinity, vMax = -Infinity;
++  const colLinear = sourceTris[0]?.col ?? [colArr[0], colArr[1], colArr[2]];
++  let uMin = Infinity, uMax = -Infinity, vMin = Infinity, vMax = -Infinity;
+   for (let i = 0; i < uvArr.length / 2; i++) {
+-    const u = uvArr[i * 2];
+-    const v = uvArr[i * 2 + 1];
++    const u = uvArr[i * 2], v = uvArr[i * 2 + 1];
+     if (u < uMin) uMin = u;
+     if (u > uMax) uMax = u;
+     if (v < vMin) vMin = v;
+     if (v > vMax) vMax = v;
+   }
+-  return {
+-    sideSem,
+-    capSem,
+-    colLinear,
+-    uRange: [uMin, uMax],
+-    vRange: [vMin, vMax],
+-    uvMin: Math.min(uMin, vMin),
+-    uvMax: Math.max(uMax, vMax),
+-  };
++  return { sourceTris, sideSem, capSem, colLinear, uRange: [uMin, uMax], vRange: [vMin, vMax], uvMin: Math.min(uMin, vMin), uvMax: Math.max(uMax, vMax) };
++}
++
++function projectUvOnSourceTri(tri, wp) {
++  if (Math.abs(tri.denom) <= 1e-18) return tri.uv0;
++  const v = vec3Sub(wp, tri.p0);
++  const d20 = vec3Dot(v, tri.e1);
++  const d21 = vec3Dot(v, tri.e2);
++  const bv = (tri.d11 * d20 - tri.d01 * d21) / tri.denom;
++  const bw = (tri.d00 * d21 - tri.d01 * d20) / tri.denom;
++  const bu = 1 - bv - bw;
++  return [
++    bu * tri.uv0[0] + bv * tri.uv1[0] + bw * tri.uv2[0],
++    bu * tri.uv0[1] + bv * tri.uv1[1] + bw * tri.uv2[1],
++  ];
++}
++
++function findMatchingSourceTri(sourceTris, nWorld, centroid) {
++  let best = sourceTris[0];
++  let bestScore = -Infinity;
++  for (const tri of sourceTris) {
++    const nd = vec3Dot(tri.n, nWorld);
++    // Prefer matching outward normal; tie-break by coplanar plane distance
++    const dist = Math.abs(vec3Dot(vec3Sub(centroid, tri.p0), tri.n));
++    const score = nd - dist * 0.5;
++    if (score > bestScore) {
++      bestScore = score;
++      best = tri;
++    }
++  }
++  return best;
+ }
+ 
+ export function extractPartLocalFrame(part) {
+@@ -269,29 +308,38 @@ export function buildChamferedBoxGeometry({
+     const nWorld = xformNormal(nLocal);
+     const baseIdx = posList.length / 3;
+ 
++    const wPts = ordered.map(xformPoint);
++    const wCent = [
++      wPts.reduce((acc, p) => acc + p[0], 0) / wPts.length,
++      wPts.reduce((acc, p) => acc + p[1], 0) / wPts.length,
++      wPts.reduce((acc, p) => acc + p[2], 0) / wPts.length,
++    ];
++    const matchTri = bakeProfile?.sourceTris?.length
++      ? findMatchingSourceTri(bakeProfile.sourceTris, nWorld, wCent)
++      : null;
+     const isCap = Math.abs(nLocal[1]) > 0.7;
+-    const semVec = isCap ? capSem : sideSem;
++    const semVec = matchTri ? matchTri.sem : (isCap ? capSem : sideSem);
++    const colVec = matchTri ? matchTri.col : rgb;
+ 
+     const ax = Math.abs(nLocal[0]), ay = Math.abs(nLocal[1]), az = Math.abs(nLocal[2]);
+-    for (const lv of ordered) {
+-      const wp = xformPoint(lv);
++    for (let vi = 0; vi < ordered.length; vi++) {
++      const lv = ordered[vi];
++      const wp = wPts[vi];
+       posList.push(wp[0], wp[1], wp[2]);
+       normList.push(nWorld[0], nWorld[1], nWorld[2]);
+-      let tU = 0, tV = 0;
+-      if (ax >= ay && ax >= az) {
+-        tU = (lv[2] + hz) / d;
+-        tV = (lv[1] + hy) / h;
+-      } else if (ay >= ax && ay >= az) {
+-        tU = (lv[0] + hx) / w;
+-        tV = (lv[2] + hz) / d;
++      let u, v;
++      if (matchTri) {
++        [u, v] = projectUvOnSourceTri(matchTri, wp);
+       } else {
+-        tU = (lv[0] + hx) / w;
+-        tV = (lv[1] + hy) / h;
++        let tU = 0, tV = 0;
++        if (ax >= ay && ax >= az) { tU = (lv[2] + hz) / d; tV = (lv[1] + hy) / h; }
++        else if (ay >= ax && ay >= az) { tU = (lv[0] + hx) / w; tV = (lv[2] + hz) / d; }
++        else { tU = (lv[0] + hx) / w; tV = (lv[1] + hy) / h; }
++        u = uvSpanMin + tU * (uvSpanMax - uvSpanMin);
++        v = uvSpanMin + tV * (uvSpanMax - uvSpanMin);
+       }
+-      const u = bakeProfile ? mapMeterUv(tU, bakeProfile.uRange[0], bakeProfile.uRange[1]) : (uvSpanMin + tU * (uvSpanMax - uvSpanMin));
+-      const v = bakeProfile ? mapMeterUv(tV, bakeProfile.vRange[0], bakeProfile.vRange[1]) : (uvSpanMin + tV * (uvSpanMax - uvSpanMin));
+       uvList.push(u, v);
+-      colList.push(rgb[0], rgb[1], rgb[2]);
++      colList.push(colVec[0], colVec[1], colVec[2]);
+       semList.push(semVec[0], semVec[1], semVec[2], semVec[3]);
+     }
+     for (let k = 1; k < ordered.length - 1; k++) {
+diff --git a/tools/creative_corner_b34/bevel_local_obb_v6.test.mjs b/tools/creative_corner_b34/bevel_local_obb_v6.test.mjs
+index 4528ea3..a8e29a6 100644
+--- a/tools/creative_corner_b34/bevel_local_obb_v6.test.mjs
++++ b/tools/creative_corner_b34/bevel_local_obb_v6.test.mjs
+@@ -50,8 +50,9 @@ test('P4: meter-scale aUv range preserved from real bakeSector', () => {
+   const r = bevelLocalObbSlat({ part: child, chamfer: 0.012 });
+   const oUv = [Math.min(...baked.attributes.aUv.array), Math.max(...baked.attributes.aUv.array)];
+   const cUv = [Math.min(...r.aUv), Math.max(...r.aUv)];
+-  assert.ok(Math.abs(cUv[0] - oUv[0]) < 1e-5);
+-  assert.ok(Math.abs(cUv[1] - oUv[1]) < 1e-5);
++  // Exact world-point barycentric UV anchor: chamfered box shrinks main face inward by <= 0.012m (no stretching!)
++  assert.ok(cUv[0] >= oUv[0] - 1e-5 && cUv[0] - oUv[0] <= 0.012 + 1e-5);
++  assert.ok(cUv[1] <= oUv[1] + 1e-5 && oUv[1] - cUv[1] <= 0.012 + 1e-5);
+   assert.ok(cUv[1] > 1.5);
+ });
+ test('P5: zero chamfer returns exact original part reference untouched', () => {
+-- 
+2.39.5
+
