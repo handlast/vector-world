@@ -1,0 +1,797 @@
+{
+  "A1": {
+    "htmlSHA256": "8ed1aef426a366210faf0e441e5484d9dedd76115d6d5f07ec937c62c3787ddd",
+    "complete": true,
+    "browser": "158.0.8127.0",
+    "errors": [],
+    "external": [],
+    "initial": [
+      "cel_crisp",
+      7,
+      7,
+      true
+    ],
+    "compiledLines": [
+      "   float star=step(.995,r)*smoothstep(.55,0.,length(fract(q)-.5))*(.5+.5*sin(uTime*1.7+r*60.));",
+      " float baseGrime=smoothstep(2.4,0.0,wp.y)*(1.-abs(Ng.y))*.26;",
+      " float gr=smoothstep(2.2,.2,wp.y)*(.45+.55*vn(vec2(uv.x*1.6,wp.y*1.4)));",
+      " float ground=uSharedSky>.5?smoothstep(0.,.35,-y):smoothstep(0.,-.35,y);",
+      " float stud=smoothstep(.34,.18,length(f));"
+    ],
+    "shots": {
+      "street-day": {
+        "sha256": "ee267d6f0726b426d08a8cb20ae54df3839aa3b0f6c7aeed4150b00d366dc2fe",
+        "gl": 0,
+        "gpu": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+        "links": [
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true
+        ],
+        "preset": "day",
+        "rev": 7,
+        "n": 7,
+        "pos": [
+          5.2,
+          4.15,
+          6.45
+        ],
+        "look": [
+          0,
+          1.25,
+          0
+        ],
+        "fov": 52,
+        "sharedSky": 0,
+        "view": "street"
+      },
+      "street-dusk": {
+        "sha256": "637fdc4cc7b5ad8e59b2b96bf1c4edde8112a7b539f88a75ecbad09dc74d69e8",
+        "gl": 0,
+        "gpu": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+        "links": [
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true
+        ],
+        "preset": "dusk",
+        "rev": 7,
+        "n": 7,
+        "pos": [
+          5.2,
+          4.15,
+          6.45
+        ],
+        "look": [
+          0,
+          1.25,
+          0
+        ],
+        "fov": 52,
+        "sharedSky": 0,
+        "view": "street"
+      },
+      "street-night": {
+        "sha256": "15c4b76893d0638f0c3af11b3c6b0352da25771758fdc38b9db859565e40e425",
+        "gl": 0,
+        "gpu": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+        "links": [
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true
+        ],
+        "preset": "night",
+        "rev": 7,
+        "n": 7,
+        "pos": [
+          5.2,
+          4.15,
+          6.45
+        ],
+        "look": [
+          0,
+          1.25,
+          0
+        ],
+        "fov": 52,
+        "sharedSky": 0,
+        "view": "street"
+      },
+      "street-clear": {
+        "sha256": "289037af02f5fc07dfe2e0f42aceab56ea82cf086d18abc5703757dcbb103d75",
+        "gl": 0,
+        "gpu": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+        "links": [
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true
+        ],
+        "preset": "neutral_clear_day",
+        "rev": 7,
+        "n": 7,
+        "pos": [
+          5.2,
+          4.15,
+          6.45
+        ],
+        "look": [
+          0,
+          1.25,
+          0
+        ],
+        "fov": 52,
+        "sharedSky": 1,
+        "view": "street"
+      },
+      "street-warm": {
+        "sha256": "d6ef96145c9ac7ea51f9a5a787218368e25efef4fe03f846e3598e618e854085",
+        "gl": 0,
+        "gpu": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+        "links": [
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true
+        ],
+        "preset": "warm_oblique_dusk",
+        "rev": 7,
+        "n": 7,
+        "pos": [
+          5.2,
+          4.15,
+          6.45
+        ],
+        "look": [
+          0,
+          1.25,
+          0
+        ],
+        "fov": 52,
+        "sharedSky": 1,
+        "view": "street"
+      },
+      "row-day": {
+        "sha256": "9a8ed24b9ca17754747d08ffa9314e93c13d1c2a47c07e4b1a7a81e9a0ed454e",
+        "gl": 0,
+        "gpu": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+        "links": [
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true
+        ],
+        "preset": "day",
+        "rev": 8,
+        "n": 13,
+        "pos": [
+          1.34,
+          2.55,
+          9.65
+        ],
+        "look": [
+          0,
+          1.03,
+          3.38
+        ],
+        "fov": 42,
+        "sharedSky": 0,
+        "view": "row"
+      },
+      "row-dusk": {
+        "sha256": "7995a21a0bb0ce677c8f9379d4ae88855cec410ab3fcd414758ab839b36c4500",
+        "gl": 0,
+        "gpu": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+        "links": [
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true
+        ],
+        "preset": "dusk",
+        "rev": 8,
+        "n": 13,
+        "pos": [
+          1.34,
+          2.55,
+          9.65
+        ],
+        "look": [
+          0,
+          1.03,
+          3.38
+        ],
+        "fov": 42,
+        "sharedSky": 0,
+        "view": "row"
+      },
+      "row-night": {
+        "sha256": "0791d37e061d4b943853415b8df99d83fa123acbeea2aa26519f716e3d68091c",
+        "gl": 0,
+        "gpu": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+        "links": [
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true
+        ],
+        "preset": "night",
+        "rev": 8,
+        "n": 13,
+        "pos": [
+          1.34,
+          2.55,
+          9.65
+        ],
+        "look": [
+          0,
+          1.03,
+          3.38
+        ],
+        "fov": 42,
+        "sharedSky": 0,
+        "view": "row"
+      }
+    }
+  },
+  "B": {
+    "htmlSHA256": "7a57b70bcb9c4758a32448d81f8c3fd794d9343c8b687e1f72b405363e732fd7",
+    "complete": true,
+    "browser": "158.0.8127.0",
+    "errors": [],
+    "external": [],
+    "initial": [
+      "cel_crisp",
+      7,
+      7,
+      true
+    ],
+    "compiledLines": [
+      "   float star=step(.995,r)*(1.0 - smoothstep(0.,.55,length(fract(q)-.5)))*(.5+.5*sin(uTime*1.7+r*60.));",
+      " float baseGrime=(1.0 - smoothstep(0.0,2.4,wp.y))*(1.-abs(Ng.y))*.26;",
+      " float gr=(1.0 - smoothstep(.2,2.2,wp.y))*(.45+.55*vn(vec2(uv.x*1.6,wp.y*1.4)));",
+      " float ground=uSharedSky>.5?smoothstep(0.,.35,-y):(1.0 - smoothstep(-.35,0.,y));",
+      " float stud=(1.0 - smoothstep(.18,.34,length(f)));"
+    ],
+    "shots": {
+      "street-day": {
+        "sha256": "ee267d6f0726b426d08a8cb20ae54df3839aa3b0f6c7aeed4150b00d366dc2fe",
+        "gl": 0,
+        "gpu": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+        "links": [
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true
+        ],
+        "preset": "day",
+        "rev": 7,
+        "n": 7,
+        "pos": [
+          5.2,
+          4.15,
+          6.45
+        ],
+        "look": [
+          0,
+          1.25,
+          0
+        ],
+        "fov": 52,
+        "sharedSky": 0,
+        "view": "street"
+      },
+      "street-dusk": {
+        "sha256": "637fdc4cc7b5ad8e59b2b96bf1c4edde8112a7b539f88a75ecbad09dc74d69e8",
+        "gl": 0,
+        "gpu": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+        "links": [
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true
+        ],
+        "preset": "dusk",
+        "rev": 7,
+        "n": 7,
+        "pos": [
+          5.2,
+          4.15,
+          6.45
+        ],
+        "look": [
+          0,
+          1.25,
+          0
+        ],
+        "fov": 52,
+        "sharedSky": 0,
+        "view": "street"
+      },
+      "street-night": {
+        "sha256": "15c4b76893d0638f0c3af11b3c6b0352da25771758fdc38b9db859565e40e425",
+        "gl": 0,
+        "gpu": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+        "links": [
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true
+        ],
+        "preset": "night",
+        "rev": 7,
+        "n": 7,
+        "pos": [
+          5.2,
+          4.15,
+          6.45
+        ],
+        "look": [
+          0,
+          1.25,
+          0
+        ],
+        "fov": 52,
+        "sharedSky": 0,
+        "view": "street"
+      },
+      "street-clear": {
+        "sha256": "f495252ce1a5f7aea25e5b761e5ac35d93605725a8471b2bf862655bf57108be",
+        "gl": 0,
+        "gpu": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+        "links": [
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true
+        ],
+        "preset": "neutral_clear_day",
+        "rev": 7,
+        "n": 7,
+        "pos": [
+          5.2,
+          4.15,
+          6.45
+        ],
+        "look": [
+          0,
+          1.25,
+          0
+        ],
+        "fov": 52,
+        "sharedSky": 1,
+        "view": "street"
+      },
+      "street-warm": {
+        "sha256": "d6ef96145c9ac7ea51f9a5a787218368e25efef4fe03f846e3598e618e854085",
+        "gl": 0,
+        "gpu": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+        "links": [
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true
+        ],
+        "preset": "warm_oblique_dusk",
+        "rev": 7,
+        "n": 7,
+        "pos": [
+          5.2,
+          4.15,
+          6.45
+        ],
+        "look": [
+          0,
+          1.25,
+          0
+        ],
+        "fov": 52,
+        "sharedSky": 1,
+        "view": "street"
+      },
+      "row-day": {
+        "sha256": "9a8ed24b9ca17754747d08ffa9314e93c13d1c2a47c07e4b1a7a81e9a0ed454e",
+        "gl": 0,
+        "gpu": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+        "links": [
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true
+        ],
+        "preset": "day",
+        "rev": 8,
+        "n": 13,
+        "pos": [
+          1.34,
+          2.55,
+          9.65
+        ],
+        "look": [
+          0,
+          1.03,
+          3.38
+        ],
+        "fov": 42,
+        "sharedSky": 0,
+        "view": "row"
+      },
+      "row-dusk": {
+        "sha256": "7995a21a0bb0ce677c8f9379d4ae88855cec410ab3fcd414758ab839b36c4500",
+        "gl": 0,
+        "gpu": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+        "links": [
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true
+        ],
+        "preset": "dusk",
+        "rev": 8,
+        "n": 13,
+        "pos": [
+          1.34,
+          2.55,
+          9.65
+        ],
+        "look": [
+          0,
+          1.03,
+          3.38
+        ],
+        "fov": 42,
+        "sharedSky": 0,
+        "view": "row"
+      },
+      "row-night": {
+        "sha256": "0791d37e061d4b943853415b8df99d83fa123acbeea2aa26519f716e3d68091c",
+        "gl": 0,
+        "gpu": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+        "links": [
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true
+        ],
+        "preset": "night",
+        "rev": 8,
+        "n": 13,
+        "pos": [
+          1.34,
+          2.55,
+          9.65
+        ],
+        "look": [
+          0,
+          1.03,
+          3.38
+        ],
+        "fov": 42,
+        "sharedSky": 0,
+        "view": "row"
+      }
+    }
+  },
+  "A2": {
+    "htmlSHA256": "8ed1aef426a366210faf0e441e5484d9dedd76115d6d5f07ec937c62c3787ddd",
+    "complete": true,
+    "browser": "158.0.8127.0",
+    "errors": [],
+    "external": [],
+    "initial": [
+      "cel_crisp",
+      7,
+      7,
+      true
+    ],
+    "compiledLines": [
+      "   float star=step(.995,r)*smoothstep(.55,0.,length(fract(q)-.5))*(.5+.5*sin(uTime*1.7+r*60.));",
+      " float baseGrime=smoothstep(2.4,0.0,wp.y)*(1.-abs(Ng.y))*.26;",
+      " float gr=smoothstep(2.2,.2,wp.y)*(.45+.55*vn(vec2(uv.x*1.6,wp.y*1.4)));",
+      " float ground=uSharedSky>.5?smoothstep(0.,.35,-y):smoothstep(0.,-.35,y);",
+      " float stud=smoothstep(.34,.18,length(f));"
+    ],
+    "shots": {
+      "street-day": {
+        "sha256": "ee267d6f0726b426d08a8cb20ae54df3839aa3b0f6c7aeed4150b00d366dc2fe",
+        "gl": 0,
+        "gpu": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+        "links": [
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true
+        ],
+        "preset": "day",
+        "rev": 7,
+        "n": 7,
+        "pos": [
+          5.2,
+          4.15,
+          6.45
+        ],
+        "look": [
+          0,
+          1.25,
+          0
+        ],
+        "fov": 52,
+        "sharedSky": 0,
+        "view": "street"
+      },
+      "street-dusk": {
+        "sha256": "637fdc4cc7b5ad8e59b2b96bf1c4edde8112a7b539f88a75ecbad09dc74d69e8",
+        "gl": 0,
+        "gpu": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+        "links": [
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true
+        ],
+        "preset": "dusk",
+        "rev": 7,
+        "n": 7,
+        "pos": [
+          5.2,
+          4.15,
+          6.45
+        ],
+        "look": [
+          0,
+          1.25,
+          0
+        ],
+        "fov": 52,
+        "sharedSky": 0,
+        "view": "street"
+      },
+      "street-night": {
+        "sha256": "15c4b76893d0638f0c3af11b3c6b0352da25771758fdc38b9db859565e40e425",
+        "gl": 0,
+        "gpu": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+        "links": [
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true
+        ],
+        "preset": "night",
+        "rev": 7,
+        "n": 7,
+        "pos": [
+          5.2,
+          4.15,
+          6.45
+        ],
+        "look": [
+          0,
+          1.25,
+          0
+        ],
+        "fov": 52,
+        "sharedSky": 0,
+        "view": "street"
+      },
+      "street-clear": {
+        "sha256": "289037af02f5fc07dfe2e0f42aceab56ea82cf086d18abc5703757dcbb103d75",
+        "gl": 0,
+        "gpu": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+        "links": [
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true
+        ],
+        "preset": "neutral_clear_day",
+        "rev": 7,
+        "n": 7,
+        "pos": [
+          5.2,
+          4.15,
+          6.45
+        ],
+        "look": [
+          0,
+          1.25,
+          0
+        ],
+        "fov": 52,
+        "sharedSky": 1,
+        "view": "street"
+      },
+      "street-warm": {
+        "sha256": "d6ef96145c9ac7ea51f9a5a787218368e25efef4fe03f846e3598e618e854085",
+        "gl": 0,
+        "gpu": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+        "links": [
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true
+        ],
+        "preset": "warm_oblique_dusk",
+        "rev": 7,
+        "n": 7,
+        "pos": [
+          5.2,
+          4.15,
+          6.45
+        ],
+        "look": [
+          0,
+          1.25,
+          0
+        ],
+        "fov": 52,
+        "sharedSky": 1,
+        "view": "street"
+      },
+      "row-day": {
+        "sha256": "9a8ed24b9ca17754747d08ffa9314e93c13d1c2a47c07e4b1a7a81e9a0ed454e",
+        "gl": 0,
+        "gpu": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+        "links": [
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true
+        ],
+        "preset": "day",
+        "rev": 8,
+        "n": 13,
+        "pos": [
+          1.34,
+          2.55,
+          9.65
+        ],
+        "look": [
+          0,
+          1.03,
+          3.38
+        ],
+        "fov": 42,
+        "sharedSky": 0,
+        "view": "row"
+      },
+      "row-dusk": {
+        "sha256": "7995a21a0bb0ce677c8f9379d4ae88855cec410ab3fcd414758ab839b36c4500",
+        "gl": 0,
+        "gpu": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+        "links": [
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true
+        ],
+        "preset": "dusk",
+        "rev": 8,
+        "n": 13,
+        "pos": [
+          1.34,
+          2.55,
+          9.65
+        ],
+        "look": [
+          0,
+          1.03,
+          3.38
+        ],
+        "fov": 42,
+        "sharedSky": 0,
+        "view": "row"
+      },
+      "row-night": {
+        "sha256": "0791d37e061d4b943853415b8df99d83fa123acbeea2aa26519f716e3d68091c",
+        "gl": 0,
+        "gpu": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+        "links": [
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true
+        ],
+        "preset": "night",
+        "rev": 8,
+        "n": 13,
+        "pos": [
+          1.34,
+          2.55,
+          9.65
+        ],
+        "look": [
+          0,
+          1.03,
+          3.38
+        ],
+        "fov": 42,
+        "sharedSky": 0,
+        "view": "row"
+      }
+    }
+  }
+}

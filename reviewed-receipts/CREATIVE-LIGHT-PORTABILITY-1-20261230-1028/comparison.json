@@ -1,0 +1,176 @@
+{
+  "street-day": {
+    "A1_B": {
+      "changedPixels": 0,
+      "peak8bit": 0,
+      "examples": []
+    },
+    "B_A2": {
+      "changedPixels": 0,
+      "peak8bit": 0,
+      "examples": []
+    },
+    "A1_A2": {
+      "changedPixels": 0,
+      "peak8bit": 0,
+      "examples": []
+    }
+  },
+  "street-dusk": {
+    "A1_B": {
+      "changedPixels": 0,
+      "peak8bit": 0,
+      "examples": []
+    },
+    "B_A2": {
+      "changedPixels": 0,
+      "peak8bit": 0,
+      "examples": []
+    },
+    "A1_A2": {
+      "changedPixels": 0,
+      "peak8bit": 0,
+      "examples": []
+    }
+  },
+  "street-night": {
+    "A1_B": {
+      "changedPixels": 0,
+      "peak8bit": 0,
+      "examples": []
+    },
+    "B_A2": {
+      "changedPixels": 0,
+      "peak8bit": 0,
+      "examples": []
+    },
+    "A1_A2": {
+      "changedPixels": 0,
+      "peak8bit": 0,
+      "examples": []
+    }
+  },
+  "street-clear": {
+    "A1_B": {
+      "changedPixels": 1,
+      "peak8bit": 1,
+      "examples": [
+        {
+          "xy": [
+            330,
+            208
+          ],
+          "from": [
+            65,
+            96,
+            110,
+            255
+          ],
+          "to": [
+            65,
+            96,
+            109,
+            255
+          ]
+        }
+      ]
+    },
+    "B_A2": {
+      "changedPixels": 1,
+      "peak8bit": 1,
+      "examples": [
+        {
+          "xy": [
+            330,
+            208
+          ],
+          "from": [
+            65,
+            96,
+            109,
+            255
+          ],
+          "to": [
+            65,
+            96,
+            110,
+            255
+          ]
+        }
+      ]
+    },
+    "A1_A2": {
+      "changedPixels": 0,
+      "peak8bit": 0,
+      "examples": []
+    }
+  },
+  "street-warm": {
+    "A1_B": {
+      "changedPixels": 0,
+      "peak8bit": 0,
+      "examples": []
+    },
+    "B_A2": {
+      "changedPixels": 0,
+      "peak8bit": 0,
+      "examples": []
+    },
+    "A1_A2": {
+      "changedPixels": 0,
+      "peak8bit": 0,
+      "examples": []
+    }
+  },
+  "row-day": {
+    "A1_B": {
+      "changedPixels": 0,
+      "peak8bit": 0,
+      "examples": []
+    },
+    "B_A2": {
+      "changedPixels": 0,
+      "peak8bit": 0,
+      "examples": []
+    },
+    "A1_A2": {
+      "changedPixels": 0,
+      "peak8bit": 0,
+      "examples": []
+    }
+  },
+  "row-dusk": {
+    "A1_B": {
+      "changedPixels": 0,
+      "peak8bit": 0,
+      "examples": []
+    },
+    "B_A2": {
+      "changedPixels": 0,
+      "peak8bit": 0,
+      "examples": []
+    },
+    "A1_A2": {
+      "changedPixels": 0,
+      "peak8bit": 0,
+      "examples": []
+    }
+  },
+  "row-night": {
+    "A1_B": {
+      "changedPixels": 0,
+      "peak8bit": 0,
+      "examples": []
+    },
+    "B_A2": {
+      "changedPixels": 0,
+      "peak8bit": 0,
+      "examples": []
+    },
+    "A1_A2": {
+      "changedPixels": 0,
+      "peak8bit": 0,
+      "examples": []
+    }
+  }
+}

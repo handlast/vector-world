@@ -1,0 +1,94 @@
+{
+  "street-day": {
+    "changedPixels": 1,
+    "peak8bit": 1
+  },
+  "street-dusk": {
+    "changedPixels": 0,
+    "peak8bit": 0
+  },
+  "row-day": {
+    "changedPixels": 0,
+    "peak8bit": 0
+  },
+  "detail-day": {
+    "changedPixels": 0,
+    "peak8bit": 0
+  },
+  "hidden-day": {
+    "changedPixels": 0,
+    "peak8bit": 0
+  },
+  "real-day": {
+    "changedPixels": 0,
+    "peak8bit": 0
+  },
+  "real-hidden-day": {
+    "changedPixels": 0,
+    "peak8bit": 0
+  },
+  "restore-day": {
+    "changedPixels": 0,
+    "peak8bit": 0
+  },
+  "factor-01": {
+    "changedPixels": 0,
+    "peak8bit": 0
+  },
+  "factor-10": {
+    "changedPixels": 0,
+    "peak8bit": 0
+  },
+  "factor-00": {
+    "changedPixels": 1,
+    "peak8bit": 1
+  },
+  "factor-11r": {
+    "changedPixels": 0,
+    "peak8bit": 0
+  },
+  "row-dusk": {
+    "changedPixels": 0,
+    "peak8bit": 0
+  },
+  "detail-dusk": {
+    "changedPixels": 0,
+    "peak8bit": 0
+  },
+  "hidden-dusk": {
+    "changedPixels": 0,
+    "peak8bit": 0
+  },
+  "real-dusk": {
+    "changedPixels": 0,
+    "peak8bit": 0
+  },
+  "real-hidden-dusk": {
+    "changedPixels": 0,
+    "peak8bit": 0
+  },
+  "restore-dusk": {
+    "changedPixels": 0,
+    "peak8bit": 0
+  },
+  "row-night": {
+    "changedPixels": 0,
+    "peak8bit": 0
+  },
+  "hidden-night": {
+    "changedPixels": 0,
+    "peak8bit": 0
+  },
+  "real-night": {
+    "changedPixels": 0,
+    "peak8bit": 0
+  },
+  "real-hidden-night": {
+    "changedPixels": 0,
+    "peak8bit": 0
+  },
+  "restore-night": {
+    "changedPixels": 0,
+    "peak8bit": 0
+  }
+}

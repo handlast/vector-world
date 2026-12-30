@@ -1,0 +1,49 @@
+diff --git a/web/tw-buildings/city/shaders.mjs b/web/tw-buildings/city/shaders.mjs
+index 2aa83eed645790882e6d58666ae64059f1c84e73..77311d69a5dcdecc59c6018e5daf774cb2e11e64 100644
+--- a/web/tw-buildings/city/shaders.mjs
++++ b/web/tw-buildings/city/shaders.mjs
+@@ -23,7 +23,7 @@ uniform float uLCount; uniform vec4 uLP[16]; uniform vec4 uLC[16];
+ const SKY_BASE = /* glsl */`
+ vec3 skyBase(float y){
+  vec3 c=mix(uHorCol,uSkyCol,pow(clamp(y,0.,1.),.48));
+- float ground=uSharedSky>.5?smoothstep(0.,.35,-y):(1.0 - smoothstep(-.35,0.,y));
++ float ground=uSharedSky>.5?smoothstep(0.,.35,-y):smoothstep(0.,-.35,y);
+  if(y<0.)c=mix(uHorCol,uGndCol*.85+uSkyCol*.25,ground);
+  float glow=exp(-abs(y)*5.2)*uNight;
+  return c+uUrbanGlow*glow*1.35;}
+@@ -74,7 +74,7 @@ float volAO(vec3 wp,vec3 Ng){
+  vec3 b=wp-uAOMin;
+  float o=.46*texture(uAO,(b+Ng*1.4)*uAOInv).r+.34*texture(uAO,(b+Ng*3.2)*uAOInv).r+.20*texture(uAO,(b+Ng*6.0)*uAOInv).r;
+  float up=.55*texture(uAO,(b+vec3(0.,2.2,0.)+Ng*.8)*uAOInv).r+.45*texture(uAO,(b+vec3(0.,6.5,0.)+Ng*.8)*uAOInv).r;
+- float baseGrime=(1.0 - smoothstep(0.0,2.4,wp.y))*(1.-abs(Ng.y))*.26;
++ float baseGrime=smoothstep(2.4,0.0,wp.y)*(1.-abs(Ng.y))*.26;
+  return clamp((1.-.56*o)*(1.-.34*up*max(.35,1.-Ng.y*.5))*(1.-baseGrime),.26,1.);}
+ vec3 urbanLightField(vec3 wp,vec3 N){
+  if(uFb.z<.5||uLampOn<.005)return vec3(0.);
+@@ -235,7 +235,7 @@ void concreteMat(inout S s,vec3 wp,vec2 uv,float fp){
+  float g=fbmL(uv,5.5,fp,3);
+  s.alb*=1.+.045*g;
+  // Subtle rain/base weathering near street level
+- float gr=(1.0 - smoothstep(.2,2.2,wp.y))*(.45+.55*vn(vec2(uv.x*1.6,wp.y*1.4)));
++ float gr=smoothstep(2.2,.2,wp.y)*(.45+.55*vn(vec2(uv.x*1.6,wp.y*1.4)));
+  s.alb*=mix(vec3(1.),vec3(.74,.75,.76),gr*.42);
+  if(uFa.y>.5)s.h=(seam-.8)*.0055*vis+g*.0018;
+  s.rough=.86;s.spec=.04;}
+@@ -333,7 +333,7 @@ void sidewalkMat(inout S s,vec3 wp,vec2 uv,float fp){
+ void tactileMat(inout S s,vec3 wp,vec2 uv,float fp){
+  float p=.075;
+  vec2 f=fract(wp.xz/p)-.5;
+- float stud=(1.0 - smoothstep(.18,.34,length(f)));
++ float stud=smoothstep(.34,.18,length(f));
+  float vis=uFa.z>.5?clamp(p/(fp*3.5),0.,1.):1.;
+  s.alb*=mix(.92,1.08,stud*vis);
+  if(uFa.y>.5)s.h=stud*.006*vis;
+@@ -847,7 +847,7 @@ void main(){
+    float md=pow(sd,2400.)*2.0+pow(sd,60.)*.035;
+    c+=vec3(.78,.86,1.)*md;
+    vec3 q=d*140.;vec3 cell=floor(q);float r=h31(cell);
+-   float star=step(.995,r)*(1.0 - smoothstep(0.,.55,length(fract(q)-.5)))*(.5+.5*sin(uTime*1.7+r*60.));
++   float star=step(.995,r)*smoothstep(.55,0.,length(fract(q)-.5))*(.5+.5*sin(uTime*1.7+r*60.));
+    c+=vec3(.88,.93,1.)*star*smoothstep(.12,.45,t)*1.1;
+   }
+   if(uNight<.92){

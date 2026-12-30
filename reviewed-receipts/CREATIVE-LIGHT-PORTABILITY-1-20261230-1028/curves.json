@@ -1,0 +1,296 @@
+{
+  "scans": [
+    {
+      "portable": false,
+      "count": 5,
+      "findings": [
+        {
+          "edge0": 0,
+          "edge1": -0.35,
+          "line": 26,
+          "match": "smoothstep(0.,-.35,"
+        },
+        {
+          "edge0": 2.4,
+          "edge1": 0,
+          "line": 77,
+          "match": "smoothstep(2.4,0.0,"
+        },
+        {
+          "edge0": 2.2,
+          "edge1": 0.2,
+          "line": 238,
+          "match": "smoothstep(2.2,.2,"
+        },
+        {
+          "edge0": 0.34,
+          "edge1": 0.18,
+          "line": 336,
+          "match": "smoothstep(.34,.18,"
+        },
+        {
+          "edge0": 0.55,
+          "edge1": 0,
+          "line": 850,
+          "match": "smoothstep(.55,0.,"
+        }
+      ]
+    },
+    {
+      "portable": true,
+      "count": 0,
+      "findings": []
+    },
+    {
+      "portable": false,
+      "count": 5,
+      "findings": [
+        {
+          "edge0": 0,
+          "edge1": -0.35,
+          "line": 26,
+          "match": "smoothstep(0.,-.35,"
+        },
+        {
+          "edge0": 2.4,
+          "edge1": 0,
+          "line": 77,
+          "match": "smoothstep(2.4,0.0,"
+        },
+        {
+          "edge0": 2.2,
+          "edge1": 0.2,
+          "line": 238,
+          "match": "smoothstep(2.2,.2,"
+        },
+        {
+          "edge0": 0.34,
+          "edge1": 0.18,
+          "line": 336,
+          "match": "smoothstep(.34,.18,"
+        },
+        {
+          "edge0": 0.55,
+          "edge1": 0,
+          "line": 850,
+          "match": "smoothstep(.55,0.,"
+        }
+      ]
+    }
+  ],
+  "curves": [
+    {
+      "line": 26,
+      "old": "smoothstep(0.,-.35,y)",
+      "fixed": "(1.0 - smoothstep(-.35,0.,y))",
+      "points": [
+        {
+          "x": -0.7,
+          "expected": 1,
+          "result": 1
+        },
+        {
+          "x": -0.35,
+          "expected": 1,
+          "result": 1
+        },
+        {
+          "x": -0.26249999999999996,
+          "expected": 0.84375,
+          "result": 0.84375
+        },
+        {
+          "x": -0.175,
+          "expected": 0.5,
+          "result": 0.5
+        },
+        {
+          "x": -0.08750000000000002,
+          "expected": 0.15625,
+          "result": 0.15625
+        },
+        {
+          "x": 0,
+          "expected": 0,
+          "result": 0
+        },
+        {
+          "x": 0.35,
+          "expected": 0,
+          "result": 0
+        }
+      ]
+    },
+    {
+      "line": 77,
+      "old": "smoothstep(2.4,0.0,wp.y)",
+      "fixed": "(1.0 - smoothstep(0.0,2.4,wp.y))",
+      "points": [
+        {
+          "x": -2.4,
+          "expected": 1,
+          "result": 1
+        },
+        {
+          "x": 0,
+          "expected": 1,
+          "result": 1
+        },
+        {
+          "x": 0.6,
+          "expected": 0.84375,
+          "result": 0.84375
+        },
+        {
+          "x": 1.2,
+          "expected": 0.5,
+          "result": 0.5
+        },
+        {
+          "x": 1.7999999999999998,
+          "expected": 0.15625,
+          "result": 0.15625
+        },
+        {
+          "x": 2.4,
+          "expected": 0,
+          "result": 0
+        },
+        {
+          "x": 4.8,
+          "expected": 0,
+          "result": 0
+        }
+      ]
+    },
+    {
+      "line": 238,
+      "old": "smoothstep(2.2,.2,wp.y)",
+      "fixed": "(1.0 - smoothstep(.2,2.2,wp.y))",
+      "points": [
+        {
+          "x": -1.8,
+          "expected": 1,
+          "result": 1
+        },
+        {
+          "x": 0.2,
+          "expected": 1,
+          "result": 1
+        },
+        {
+          "x": 0.7,
+          "expected": 0.84375,
+          "result": 0.84375
+        },
+        {
+          "x": 1.2,
+          "expected": 0.5,
+          "result": 0.5
+        },
+        {
+          "x": 1.7,
+          "expected": 0.15625,
+          "result": 0.15625
+        },
+        {
+          "x": 2.2,
+          "expected": 0,
+          "result": 0
+        },
+        {
+          "x": 4.2,
+          "expected": 0,
+          "result": 0
+        }
+      ]
+    },
+    {
+      "line": 336,
+      "old": "smoothstep(.34,.18,length(f))",
+      "fixed": "(1.0 - smoothstep(.18,.34,length(f)))",
+      "points": [
+        {
+          "x": 0.019999999999999962,
+          "expected": 1,
+          "result": 1
+        },
+        {
+          "x": 0.18,
+          "expected": 1,
+          "result": 1
+        },
+        {
+          "x": 0.22,
+          "expected": 0.84375,
+          "result": 0.84375
+        },
+        {
+          "x": 0.26,
+          "expected": 0.5,
+          "result": 0.5
+        },
+        {
+          "x": 0.30000000000000004,
+          "expected": 0.15625,
+          "result": 0.15624999999999978
+        },
+        {
+          "x": 0.34,
+          "expected": 0,
+          "result": 0
+        },
+        {
+          "x": 0.5,
+          "expected": 0,
+          "result": 0
+        }
+      ]
+    },
+    {
+      "line": 850,
+      "old": "smoothstep(.55,0.,length(fract(q)-.5))",
+      "fixed": "(1.0 - smoothstep(0.,.55,length(fract(q)-.5)))",
+      "points": [
+        {
+          "x": -0.55,
+          "expected": 1,
+          "result": 1
+        },
+        {
+          "x": 0,
+          "expected": 1,
+          "result": 1
+        },
+        {
+          "x": 0.1375,
+          "expected": 0.84375,
+          "result": 0.84375
+        },
+        {
+          "x": 0.275,
+          "expected": 0.5,
+          "result": 0.5
+        },
+        {
+          "x": 0.41250000000000003,
+          "expected": 0.15625,
+          "result": 0.15625
+        },
+        {
+          "x": 0.55,
+          "expected": 0,
+          "result": 0
+        },
+        {
+          "x": 1.1,
+          "expected": 0,
+          "result": 0
+        }
+      ]
+    }
+  ],
+  "orderedCases": 35,
+  "sweepCases": 6405,
+  "maxErr": 4.440892098500626e-16
+}
