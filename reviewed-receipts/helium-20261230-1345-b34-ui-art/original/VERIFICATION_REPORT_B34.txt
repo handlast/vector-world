@@ -1,0 +1,69 @@
+VECTOR WORLD - BATCH 34 VERIFICATION REPORT (P0/P1 UI/STYLE & REVISE PACK)
+Generated: 2026-12-29T21:30-08:00 (PT)
+
+1. SCOPE & SOURCE ANCHORS
+- handlast/agent-briefs main: 4d0104868626d9a7b7a2195bfe1c92af1ce6187a
+  - d02d4c0: Four-batch QA findings (H1/H3 yaw=0.43 volume inflation, H10 gap fill, H11 meta/baseY loss, H12 role/usage coupling & yaw sign)
+  - 965e99a / 59a065a: CREATIVE-SAVE-1 (6419907613e2f81000c983add5cc6e52c00d6728) set as verified playable candidate
+  - 4d01048: UI-01~04 & H7/H8 promoted to P0 gates; branch proliferation frozen
+- handlast/vector-world main (untouched): c24d267347167d932f0bc8b84139ff7ddfd53852
+- handlast/vector-world archive/verified-tools: 8707746306ec5c0b3183701f96d2df2f6ba74e7e
+- Excluded/paused tasks untouched: VW-088, VW-100-103, VW-039, VW-017/031/032/037/053/059
+- Zero git push, zero new branches, zero edits to main / app.mjs / index.html.
+- Additive standalone modules only under tools/creative_corner_b34/.
+
+2. GIT BASE, TARGET & REPLAY ROUNDTRIP
+- BASE_COMMIT:   c24d267347167d932f0bc8b84139ff7ddfd53852
+- BASE_TREE:     031f1e56c44b5c59385326641c1f3e8a7841e388
+- TARGET_COMMIT: 92fa3feced9fa8d4064b2c30550f04a2c5683237
+- TARGET_TREE:   95db4b5e7836125ad1704d468743c5dc236e89dd
+- REPLAY_TREE:   95db4b5e7836125ad1704d468743c5dc236e89dd (TREE_MATCH=OK)
+- REVERSE_TREE:  031f1e56c44b5c59385326641c1f3e8a7841e388 (ROUNDTRIP_INDEX_MATCH=OK)
+
+3. TEST VERIFICATION GATE (TIMINGS IN MS)
+- Runner: Node v18.20.4 (node --no-warnings --test)
+- Result: 120/120 PASS (0 fail, 0 skipped, 0 cancelled)
+- Per-patch coverage: 6 modules x (8 positive + 12 negative tests) = 120 tests
+- Suite duration_ms: 1177.543442 ms
+- Wall ELAPSED_MS:   1328.132 ms
+
+4. STANDALONE PATCH MANIFEST (6 PATCHES, 77890 BYTES TOTAL)
+1. 0001-UI-01-04-contextual-toolbar-layout-44px-and-single-c.patch
+   Size:   15579 bytes
+   SHA256: 37de1a70a0f2fc17602c4fe7c9aa5b84e149b77521709b7a02bcdcfe5fce680f
+   Scope:  tools/creative_corner_b34/ui_contextual_contract_v1.mjs, .test.mjs
+   Fixes:  P0 UI-01~04 (>=44px targets, desktop/430x900/360x740 non-overlap, click-through guard, single-commit drag handle)
+
+2. 0002-H7-H8-default-on-cel-shading-contract-safeSmoothstep.patch
+   Size:   11759 bytes
+   SHA256: a457b9ac17cf4e7b3203c644460956deb4d955c829c2f5358cb44def49bb67cf
+   Scope:  tools/creative_corner_b34/cel_shading_contract_v1.mjs, .test.mjs
+   Fixes:  P0 H7/H8 (default-on cel style with no user toggle, monotonic safeSmoothstep, 5-role restrained specular, 2x2 A/B/A matrix)
+
+3. 0003-H1-H3-REVISE-bevel-in-local-OBB-frame-before-yaw-eli.patch
+   Size:   17206 bytes
+   SHA256: ed3c9779b3867e40bc92b9044abea5405a050f1dce1da5ac0bb8d02c934b1492
+   Scope:  tools/creative_corner_b34/bevel_local_obb_v4.mjs, .test.mjs
+   Fixes:  P0/P1 H1/H3 (bevel in local OBB frame before yaw, eliminates +77.26% volume inflation at yaw=0.43, real 0.045219976 slat test, lockedEdges, Float32 aSem, 0 degenerates/non-manifold)
+
+4. 0004-H10-REVISE-clip-only-intersecting-subparts-for-doorw.patch
+   Size:   12355 bytes
+   SHA256: afc6f9574929830b61488e3e4ec95686be5820a0702926d141a9585e673b203c
+   Scope:  tools/creative_corner_b34/doorway_subpart_clip_v2.mjs, .test.mjs
+   Fixes:  P1 H10 (per-subpart local clipping preserves outside gaps, uvSeed, and glass groups; rejects x=3/50m/wrong-floor)
+
+5. 0005-H11-REVISE-read-real-wall-part.meta-dims-and-preserv.patch
+   Size:   11771 bytes
+   SHA256: 088bd8e1d77cb8347558d2c22ccaca8e5c517f44dba7062b01131d9f55af1e98
+   Scope:  tools/creative_corner_b34/roof_real_meta_port_v2.mjs, .test.mjs
+   Fixes:  P1 H11 (reads real wall part.meta dims & preserves baseY=0.18 in single ledger; 4-corner gap diagnostics; sloped roofs honestly WAIT_INPUT)
+
+6. 0006-H12-REVISE-decouple-material-role-from-usage-preserv.patch
+   Size:   9220 bytes
+   SHA256: 3bd7e6a1f606266e992245ce469d26b93695727524c002619209d853409d7282
+   Scope:  tools/creative_corner_b34/part_role_frame_guard_v2.mjs, .test.mjs
+   Fixes:  P1 H12 (decouples canonical material role from structural usage, accepts tile runningBond, preserves meta, fixes yaw=0.43 -> (0.908966, -0.416871))
+
+5. HONEST WAIT_INPUT & OUT-OF-SCOPE BOUNDARIES
+- All 6 modules are standalone additive modules under tools/creative_corner_b34/ (not yet wired into live 64199076 app.mjs / index.html / CITY_FS).
+- Real WebGL2/GPU rendering frames, dynamic shadow captures, 2x2 A/B/A screenshots, hardware GPU checks, sloped roof geometry, and human visual playtesting remain WAIT_INPUT.

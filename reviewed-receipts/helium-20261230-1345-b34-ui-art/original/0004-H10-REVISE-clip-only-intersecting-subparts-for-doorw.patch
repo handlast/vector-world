@@ -1,0 +1,306 @@
+From 4661e4e88449d0d0b0a2a3b9648932fd140cead7 Mon Sep 17 00:00:00 2001
+From: Vector World Bot <bot@vector-world.local>
+Date: Wed, 30 Dec 2026 05:30:03 +0000
+Subject: [PATCH 4/6] H10 REVISE: clip only intersecting subparts for doorway,
+ preserving outside gaps and glass
+
+---
+ .../doorway_subpart_clip_v2.mjs               | 151 ++++++++++++++++++
+ .../doorway_subpart_clip_v2.test.mjs          | 127 +++++++++++++++
+ 2 files changed, 278 insertions(+)
+ create mode 100644 tools/creative_corner_b34/doorway_subpart_clip_v2.mjs
+ create mode 100644 tools/creative_corner_b34/doorway_subpart_clip_v2.test.mjs
+
+diff --git a/tools/creative_corner_b34/doorway_subpart_clip_v2.mjs b/tools/creative_corner_b34/doorway_subpart_clip_v2.mjs
+new file mode 100644
+index 0000000..1231cdd
+--- /dev/null
++++ b/tools/creative_corner_b34/doorway_subpart_clip_v2.mjs
+@@ -0,0 +1,151 @@
++// H10 REVISE (d02d4c0): Per-subpart local doorway clipping.
++// Fixes the wood-slat wall gap-fill bug (168 tri -> 36 tri, filling 27 interior gaps outside opening).
++// Only clips subparts whose local X/Y/Z interval genuinely overlaps the doorway opening;
++// non-intersecting subparts (and all original gaps between slats + glass groups) pass through untouched.
++
++function isFiniteNum(v) {
++  return typeof v === 'number' && Number.isFinite(v);
++}
++
++/**
++ * Build a 14-slat wood wall (4m centered in [-2, 2], height 2.6m, 14*12 = 168 tris)
++ * with explicit inter-slat gaps so tests verify exact gap preservation.
++ */
++export function buildSampleWoodSlatWall({ slatCount = 14, width = 4, height = 2.6, thickness = 0.2 } = {}) {
++  const pitch = width / slatCount;
++  const slatW = pitch * 0.62;
++  const subparts = [];
++  for (let i = 0; i < slatCount; i++) {
++    const cx = -width / 2 + pitch * (i + 0.5);
++    subparts.push({
++      id: `slat_${i}`,
++      role: 'wood',
++      group: 'slat',
++      xMin: Number((cx - slatW / 2).toFixed(6)),
++      xMax: Number((cx + slatW / 2).toFixed(6)),
++      yMin: 0,
++      yMax: height,
++      zMin: -thickness / 2,
++      zMax: thickness / 2,
++      triCount: 12,
++      uvSeed: i * 17 + 3,
++      hasGlass: false,
++    });
++  }
++  return {
++    id: 'wall_wood_4m',
++    hostId: 'host_main',
++    floorY: 0,
++    xMin: -width / 2,
++    xMax: width / 2,
++    yMin: 0,
++    yMax: height,
++    zMin: -thickness / 2,
++    zMax: thickness / 2,
++    subparts,
++    gapCount: slatCount - 1,
++    totalTris: slatCount * 12,
++  };
++}
++
++/**
++ * Clip only subparts intersecting the doorway opening.
++ * Preserves every non-intersecting subpart verbatim (identity, uvSeed, glass flag, gap spacing).
++ */
++export function clipWallForDoorway(wall, doorway) {
++  if (!wall || !Array.isArray(wall.subparts) || wall.subparts.length === 0) {
++    return { ok: false, error: 'INVALID_WALL' };
++  }
++  if (!doorway || ![doorway.cx, doorway.width, doorway.yMin, doorway.yMax].every(isFiniteNum)) {
++    return { ok: false, error: 'INVALID_DOORWAY' };
++  }
++  if (doorway.width <= 0 || doorway.yMax <= doorway.yMin) {
++    return { ok: false, error: 'DEGENERATE_DOORWAY' };
++  }
++  if (doorway.hostId !== undefined && doorway.hostId !== wall.hostId) {
++    return { ok: false, error: 'HOST_MISMATCH' };
++  }
++  if (doorway.floorY !== undefined && Math.abs(doorway.floorY - wall.floorY) > 1e-4) {
++    return { ok: false, error: 'FLOOR_MISMATCH' };
++  }
++
++  const dxMin = doorway.cx - doorway.width / 2;
++  const dxMax = doorway.cx + doorway.width / 2;
++  const dyMin = doorway.yMin;
++  const dyMax = doorway.yMax;
++
++  // Reject doorway completely outside wall X/Y bounds (e.g. x=3 on [-2, 2] wall or 50m away)
++  if (dxMax <= wall.xMin + 1e-6 || dxMin >= wall.xMax - 1e-6 || dyMax <= wall.yMin + 1e-6 || dyMin >= wall.yMax - 1e-6) {
++    return { ok: false, error: 'NO_WALL_INTERSECTION' };
++  }
++
++  const outSubparts = [];
++  const untouchedIds = [];
++  const modifiedIds = [];
++  const removedIds = [];
++
++  for (const sp of wall.subparts) {
++    const overlapX = sp.xMax > dxMin + 1e-6 && sp.xMin < dxMax - 1e-6;
++    const overlapY = sp.yMax > dyMin + 1e-6 && sp.yMin < dyMax - 1e-6;
++    if (!overlapX || !overlapY) {
++      // Pass through verbatim — zero gap filling!
++      outSubparts.push({ ...sp });
++      untouchedIds.push(sp.id);
++      continue;
++    }
++
++    // Split intersecting subpart around the opening without merging with neighbors.
++    const pieces = [];
++    // Left remnant
++    if (sp.xMin < dxMin - 1e-4) {
++      pieces.push({ ...sp, id: `${sp.id}:L`, xMax: dxMin, triCount: 12, derivedFrom: sp.id });
++    }
++    // Right remnant
++    if (sp.xMax > dxMax + 1e-4) {
++      pieces.push({ ...sp, id: `${sp.id}:R`, xMin: dxMax, triCount: 12, derivedFrom: sp.id });
++    }
++    // Lintel (above doorway) across overlapping X span
++    const oxMin = Math.max(sp.xMin, dxMin);
++    const oxMax = Math.min(sp.xMax, dxMax);
++    if (sp.yMax > dyMax + 1e-4 && oxMax - oxMin > 1e-4) {
++      pieces.push({ ...sp, id: `${sp.id}:T`, xMin: oxMin, xMax: oxMax, yMin: dyMax, triCount: 12, derivedFrom: sp.id });
++    }
++    // Sill (below doorway) if raised window/opening
++    if (sp.yMin < dyMin - 1e-4 && oxMax - oxMin > 1e-4) {
++      pieces.push({ ...sp, id: `${sp.id}:B`, xMin: oxMin, xMax: oxMax, yMax: dyMin, triCount: 12, derivedFrom: sp.id });
++    }
++
++    if (pieces.length === 0) {
++      removedIds.push(sp.id);
++    } else {
++      modifiedIds.push(sp.id);
++      for (const pc of pieces) outSubparts.push(pc);
++    }
++  }
++
++  // Count preserved interior gaps between adjacent non-overlapping X intervals outside opening
++  const sorted = [...outSubparts].sort((a, b) => a.xMin - b.xMin);
++  let preservedOutsideGaps = 0;
++  for (let i = 0; i + 1 < sorted.length; i++) {
++    const gapStart = sorted[i].xMax;
++    const gapEnd = sorted[i + 1].xMin;
++    if (gapEnd - gapStart > 1e-3) {
++      const midX = (gapStart + gapEnd) / 2;
++      if (midX < dxMin || midX > dxMax) preservedOutsideGaps++;
++    }
++  }
++
++  return {
++    ok: true,
++    wallId: wall.id,
++    hostId: wall.hostId,
++    opening: { xMin: dxMin, xMax: dxMax, yMin: dyMin, yMax: dyMax },
++    subparts: outSubparts,
++    untouchedIds,
++    modifiedIds,
++    removedIds,
++    preservedOutsideGaps,
++    totalTris: outSubparts.reduce((acc, s) => acc + s.triCount, 0),
++    replacedWholeWall: false,
++  };
++}
+diff --git a/tools/creative_corner_b34/doorway_subpart_clip_v2.test.mjs b/tools/creative_corner_b34/doorway_subpart_clip_v2.test.mjs
+new file mode 100644
+index 0000000..be88df2
+--- /dev/null
++++ b/tools/creative_corner_b34/doorway_subpart_clip_v2.test.mjs
+@@ -0,0 +1,127 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import { buildSampleWoodSlatWall, clipWallForDoorway } from './doorway_subpart_clip_v2.mjs';
++
++// 8 positive tests
++test('pos1: sample 4m wood wall starts with 14 slats and 168 tris', () => {
++  const w = buildSampleWoodSlatWall();
++  assert.equal(w.subparts.length, 14);
++  assert.equal(w.totalTris, 168);
++  assert.equal(w.gapCount, 13);
++});
++
++test('pos2: doorway at x=-1 clips only intersecting slats and preserves outside gaps', () => {
++  const w = buildSampleWoodSlatWall();
++  const r = clipWallForDoorway(w, { cx: -1, width: 0.9, yMin: 0, yMax: 2.1, hostId: 'host_main', floorY: 0 });
++  assert.equal(r.ok, true);
++  assert.equal(r.replacedWholeWall, false);
++  assert.ok(r.untouchedIds.length >= 9);
++  assert.ok(r.modifiedIds.length >= 2);
++  assert.ok(r.preservedOutsideGaps >= 8);
++  assert.ok(r.totalTris > 100);
++});
++
++test('pos3: untouched subparts preserve exact uvSeed and role identity', () => {
++  const w = buildSampleWoodSlatWall();
++  const r = clipWallForDoorway(w, { cx: -1, width: 0.9, yMin: 0, yMax: 2.1 });
++  for (const id of r.untouchedIds) {
++    const orig = w.subparts.find((s) => s.id === id);
++    const out = r.subparts.find((s) => s.id === id);
++    assert.deepEqual(out, orig);
++  }
++});
++
++test('pos4: raised window opening creates both lintel (:T) and sill (:B) pieces', () => {
++  const w = buildSampleWoodSlatWall();
++  const r = clipWallForDoorway(w, { cx: 0, width: 0.6, yMin: 0.9, yMax: 1.8 });
++  assert.equal(r.ok, true);
++  assert.ok(r.subparts.some((s) => s.id.endsWith(':T')));
++  assert.ok(r.subparts.some((s) => s.id.endsWith(':B')));
++});
++
++test('pos5: glass subpart outside doorway stays completely untouched', () => {
++  const w = buildSampleWoodSlatWall();
++  w.subparts[0].hasGlass = true;
++  w.subparts[0].group = 'glass';
++  const r = clipWallForDoorway(w, { cx: 1.0, width: 0.8, yMin: 0, yMax: 2.1 });
++  assert.equal(r.ok, true);
++  const g = r.subparts.find((s) => s.id === 'slat_0');
++  assert.equal(g.hasGlass, true);
++  assert.equal(g.group, 'glass');
++});
++
++test('pos6: clipped pieces carry derivedFrom provenance to original subpart id', () => {
++  const w = buildSampleWoodSlatWall();
++  const r = clipWallForDoorway(w, { cx: -1, width: 0.9, yMin: 0, yMax: 2.1 });
++  const derived = r.subparts.filter((s) => s.derivedFrom);
++  assert.ok(derived.length > 0);
++  for (const d of derived) {
++    assert.ok(w.subparts.some((orig) => orig.id === d.derivedFrom));
++  }
++});
++
++test('pos7: two non-overlapping doorways can be clipped sequentially preserving middle gaps', () => {
++  const w = buildSampleWoodSlatWall();
++  const r1 = clipWallForDoorway(w, { cx: -1.1, width: 0.6, yMin: 0, yMax: 2.0 });
++  assert.equal(r1.ok, true);
++  const w2 = { ...w, subparts: r1.subparts };
++  const r2 = clipWallForDoorway(w2, { cx: 1.1, width: 0.6, yMin: 0, yMax: 2.0 });
++  assert.equal(r2.ok, true);
++  assert.ok(r2.untouchedIds.length >= 4);
++});
++
++test('pos8: doorway spanning full wall height leaves zero lintel piece on full-overlap slat', () => {
++  const w = buildSampleWoodSlatWall();
++  const sp = w.subparts[7];
++  const r = clipWallForDoorway(w, { cx: (sp.xMin + sp.xMax) / 2, width: (sp.xMax - sp.xMin) + 0.02, yMin: 0, yMax: 2.6 });
++  assert.equal(r.ok, true);
++  assert.ok(r.removedIds.includes(sp.id));
++});
++
++// 12 negative tests
++test('neg1: rejects doorway at x=3 outside [-2, 2] wall', () => {
++  const w = buildSampleWoodSlatWall();
++  assert.equal(clipWallForDoorway(w, { cx: 3, width: 0.9, yMin: 0, yMax: 2.1 }).error, 'NO_WALL_INTERSECTION');
++});
++test('neg2: rejects doorway 50m away', () => {
++  const w = buildSampleWoodSlatWall();
++  assert.equal(clipWallForDoorway(w, { cx: 50, width: 1, yMin: 0, yMax: 2 }).error, 'NO_WALL_INTERSECTION');
++});
++test('neg3: rejects doorway above wall ceiling', () => {
++  const w = buildSampleWoodSlatWall();
++  assert.equal(clipWallForDoorway(w, { cx: 0, width: 1, yMin: 3.0, yMax: 5.0 }).error, 'NO_WALL_INTERSECTION');
++});
++test('neg4: rejects mismatched hostId', () => {
++  const w = buildSampleWoodSlatWall();
++  assert.equal(clipWallForDoorway(w, { cx: 0, width: 1, yMin: 0, yMax: 2, hostId: 'other_host' }).error, 'HOST_MISMATCH');
++});
++test('neg5: rejects mismatched floorY', () => {
++  const w = buildSampleWoodSlatWall();
++  assert.equal(clipWallForDoorway(w, { cx: 0, width: 1, yMin: 0, yMax: 2, floorY: 3.0 }).error, 'FLOOR_MISMATCH');
++});
++test('neg6: rejects zero width doorway', () => {
++  const w = buildSampleWoodSlatWall();
++  assert.equal(clipWallForDoorway(w, { cx: 0, width: 0, yMin: 0, yMax: 2 }).error, 'DEGENERATE_DOORWAY');
++});
++test('neg7: rejects inverted yMin >= yMax', () => {
++  const w = buildSampleWoodSlatWall();
++  assert.equal(clipWallForDoorway(w, { cx: 0, width: 1, yMin: 2, yMax: 1 }).error, 'DEGENERATE_DOORWAY');
++});
++test('neg8: rejects NaN doorway cx', () => {
++  const w = buildSampleWoodSlatWall();
++  assert.equal(clipWallForDoorway(w, { cx: NaN, width: 1, yMin: 0, yMax: 2 }).error, 'INVALID_DOORWAY');
++});
++test('neg9: rejects null wall', () => {
++  assert.equal(clipWallForDoorway(null, { cx: 0, width: 1, yMin: 0, yMax: 2 }).error, 'INVALID_WALL');
++});
++test('neg10: rejects empty subparts array', () => {
++  assert.equal(clipWallForDoorway({ id: 'w', subparts: [] }, { cx: 0, width: 1, yMin: 0, yMax: 2 }).error, 'INVALID_WALL');
++});
++test('neg11: rejects null doorway', () => {
++  const w = buildSampleWoodSlatWall();
++  assert.equal(clipWallForDoorway(w, null).error, 'INVALID_DOORWAY');
++});
++test('neg12: rejects Infinity width doorway', () => {
++  const w = buildSampleWoodSlatWall();
++  assert.equal(clipWallForDoorway(w, { cx: 0, width: Infinity, yMin: 0, yMax: 2 }).error, 'INVALID_DOORWAY');
++});
+-- 
+2.39.5
+

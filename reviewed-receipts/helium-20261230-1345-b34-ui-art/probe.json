@@ -1,0 +1,260 @@
+{
+  "UI": {
+    "realPartMeta": {
+      "yawRad": 0.43,
+      "widthM": 4,
+      "depthM": 0.2,
+      "height": 2.4,
+      "baseY": 0.18,
+      "origin": [
+        0,
+        2
+      ],
+      "construction": "slats"
+    },
+    "hand": [
+      {
+        "axis": "length",
+        "ok": false,
+        "error": "MISSING_INITIAL_VALUE"
+      },
+      {
+        "axis": "width",
+        "ok": false,
+        "error": "MISSING_INITIAL_VALUE"
+      },
+      {
+        "axis": "height",
+        "move": {
+          "ok": true,
+          "previewValue": 2.6,
+          "committed": false
+        },
+        "up": {
+          "ok": false,
+          "error": "MISSING_LEDGER"
+        }
+      },
+      {
+        "axis": "thickness",
+        "ok": false,
+        "error": "MISSING_INITIAL_VALUE"
+      },
+      {
+        "axis": "yaw",
+        "move": {
+          "ok": true,
+          "previewValue": 0.63,
+          "committed": false
+        },
+        "up": {
+          "ok": false,
+          "error": "MISSING_LEDGER"
+        }
+      }
+    ],
+    "revision": 1,
+    "lots": {
+      "ok": true,
+      "top": -20,
+      "withinBudget": false
+    },
+    "inactive": {
+      "ok": true,
+      "rects": [
+        {
+          "id": "delete",
+          "category": "general",
+          "x": 124,
+          "y": 688,
+          "width": 112,
+          "height": 44
+        }
+      ],
+      "folded": [
+        "delete"
+      ],
+      "barRect": {
+        "x": 0,
+        "y": 680,
+        "width": 360,
+        "height": 60
+      },
+      "barHeightRatio": 0.0811,
+      "withinBudget": true
+    }
+  },
+  "art": {
+    "roughLow": {
+      "ok": true,
+      "role": "wood",
+      "timeOfDay": "day",
+      "celFactor": 0.7,
+      "tintJitter": -0.024909,
+      "rgb": [
+        0.834678,
+        0.811276,
+        0.783973
+      ]
+    },
+    "roughHigh": {
+      "ok": true,
+      "role": "wood",
+      "timeOfDay": "day",
+      "celFactor": 0.7,
+      "tintJitter": -0.024909,
+      "rgb": [
+        0.834678,
+        0.811276,
+        0.783973
+      ]
+    },
+    "night": {
+      "ok": false,
+      "error": "INVALID_TIME_OF_DAY"
+    },
+    "hugeSmooth": {
+      "ok": true,
+      "value": null
+    },
+    "fakeMatrix": {
+      "ok": true,
+      "cameraId": "fake",
+      "cellCount": 4,
+      "defaultStyle": "cel-hand-painted"
+    }
+  },
+  "H1": {
+    "actualDims": [
+      0.14000000000000012,
+      2.4,
+      0.2
+    ],
+    "actualChild": "probe/wood/derived/panel/r0c0/whole",
+    "actualParentTri": 168,
+    "positive": {
+      "ok": true,
+      "triCount": 28,
+      "volume": 0.067159682,
+      "original": 0.0672,
+      "hasUV": false,
+      "hasColor": false,
+      "faceSources": [
+        "px",
+        "nx",
+        "py",
+        "ny",
+        "pz",
+        "nz",
+        "chamfer:top-front",
+        "chamfer:top-back",
+        "chamfer:bottom-front",
+        "chamfer:bottom-back"
+      ]
+    },
+    "zero": {
+      "ok": true,
+      "triCount": 12,
+      "hasUV": false,
+      "hasColor": false
+    }
+  },
+  "H10": {
+    "actualClip": {
+      "ok": true,
+      "modified": 0,
+      "untouched": 14,
+      "totalTris": null
+    },
+    "actualChildKeys": [
+      "id",
+      "role",
+      "color",
+      "poly",
+      "z",
+      "origin",
+      "yaw",
+      "lod",
+      "seedVal",
+      "meta"
+    ],
+    "offZ50": {
+      "ok": true,
+      "modified": 4
+    }
+  },
+  "H11": {
+    "roof": {
+      "ok": false,
+      "error": "NON_FINITE_WALL_GEOMETRY"
+    },
+    "rport": {
+      "ok": false,
+      "error": "INVALID_SINGLE_LEDGER"
+    }
+  },
+  "H12": {
+    "roles": [
+      {
+        "role": "wood",
+        "actualFamily": "slats",
+        "reported": "default",
+        "ok": true,
+        "metaPreserved": true,
+        "hasPoly": false,
+        "hasColor": false,
+        "hasDepth": false,
+        "usage": "panel"
+      },
+      {
+        "role": "tile",
+        "actualFamily": "runningBond",
+        "reported": "default",
+        "ok": true,
+        "metaPreserved": true,
+        "hasPoly": false,
+        "hasColor": false,
+        "hasDepth": false,
+        "usage": "panel"
+      },
+      {
+        "role": "concrete",
+        "actualFamily": "precast",
+        "reported": "default",
+        "ok": true,
+        "metaPreserved": true,
+        "hasPoly": false,
+        "hasColor": false,
+        "hasDepth": false,
+        "usage": "panel"
+      },
+      {
+        "role": "metal",
+        "actualFamily": "openFrame",
+        "reported": "default",
+        "ok": true,
+        "metaPreserved": true,
+        "hasPoly": false,
+        "hasColor": false,
+        "hasDepth": false,
+        "usage": "panel"
+      },
+      {
+        "role": "glass",
+        "actualFamily": "glazedFrame",
+        "reported": "default",
+        "ok": true,
+        "metaPreserved": true,
+        "hasPoly": false,
+        "hasColor": false,
+        "hasDepth": false,
+        "usage": "panel"
+      }
+    ],
+    "yaw": {
+      "ok": true,
+      "x": 0.908966,
+      "z": -0.416871
+    }
+  }
+}

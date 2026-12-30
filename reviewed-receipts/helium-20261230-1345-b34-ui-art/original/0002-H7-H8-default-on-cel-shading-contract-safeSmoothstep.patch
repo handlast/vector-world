@@ -1,0 +1,252 @@
+From c1f16551e6f24545d2820bce6030fa0a70c7506b Mon Sep 17 00:00:00 2001
+From: Vector World Bot <bot@vector-world.local>
+Date: Wed, 30 Dec 2026 05:29:25 +0000
+Subject: [PATCH 2/6] H7/H8: default-on cel-shading contract, safeSmoothstep,
+ and 2x2 A/B/A matrix guard
+
+---
+ .../cel_shading_contract_v1.mjs               | 111 +++++++++++++++++
+ .../cel_shading_contract_v1.test.mjs          | 113 ++++++++++++++++++
+ 2 files changed, 224 insertions(+)
+ create mode 100644 tools/creative_corner_b34/cel_shading_contract_v1.mjs
+ create mode 100644 tools/creative_corner_b34/cel_shading_contract_v1.test.mjs
+
+diff --git a/tools/creative_corner_b34/cel_shading_contract_v1.mjs b/tools/creative_corner_b34/cel_shading_contract_v1.mjs
+new file mode 100644
+index 0000000..8b10426
+--- /dev/null
++++ b/tools/creative_corner_b34/cel_shading_contract_v1.mjs
+@@ -0,0 +1,111 @@
++// H7/H8: Default-on hand-painted cel-shading contract (monotonic safeSmoothstep,
++// warm-day/cool-shadow stepped radiance, canonical 5-role restrained specular, 2x2 A/B/A).
++
++export const CANONICAL_ROLES = Object.freeze(['wood', 'tile', 'concrete', 'metal', 'glass']);
++
++export const DEFAULT_CEL_STYLE = Object.freeze({
++  enabledByDefault: true,
++  exposeUserToggle: false,
++  sunTintLinear: Object.freeze([1.0, 0.94, 0.84]),
++  shadowTintLinear: Object.freeze([0.52, 0.58, 0.72]),
++  steps: Object.freeze([0.28, 0.72]),
++  roleMaterialBounds: Object.freeze({
++    wood: Object.freeze({ maxRoughness: 0.95, minRoughness: 0.62, maxSpecular: 0.14, maxTintDelta: 0.08 }),
++    tile: Object.freeze({ maxRoughness: 0.92, minRoughness: 0.58, maxSpecular: 0.18, maxTintDelta: 0.10 }),
++    concrete: Object.freeze({ maxRoughness: 0.98, minRoughness: 0.75, maxSpecular: 0.08, maxTintDelta: 0.06 }),
++    metal: Object.freeze({ maxRoughness: 0.60, minRoughness: 0.25, maxSpecular: 0.55, maxTintDelta: 0.05 }),
++    glass: Object.freeze({ maxRoughness: 0.22, minRoughness: 0.04, maxSpecular: 0.65, maxTintDelta: 0.03 }),
++  }),
++});
++
++/**
++ * GLSL ES 3.00 §8.3-safe smoothstep (rejects inverted edge0 >= edge1).
++ */
++export function safeSmoothstep(edge0, edge1, x) {
++  if (![edge0, edge1, x].every((v) => typeof v === 'number' && Number.isFinite(v))) {
++    return { ok: false, error: 'NON_FINITE_INPUT' };
++  }
++  if (edge0 >= edge1) {
++    return { ok: false, error: 'INVERTED_SMOOTHSTEP_EDGES' };
++  }
++  const t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0)));
++  return { ok: true, value: t * t * (3 - 2 * t) };
++}
++
++/**
++ * Deterministic descending smoothstep (explicitly ordered low < high, inverted output).
++ */
++export function descendingSmoothstep(low, high, x) {
++  const s = safeSmoothstep(low, high, x);
++  if (!s.ok) return s;
++  return { ok: true, value: 1 - s.value };
++}
++
++function hashSeed(seed) {
++  let h = (seed | 0) ^ 0x9e3779b9;
++  h = Math.imul(h ^ (h >>> 16), 0x85ebca6b);
++  h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35);
++  return ((h ^ (h >>> 16)) >>> 0) / 4294967295;
++}
++
++/**
++ * Evaluate warm-sun / cool-shadow stepped cel radiance for a canonical role & seed.
++ */
++export function evalCelSurface({ role, ndl, roughness, specular, partSeed, timeOfDay = 'day' } = {}) {
++  if (!CANONICAL_ROLES.includes(role)) return { ok: false, error: 'UNKNOWN_ROLE' };
++  if (![ndl, roughness, specular].every((v) => typeof v === 'number' && Number.isFinite(v))) {
++    return { ok: false, error: 'NON_FINITE_LIGHT_PARAM' };
++  }
++  if (typeof partSeed !== 'number' || !Number.isInteger(partSeed) || partSeed < 0) {
++    return { ok: false, error: 'INVALID_PART_SEED' };
++  }
++  if (timeOfDay !== 'day' && timeOfDay !== 'dusk') {
++    return { ok: false, error: 'INVALID_TIME_OF_DAY' };
++  }
++  const bounds = DEFAULT_CEL_STYLE.roleMaterialBounds[role];
++  if (roughness < bounds.minRoughness || roughness > bounds.maxRoughness) {
++    return { ok: false, error: 'ROUGHNESS_OUT_OF_STYLE_BOUNDS' };
++  }
++  if (specular < 0 || specular > bounds.maxSpecular) {
++    return { ok: false, error: 'SPECULAR_TOO_PLASTIC' };
++  }
++
++  const clampedNdl = Math.max(0, Math.min(1, ndl));
++  const band1 = safeSmoothstep(0.22, 0.34, clampedNdl).value;
++  const band2 = safeSmoothstep(0.66, 0.78, clampedNdl).value;
++  const celFactor = 0.25 + 0.45 * band1 + 0.30 * band2;
++  const sun = timeOfDay === 'day' ? DEFAULT_CEL_STYLE.sunTintLinear : [1.0, 0.74, 0.56];
++  const shadow = timeOfDay === 'day' ? DEFAULT_CEL_STYLE.shadowTintLinear : [0.32, 0.38, 0.58];
++  const tintJitter = (hashSeed(partSeed) * 2 - 1) * bounds.maxTintDelta;
++
++  const rgb = [0, 1, 2].map((i) => {
++    const lit = shadow[i] + (sun[i] - shadow[i]) * celFactor;
++    return Number(Math.max(0, Math.min(1.5, lit * (1 + tintJitter))).toFixed(6));
++  });
++  return { ok: true, role, timeOfDay, celFactor: Number(celFactor.toFixed(6)), tintJitter: Number(tintJitter.toFixed(6)), rgb };
++}
++
++/**
++ * Validate 2x2 A/B/A ablation matrix descriptor (old/new geom x old/new light).
++ */
++export function validateCelAblationMatrix(matrix) {
++  if (!matrix || typeof matrix !== 'object') return { ok: false, error: 'INVALID_MATRIX' };
++  if (matrix.userToggleExposed === true) return { ok: false, error: 'USER_TOGGLE_FORBIDDEN' };
++  const required = ['oldGeomOldLight', 'oldGeomNewLight', 'newGeomOldLight', 'newGeomNewLight'];
++  for (const k of required) {
++    if (!matrix[k] || typeof matrix[k].cameraId !== 'string' || !matrix[k].cameraId) {
++      return { ok: false, error: `MISSING_CELL_${k}` };
++    }
++  }
++  const cam = matrix.oldGeomOldLight.cameraId;
++  if (!required.every((k) => matrix[k].cameraId === cam)) {
++    return { ok: false, error: 'CAMERA_MISMATCH_ACROSS_CELLS' };
++  }
++  if (!Array.isArray(matrix.distances) || !['near', 'mid', 'far'].every((d) => matrix.distances.includes(d))) {
++    return { ok: false, error: 'MISSING_DISTANCE_TIERS' };
++  }
++  if (!Array.isArray(matrix.timesOfDay) || !['day', 'dusk'].every((t) => matrix.timesOfDay.includes(t))) {
++    return { ok: false, error: 'MISSING_TIME_OF_DAY_TIERS' };
++  }
++  return { ok: true, cameraId: cam, cellCount: 4, defaultStyle: 'cel-hand-painted' };
++}
+diff --git a/tools/creative_corner_b34/cel_shading_contract_v1.test.mjs b/tools/creative_corner_b34/cel_shading_contract_v1.test.mjs
+new file mode 100644
+index 0000000..e1b08bd
+--- /dev/null
++++ b/tools/creative_corner_b34/cel_shading_contract_v1.test.mjs
+@@ -0,0 +1,113 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import {
++  DEFAULT_CEL_STYLE,
++  safeSmoothstep,
++  descendingSmoothstep,
++  evalCelSurface,
++  validateCelAblationMatrix,
++} from './cel_shading_contract_v1.mjs';
++
++// 8 positive tests
++test('pos1: default style enables cel-shading without exposing toggle', () => {
++  assert.equal(DEFAULT_CEL_STYLE.enabledByDefault, true);
++  assert.equal(DEFAULT_CEL_STYLE.exposeUserToggle, false);
++});
++test('pos2: safeSmoothstep is monotonic and clamped at boundaries', () => {
++  assert.equal(safeSmoothstep(0.2, 0.8, 0.0).value, 0);
++  assert.ok(Math.abs(safeSmoothstep(0.2, 0.8, 0.5).value - 0.5) < 1e-12);
++  assert.equal(safeSmoothstep(0.2, 0.8, 1.0).value, 1);
++});
++test('pos3: descendingSmoothstep gives exact complement of ascending', () => {
++  const a = safeSmoothstep(0.1, 0.9, 0.3).value;
++  const d = descendingSmoothstep(0.1, 0.9, 0.3).value;
++  assert.ok(Math.abs((a + d) - 1) < 1e-12);
++});
++test('pos4: evalCelSurface produces warm day sun > cool shadow for wood', () => {
++  const lit = evalCelSurface({ role: 'wood', ndl: 0.95, roughness: 0.78, specular: 0.08, partSeed: 13, timeOfDay: 'day' });
++  const shd = evalCelSurface({ role: 'wood', ndl: 0.05, roughness: 0.78, specular: 0.08, partSeed: 13, timeOfDay: 'day' });
++  assert.equal(lit.ok, true);
++  assert.ok(lit.rgb[0] > lit.rgb[2]);
++  assert.ok(shd.rgb[2] > shd.rgb[0]);
++});
++test('pos5: evalCelSurface is deterministic across calls for identical seed', () => {
++  const a = evalCelSurface({ role: 'tile', ndl: 0.6, roughness: 0.72, specular: 0.1, partSeed: 42 });
++  const b = evalCelSurface({ role: 'tile', ndl: 0.6, roughness: 0.72, specular: 0.1, partSeed: 42 });
++  assert.deepEqual(a, b);
++});
++test('pos6: evalCelSurface dusk shifts warm sun warmer and shadow cooler', () => {
++  const dusk = evalCelSurface({ role: 'concrete', ndl: 0.9, roughness: 0.85, specular: 0.04, partSeed: 7, timeOfDay: 'dusk' });
++  assert.equal(dusk.ok, true);
++  assert.ok(dusk.rgb[0] > dusk.rgb[1]);
++});
++test('pos7: glass allows crisp reflection within restrained bounds', () => {
++  const g = evalCelSurface({ role: 'glass', ndl: 0.8, roughness: 0.1, specular: 0.55, partSeed: 3 });
++  assert.equal(g.ok, true);
++});
++test('pos8: validateCelAblationMatrix accepts locked camera 2x2 matrix', () => {
++  const ok = validateCelAblationMatrix({
++    userToggleExposed: false,
++    oldGeomOldLight: { cameraId: 'cam_street_1' },
++    oldGeomNewLight: { cameraId: 'cam_street_1' },
++    newGeomOldLight: { cameraId: 'cam_street_1' },
++    newGeomNewLight: { cameraId: 'cam_street_1' },
++    distances: ['near', 'mid', 'far'],
++    timesOfDay: ['day', 'dusk'],
++  });
++  assert.equal(ok.ok, true);
++  assert.equal(ok.cellCount, 4);
++});
++
++// 12 negative tests
++test('neg1: rejects inverted smoothstep edges', () => {
++  assert.equal(safeSmoothstep(0.8, 0.2, 0.5).error, 'INVERTED_SMOOTHSTEP_EDGES');
++});
++test('neg2: rejects equal smoothstep edges', () => {
++  assert.equal(safeSmoothstep(0.5, 0.5, 0.5).error, 'INVERTED_SMOOTHSTEP_EDGES');
++});
++test('neg3: rejects NaN in safeSmoothstep', () => {
++  assert.equal(safeSmoothstep(0, 1, NaN).error, 'NON_FINITE_INPUT');
++});
++test('neg4: rejects inverted descendingSmoothstep', () => {
++  assert.equal(descendingSmoothstep(1, 0, 0.5).error, 'INVERTED_SMOOTHSTEP_EDGES');
++});
++test('neg5: rejects unknown material role', () => {
++  assert.equal(evalCelSurface({ role: 'plastic', ndl: 0.5, roughness: 0.5, specular: 0.1, partSeed: 1 }).error, 'UNKNOWN_ROLE');
++});
++test('neg6: rejects plastic high specular on wood', () => {
++  assert.equal(evalCelSurface({ role: 'wood', ndl: 0.5, roughness: 0.78, specular: 0.9, partSeed: 1 }).error, 'SPECULAR_TOO_PLASTIC');
++});
++test('neg7: rejects overly glossy concrete', () => {
++  assert.equal(evalCelSurface({ role: 'concrete', ndl: 0.5, roughness: 0.2, specular: 0.04, partSeed: 1 }).error, 'ROUGHNESS_OUT_OF_STYLE_BOUNDS');
++});
++test('neg8: rejects invalid partSeed float', () => {
++  assert.equal(evalCelSurface({ role: 'wood', ndl: 0.5, roughness: 0.78, specular: 0.08, partSeed: 1.5 }).error, 'INVALID_PART_SEED');
++});
++test('neg9: rejects invalid timeOfDay', () => {
++  assert.equal(evalCelSurface({ role: 'wood', ndl: 0.5, roughness: 0.78, specular: 0.08, partSeed: 1, timeOfDay: 'midnight' }).error, 'INVALID_TIME_OF_DAY');
++});
++test('neg10: rejects exposed user toggle in ablation matrix', () => {
++  assert.equal(validateCelAblationMatrix({ userToggleExposed: true }).error, 'USER_TOGGLE_FORBIDDEN');
++});
++test('neg11: rejects camera mismatch across 2x2 cells', () => {
++  assert.equal(validateCelAblationMatrix({
++    userToggleExposed: false,
++    oldGeomOldLight: { cameraId: 'a' },
++    oldGeomNewLight: { cameraId: 'b' },
++    newGeomOldLight: { cameraId: 'a' },
++    newGeomNewLight: { cameraId: 'a' },
++    distances: ['near', 'mid', 'far'],
++    timesOfDay: ['day', 'dusk'],
++  }).error, 'CAMERA_MISMATCH_ACROSS_CELLS');
++});
++test('neg12: rejects missing distance tier in ablation matrix', () => {
++  assert.equal(validateCelAblationMatrix({
++    userToggleExposed: false,
++    oldGeomOldLight: { cameraId: 'a' },
++    oldGeomNewLight: { cameraId: 'a' },
++    newGeomOldLight: { cameraId: 'a' },
++    newGeomNewLight: { cameraId: 'a' },
++    distances: ['near', 'mid'],
++    timesOfDay: ['day', 'dusk'],
++  }).error, 'MISSING_DISTANCE_TIERS');
++});
+-- 
+2.39.5
+

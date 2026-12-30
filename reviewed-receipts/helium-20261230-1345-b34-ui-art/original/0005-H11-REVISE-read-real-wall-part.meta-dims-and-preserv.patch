@@ -1,0 +1,268 @@
+From 1276e9fe715e72e6e3e923bf449a4dd9519f9921 Mon Sep 17 00:00:00 2001
+From: Vector World Bot <bot@vector-world.local>
+Date: Wed, 30 Dec 2026 05:30:23 +0000
+Subject: [PATCH 5/6] H11 REVISE: read real wall part.meta dims and preserve
+ baseY=0.18 in single ledger
+
+---
+ .../roof_real_meta_port_v2.mjs                | 103 +++++++++++++
+ .../roof_real_meta_port_v2.test.mjs           | 137 ++++++++++++++++++
+ 2 files changed, 240 insertions(+)
+ create mode 100644 tools/creative_corner_b34/roof_real_meta_port_v2.mjs
+ create mode 100644 tools/creative_corner_b34/roof_real_meta_port_v2.test.mjs
+
+diff --git a/tools/creative_corner_b34/roof_real_meta_port_v2.mjs b/tools/creative_corner_b34/roof_real_meta_port_v2.mjs
+new file mode 100644
+index 0000000..7e04294
+--- /dev/null
++++ b/tools/creative_corner_b34/roof_real_meta_port_v2.mjs
+@@ -0,0 +1,103 @@
++// H11 REVISE (d02d4c0): Single-ledger roof attachment reading real wall part.meta dims
++// and preserving exact baseY (fixes NON_FINITE_WALL_GEOMETRY & baseY 0.18 -> 0 loss).
++
++function isFiniteNum(v) {
++  return typeof v === 'number' && Number.isFinite(v);
++}
++
++/**
++ * Extract real wall envelope strictly from part.meta (matching 6362b1f/64199076 schema).
++ * Never substitutes missing dims with invented defaults or zeroes baseY.
++ */
++export function extractWallEnvelopeFromMeta(part) {
++  if (!part || typeof part.id !== 'string' || !part.id.trim()) {
++    return { ok: false, error: 'INVALID_WALL_PART' };
++  }
++  const m = part.meta;
++  if (!m || typeof m !== 'object') {
++    return { ok: false, error: 'MISSING_WALL_META' };
++  }
++  const length = m.length ?? m.width;
++  const height = m.height;
++  const thickness = m.thickness ?? m.depth;
++  const baseY = m.baseY ?? (Array.isArray(part.origin) ? part.origin[1] : undefined);
++  if (![length, height, thickness, baseY].every(isFiniteNum)) {
++    return { ok: false, error: 'NON_FINITE_WALL_GEOMETRY' };
++  }
++  if (length <= 0 || height <= 0 || thickness <= 0) {
++    return { ok: false, error: 'NON_POSITIVE_WALL_DIMS' };
++  }
++  const originX = Array.isArray(part.origin) && isFiniteNum(part.origin[0]) ? part.origin[0] : (isFiniteNum(m.originX) ? m.originX : null);
++  const originZ = Array.isArray(part.origin) && isFiniteNum(part.origin[2]) ? part.origin[2] : (isFiniteNum(m.originZ) ? m.originZ : null);
++  if (originX === null || originZ === null) {
++    return { ok: false, error: 'MISSING_WALL_ORIGIN_XZ' };
++  }
++  return {
++    ok: true,
++    id: part.id,
++    version: part.version ?? 1,
++    origin: [originX, baseY, originZ],
++    baseY,
++    topY: Number((baseY + height).toFixed(6)),
++    length,
++    height,
++    thickness,
++    metaPreserved: { ...m },
++  };
++}
++
++/**
++ * Compute roof relation & 4-corner gap measurements directly against real wall envelopes.
++ * Rejects sloped roofs honestly as WAIT_INPUT:SLOPED_ROOF_UNSUPPORTED.
++ */
++export function attachRoofInSingleLedger(ledger, { roofId, roofType = 'flat', wallIds, overhang = 0.25, explicitGap = 0 } = {}) {
++  if (!ledger || typeof ledger.getPart !== 'function' || typeof ledger.updateRoofRelation !== 'function') {
++    return { ok: false, error: 'INVALID_SINGLE_LEDGER' };
++  }
++  if (typeof roofId !== 'string' || !roofId.trim()) return { ok: false, error: 'INVALID_ROOF_ID' };
++  if (roofType === 'sloped' || roofType === 'gable' || roofType === 'hip') {
++    return { ok: false, error: 'WAIT_INPUT:SLOPED_ROOF_UNSUPPORTED' };
++  }
++  if (roofType !== 'flat' && roofType !== 'L') {
++    return { ok: false, error: 'UNSUPPORTED_ROOF_TYPE' };
++  }
++  if (!Array.isArray(wallIds) || wallIds.length === 0) return { ok: false, error: 'EMPTY_WALL_IDS' };
++  if (typeof overhang !== 'number' || !Number.isFinite(overhang) || overhang < 0) {
++    return { ok: false, error: 'INVALID_OVERHANG' };
++  }
++  if (typeof explicitGap !== 'number' || !Number.isFinite(explicitGap) || explicitGap < 0) {
++    return { ok: false, error: 'INVALID_EXPLICIT_GAP' };
++  }
++
++  const envelopes = [];
++  for (const id of wallIds) {
++    const part = ledger.getPart(id);
++    const env = extractWallEnvelopeFromMeta(part);
++    if (!env.ok) return { ok: false, error: env.error, wallId: id };
++    envelopes.push(env);
++  }
++
++  const maxTopY = Math.max(...envelopes.map((e) => e.topY));
++  const roofBaseY = Number((maxTopY + explicitGap).toFixed(6));
++  const cornerGaps = envelopes.map((e) => ({
++    wallId: e.id,
++    wallVersion: e.version,
++    baseY: e.baseY,
++    topY: e.topY,
++    gap: Number((roofBaseY - e.topY).toFixed(6)),
++    intentional: explicitGap > 0 && Math.abs((roofBaseY - e.topY) - explicitGap) < 1e-6,
++  }));
++
++  const relation = {
++    roofId,
++    roofType,
++    attachedWallIds: envelopes.map((e) => e.id),
++    attachedVersions: envelopes.map((e) => ({ id: e.id, version: e.version })),
++    roofBaseY,
++    overhang,
++    explicitGap,
++    cornerGaps,
++  };
++  ledger.updateRoofRelation(relation);
++  return { ok: true, relation, singleLedger: true };
++}
+diff --git a/tools/creative_corner_b34/roof_real_meta_port_v2.test.mjs b/tools/creative_corner_b34/roof_real_meta_port_v2.test.mjs
+new file mode 100644
+index 0000000..541c396
+--- /dev/null
++++ b/tools/creative_corner_b34/roof_real_meta_port_v2.test.mjs
+@@ -0,0 +1,137 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import { extractWallEnvelopeFromMeta, attachRoofInSingleLedger } from './roof_real_meta_port_v2.mjs';
++
++function makeLedger(parts) {
++  const map = new Map(parts.map((p) => [p.id, structuredClone(p)]));
++  const relations = new Map();
++  return {
++    getPart: (id) => map.get(id) ?? null,
++    updateRoofRelation: (rel) => relations.set(rel.roofId, rel),
++    getRelation: (id) => relations.get(id) ?? null,
++    getWallCount: () => map.size,
++  };
++}
++
++const WALL_A = {
++  id: 'w_north',
++  version: 3,
++  origin: [0, 0.18, -2],
++  meta: { length: 4.0, height: 2.6, thickness: 0.24, baseY: 0.18, role: 'wood' },
++};
++const WALL_B = {
++  id: 'w_south',
++  version: 3,
++  origin: [0, 0.18, 2],
++  meta: { length: 4.0, height: 2.6, thickness: 0.24, baseY: 0.18, role: 'wood' },
++};
++
++// 8 positive tests
++test('pos1: extracts dims from real part.meta and preserves baseY=0.18', () => {
++  const env = extractWallEnvelopeFromMeta(WALL_A);
++  assert.equal(env.ok, true);
++  assert.equal(env.baseY, 0.18);
++  assert.equal(env.topY, 2.78);
++  assert.equal(env.length, 4.0);
++  assert.equal(env.metaPreserved.role, 'wood');
++});
++
++test('pos2: attachRoofInSingleLedger computes roofBaseY from real topY and keeps baseY=0.18', () => {
++  const ledger = makeLedger([WALL_A, WALL_B]);
++  const res = attachRoofInSingleLedger(ledger, { roofId: 'r1', roofType: 'flat', wallIds: ['w_north', 'w_south'] });
++  assert.equal(res.ok, true);
++  assert.equal(res.singleLedger, true);
++  assert.equal(res.relation.roofBaseY, 2.78);
++  assert.equal(res.relation.cornerGaps[0].baseY, 0.18);
++  assert.equal(res.relation.cornerGaps[0].gap, 0);
++});
++
++test('pos3: preserves intentional explicit gap across all attached walls', () => {
++  const ledger = makeLedger([WALL_A, WALL_B]);
++  const res = attachRoofInSingleLedger(ledger, { roofId: 'r2', roofType: 'flat', wallIds: ['w_north', 'w_south'], explicitGap: 0.12 });
++  assert.equal(res.ok, true);
++  assert.equal(res.relation.roofBaseY, 2.9);
++  assert.equal(res.relation.cornerGaps[0].intentional, true);
++});
++
++test('pos4: detects height mismatch gap cleanly when one wall is taller', () => {
++  const tall = structuredClone(WALL_B);
++  tall.meta.height = 3.0;
++  const ledger = makeLedger([WALL_A, tall]);
++  const res = attachRoofInSingleLedger(ledger, { roofId: 'r3', roofType: 'flat', wallIds: ['w_north', 'w_south'] });
++  assert.equal(res.ok, true);
++  assert.equal(res.relation.roofBaseY, 3.18);
++  assert.equal(res.relation.cornerGaps[0].gap, 0.4);
++  assert.equal(res.relation.cornerGaps[1].gap, 0);
++});
++
++test('pos5: supports orthogonal L roof type on real meta walls', () => {
++  const ledger = makeLedger([WALL_A, WALL_B]);
++  const res = attachRoofInSingleLedger(ledger, { roofId: 'rL', roofType: 'L', wallIds: ['w_north', 'w_south'], overhang: 0.35 });
++  assert.equal(res.ok, true);
++  assert.equal(res.relation.roofType, 'L');
++});
++
++test('pos6: preserves attachedVersions for FreeCAD-style provenance tracking', () => {
++  const ledger = makeLedger([WALL_A]);
++  const res = attachRoofInSingleLedger(ledger, { roofId: 'r4', roofType: 'flat', wallIds: ['w_north'] });
++  assert.equal(res.relation.attachedVersions[0].version, 3);
++});
++
++test('pos7: zero overhang is valid', () => {
++  const ledger = makeLedger([WALL_A]);
++  const res = attachRoofInSingleLedger(ledger, { roofId: 'r5', roofType: 'flat', wallIds: ['w_north'], overhang: 0 });
++  assert.equal(res.ok, true);
++  assert.equal(res.relation.overhang, 0);
++});
++
++test('pos8: does not mutate original wall records or drop meta', () => {
++  const ledger = makeLedger([WALL_A]);
++  attachRoofInSingleLedger(ledger, { roofId: 'r6', roofType: 'flat', wallIds: ['w_north'] });
++  assert.deepEqual(ledger.getPart('w_north').meta, WALL_A.meta);
++});
++
++// 12 negative tests
++test('neg1: rejects sloped roof honestly with WAIT_INPUT', () => {
++  const ledger = makeLedger([WALL_A]);
++  assert.equal(attachRoofInSingleLedger(ledger, { roofId: 'rs', roofType: 'sloped', wallIds: ['w_north'] }).error, 'WAIT_INPUT:SLOPED_ROOF_UNSUPPORTED');
++});
++test('neg2: rejects gable roof honestly with WAIT_INPUT', () => {
++  const ledger = makeLedger([WALL_A]);
++  assert.equal(attachRoofInSingleLedger(ledger, { roofId: 'rg', roofType: 'gable', wallIds: ['w_north'] }).error, 'WAIT_INPUT:SLOPED_ROOF_UNSUPPORTED');
++});
++test('neg3: rejects wall missing meta object', () => {
++  assert.equal(extractWallEnvelopeFromMeta({ id: 'w0', origin: [0, 0, 0] }).error, 'MISSING_WALL_META');
++});
++test('neg4: rejects wall with NaN height in meta', () => {
++  assert.equal(extractWallEnvelopeFromMeta({ id: 'w0', origin: [0, 0, 0], meta: { length: 4, height: NaN, thickness: 0.2, baseY: 0 } }).error, 'NON_FINITE_WALL_GEOMETRY');
++});
++test('neg5: rejects non-positive wall length', () => {
++  assert.equal(extractWallEnvelopeFromMeta({ id: 'w0', origin: [0, 0, 0], meta: { length: -1, height: 2, thickness: 0.2, baseY: 0 } }).error, 'NON_POSITIVE_WALL_DIMS');
++});
++test('neg6: rejects missing origin XZ', () => {
++  assert.equal(extractWallEnvelopeFromMeta({ id: 'w0', meta: { length: 4, height: 2, thickness: 0.2, baseY: 0.18 } }).error, 'MISSING_WALL_ORIGIN_XZ');
++});
++test('neg7: rejects invalid single ledger', () => {
++  assert.equal(attachRoofInSingleLedger({}, { roofId: 'r', wallIds: ['w_north'] }).error, 'INVALID_SINGLE_LEDGER');
++});
++test('neg8: rejects empty wallIds', () => {
++  const ledger = makeLedger([WALL_A]);
++  assert.equal(attachRoofInSingleLedger(ledger, { roofId: 'r', wallIds: [] }).error, 'EMPTY_WALL_IDS');
++});
++test('neg9: rejects missing wallId in ledger', () => {
++  const ledger = makeLedger([WALL_A]);
++  assert.equal(attachRoofInSingleLedger(ledger, { roofId: 'r', wallIds: ['missing'] }).error, 'INVALID_WALL_PART');
++});
++test('neg10: rejects negative overhang', () => {
++  const ledger = makeLedger([WALL_A]);
++  assert.equal(attachRoofInSingleLedger(ledger, { roofId: 'r', wallIds: ['w_north'], overhang: -0.1 }).error, 'INVALID_OVERHANG');
++});
++test('neg11: rejects negative explicitGap', () => {
++  const ledger = makeLedger([WALL_A]);
++  assert.equal(attachRoofInSingleLedger(ledger, { roofId: 'r', wallIds: ['w_north'], explicitGap: -0.05 }).error, 'INVALID_EXPLICIT_GAP');
++});
++test('neg12: rejects unknown roof type', () => {
++  const ledger = makeLedger([WALL_A]);
++  assert.equal(attachRoofInSingleLedger(ledger, { roofId: 'r', roofType: 'dome', wallIds: ['w_north'] }).error, 'UNSUPPORTED_ROOF_TYPE');
++});
+-- 
+2.39.5
+

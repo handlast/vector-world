@@ -1,0 +1,368 @@
+From 0ae34db1103e0da792ad770cf6df344d0b8054e2 Mon Sep 17 00:00:00 2001
+From: Vector World Bot <bot@vector-world.local>
+Date: Wed, 30 Dec 2026 05:29:25 +0000
+Subject: [PATCH 1/6] UI-01~04: contextual toolbar layout (>=44px) and
+ single-commit drag handle contract
+
+---
+ .../ui_contextual_contract_v1.mjs             | 185 ++++++++++++++++++
+ .../ui_contextual_contract_v1.test.mjs        | 155 +++++++++++++++
+ 2 files changed, 340 insertions(+)
+ create mode 100644 tools/creative_corner_b34/ui_contextual_contract_v1.mjs
+ create mode 100644 tools/creative_corner_b34/ui_contextual_contract_v1.test.mjs
+
+diff --git a/tools/creative_corner_b34/ui_contextual_contract_v1.mjs b/tools/creative_corner_b34/ui_contextual_contract_v1.mjs
+new file mode 100644
+index 0000000..7c83762
+--- /dev/null
++++ b/tools/creative_corner_b34/ui_contextual_contract_v1.mjs
+@@ -0,0 +1,185 @@
++// UI-01~04: Contextual bottom toolbar layout & direct drag-handle transaction contract.
++// Standalone additive module for Vector World baseline c24d267 / candidate 64199076.
++
++export const MIN_HIT_PX = 44;
++export const VIEWPORT_PRESETS = Object.freeze({
++  desktop: Object.freeze({ width: 1280, height: 720, maxBarHeightRatio: 0.16 }),
++  mobile: Object.freeze({ width: 430, height: 900, maxBarHeightRatio: 0.18 }),
++  smallMobile: Object.freeze({ width: 360, height: 740, maxBarHeightRatio: 0.20 }),
++});
++
++export const SUPPORTED_HANDLE_AXES = Object.freeze([
++  'length', 'width', 'height', 'thickness', 'yaw',
++]);
++
++function isFinitePos(n) {
++  return typeof n === 'number' && Number.isFinite(n) && n > 0;
++}
++
++/**
++ * Compute non-overlapping bottom toolbar buttons with >=44px hit targets
++ * and viewport edge margins across Desktop / 430x900 / 360x740.
++ */
++export function layoutContextualToolbar({ viewport, mode, actions, edgeMargin = 8, gap = 6 } = {}) {
++  if (!viewport || !isFinitePos(viewport.width) || !isFinitePos(viewport.height)) {
++    return { ok: false, error: 'INVALID_VIEWPORT' };
++  }
++  if (!Array.isArray(actions) || actions.length === 0) {
++    return { ok: false, error: 'EMPTY_ACTIONS' };
++  }
++  const seenIds = new Set();
++  for (const a of actions) {
++    if (!a || typeof a.id !== 'string' || !a.id.trim()) {
++      return { ok: false, error: 'INVALID_ACTION_ID' };
++    }
++    if (seenIds.has(a.id)) {
++      return { ok: false, error: 'DUPLICATE_ACTION_ID' };
++    }
++    if (a.supported === false) {
++      return { ok: false, error: 'UNSUPPORTED_CAPABILITY_EXPOSED' };
++    }
++    seenIds.add(a.id);
++  }
++  if (typeof edgeMargin !== 'number' || !Number.isFinite(edgeMargin) || edgeMargin < 0) {
++    return { ok: false, error: 'INVALID_MARGIN' };
++  }
++  if (typeof gap !== 'number' || !Number.isFinite(gap) || gap < 0) {
++    return { ok: false, error: 'INVALID_GAP' };
++  }
++
++  const usableW = viewport.width - edgeMargin * 2;
++  const maxPerRow = Math.floor((usableW + gap) / (MIN_HIT_PX + gap));
++  if (maxPerRow < 1) {
++    return { ok: false, error: 'VIEWPORT_TOO_NARROW' };
++  }
++
++  // Filter strictly to active mode (or global actions) to reduce screen clutter.
++  const active = [];
++  const folded = [];
++  for (const a of actions) {
++    const matchesMode = !mode || !a.modes || a.modes.includes(mode);
++    if (matchesMode) active.push(a);
++    else folded.push(a.id);
++  }
++
++  const visible = active.length > 0 ? active : actions.slice(0, 1);
++  const cols = Math.min(visible.length, maxPerRow);
++  const itemW = Math.max(MIN_HIT_PX, Math.min(112, Math.floor((usableW - gap * (cols - 1)) / cols)));
++  const itemH = MIN_HIT_PX;
++  const rows = Math.ceil(visible.length / cols);
++  const barHeight = rows * itemH + (rows - 1) * gap + edgeMargin * 2;
++  const barTop = viewport.height - barHeight;
++
++  const rects = [];
++  for (let i = 0; i < visible.length; i++) {
++    const row = Math.floor(i / cols);
++    const col = i % cols;
++    const rowCount = row === rows - 1 ? visible.length - row * cols : cols;
++    const rowW = rowCount * itemW + (rowCount - 1) * gap;
++    const startX = Math.floor((viewport.width - rowW) / 2);
++    const x = startX + col * (itemW + gap);
++    const y = barTop + edgeMargin + row * (itemH + gap);
++    rects.push({
++      id: visible[i].id,
++      category: visible[i].category || 'general',
++      x,
++      y,
++      width: itemW,
++      height: itemH,
++    });
++  }
++
++  const maxRatio = viewport.maxBarHeightRatio ?? 0.25;
++  return {
++    ok: true,
++    rects,
++    folded,
++    barRect: { x: 0, y: barTop, width: viewport.width, height: barHeight },
++    barHeightRatio: Number((barHeight / viewport.height).toFixed(4)),
++    withinBudget: barHeight / viewport.height <= maxRatio,
++  };
++}
++
++/**
++ * Hit-test whether a pointer event lands inside the toolbar (prevents click-through to world placement).
++ */
++export function hitTestToolbar(layout, px, py) {
++  if (!layout || !layout.ok || !Array.isArray(layout.rects)) return { hit: false, actionId: null };
++  if (typeof px !== 'number' || typeof py !== 'number' || !Number.isFinite(px) || !Number.isFinite(py)) {
++    return { hit: false, actionId: null, error: 'NON_FINITE_POINTER' };
++  }
++  for (const r of layout.rects) {
++    if (px >= r.x && px <= r.x + r.width && py >= r.y && py <= r.y + r.height) {
++      return { hit: true, actionId: r.id, blocksWorldPlacement: true };
++    }
++  }
++  const b = layout.barRect;
++  if (b && px >= b.x && px <= b.x + b.width && py >= b.y && py <= b.y + b.height) {
++    return { hit: true, actionId: null, blocksWorldPlacement: true };
++  }
++  return { hit: false, actionId: null, blocksWorldPlacement: false };
++}
++
++/**
++ * Create a single-commit handle drag session mapping screen/world deltas directly to source dims.
++ * Guarantees: zero commits during move, exactly one commit on pointerUp, zero writes on cancel.
++ */
++export function createHandleDragSession(sourcePart, axis, { min = 0.05, max = 50 } = {}) {
++  if (!sourcePart || typeof sourcePart.id !== 'string' || !sourcePart.meta) {
++    return { ok: false, error: 'INVALID_SOURCE_PART' };
++  }
++  if (!SUPPORTED_HANDLE_AXES.includes(axis)) {
++    return { ok: false, error: 'UNSUPPORTED_HANDLE_AXIS' };
++  }
++  const initialValue = axis === 'yaw' ? (sourcePart.yaw ?? 0) : sourcePart.meta[axis];
++  if (typeof initialValue !== 'number' || !Number.isFinite(initialValue)) {
++    return { ok: false, error: 'MISSING_INITIAL_VALUE' };
++  }
++
++  let current = initialValue;
++  let state = 'active';
++  const committed = [];
++
++  return {
++    ok: true,
++    axis,
++    getState: () => state,
++    getPreviewValue: () => current,
++    getCommitCount: () => committed.length,
++    move(delta) {
++      if (state !== 'active') return { ok: false, error: 'SESSION_CLOSED' };
++      if (typeof delta !== 'number' || !Number.isFinite(delta)) {
++        return { ok: false, error: 'NON_FINITE_DELTA' };
++      }
++      if (axis === 'yaw') {
++        current = initialValue + delta;
++      } else {
++        current = Math.max(min, Math.min(max, Number((initialValue + delta).toFixed(6))));
++      }
++      return { ok: true, previewValue: current, committed: false };
++    },
++    cancel() {
++      if (state !== 'active') return { ok: false, error: 'SESSION_CLOSED' };
++      state = 'cancelled';
++      current = initialValue;
++      return { ok: true, value: initialValue, committed: false, commitCount: committed.length };
++    },
++    pointerUp(ledger) {
++      if (state !== 'active') return { ok: false, error: 'SESSION_CLOSED' };
++      if (!ledger || typeof ledger.commit !== 'function') {
++        return { ok: false, error: 'MISSING_LEDGER' };
++      }
++      if (current === initialValue) {
++        state = 'noop';
++        return { ok: true, value: current, committed: false, commitCount: committed.length };
++      }
++      const patch = axis === 'yaw'
++        ? { id: sourcePart.id, yaw: current }
++        : { id: sourcePart.id, meta: { ...sourcePart.meta, [axis]: current } };
++      ledger.commit(patch);
++      committed.push(patch);
++      state = 'committed';
++      return { ok: true, value: current, committed: true, commitCount: committed.length };
++    },
++  };
++}
+diff --git a/tools/creative_corner_b34/ui_contextual_contract_v1.test.mjs b/tools/creative_corner_b34/ui_contextual_contract_v1.test.mjs
+new file mode 100644
+index 0000000..7e4146d
+--- /dev/null
++++ b/tools/creative_corner_b34/ui_contextual_contract_v1.test.mjs
+@@ -0,0 +1,155 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import {
++  MIN_HIT_PX,
++  VIEWPORT_PRESETS,
++  layoutContextualToolbar,
++  hitTestToolbar,
++  createHandleDragSession,
++} from './ui_contextual_contract_v1.mjs';
++
++const SAMPLE_ACTIONS = [
++  { id: 'wall', category: 'build', modes: ['build'], supported: true },
++  { id: 'door', category: 'build', modes: ['build'], supported: true },
++  { id: 'move', category: 'edit', modes: ['build', 'edit'], supported: true },
++  { id: 'rotate', category: 'edit', modes: ['edit'], supported: true },
++  { id: 'scale', category: 'edit', modes: ['edit'], supported: true },
++  { id: 'undo', category: 'system', supported: true },
++  { id: 'save', category: 'system', supported: true },
++];
++
++function rectsOverlap(a, b) {
++  return !(a.x + a.width <= b.x || b.x + b.width <= a.x || a.y + a.height <= b.y || b.y + b.height <= a.y);
++}
++
++// 8 positive tests
++test('pos1: desktop layout satisfies >=44px targets and zero overlap', () => {
++  const res = layoutContextualToolbar({ viewport: VIEWPORT_PRESETS.desktop, mode: 'edit', actions: SAMPLE_ACTIONS });
++  assert.equal(res.ok, true);
++  assert.equal(res.withinBudget, true);
++  for (const r of res.rects) {
++    assert.ok(r.width >= MIN_HIT_PX && r.height >= MIN_HIT_PX);
++  }
++  for (let i = 0; i < res.rects.length; i++) {
++    for (let j = i + 1; j < res.rects.length; j++) {
++      assert.equal(rectsOverlap(res.rects[i], res.rects[j]), false);
++    }
++  }
++});
++
++test('pos2: mobile 430x900 folds non-matching actions cleanly', () => {
++  const res = layoutContextualToolbar({ viewport: VIEWPORT_PRESETS.mobile, mode: 'edit', actions: SAMPLE_ACTIONS });
++  assert.equal(res.ok, true);
++  assert.ok(res.folded.includes('wall'));
++  assert.ok(res.folded.includes('door'));
++  assert.ok(res.rects.every((r) => r.x >= 0 && r.x + r.width <= 430));
++});
++
++test('pos3: smallMobile 360x740 keeps all rects in-bounds with >=44px', () => {
++  const res = layoutContextualToolbar({ viewport: VIEWPORT_PRESETS.smallMobile, mode: 'build', actions: SAMPLE_ACTIONS });
++  assert.equal(res.ok, true);
++  assert.ok(res.rects.every((r) => r.width >= 44 && r.height >= 44 && r.x >= 8 && r.x + r.width <= 352));
++});
++
++test('pos4: hitTestToolbar blocks world placement on button hit', () => {
++  const res = layoutContextualToolbar({ viewport: VIEWPORT_PRESETS.desktop, mode: 'build', actions: SAMPLE_ACTIONS });
++  const r = res.rects[0];
++  const hit = hitTestToolbar(res, r.x + 10, r.y + 10);
++  assert.equal(hit.hit, true);
++  assert.equal(hit.actionId, r.id);
++  assert.equal(hit.blocksWorldPlacement, true);
++});
++
++test('pos5: hitTestToolbar allows world placement outside barRect', () => {
++  const res = layoutContextualToolbar({ viewport: VIEWPORT_PRESETS.desktop, mode: 'build', actions: SAMPLE_ACTIONS });
++  const miss = hitTestToolbar(res, 640, 120);
++  assert.equal(miss.hit, false);
++  assert.equal(miss.blocksWorldPlacement, false);
++});
++
++test('pos6: handle drag commits exactly once on pointerUp', () => {
++  const part = { id: 'w1', yaw: 0, meta: { length: 4, width: 0.25, height: 2.6, thickness: 0.25 } };
++  const calls = [];
++  const ledger = { commit: (p) => calls.push(p) };
++  const sess = createHandleDragSession(part, 'length');
++  assert.equal(sess.ok, true);
++  assert.equal(sess.move(0.5).committed, false);
++  assert.equal(sess.move(1.25).committed, false);
++  assert.equal(calls.length, 0);
++  const up = sess.pointerUp(ledger);
++  assert.equal(up.ok, true);
++  assert.equal(up.committed, true);
++  assert.equal(up.value, 5.25);
++  assert.equal(calls.length, 1);
++  assert.equal(calls[0].meta.length, 5.25);
++});
++
++test('pos7: handle drag cancel writes zero mutations and restores initial value', () => {
++  const part = { id: 'w2', yaw: 0.43, meta: { length: 3, width: 0.25, height: 2.6, thickness: 0.25 } };
++  const sess = createHandleDragSession(part, 'yaw');
++  sess.move(0.5);
++  const c = sess.cancel();
++  assert.equal(c.ok, true);
++  assert.equal(c.committed, false);
++  assert.equal(c.value, 0.43);
++  assert.equal(sess.getCommitCount(), 0);
++});
++
++test('pos8: pointerUp with zero delta is a noop without ledger commit', () => {
++  const part = { id: 'w3', yaw: 0, meta: { length: 2, width: 0.25, height: 2.6, thickness: 0.25 } };
++  const ledger = { commit: () => { throw new Error('should not commit'); } };
++  const sess = createHandleDragSession(part, 'height');
++  const up = sess.pointerUp(ledger);
++  assert.equal(up.ok, true);
++  assert.equal(up.committed, false);
++  assert.equal(sess.getState(), 'noop');
++});
++
++// 12 negative tests
++test('neg1: rejects invalid viewport', () => {
++  assert.equal(layoutContextualToolbar({ viewport: { width: 0, height: 720 }, actions: SAMPLE_ACTIONS }).error, 'INVALID_VIEWPORT');
++});
++test('neg2: rejects empty actions', () => {
++  assert.equal(layoutContextualToolbar({ viewport: VIEWPORT_PRESETS.desktop, actions: [] }).error, 'EMPTY_ACTIONS');
++});
++test('neg3: rejects duplicate action ids', () => {
++  assert.equal(layoutContextualToolbar({ viewport: VIEWPORT_PRESETS.desktop, actions: [{ id: 'a' }, { id: 'a' }] }).error, 'DUPLICATE_ACTION_ID');
++});
++test('neg4: rejects unsupported capability exposure', () => {
++  assert.equal(layoutContextualToolbar({ viewport: VIEWPORT_PRESETS.desktop, actions: [{ id: 'fake', supported: false }] }).error, 'UNSUPPORTED_CAPABILITY_EXPOSED');
++});
++test('neg5: rejects viewport too narrow for 44px hit target', () => {
++  assert.equal(layoutContextualToolbar({ viewport: { width: 40, height: 400 }, actions: SAMPLE_ACTIONS }).error, 'VIEWPORT_TOO_NARROW');
++});
++test('neg6: rejects negative margin', () => {
++  assert.equal(layoutContextualToolbar({ viewport: VIEWPORT_PRESETS.desktop, actions: SAMPLE_ACTIONS, edgeMargin: -1 }).error, 'INVALID_MARGIN');
++});
++test('neg7: rejects non-finite pointer coords in hitTestToolbar', () => {
++  const res = layoutContextualToolbar({ viewport: VIEWPORT_PRESETS.desktop, actions: SAMPLE_ACTIONS });
++  assert.equal(hitTestToolbar(res, NaN, 10).error, 'NON_FINITE_POINTER');
++});
++test('neg8: rejects unsupported handle axis', () => {
++  const part = { id: 'w1', meta: { length: 2 } };
++  assert.equal(createHandleDragSession(part, 'skew').error, 'UNSUPPORTED_HANDLE_AXIS');
++});
++test('neg9: rejects missing initial meta value', () => {
++  const part = { id: 'w1', meta: {} };
++  assert.equal(createHandleDragSession(part, 'thickness').error, 'MISSING_INITIAL_VALUE');
++});
++test('neg10: rejects non-finite drag delta', () => {
++  const part = { id: 'w1', meta: { width: 0.25 } };
++  const sess = createHandleDragSession(part, 'width');
++  assert.equal(sess.move(Infinity).error, 'NON_FINITE_DELTA');
++});
++test('neg11: rejects move after cancel', () => {
++  const part = { id: 'w1', meta: { length: 2 } };
++  const sess = createHandleDragSession(part, 'length');
++  sess.cancel();
++  assert.equal(sess.move(1).error, 'SESSION_CLOSED');
++});
++test('neg12: rejects pointerUp without ledger', () => {
++  const part = { id: 'w1', meta: { length: 2 } };
++  const sess = createHandleDragSession(part, 'length');
++  sess.move(1);
++  assert.equal(sess.pointerUp(null).error, 'MISSING_LEDGER');
++});
+-- 
+2.39.5
+

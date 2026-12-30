@@ -1,0 +1,221 @@
+From 92fa3feced9fa8d4064b2c30550f04a2c5683237 Mon Sep 17 00:00:00 2001
+From: Vector World Bot <bot@vector-world.local>
+Date: Wed, 30 Dec 2026 05:30:23 +0000
+Subject: [PATCH 6/6] H12 REVISE: decouple material role from usage, preserve
+ meta, fix localYaw=0.43 sign
+
+---
+ .../part_role_frame_guard_v2.mjs              |  75 +++++++++++
+ .../part_role_frame_guard_v2.test.mjs         | 118 ++++++++++++++++++
+ 2 files changed, 193 insertions(+)
+ create mode 100644 tools/creative_corner_b34/part_role_frame_guard_v2.mjs
+ create mode 100644 tools/creative_corner_b34/part_role_frame_guard_v2.test.mjs
+
+diff --git a/tools/creative_corner_b34/part_role_frame_guard_v2.mjs b/tools/creative_corner_b34/part_role_frame_guard_v2.mjs
+new file mode 100644
+index 0000000..85b561a
+--- /dev/null
++++ b/tools/creative_corner_b34/part_role_frame_guard_v2.mjs
+@@ -0,0 +1,75 @@
++// H12 REVISE (d02d4c0): Decouple canonical material role from structural usage,
++// preserve all 5-material meta (including tile runningBond), and fix localYaw=0.43 sign
++// so local +X basis rotates to (cos(0.43), -sin(0.43)) = (0.908966, -0.416871) in XZ.
++
++export const CANONICAL_MATERIAL_ROLES = Object.freeze(['wood', 'tile', 'concrete', 'metal', 'glass']);
++export const ALLOWED_PATTERNS_BY_ROLE = Object.freeze({
++  wood: Object.freeze(['slats', 'planks', 'beam', 'default']),
++  tile: Object.freeze(['runningBond', 'stacked', 'herringbone', 'default']),
++  concrete: Object.freeze(['panel', 'cast', 'default']),
++  metal: Object.freeze(['openFrame', 'sheet', 'rail', 'default']),
++  glass: Object.freeze(['glazedFrame', 'pane', 'default']),
++});
++
++/**
++ * Right-handed Y-up rotation of a 2D (x, z) vector by yaw radians.
++ * +X (1, 0) at yaw=0.43 -> (cos(0.43), -sin(0.43)) = (0.9089657489, -0.4168708024).
++ */
++export function rotateLocalXZ(x, z, yaw) {
++  if (![x, z, yaw].every((v) => typeof v === 'number' && Number.isFinite(v))) {
++    return { ok: false, error: 'NON_FINITE_COORD' };
++  }
++  const c = Math.cos(yaw);
++  const s = Math.sin(yaw);
++  return {
++    ok: true,
++    x: Number((x * c + z * s).toFixed(6)),
++    z: Number((-x * s + z * c).toFixed(6)),
++  };
++}
++
++/**
++ * Normalize & validate a part record WITHOUT conflating material role and structural usage
++ * and WITHOUT dropping meta fields.
++ */
++export function normalizeCreativePartRecord(record) {
++  if (!record || typeof record !== 'object') return { ok: false, error: 'INVALID_RECORD' };
++  if (typeof record.id !== 'string' || !record.id.trim()) return { ok: false, error: 'INVALID_PART_ID' };
++  const role = record.role ?? record.meta?.role;
++  if (!CANONICAL_MATERIAL_ROLES.includes(role)) {
++    return { ok: false, error: 'UNKNOWN_MATERIAL_ROLE' };
++  }
++  const usage = record.usage ?? record.meta?.usage ?? 'panel';
++  if (typeof usage !== 'string' || !usage.trim()) {
++    return { ok: false, error: 'INVALID_USAGE' };
++  }
++  const pattern = record.pattern ?? record.meta?.pattern ?? 'default';
++  if (!ALLOWED_PATTERNS_BY_ROLE[role].includes(pattern)) {
++    return { ok: false, error: 'UNSUPPORTED_PATTERN_FOR_ROLE', role, pattern };
++  }
++  const localYaw = record.localYaw ?? record.yaw ?? 0;
++  if (typeof localYaw !== 'number' || !Number.isFinite(localYaw)) {
++    return { ok: false, error: 'NON_FINITE_LOCAL_YAW' };
++  }
++  const origin = record.origin ?? [0, 0];
++  if (!Array.isArray(origin) || origin.length < 2 || !origin.every((v) => typeof v === 'number' && Number.isFinite(v))) {
++    return { ok: false, error: 'INVALID_ORIGIN' };
++  }
++  const basisX = rotateLocalXZ(1, 0, localYaw);
++  const metaPreserved = record.meta ? structuredClone(record.meta) : {};
++
++  return {
++    ok: true,
++    id: record.id,
++    role,         // strictly material role (wood/tile/concrete/metal/glass)
++    usage,        // strictly structural usage (never forced from pattern!)
++    pattern,
++    lod: record.lod ?? 'detail',
++    origin: [...origin],
++    localYaw,
++    basisX: [basisX.x, basisX.z],
++    meta: metaPreserved,
++    hostId: record.hostId ?? null,
++    hostVersion: record.hostVersion ?? 1,
++  };
++}
+diff --git a/tools/creative_corner_b34/part_role_frame_guard_v2.test.mjs b/tools/creative_corner_b34/part_role_frame_guard_v2.test.mjs
+new file mode 100644
+index 0000000..0abb37c
+--- /dev/null
++++ b/tools/creative_corner_b34/part_role_frame_guard_v2.test.mjs
+@@ -0,0 +1,118 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import { rotateLocalXZ, normalizeCreativePartRecord } from './part_role_frame_guard_v2.mjs';
++
++// 8 positive tests
++test('pos1: rotateLocalXZ(1, 0, 0.43) matches exact right-handed Y-up (0.908966, -0.416871)', () => {
++  const r = rotateLocalXZ(1, 0, 0.43);
++  assert.equal(r.ok, true);
++  assert.equal(r.x, 0.908966);
++  assert.equal(r.z, -0.416871);
++});
++
++test('pos2: tile with runningBond pattern is accepted cleanly', () => {
++  const r = normalizeCreativePartRecord({
++    id: 'probe/p1', role: 'tile', usage: 'wall', pattern: 'runningBond',
++    origin: [4, 2], localYaw: 0, meta: { courseH: 0.12, joint: 0.01 },
++  });
++  assert.equal(r.ok, true);
++  assert.equal(r.role, 'tile');
++  assert.equal(r.pattern, 'runningBond');
++  assert.equal(r.meta.courseH, 0.12);
++});
++
++test('pos3: wood slats usage is NOT overwritten to column', () => {
++  const r = normalizeCreativePartRecord({
++    id: 'probe/p0', role: 'wood', usage: 'wall', pattern: 'slats',
++    origin: [0, 2], localYaw: 0.43, meta: { slatCount: 14, color: 10066329 },
++  });
++  assert.equal(r.ok, true);
++  assert.equal(r.role, 'wood');
++  assert.equal(r.usage, 'wall');
++  assert.equal(r.meta.slatCount, 14);
++  assert.deepEqual(r.basisX, [0.908966, -0.416871]);
++});
++
++test('pos4: metal openFrame usage is NOT overwritten to railing', () => {
++  const r = normalizeCreativePartRecord({
++    id: 'probe/p3', role: 'metal', usage: 'wall', pattern: 'openFrame',
++    origin: [12, 2], meta: { barRadius: 0.02 },
++  });
++  assert.equal(r.ok, true);
++  assert.equal(r.role, 'metal');
++  assert.equal(r.usage, 'wall');
++  assert.equal(r.meta.barRadius, 0.02);
++});
++
++test('pos5: glass glazedFrame usage is NOT overwritten to opening', () => {
++  const r = normalizeCreativePartRecord({
++    id: 'probe/p4', role: 'glass', usage: 'wall', pattern: 'glazedFrame',
++    origin: [16, 2], meta: { opacity: 0.35 },
++  });
++  assert.equal(r.ok, true);
++  assert.equal(r.role, 'glass');
++  assert.equal(r.usage, 'wall');
++  assert.equal(r.meta.opacity, 0.35);
++});
++
++test('pos6: concrete panel preserves full meta and default lod=detail', () => {
++  const r = normalizeCreativePartRecord({
++    id: 'probe/p2', role: 'concrete', usage: 'wall', pattern: 'panel',
++    origin: [8, 2], meta: { seam: 0.015 },
++  });
++  assert.equal(r.ok, true);
++  assert.equal(r.lod, 'detail');
++  assert.equal(r.meta.seam, 0.015);
++});
++
++test('pos7: meta deep-clone isolates caller mutations', () => {
++  const meta = { tag: 'orig' };
++  const r = normalizeCreativePartRecord({ id: 'p', role: 'wood', meta });
++  meta.tag = 'mutated';
++  assert.equal(r.meta.tag, 'orig');
++});
++
++test('pos8: rotateLocalXZ(0, 1, pi/2) maps +Z to +X (1, 0)', () => {
++  const r = rotateLocalXZ(0, 1, Math.PI / 2);
++  assert.equal(r.ok, true);
++  assert.equal(r.x, 1);
++  assert.equal(r.z, 0);
++});
++
++// 12 negative tests
++test('neg1: rejects NaN in rotateLocalXZ', () => {
++  assert.equal(rotateLocalXZ(NaN, 0, 0).error, 'NON_FINITE_COORD');
++});
++test('neg2: rejects Infinity yaw in rotateLocalXZ', () => {
++  assert.equal(rotateLocalXZ(1, 0, Infinity).error, 'NON_FINITE_COORD');
++});
++test('neg3: rejects null record', () => {
++  assert.equal(normalizeCreativePartRecord(null).error, 'INVALID_RECORD');
++});
++test('neg4: rejects empty part id', () => {
++  assert.equal(normalizeCreativePartRecord({ id: '  ', role: 'wood' }).error, 'INVALID_PART_ID');
++});
++test('neg5: rejects unknown material role', () => {
++  assert.equal(normalizeCreativePartRecord({ id: 'p', role: 'plastic' }).error, 'UNKNOWN_MATERIAL_ROLE');
++});
++test('neg6: rejects mismatched pattern for role (runningBond on glass)', () => {
++  assert.equal(normalizeCreativePartRecord({ id: 'p', role: 'glass', pattern: 'runningBond' }).error, 'UNSUPPORTED_PATTERN_FOR_ROLE');
++});
++test('neg7: rejects slats pattern on metal', () => {
++  assert.equal(normalizeCreativePartRecord({ id: 'p', role: 'metal', pattern: 'slats' }).error, 'UNSUPPORTED_PATTERN_FOR_ROLE');
++});
++test('neg8: rejects non-finite localYaw', () => {
++  assert.equal(normalizeCreativePartRecord({ id: 'p', role: 'wood', localYaw: NaN }).error, 'NON_FINITE_LOCAL_YAW');
++});
++test('neg9: rejects invalid origin length', () => {
++  assert.equal(normalizeCreativePartRecord({ id: 'p', role: 'wood', origin: [1] }).error, 'INVALID_ORIGIN');
++});
++test('neg10: rejects NaN origin coord', () => {
++  assert.equal(normalizeCreativePartRecord({ id: 'p', role: 'wood', origin: [0, NaN] }).error, 'INVALID_ORIGIN');
++});
++test('neg11: rejects blank usage string', () => {
++  assert.equal(normalizeCreativePartRecord({ id: 'p', role: 'wood', usage: '  ' }).error, 'INVALID_USAGE');
++});
++test('neg12: rejects missing role', () => {
++  assert.equal(normalizeCreativePartRecord({ id: 'p' }).error, 'UNKNOWN_MATERIAL_ROLE');
++});
+-- 
+2.39.5
+

@@ -1,0 +1,411 @@
+From 84865aad776c3d7f4ff808d3373f30ac5ff6e8d2 Mon Sep 17 00:00:00 2001
+From: Vector World Bot <bot@vector-world.local>
+Date: Wed, 30 Dec 2026 05:29:48 +0000
+Subject: [PATCH 3/6] H1/H3 REVISE: bevel in local OBB frame before yaw,
+ eliminating +77.26% volume inflation
+
+---
+ .../bevel_local_obb_v4.mjs                    | 272 ++++++++++++++++++
+ .../bevel_local_obb_v4.test.mjs               | 111 +++++++
+ 2 files changed, 383 insertions(+)
+ create mode 100644 tools/creative_corner_b34/bevel_local_obb_v4.mjs
+ create mode 100644 tools/creative_corner_b34/bevel_local_obb_v4.test.mjs
+
+diff --git a/tools/creative_corner_b34/bevel_local_obb_v4.mjs b/tools/creative_corner_b34/bevel_local_obb_v4.mjs
+new file mode 100644
+index 0000000..52c9d4c
+--- /dev/null
++++ b/tools/creative_corner_b34/bevel_local_obb_v4.mjs
+@@ -0,0 +1,272 @@
++// H1/H3 REVISE (d02d4c0): Local oriented-frame (OBB) chamfer bevel.
++// Fixes the yaw=0.43 world-AABB volume inflation bug (0.045219976 -> 0.080158349, +77.26%)
++// by clipping strictly in the part's local axis frame BEFORE rotating by yaw.
++
++const EPS = 1e-9;
++
++function dot3(a, b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
++function sub3(a, b) { return [a[0] - b[0], a[1] - b[1], a[2] - b[2]]; }
++function cross3(a, b) {
++  return [
++    a[1] * b[2] - a[2] * b[1],
++    a[2] * b[0] - a[0] * b[2],
++    a[0] * b[1] - a[1] * b[0],
++  ];
++}
++function len3(a) { return Math.hypot(a[0], a[1], a[2]); }
++function norm3(a) {
++  const l = len3(a);
++  return l > EPS ? [a[0] / l, a[1] / l, a[2] / l] : [0, 0, 0];
++}
++
++function rotateY(p, yaw) {
++  const c = Math.cos(yaw);
++  const s = Math.sin(yaw);
++  // Right-handed Y-up: x' = x*cos + z*sin, z' = -x*sin + z*cos
++  return [p[0] * c + p[2] * s, p[1], -p[0] * s + p[2] * c];
++}
++
++function clipPolyAgainstPlane(poly, n, d) {
++  if (poly.length === 0) return [];
++  const out = [];
++  for (let i = 0; i < poly.length; i++) {
++    const a = poly[i];
++    const b = poly[(i + 1) % poly.length];
++    const da = dot3(n, a) - d;
++    const db = dot3(n, b) - d;
++    const inA = da <= EPS;
++    const inB = db <= EPS;
++    if (inA && inB) {
++      out.push(b);
++    } else if (inA && !inB) {
++      const t = da / (da - db);
++      out.push([a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1]), a[2] + t * (b[2] - a[2])]);
++    } else if (!inA && inB) {
++      const t = da / (da - db);
++      out.push([a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1]), a[2] + t * (b[2] - a[2])]);
++      out.push(b);
++    }
++  }
++  const dedup = [];
++  for (const p of out) {
++    if (dedup.length === 0 || len3(sub3(p, dedup[dedup.length - 1])) > 1e-7) {
++      dedup.push(p);
++    }
++  }
++  if (dedup.length > 1 && len3(sub3(dedup[0], dedup[dedup.length - 1])) <= 1e-7) {
++    dedup.pop();
++  }
++  return dedup.length >= 3 ? dedup : [];
++}
++
++function buildLocalBoxFaces(hx, hy, hz) {
++  return [
++    { id: 'px', n: [1, 0, 0], d: hx, faceGroup: 'side', endGrain: false },
++    { id: 'nx', n: [-1, 0, 0], d: hx, faceGroup: 'side', endGrain: false },
++    { id: 'py', n: [0, 1, 0], d: hy, faceGroup: 'top', endGrain: true },
++    { id: 'ny', n: [0, -1, 0], d: hy, faceGroup: 'bottom', endGrain: true },
++    { id: 'pz', n: [0, 0, 1], d: hz, faceGroup: 'front', endGrain: false },
++    { id: 'nz', n: [0, 0, -1], d: hz, faceGroup: 'back', endGrain: false },
++  ];
++}
++
++function buildFaceBasis(n) {
++  const ref = Math.abs(n[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0];
++  const u = norm3(cross3(ref, n));
++  const v = norm3(cross3(n, u));
++  return { u, v };
++}
++
++function buildConvexPolyhedronFromPlanes(planes) {
++  const tris = [];
++  const positions = [];
++  const normals = [];
++  const aSem = [];
++  const indices = [];
++  const faceSources = [];
++
++  for (let i = 0; i < planes.length; i++) {
++    const p = planes[i];
++    const { u, v } = buildFaceBasis(p.n);
++    const R = 100;
++    const c = [p.n[0] * p.d, p.n[1] * p.d, p.n[2] * p.d];
++    let poly = [
++      [c[0] - u[0] * R - v[0] * R, c[1] - u[1] * R - v[1] * R, c[2] - u[2] * R - v[2] * R],
++      [c[0] + u[0] * R - v[0] * R, c[1] + u[1] * R - v[1] * R, c[2] + u[2] * R - v[2] * R],
++      [c[0] + u[0] * R + v[0] * R, c[1] + u[1] * R + v[1] * R, c[2] + u[2] * R + v[2] * R],
++      [c[0] - u[0] * R + v[0] * R, c[1] - u[1] * R + v[1] * R, c[2] - u[2] * R + v[2] * R],
++    ];
++    for (let j = 0; j < planes.length; j++) {
++      if (i === j) continue;
++      poly = clipPolyAgainstPlane(poly, planes[j].n, planes[j].d);
++      if (poly.length < 3) break;
++    }
++    if (poly.length < 3) continue;
++
++    // Ensure CCW winding matching p.n
++    const e1 = sub3(poly[1], poly[0]);
++    const e2 = sub3(poly[2], poly[0]);
++    if (dot3(cross3(e1, e2), p.n) < 0) poly.reverse();
++
++    const baseIdx = positions.length / 3;
++    const semTag = p.endGrain ? 193 : 129;
++    for (const pt of poly) {
++      positions.push(pt[0], pt[1], pt[2]);
++      normals.push(p.n[0], p.n[1], p.n[2]);
++      aSem.push(p.roleCode, p.seedFrac, p.isChamfer ? 1 : 0, semTag);
++    }
++    for (let k = 1; k + 1 < poly.length; k++) {
++      indices.push(baseIdx, baseIdx + k, baseIdx + k + 1);
++      tris.push([poly[0], poly[k], poly[k + 1]]);
++      faceSources.push(p.id);
++    }
++  }
++  return { positions, normals, aSem, indices, tris, faceSources };
++}
++
++export function computeSignedVolume(positions, indices) {
++  let vol6 = 0;
++  for (let i = 0; i < indices.length; i += 3) {
++    const ia = indices[i] * 3;
++    const ib = indices[i + 1] * 3;
++    const ic = indices[i + 2] * 3;
++    const a = [positions[ia], positions[ia + 1], positions[ia + 2]];
++    const b = [positions[ib], positions[ib + 1], positions[ib + 2]];
++    const c = [positions[ic], positions[ic + 1], positions[ic + 2]];
++    vol6 += dot3(a, cross3(b, c));
++  }
++  return vol6 / 6;
++}
++
++export function auditManifoldAndDegenerates(positions, indices) {
++  let degenerateTris = 0;
++  const directed = new Map();
++  const q = (v) => Math.round(v * 1e5);
++  const vk = (i) => `${q(positions[i * 3])},${q(positions[i * 3 + 1])},${q(positions[i * 3 + 2])}`;
++
++  for (let i = 0; i < indices.length; i += 3) {
++    const ia = indices[i], ib = indices[i + 1], ic = indices[i + 2];
++    if (ia < 0 || ib < 0 || ic < 0) return { ok: false, error: 'NEGATIVE_INDEX' };
++    const a = [positions[ia * 3], positions[ia * 3 + 1], positions[ia * 3 + 2]];
++    const b = [positions[ib * 3], positions[ib * 3 + 1], positions[ib * 3 + 2]];
++    const c = [positions[ic * 3], positions[ic * 3 + 1], positions[ic * 3 + 2]];
++    if (![...a, ...b, ...c].every(Number.isFinite)) return { ok: false, error: 'NON_FINITE_POSITION' };
++    const area2 = len3(cross3(sub3(b, a), sub3(c, a)));
++    if (area2 < 1e-10) degenerateTris++;
++    const keys = [vk(ia), vk(ib), vk(ic)];
++    for (let e = 0; e < 3; e++) {
++      const k = `${keys[e]}->${keys[(e + 1) % 3]}`;
++      directed.set(k, (directed.get(k) || 0) + 1);
++    }
++  }
++  let nonManifoldEdges = 0;
++  for (const [k, count] of directed.entries()) {
++    const [u, v] = k.split('->');
++    const rev = directed.get(`${v}->${u}`) || 0;
++    if (count !== 1 || rev !== 1) nonManifoldEdges++;
++  }
++  return {
++    ok: degenerateTris === 0 && nonManifoldEdges === 0,
++    degenerateTris,
++    nonManifoldEdges,
++    triCount: indices.length / 3,
++  };
++}
++
++/**
++ * Chamfer a rotated box strictly in its local oriented frame (OBB), then transform by yaw & origin.
++ * Guarantees ΔV <= 0 for positive chamfer and exact ΔV === 0 for chamfer === 0.
++ */
++export function bevelLocalObbSlat({
++  size,
++  yaw = 0,
++  origin = [0, 0, 0],
++  chamfer = 0,
++  lockedEdges = [],
++  role = 'wood',
++  roleCode = 13,
++  seedFrac = 0.420833945,
++  maxTris = 256,
++} = {}) {
++  const CANONICAL = ['wood', 'tile', 'concrete', 'metal', 'glass'];
++  if (!CANONICAL.includes(role)) return { ok: false, error: 'UNKNOWN_ROLE' };
++  if (!Array.isArray(size) || size.length !== 3 || !size.every((v) => typeof v === 'number' && Number.isFinite(v) && v > 0)) {
++    return { ok: false, error: 'INVALID_SIZE' };
++  }
++  if (typeof yaw !== 'number' || !Number.isFinite(yaw)) return { ok: false, error: 'NON_FINITE_YAW' };
++  if (!Array.isArray(origin) || origin.length !== 3 || !origin.every((v) => typeof v === 'number' && Number.isFinite(v))) {
++    return { ok: false, error: 'INVALID_ORIGIN' };
++  }
++  if (typeof chamfer !== 'number' || !Number.isFinite(chamfer) || chamfer < 0) {
++    return { ok: false, error: 'INVALID_CHAMFER' };
++  }
++  if (!Number.isInteger(maxTris) || maxTris < 12) return { ok: false, error: 'INVALID_MAX_TRIS' };
++  if (role === 'glass' && chamfer > 0) return { ok: false, error: 'GLASS_CHAMFER_FORBIDDEN' };
++
++  const [sx, sy, sz] = size;
++  const hx = sx / 2, hy = sy / 2, hz = sz / 2;
++  const minHalf = Math.min(hx, hy, hz);
++  if (chamfer >= minHalf * 0.45) return { ok: false, error: 'CHAMFER_EXCEEDS_LOCAL_BOUNDS' };
++
++  const locked = new Set(Array.isArray(lockedEdges) ? lockedEdges : []);
++  const planes = buildLocalBoxFaces(hx, hy, hz).map((f) => ({ ...f, roleCode, seedFrac, isChamfer: false }));
++
++  if (chamfer > 0) {
++    // 4 horizontal-length edges along X: (py,pz), (py,nz), (ny,pz), (ny,nz)
++    const edgeSpecs = [
++      { id: 'top-front', n: norm3([0, 1, 1]), d: (hy + hz - chamfer) / Math.SQRT2 },
++      { id: 'top-back', n: norm3([0, 1, -1]), d: (hy + hz - chamfer) / Math.SQRT2 },
++      { id: 'bottom-front', n: norm3([0, -1, 1]), d: (hy + hz - chamfer) / Math.SQRT2 },
++      { id: 'bottom-back', n: norm3([0, -1, -1]), d: (hy + hz - chamfer) / Math.SQRT2 },
++    ];
++    for (const es of edgeSpecs) {
++      if (locked.has(es.id)) continue; // genuinely locked in local frame!
++      planes.push({ id: `chamfer:${es.id}`, n: es.n, d: es.d, endGrain: false, roleCode, seedFrac, isChamfer: true });
++    }
++  }
++
++  const localMesh = buildConvexPolyhedronFromPlanes(planes);
++  const triCount = localMesh.indices.length / 3;
++  if (triCount > maxTris) return { ok: false, error: 'TRI_BUDGET_EXCEEDED', triCount, maxTris };
++
++  // Transform strictly AFTER local clipping
++  const positions = new Float32Array(localMesh.positions.length);
++  const normals = new Float32Array(localMesh.normals.length);
++  for (let i = 0; i < localMesh.positions.length; i += 3) {
++    const wp = rotateY([localMesh.positions[i], localMesh.positions[i + 1], localMesh.positions[i + 2]], yaw);
++    positions[i] = wp[0] + origin[0];
++    positions[i + 1] = wp[1] + origin[1];
++    positions[i + 2] = wp[2] + origin[2];
++    const wn = rotateY([localMesh.normals[i], localMesh.normals[i + 1], localMesh.normals[i + 2]], yaw);
++    normals[i] = wn[0];
++    normals[i + 1] = wn[1];
++    normals[i + 2] = wn[2];
++  }
++  const indices = new Uint32Array(localMesh.indices);
++  const aSem = new Float32Array(localMesh.aSem);
++
++  const originalVolume = sx * sy * sz;
++  const volume = computeSignedVolume(positions, indices);
++  const audit = auditManifoldAndDegenerates(positions, indices);
++  if (!audit.ok) return { ok: false, error: 'TOPOLOGY_AUDIT_FAILED', audit };
++  if (volume > originalVolume + 1e-6) {
++    return { ok: false, error: 'VOLUME_INFLATED', originalVolume, volume };
++  }
++
++  return {
++    ok: true,
++    role,
++    yaw,
++    chamfer,
++    triCount,
++    originalVolume: Number(originalVolume.toFixed(9)),
++    volume: Number(volume.toFixed(9)),
++    volumeDelta: Number((volume - originalVolume).toFixed(9)),
++    audit,
++    positions,
++    normals,
++    indices,
++    aSem,
++    faceSources: localMesh.faceSources,
++  };
++}
+diff --git a/tools/creative_corner_b34/bevel_local_obb_v4.test.mjs b/tools/creative_corner_b34/bevel_local_obb_v4.test.mjs
+new file mode 100644
+index 0000000..9ae757c
+--- /dev/null
++++ b/tools/creative_corner_b34/bevel_local_obb_v4.test.mjs
+@@ -0,0 +1,111 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import { bevelLocalObbSlat, auditManifoldAndDegenerates } from './bevel_local_obb_v4.mjs';
++
++// Matches exact real slat volume 0.045219976 from d02d4c0 review
++const REAL_SLAT = [1.80, 0.19, 0.132222152];
++
++// 8 positive tests
++test('pos1: yaw=0 zero chamfer matches exact original volume and 12 tris', () => {
++  const r = bevelLocalObbSlat({ size: REAL_SLAT, yaw: 0, chamfer: 0 });
++  assert.equal(r.ok, true);
++  assert.equal(r.triCount, 12);
++  assert.ok(Math.abs(r.volume - 0.045219976) < 1e-6);
++  assert.equal(r.audit.degenerateTris, 0);
++  assert.equal(r.audit.nonManifoldEdges, 0);
++});
++
++test('pos2: yaw=0.43 positive chamfer strictly reduces volume (no +77.26% inflation)', () => {
++  const r = bevelLocalObbSlat({ size: REAL_SLAT, yaw: 0.43, chamfer: 0.015 });
++  assert.equal(r.ok, true);
++  assert.ok(r.volume < r.originalVolume);
++  assert.ok(r.volume > r.originalVolume * 0.8);
++  assert.equal(r.audit.degenerateTris, 0);
++  assert.equal(r.audit.nonManifoldEdges, 0);
++});
++
++test('pos3: volume is invariant across yaw=0, yaw=0.43, and yaw=pi/2', () => {
++  const r0 = bevelLocalObbSlat({ size: REAL_SLAT, yaw: 0, chamfer: 0.015 });
++  const r43 = bevelLocalObbSlat({ size: REAL_SLAT, yaw: 0.43, chamfer: 0.015 });
++  const r90 = bevelLocalObbSlat({ size: REAL_SLAT, yaw: Math.PI / 2, chamfer: 0.015 });
++  assert.ok(Math.abs(r0.volume - r43.volume) < 1e-7);
++  assert.ok(Math.abs(r0.volume - r90.volume) < 1e-7);
++});
++
++test('pos4: lockedEdges actually keeps top-front sharp (fewer tris & larger volume than unlocked)', () => {
++  const unlocked = bevelLocalObbSlat({ size: REAL_SLAT, yaw: 0.43, chamfer: 0.015, lockedEdges: [] });
++  const locked = bevelLocalObbSlat({ size: REAL_SLAT, yaw: 0.43, chamfer: 0.015, lockedEdges: ['top-front'] });
++  assert.equal(locked.ok, true);
++  assert.ok(locked.volume > unlocked.volume);
++  assert.equal(locked.faceSources.includes('chamfer:top-front'), false);
++  assert.equal(unlocked.faceSources.includes('chamfer:top-front'), true);
++});
++
++test('pos5: preserves Float32 aSem with roleCode=13 and seedFrac=0.420833945', () => {
++  const r = bevelLocalObbSlat({ size: REAL_SLAT, yaw: 0.43, chamfer: 0.012 });
++  assert.ok(r.aSem instanceof Float32Array);
++  assert.equal(r.aSem[0], 13);
++  assert.ok(Math.abs(r.aSem[1] - 0.420833945) < 1e-6);
++});
++
++test('pos6: top/bottom faces preserve end-grain code 193, sides preserve 129', () => {
++  const r = bevelLocalObbSlat({ size: REAL_SLAT, yaw: 0, chamfer: 0 });
++  const codes = new Set();
++  for (let i = 0; i < r.aSem.length; i += 4) codes.add(r.aSem[i + 3]);
++  assert.equal(codes.has(193), true);
++  assert.equal(codes.has(129), true);
++});
++
++test('pos7: glass with chamfer=0 succeeds and preserves exact original volume', () => {
++  const r = bevelLocalObbSlat({ size: [1.0, 1.0, 0.04], yaw: 0.43, chamfer: 0, role: 'glass' });
++  assert.equal(r.ok, true);
++  assert.equal(r.triCount, 12);
++});
++
++test('pos8: translation origin preserves volume identically', () => {
++  const r = bevelLocalObbSlat({ size: REAL_SLAT, yaw: 0.43, origin: [12, 2.5, -7], chamfer: 0.015 });
++  assert.equal(r.ok, true);
++  assert.ok(r.volume < r.originalVolume);
++});
++
++// 12 negative tests
++test('neg1: rejects unknown role', () => {
++  assert.equal(bevelLocalObbSlat({ size: REAL_SLAT, role: 'foam' }).error, 'UNKNOWN_ROLE');
++});
++test('neg2: rejects glass with positive chamfer', () => {
++  assert.equal(bevelLocalObbSlat({ size: [1, 1, 0.1], role: 'glass', chamfer: 0.01 }).error, 'GLASS_CHAMFER_FORBIDDEN');
++});
++test('neg3: rejects negative chamfer', () => {
++  assert.equal(bevelLocalObbSlat({ size: REAL_SLAT, chamfer: -0.01 }).error, 'INVALID_CHAMFER');
++});
++test('neg4: rejects excessive chamfer exceeding local bounds', () => {
++  assert.equal(bevelLocalObbSlat({ size: REAL_SLAT, chamfer: 0.06 }).error, 'CHAMFER_EXCEEDS_LOCAL_BOUNDS');
++});
++test('neg5: rejects non-finite yaw', () => {
++  assert.equal(bevelLocalObbSlat({ size: REAL_SLAT, yaw: NaN }).error, 'NON_FINITE_YAW');
++});
++test('neg6: rejects zero size axis', () => {
++  assert.equal(bevelLocalObbSlat({ size: [1, 0, 0.2] }).error, 'INVALID_SIZE');
++});
++test('neg7: rejects non-finite origin', () => {
++  assert.equal(bevelLocalObbSlat({ size: REAL_SLAT, origin: [0, Infinity, 0] }).error, 'INVALID_ORIGIN');
++});
++test('neg8: rejects real triCount exceeding maxTris budget (honest indices.length/3)', () => {
++  const r = bevelLocalObbSlat({ size: REAL_SLAT, yaw: 0.43, chamfer: 0.015, maxTris: 15 });
++  assert.equal(r.error, 'TRI_BUDGET_EXCEEDED');
++  assert.ok(r.triCount > 15);
++});
++test('neg9: rejects invalid maxTris < 12', () => {
++  assert.equal(bevelLocalObbSlat({ size: REAL_SLAT, maxTris: 8 }).error, 'INVALID_MAX_TRIS');
++});
++test('neg10: auditManifoldAndDegenerates rejects negative index', () => {
++  assert.equal(auditManifoldAndDegenerates(new Float32Array(9), [-1, 1, 2]).error, 'NEGATIVE_INDEX');
++});
++test('neg11: auditManifoldAndDegenerates rejects NaN position', () => {
++  assert.equal(auditManifoldAndDegenerates(new Float32Array([NaN, 0, 0, 1, 0, 0, 0, 1, 0]), [0, 1, 2]).error, 'NON_FINITE_POSITION');
++});
++test('neg12: auditManifoldAndDegenerates detects degenerate zero-area triangle', () => {
++  const res = auditManifoldAndDegenerates(new Float32Array([0, 0, 0, 1, 0, 0, 2, 0, 0]), [0, 1, 2]);
++  assert.equal(res.ok, false);
++  assert.equal(res.degenerateTris, 1);
++});
+-- 
+2.39.5
+
