@@ -1,0 +1,11 @@
+9f74b01d0dc79db598777d1583e7789cf6ba6c59b4da7028079e86c7d7a0b81d  ./INDEPENDENT.md
+2efb5b764e036966f4c7772c70233ec035e503c78d0d57dd9ac45d2d95fdd4a5  ./node-summary.txt
+8d4ac535d1a2b83f943f9742ee77a81cf2d9ab861da3e1380a6d6bc340a2ba0b  ./original/0001-fix-control_point_wall-align-5x7-real-enums-add-wall.patch
+2f9f0e9d7715bed97fc4ed24b76b2124b5be70162f0215bcbd91a00bd87ccc8e  ./original/0002-test-control_point_wall-add-R3-suite-for-5x7-enums-c.patch
+6274f423b0778e56bdce245d9e096dd836cee876b0465ba59bfc846a2174dbec  ./original/0003-fix-control_point_wall-enforce-finite-world-bounds-1.patch
+533bc1b7afaa61705d3e684ebe0f2eca580267ebbf157076fabc2df332de5efe  ./original/0004-test-control_point_wall-add-baseY-bounds-spread-clon.patch
+484e5f1154ec7fc806b6df545e81be84473c1077d3b26f5386ac94eb240f3f37  ./original/VERIFICATION_REPORT_H13_CP_R3.txt
+f0770a3299374bd2a7bd01aef671a14b2a660b7072a82ccc275e01ecc3c9e1ee  ./real-current-extra.json
+8678650576a72e0077aaaba28b15026e09e805b8b98f51fd1caca90544395c71  ./real-current-extra.mjs
+b965108a36a7108e6b6f4f889b61bb5e5843dd9824ba8677841a8cddab222663  ./spec-proof.json
+b2685709b5a844a372f7f5d388db9e2fcdf32ece7ef723ac9a70a4a0314f6ee0  ./spec-proof.mjs

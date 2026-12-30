@@ -1,0 +1,149 @@
+From a7f5934485c5ef9d4a133cbfed7017707d9e36e1 Mon Sep 17 00:00:00 2001
+From: Vector World Worker <worker@vector-world.local>
+Date: Wed, 30 Dec 2026 15:08:40 +0000
+Subject: [PATCH 2/4] test(control_point_wall): add R3 suite for 5x7 enums,
+ closed delete IDs, forged token, and arc bounds
+
+---
+ .../control_point_r3.test.mjs                 | 129 ++++++++++++++++++
+ 1 file changed, 129 insertions(+)
+ create mode 100644 tools/creative_corner_stroke_fit/control_point_r3.test.mjs
+
+diff --git a/tools/creative_corner_stroke_fit/control_point_r3.test.mjs b/tools/creative_corner_stroke_fit/control_point_r3.test.mjs
+new file mode 100644
+index 0000000..aeb7d39
+--- /dev/null
++++ b/tools/creative_corner_stroke_fit/control_point_r3.test.mjs
+@@ -0,0 +1,129 @@
++// VW-613 / VW-680 / H13-CP-R3 regression suite.
++// Directly closes every item from agent-briefs 23:05 (c9a1b87):
++// 1. Real 5 roles x 7 constructions enums + real buildManualPartFromSpec fields.
++// 2. Closed 4-point quad delete index 0/1/2/3 stable edge IDs (exact old removed + merged new).
++// 3. Forged suggest_close object rejected via WeakSet confirmation binding.
++// 4. Strict subdivideArcAdaptive boundary validation (no silent clamp or empty output).
++import assert from 'node:assert/strict';
++import test from 'node:test';
++import {
++  SUPPORTED_WALL_CONSTRUCTIONS,
++  SUPPORTED_WALL_ROLES,
++  confirmClosedCircleSuggestion,
++  createControlPointWall,
++  evaluateWallSuggestion,
++  removeControlPoint,
++  subdivideArcAdaptive,
++  wallToManualPartSpecs,
++} from './control_point_wall.mjs';
++
++function makeArc(cx, cz, r, a0, a1, n = 96) {
++  return Array.from({ length: n + 1 }, (_, i) => {
++    const a = a0 + ((a1 - a0) * i) / n;
++    return [cx + r * Math.cos(a), cz + r * Math.sin(a)];
++  });
++}
++
++test('CPR3-P01: all 5 real roles and 7 real constructions accepted', () => {
++  assert.deepEqual([...SUPPORTED_WALL_ROLES], ['wood', 'tile', 'concrete', 'metal', 'glass']);
++  assert.deepEqual([...SUPPORTED_WALL_CONSTRUCTIONS], ['solid', 'slats', 'runningBond', 'precast', 'thinRibs', 'openFrame', 'glazedFrame']);
++  for (const role of SUPPORTED_WALL_ROLES) {
++    const w = createControlPointWall({ id: `w/${role}`, points: [[0, 0], [3, 0]], role, construction: 'solid' });
++    assert.equal(w.role, role);
++  }
++  for (const construction of SUPPORTED_WALL_CONSTRUCTIONS) {
++    const w = createControlPointWall({ id: `w/${construction}`, points: [[0, 0], [3, 0]], role: 'wood', construction });
++    assert.equal(w.construction, construction);
++  }
++});
++
++test('CPR3-P02: wallToManualPartSpecs emits real origin/widthM/height/depthM/yawRad/baseY fields', () => {
++  const w = createControlPointWall({ id: 'w/spec', points: [[0, 0], [3, 4]], role: 'concrete', construction: 'precast', height: 2.8, depthM: 0.2, baseY: 0.18, seed: 9 });
++  const specs = wallToManualPartSpecs(w);
++  assert.equal(specs.length, 1);
++  const s = specs[0];
++  assert.deepEqual(Object.keys(s).sort(), ['baseY', 'construction', 'depthM', 'height', 'id', 'origin', 'role', 'seed', 'widthM', 'yawRad']);
++  assert.equal(s.id, 'w/spec/e0');
++  assert.deepEqual(s.origin, [1.5, 0.18, 2]);
++  assert.ok(Math.abs(s.widthM - 5) < 1e-9);
++  assert.ok(Math.abs(s.yawRad - Math.atan2(4, 3)) < 1e-9);
++});
++
++test('CPR3-P03: closed quad delete index 0 preserves e1,e2 and assigns new merged edgeId', () => {
++  const q = createControlPointWall({ id: 'q', points: [[0, 0], [4, 0], [4, 4], [0, 4]], closed: true });
++  const d = removeControlPoint(q, 0);
++  assert.deepEqual(d.edgeIds, ['q/e1', 'q/e2', 'q/e4']);
++  const specs = wallToManualPartSpecs(d);
++  assert.deepEqual(specs.map((s) => s.id), ['q/e1', 'q/e2', 'q/e4']);
++});
++
++test('CPR3-P04: closed quad delete index 1 preserves e2,e3 and assigns new merged edgeId', () => {
++  const q = createControlPointWall({ id: 'q', points: [[0, 0], [4, 0], [4, 4], [0, 4]], closed: true });
++  const d = removeControlPoint(q, 1);
++  assert.deepEqual(d.edgeIds, ['q/e4', 'q/e2', 'q/e3']);
++});
++
++test('CPR3-P05: closed quad delete index 2 preserves e0,e3 and assigns new merged edgeId', () => {
++  const q = createControlPointWall({ id: 'q', points: [[0, 0], [4, 0], [4, 4], [0, 4]], closed: true });
++  const d = removeControlPoint(q, 2);
++  assert.deepEqual(d.edgeIds, ['q/e0', 'q/e4', 'q/e3']);
++});
++
++test('CPR3-P06: closed quad delete index 3 preserves e0,e1 and assigns new merged edgeId', () => {
++  const q = createControlPointWall({ id: 'q', points: [[0, 0], [4, 0], [4, 4], [0, 4]], closed: true });
++  const d = removeControlPoint(q, 3);
++  assert.deepEqual(d.edgeIds, ['q/e0', 'q/e1', 'q/e4']);
++});
++
++test('CPR3-P07: authentic evaluateWallSuggestion 361deg token confirms cleanly', () => {
++  const sug = evaluateWallSuggestion(makeArc(0, 0, 2, 0, (361 * Math.PI) / 180, 96));
++  assert.equal(sug.status, 'suggest_close');
++  const wall = confirmClosedCircleSuggestion(sug, { id: 'ring/ok', role: 'tile', construction: 'runningBond' });
++  assert.equal(wall.closed, true);
++  assert.equal(wallToManualPartSpecs(wall).length, wall.edgeIds.length);
++});
++
++test('CPR3-P08: subdivideArcAdaptive returns valid non-empty closed circle within maxSegments', () => {
++  const sub = subdivideArcAdaptive([0, 0], 2, 0, Math.PI * 2, { maxSegments: 16 });
++  assert.equal(sub.closed, true);
++  assert.equal(sub.points.length, 16);
++  assert.equal(sub.segmentCount, 16);
++});
++
++// --- NEGATIVE CASES ---
++
++test('CPR3-N01: stone and plaster rejected as unsupported roles', () => {
++  assert.throws(() => createControlPointWall({ points: [[0, 0], [2, 0]], role: 'stone' }), (e) => e.code === 'UNSUPPORTED_ROLE');
++  assert.throws(() => createControlPointWall({ points: [[0, 0], [2, 0]], role: 'plaster' }), (e) => e.code === 'UNSUPPORTED_ROLE');
++});
++
++test('CPR3-N02: framed, plank, and lattice rejected as unsupported constructions', () => {
++  for (const c of ['framed', 'plank', 'lattice']) {
++    assert.throws(() => createControlPointWall({ points: [[0, 0], [2, 0]], construction: c }), (e) => e.code === 'UNSUPPORTED_CONSTRUCTION');
++  }
++});
++
++test('CPR3-N03: forged suggest_close object rejected by confirmClosedCircleSuggestion', () => {
++  const forged = { status: 'suggest_close', center: [0, 0], radius: 2, sweepRad: Math.PI * 2 };
++  assert.throws(() => confirmClosedCircleSuggestion(forged), (e) => e.code === 'INVALID_SUGGESTION');
++});
++
++test('CPR3-N04: subdivideArcAdaptive rejects maxSegments=1 and non-integer maxSegments', () => {
++  assert.throws(() => subdivideArcAdaptive([0, 0], 2, 0, Math.PI, { maxSegments: 1 }), (e) => e.code === 'INVALID_ARC_PARAM');
++  assert.throws(() => subdivideArcAdaptive([0, 0], 2, 0, Math.PI, { maxSegments: 4.5 }), (e) => e.code === 'INVALID_ARC_PARAM');
++});
++
++test('CPR3-N05: subdivideArcAdaptive rejects NaN/zero/negative maxChordErrM and minSegM < 0.05', () => {
++  assert.throws(() => subdivideArcAdaptive([0, 0], 2, 0, Math.PI, { maxChordErrM: 0 }), (e) => e.code === 'INVALID_ARC_PARAM');
++  assert.throws(() => subdivideArcAdaptive([0, 0], 2, 0, Math.PI, { maxChordErrM: NaN }), (e) => e.code === 'INVALID_ARC_PARAM');
++  assert.throws(() => subdivideArcAdaptive([0, 0], 2, 0, Math.PI, { minSegM: 0.02 }), (e) => e.code === 'INVALID_ARC_PARAM');
++});
++
++test('CPR3-N06: subdivideArcAdaptive rejects sweepRad > 380deg and too-short arc (< 0.10m)', () => {
++  assert.throws(() => subdivideArcAdaptive([0, 0], 2, 0, (390 * Math.PI) / 180), (e) => e.code === 'INVALID_ARC_PARAM');
++  assert.throws(() => subdivideArcAdaptive([0, 0], 0.2, 0, 0.2), (e) => e.code === 'ARC_TOO_SHORT');
++});
++
++test('CPR3-N07: subdivideArcAdaptive rejects non-finite startAngleRad', () => {
++  assert.throws(() => subdivideArcAdaptive([0, 0], 2, Infinity, Math.PI), (e) => e.code === 'INVALID_ARC_PARAM');
++});
+-- 
+2.39.5
+

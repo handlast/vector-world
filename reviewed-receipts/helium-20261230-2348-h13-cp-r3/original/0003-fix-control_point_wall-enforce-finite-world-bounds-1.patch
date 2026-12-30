@@ -1,0 +1,28 @@
+From 63c31fe9a730a31a787fff59de08c6690a1f0661 Mon Sep 17 00:00:00 2001
+From: Vector World Worker <worker@vector-world.local>
+Date: Wed, 30 Dec 2026 15:08:58 +0000
+Subject: [PATCH 3/4] fix(control_point_wall): enforce finite world bounds
+ [-100, 500]m on baseY
+
+---
+ tools/creative_corner_stroke_fit/control_point_wall.mjs | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/tools/creative_corner_stroke_fit/control_point_wall.mjs b/tools/creative_corner_stroke_fit/control_point_wall.mjs
+index d74a146..5c88f01 100644
+--- a/tools/creative_corner_stroke_fit/control_point_wall.mjs
++++ b/tools/creative_corner_stroke_fit/control_point_wall.mjs
+@@ -199,8 +199,8 @@ export function createControlPointWall({
+   }
+   assertPositiveBounded('height', height, MAX_WALL_HEIGHT_M);
+   assertPositiveBounded('depthM', depthM, MAX_WALL_DEPTH_M);
+-  if (typeof baseY !== 'number' || !Number.isFinite(baseY)) {
+-    throw makeStrokeError('INVALID_WALL_PARAM', 'baseY must be finite', { baseY });
++  if (typeof baseY !== 'number' || !Number.isFinite(baseY) || baseY < -100 || baseY > 500) {
++    throw makeStrokeError('INVALID_WALL_PARAM', 'baseY must be finite and within [-100, 500]m', { baseY });
+   }
+   if (typeof seed !== 'number' || !Number.isFinite(seed)) {
+     throw makeStrokeError('INVALID_WALL_PARAM', 'seed must be finite', { seed });
+-- 
+2.39.5
+

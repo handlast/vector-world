@@ -1,0 +1,1098 @@
+[
+  {
+    "case": "ab",
+    "checks": [
+      [
+        "P original orbit PNG matches candidate orbit",
+        true
+      ],
+      [
+        "P first-person changes the real rendering",
+        true
+      ],
+      [
+        "P restoring bird view equals A1",
+        true
+      ],
+      [
+        "P independent reversed A2 exact",
+        true
+      ],
+      [
+        "JN 0 GL errors, programs link",
+        true
+      ],
+      [
+        "JN no page errors or external requests",
+        true
+      ]
+    ],
+    "errors": [],
+    "external": [],
+    "tree": "ee9bf7321eac1730f894f1dbf511ef675c70a6ff",
+    "htmlSha": "ba948a6fb1269255dd92d51d88beffe5aee39803fd9ca6d722a4d27c3b397f21",
+    "evidence_sha256": "f514ae85fb42d94aadce3debb7621fca53019c05b38c17140c12d0128e0af9cc"
+  },
+  {
+    "case": "cp-ab",
+    "checks": [
+      [
+        "JP A straight visible before a single write",
+        true
+      ],
+      [
+        "JP B sparse wooden straight commits real geometry and same source IDs as A",
+        true
+      ],
+      [
+        "JP same exact mouse line with 18 intervals matches sparse B six hashes",
+        true
+      ],
+      [
+        "JP one ordinary undo restores wooden A/B source and six buffers",
+        true
+      ],
+      [
+        "JP real brick L displays two segments and individual runningBond pieces",
+        true
+      ],
+      [
+        "JP runningBond only one real transaction despite two parents",
+        true
+      ],
+      [
+        "JN brick undo restores A state",
+        true
+      ],
+      [
+        "JN software WebGL2 programs link and GL stays clean",
+        true
+      ],
+      [
+        "JN zero page errors and external requests",
+        true
+      ]
+    ],
+    "errors": [],
+    "external": [],
+    "tree": "ee9bf7321eac1730f894f1dbf511ef675c70a6ff",
+    "htmlSha": "ba948a6fb1269255dd92d51d88beffe5aee39803fd9ca6d722a4d27c3b397f21",
+    "evidence_sha256": "5253e6eba715ece1944e7740ac60f09df90508e0f884bcb1337aad55c9e39dd6"
+  },
+  {
+    "case": "cp-chord",
+    "checks": [
+      [
+        "JN B right observation freezes actual shape and source",
+        true
+      ],
+      [
+        "JP B reproduces current projected stroke after releasing right",
+        true
+      ],
+      [
+        "JP B right-left chord ends with one durable edit",
+        true
+      ],
+      [
+        "JN B chord undo restores world",
+        true
+      ],
+      [
+        "JN software WebGL2 programs link and GL stays clean",
+        true
+      ],
+      [
+        "JN zero page errors and external requests",
+        true
+      ]
+    ],
+    "errors": [],
+    "external": [],
+    "tree": "ee9bf7321eac1730f894f1dbf511ef675c70a6ff",
+    "htmlSha": "ba948a6fb1269255dd92d51d88beffe5aee39803fd9ca6d722a4d27c3b397f21",
+    "evidence_sha256": "be2c5b075e494afbf11c0a58cba070c94c0aef4ac78dadc75831ccf9f0c09de2"
+  },
+  {
+    "case": "cp-fps",
+    "checks": [
+      [
+        "JP first person draws a real L candidate then releases into editable draft",
+        true
+      ],
+      [
+        "JP dragging real control point changes visible baked preview with zero source writes",
+        true
+      ],
+      [
+        "JP adjusted wall publishes exactly two parents and one revision",
+        true
+      ],
+      [
+        "JP undo from bird view restores FPS wall edit",
+        true
+      ],
+      [
+        "JN software WebGL2 programs link and GL stays clean",
+        true
+      ],
+      [
+        "JN zero page errors and external requests",
+        true
+      ]
+    ],
+    "errors": [],
+    "external": [],
+    "tree": "ee9bf7321eac1730f894f1dbf511ef675c70a6ff",
+    "htmlSha": "ba948a6fb1269255dd92d51d88beffe5aee39803fd9ca6d722a4d27c3b397f21",
+    "evidence_sha256": "7af397ec6fe249ae89a7e35d5316313771574d925f3531e74bc3cbfb6683e0fe"
+  },
+  {
+    "case": "cp-negative",
+    "checks": [
+      [
+        "JN tiny cannot silently write",
+        true
+      ],
+      [
+        "JN cross cannot silently write",
+        true
+      ],
+      [
+        "JN close cannot silently write",
+        true
+      ],
+      [
+        "JN circle cannot silently write",
+        true
+      ],
+      [
+        "JP browser stroke just above 5cm commits a real segment",
+        true
+      ],
+      [
+        "JP explicit alternative available after L",
+        true
+      ],
+      [
+        "JP explicit straighten updates actual ghost without source edits",
+        true
+      ],
+      [
+        "JN cancelling a draft is a zero-write action",
+        true
+      ],
+      [
+        "JN Escape dismisses editable draft",
+        true
+      ],
+      [
+        "JN changing height invalidates stale draft without a write",
+        true
+      ],
+      [
+        "JN software WebGL2 programs link and GL stays clean",
+        true
+      ],
+      [
+        "JN zero page errors and external requests",
+        true
+      ]
+    ],
+    "errors": [],
+    "external": [],
+    "tree": "ee9bf7321eac1730f894f1dbf511ef675c70a6ff",
+    "htmlSha": "ba948a6fb1269255dd92d51d88beffe5aee39803fd9ca6d722a4d27c3b397f21",
+    "evidence_sha256": "3c2253f7f2743ce88a5c3b23857e2abd2c97ef4898242d37557d7c2918e12aa9"
+  },
+  {
+    "case": "desk",
+    "checks": [
+      [
+        "P first-person on same scene and selected ID at 1.8m",
+        true
+      ],
+      [
+        "P free drag turns yaw and pitch at fixed position",
+        true
+      ],
+      [
+        "N observation does not select or edit",
+        true
+      ],
+      [
+        "P walks forward horizontally with view azimuth",
+        true
+      ],
+      [
+        "N moving viewpoint never writes",
+        true
+      ],
+      [
+        "P build mode keeps view and toggles free cursor",
+        true
+      ],
+      [
+        "P real horizontal platform can be targeted",
+        true
+      ],
+      [
+        "P real left drag draws a visible draft only",
+        true
+      ],
+      [
+        "N no append to ledger during draft",
+        true
+      ],
+      [
+        "P right observation while left remains captured",
+        true
+      ],
+      [
+        "N right look freezes visible ghost and samples",
+        true
+      ],
+      [
+        "P right release resumes viable projected draft",
+        true
+      ],
+      [
+        "P WASD shares live stroke",
+        true
+      ],
+      [
+        "P actual left release commits once",
+        true
+      ],
+      [
+        "P bird view restores camera with FPS-created edits",
+        true
+      ],
+      [
+        "P one ordinary undo restores six buffers and records",
+        true
+      ],
+      [
+        "JP orbit still edits normal platform",
+        true
+      ],
+      [
+        "JN no cloned district or selection on switching",
+        true
+      ],
+      [
+        "JP FPS undo covers birds-eye edit",
+        true
+      ],
+      [
+        "JN Escape aborts captured stroke",
+        true
+      ],
+      [
+        "JN global keyboard suppression limited to movement",
+        true
+      ],
+      [
+        "JN 0 GL errors, programs link",
+        true
+      ],
+      [
+        "JN no page errors or external requests",
+        true
+      ]
+    ],
+    "errors": [],
+    "external": [],
+    "tree": "ee9bf7321eac1730f894f1dbf511ef675c70a6ff",
+    "htmlSha": "ba948a6fb1269255dd92d51d88beffe5aee39803fd9ca6d722a4d27c3b397f21",
+    "evidence_sha256": "93458b5476804ba60307042f65cdb954a6d5b951f2159179fe4be593c07ed7ce"
+  },
+  {
+    "case": "direct-compare",
+    "checks": [
+      [
+        "P exact A wall tool cannot place the same drag",
+        true
+      ],
+      [
+        "P exact same tool through B creates one wall with one drag",
+        true
+      ],
+      [
+        "JN independent source reversal restores old input behavior",
+        true
+      ],
+      [
+        "JN real software WebGL2 linked",
+        true
+      ],
+      [
+        "JN zero external requests and no page errors",
+        true
+      ]
+    ],
+    "errors": [],
+    "external": [],
+    "tree": "ee9bf7321eac1730f894f1dbf511ef675c70a6ff",
+    "htmlSha": "ba948a6fb1269255dd92d51d88beffe5aee39803fd9ca6d722a4d27c3b397f21",
+    "evidence_sha256": "df6817521ab3b0f1d60d042a7b2daefdabad26ebb11c639aab18843592fbb3ae"
+  },
+  {
+    "case": "direct-floor",
+    "checks": [
+      [
+        "P floor tool draws true rectangle immediately",
+        true
+      ],
+      [
+        "P floor wheel changes actual mesh with fixed camera",
+        true
+      ],
+      [
+        "JP floor width, depth and thickness derived from world drag and wheel",
+        true
+      ],
+      [
+        "JN floor undo restores exact world",
+        true
+      ],
+      [
+        "JN real software WebGL2 linked",
+        true
+      ],
+      [
+        "JN zero external requests and no page errors",
+        true
+      ]
+    ],
+    "errors": [],
+    "external": [],
+    "tree": "ee9bf7321eac1730f894f1dbf511ef675c70a6ff",
+    "htmlSha": "ba948a6fb1269255dd92d51d88beffe5aee39803fd9ca6d722a4d27c3b397f21",
+    "evidence_sha256": "ec71ebac8d163dec37908369369c089a2edc3dc525e802be79e1519439525403"
+  },
+  {
+    "case": "direct-fps",
+    "checks": [
+      [
+        "JN FPS right look freezes actual visible wall and samples",
+        true
+      ],
+      [
+        "P FPS right release restores real projected shape",
+        true
+      ],
+      [
+        "P FPS WASD moves camera while wall stays a zero-write draft",
+        true
+      ],
+      [
+        "JP FPS matches actual last ghost in a single write",
+        true
+      ],
+      [
+        "JN bird undo restores FPS wall exactly",
+        true
+      ],
+      [
+        "P optional handles appear on actual floor points and height",
+        true
+      ],
+      [
+        "P world height handle changes actual draft mesh without changing endpoints",
+        true
+      ],
+      [
+        "P world endpoint handle changes actual length before commit",
+        true
+      ],
+      [
+        "JP adjusted geometry one write with actual height",
+        true
+      ],
+      [
+        "JN adjusted wall undo exact",
+        true
+      ],
+      [
+        "JN real software WebGL2 linked",
+        true
+      ],
+      [
+        "JN zero external requests and no page errors",
+        true
+      ]
+    ],
+    "errors": [],
+    "external": [],
+    "tree": "ee9bf7321eac1730f894f1dbf511ef675c70a6ff",
+    "htmlSha": "ba948a6fb1269255dd92d51d88beffe5aee39803fd9ca6d722a4d27c3b397f21",
+    "evidence_sha256": "2910fb6a3fd441df7d6f15856875c8c41d601e482f02742abeafc77eb6ca4fd2"
+  },
+  {
+    "case": "direct-no",
+    "checks": [
+      [
+        "JN no horizontal host cannot start real geometry",
+        true
+      ],
+      [
+        "JN direct tiny does not write",
+        true
+      ],
+      [
+        "JN direct cross does not write",
+        true
+      ],
+      [
+        "JN direct close does not write",
+        true
+      ],
+      [
+        "JN direct circle does not write",
+        true
+      ],
+      [
+        "JN Escape cancels held draw",
+        true
+      ],
+      [
+        "JN release over tool cannot place",
+        true
+      ],
+      [
+        "JN changing tool while left is held cancels stale wall",
+        true
+      ],
+      [
+        "JN blur handler cancels and preserves authoritative geometry",
+        true
+      ],
+      [
+        "JN outside direct gesture wheel still zooms and never writes",
+        true
+      ],
+      [
+        "JN real software WebGL2 linked",
+        true
+      ],
+      [
+        "JN zero external requests and no page errors",
+        true
+      ]
+    ],
+    "errors": [],
+    "external": [],
+    "tree": "ee9bf7321eac1730f894f1dbf511ef675c70a6ff",
+    "htmlSha": "ba948a6fb1269255dd92d51d88beffe5aee39803fd9ca6d722a4d27c3b397f21",
+    "evidence_sha256": "b6dde3c88bd63942733b8f757e75bb7d6b02cf0313db7b52a4bfd3f2833f529f"
+  },
+  {
+    "case": "direct-wall",
+    "checks": [
+      [
+        "P wall and material directly arm draw; no path or A/B interaction",
+        true
+      ],
+      [
+        "P short wall grows real geometry while held",
+        true
+      ],
+      [
+        "P scroll thins mesh; camera and ledger stay still",
+        true
+      ],
+      [
+        "JP thin wall matches the preview byte-for-byte and commits once",
+        true
+      ],
+      [
+        "JP second and longer wall succeeds with the same selected tool",
+        true
+      ],
+      [
+        "P repeated wall inherits successful thickness",
+        true
+      ],
+      [
+        "JN undo second restores first exactly",
+        true
+      ],
+      [
+        "JN undo first restores original exactly",
+        true
+      ],
+      [
+        "P solid concrete bend shows two real parts; wheel thickens them",
+        true
+      ],
+      [
+        "JP bend one write and both concrete parents use thicker physical geometry",
+        true
+      ],
+      [
+        "JN undo concrete exact",
+        true
+      ],
+      [
+        "JN real software WebGL2 linked",
+        true
+      ],
+      [
+        "JN zero external requests and no page errors",
+        true
+      ]
+    ],
+    "errors": [],
+    "external": [],
+    "tree": "ee9bf7321eac1730f894f1dbf511ef675c70a6ff",
+    "htmlSha": "ba948a6fb1269255dd92d51d88beffe5aee39803fd9ca6d722a4d27c3b397f21",
+    "evidence_sha256": "99d4182b74b503925855973db6e37a1895709c2f0cb1e6fe73e5f8e1921d7e69"
+  },
+  {
+    "case": "line-1280",
+    "checks": [
+      [
+        "P same exact camera, source and selection",
+        true
+      ],
+      [
+        "P no object control overlap with other controls or dock",
+        true
+      ],
+      [
+        "P original top and bottom action hit targets do not overlap",
+        true
+      ],
+      [
+        "P all six touch targets are >=44 CSS px with <=24px visible glyphs",
+        true
+      ],
+      [
+        "P visible controls reduced to below half original area",
+        true
+      ],
+      [
+        "P action locations remain fully hit-tested",
+        true
+      ],
+      [
+        "JN deletion is available on dock only",
+        true
+      ],
+      [
+        "JN no inline angle labels when idle",
+        true
+      ],
+      [
+        "JN clean real software WebGL2 and no network",
+        true
+      ]
+    ],
+    "errors": [],
+    "external": [],
+    "tree": "ee9bf7321eac1730f894f1dbf511ef675c70a6ff",
+    "htmlSha": "ba948a6fb1269255dd92d51d88beffe5aee39803fd9ca6d722a4d27c3b397f21",
+    "evidence_sha256": "5ff6bbb054cd0ccec94a193106a008415efd96c214c282bf6d7a2e61bdd32666"
+  },
+  {
+    "case": "line-360",
+    "checks": [
+      [
+        "P same exact camera, source and selection",
+        true
+      ],
+      [
+        "P no object control overlap with other controls or dock",
+        true
+      ],
+      [
+        "P original top and bottom action hit targets do not overlap",
+        true
+      ],
+      [
+        "P all six touch targets are >=44 CSS px with <=24px visible glyphs",
+        true
+      ],
+      [
+        "P visible controls reduced to below half original area",
+        true
+      ],
+      [
+        "P action locations remain fully hit-tested",
+        true
+      ],
+      [
+        "JN deletion is available on dock only",
+        true
+      ],
+      [
+        "JN no inline angle labels when idle",
+        true
+      ],
+      [
+        "JN clean real software WebGL2 and no network",
+        true
+      ]
+    ],
+    "errors": [],
+    "external": [],
+    "tree": "ee9bf7321eac1730f894f1dbf511ef675c70a6ff",
+    "htmlSha": "ba948a6fb1269255dd92d51d88beffe5aee39803fd9ca6d722a4d27c3b397f21",
+    "evidence_sha256": "9e8535d4e0018cf93dd2440cd05d47cfbed297e47845562ccf099ae10e4854d2"
+  },
+  {
+    "case": "line-393",
+    "checks": [
+      [
+        "P same exact camera, source and selection",
+        true
+      ],
+      [
+        "P no object control overlap with other controls or dock",
+        true
+      ],
+      [
+        "P original top and bottom action hit targets do not overlap",
+        true
+      ],
+      [
+        "P all six touch targets are >=44 CSS px with <=24px visible glyphs",
+        true
+      ],
+      [
+        "P visible controls reduced to below half original area",
+        true
+      ],
+      [
+        "P action locations remain fully hit-tested",
+        true
+      ],
+      [
+        "JN deletion is available on dock only",
+        true
+      ],
+      [
+        "JN no inline angle labels when idle",
+        true
+      ],
+      [
+        "JN resize widthM preview does not write",
+        true
+      ],
+      [
+        "P touch resize widthM commits exactly once",
+        true
+      ],
+      [
+        "P undo restores six buffers and source for widthM",
+        true
+      ],
+      [
+        "JN resize height preview does not write",
+        true
+      ],
+      [
+        "P touch resize height commits exactly once",
+        true
+      ],
+      [
+        "P undo restores six buffers and source for height",
+        true
+      ],
+      [
+        "JN resize depthM preview does not write",
+        true
+      ],
+      [
+        "P touch resize depthM commits exactly once",
+        true
+      ],
+      [
+        "P undo restores six buffers and source for depthM",
+        true
+      ],
+      [
+        "JN selected-rotate preview does not write",
+        true
+      ],
+      [
+        "P touch selected-rotate applies one change",
+        true
+      ],
+      [
+        "P undo restores six buffers and source for selected-rotate",
+        true
+      ],
+      [
+        "JN selected-tilt preview does not write",
+        true
+      ],
+      [
+        "P touch selected-tilt applies one change",
+        true
+      ],
+      [
+        "P undo restores six buffers and source for selected-tilt",
+        true
+      ],
+      [
+        "JN touch cancel restores orientation without writing",
+        true
+      ],
+      [
+        "P tapping arc keeps the precision affordance",
+        true
+      ],
+      [
+        "JN canceling precision is a zero-write action",
+        true
+      ],
+      [
+        "JN touching and dragging selected face previews without a write",
+        true
+      ],
+      [
+        "P touch move one revision and real origin change",
+        true
+      ],
+      [
+        "P undo restores six buffers and source for move",
+        true
+      ],
+      [
+        "P dock deletion is one transaction",
+        true
+      ],
+      [
+        "P undo restores six buffers and source for delete",
+        true
+      ],
+      [
+        "P precision inspector retains resize and material inputs",
+        true
+      ],
+      [
+        "JN inspector toggle has no write",
+        true
+      ],
+      [
+        "JN clean real software WebGL2 and no network",
+        true
+      ]
+    ],
+    "errors": [],
+    "external": [],
+    "tree": "ee9bf7321eac1730f894f1dbf511ef675c70a6ff",
+    "htmlSha": "ba948a6fb1269255dd92d51d88beffe5aee39803fd9ca6d722a4d27c3b397f21",
+    "evidence_sha256": "b40bb4719737de058d6e042ae832f7371cefaa53a11d30119a89a019e50a6de0"
+  },
+  {
+    "case": "line-430",
+    "checks": [
+      [
+        "P same exact camera, source and selection",
+        true
+      ],
+      [
+        "P no object control overlap with other controls or dock",
+        true
+      ],
+      [
+        "P original top and bottom action hit targets do not overlap",
+        true
+      ],
+      [
+        "P all six touch targets are >=44 CSS px with <=24px visible glyphs",
+        true
+      ],
+      [
+        "P visible controls reduced to below half original area",
+        true
+      ],
+      [
+        "P action locations remain fully hit-tested",
+        true
+      ],
+      [
+        "JN deletion is available on dock only",
+        true
+      ],
+      [
+        "JN no inline angle labels when idle",
+        true
+      ],
+      [
+        "JN clean real software WebGL2 and no network",
+        true
+      ]
+    ],
+    "errors": [],
+    "external": [],
+    "tree": "ee9bf7321eac1730f894f1dbf511ef675c70a6ff",
+    "htmlSha": "ba948a6fb1269255dd92d51d88beffe5aee39803fd9ca6d722a4d27c3b397f21",
+    "evidence_sha256": "e8634e27aed806f45369ddb7cb6a407f550c405b620e066b2289045de40c8ab1"
+  },
+  {
+    "case": "line-draft",
+    "checks": [
+      [
+        "P old is same real editable draft",
+        true
+      ],
+      [
+        "P new is same real editable draft",
+        true
+      ],
+      [
+        "JN same camera and true preview six hashes",
+        true
+      ],
+      [
+        "P draft handle hit zones stay clear of readout and dock",
+        true
+      ],
+      [
+        "JN cancelling direct draft leaves board unchanged",
+        true
+      ],
+      [
+        "JN no page errors or requests",
+        true
+      ]
+    ],
+    "errors": [],
+    "external": [],
+    "tree": "ee9bf7321eac1730f894f1dbf511ef675c70a6ff",
+    "htmlSha": "ba948a6fb1269255dd92d51d88beffe5aee39803fd9ca6d722a4d27c3b397f21",
+    "evidence_sha256": "371bf7e3df27ca73b3e4f46b9cb6c87af0dbaf1e4bf9be32cf3fa5a8910903a0"
+  },
+  {
+    "case": "lock",
+    "checks": [
+      [
+        "P first-person on same scene and selected ID at 1.8m",
+        true
+      ],
+      [
+        "P file HTML accepts pointer lock after user click",
+        true
+      ],
+      [
+        "P Tab builds with unlocked unchanged view",
+        true
+      ],
+      [
+        "JN 0 GL errors, programs link",
+        true
+      ],
+      [
+        "JN no page errors or external requests",
+        true
+      ]
+    ],
+    "errors": [],
+    "external": [],
+    "tree": "ee9bf7321eac1730f894f1dbf511ef675c70a6ff",
+    "htmlSha": "ba948a6fb1269255dd92d51d88beffe5aee39803fd9ca6d722a4d27c3b397f21",
+    "evidence_sha256": "21bd9be9713be48f437cb7a15f26d19e0506498c5b147334d33dfe01bb500322"
+  },
+  {
+    "case": "safety",
+    "checks": [
+      [
+        "P first-person on same scene and selected ID at 1.8m",
+        true
+      ],
+      [
+        "JN Tab releases held velocity without changing view again",
+        true
+      ],
+      [
+        "JP actual captured draft before interrupted release",
+        true
+      ],
+      [
+        "JN pause leaves board and geometry intact",
+        true
+      ],
+      [
+        "P left and right are both still down",
+        true
+      ],
+      [
+        "JN left released first cancels immediately with right held",
+        true
+      ],
+      [
+        "JN right release never writes the discarded draft",
+        true
+      ],
+      [
+        "JP valid stroke succeeds after the interrupted chord",
+        true
+      ],
+      [
+        "JN one undo restores source and all six buffers",
+        true
+      ],
+      [
+        "JN inspected input owns W, with no camera or geometry change",
+        true
+      ],
+      [
+        "JN right alone looks with button 2 and never draws",
+        true
+      ],
+      [
+        "JN blur aborts stroke and clears held movement",
+        true
+      ],
+      [
+        "JN 0 GL errors, programs link",
+        true
+      ],
+      [
+        "JN no page errors or external requests",
+        true
+      ]
+    ],
+    "errors": [],
+    "external": [],
+    "tree": "ee9bf7321eac1730f894f1dbf511ef675c70a6ff",
+    "htmlSha": "ba948a6fb1269255dd92d51d88beffe5aee39803fd9ca6d722a4d27c3b397f21",
+    "evidence_sha256": "a3149ff873468a7c61fb870e29fe47f5ecdae006bea29b421c98f98352f8e59a"
+  },
+  {
+    "case": "touch360",
+    "checks": [
+      [
+        "P first-person on same scene and selected ID at 1.8m",
+        true
+      ],
+      [
+        "P free drag turns yaw and pitch at fixed position",
+        true
+      ],
+      [
+        "N observation does not select or edit",
+        true
+      ],
+      [
+        "P walks forward horizontally with view azimuth",
+        true
+      ],
+      [
+        "N moving viewpoint never writes",
+        true
+      ],
+      [
+        "P build mode keeps view and toggles free cursor",
+        true
+      ],
+      [
+        "P real horizontal platform can be targeted",
+        true
+      ],
+      [
+        "P real left drag draws a visible draft only",
+        true
+      ],
+      [
+        "N no append to ledger during draft",
+        true
+      ],
+      [
+        "P actual left release commits once",
+        true
+      ],
+      [
+        "P bird view restores camera with FPS-created edits",
+        true
+      ],
+      [
+        "P one ordinary undo restores six buffers and records",
+        true
+      ],
+      [
+        "JN 0 GL errors, programs link",
+        true
+      ],
+      [
+        "JN no page errors or external requests",
+        true
+      ]
+    ],
+    "errors": [],
+    "external": [],
+    "tree": "ee9bf7321eac1730f894f1dbf511ef675c70a6ff",
+    "htmlSha": "ba948a6fb1269255dd92d51d88beffe5aee39803fd9ca6d722a4d27c3b397f21",
+    "evidence_sha256": "70ea9239d2433a503258ba881ef6971118792b9911b235726c2b63e266ad7642"
+  },
+  {
+    "case": "touch430",
+    "checks": [
+      [
+        "P first-person on same scene and selected ID at 1.8m",
+        true
+      ],
+      [
+        "P free drag turns yaw and pitch at fixed position",
+        true
+      ],
+      [
+        "N observation does not select or edit",
+        true
+      ],
+      [
+        "P walks forward horizontally with view azimuth",
+        true
+      ],
+      [
+        "N moving viewpoint never writes",
+        true
+      ],
+      [
+        "P build mode keeps view and toggles free cursor",
+        true
+      ],
+      [
+        "P real horizontal platform can be targeted",
+        true
+      ],
+      [
+        "P real left drag draws a visible draft only",
+        true
+      ],
+      [
+        "N no append to ledger during draft",
+        true
+      ],
+      [
+        "P actual left release commits once",
+        true
+      ],
+      [
+        "P bird view restores camera with FPS-created edits",
+        true
+      ],
+      [
+        "P one ordinary undo restores six buffers and records",
+        true
+      ],
+      [
+        "JN 0 GL errors, programs link",
+        true
+      ],
+      [
+        "JN no page errors or external requests",
+        true
+      ]
+    ],
+    "errors": [],
+    "external": [],
+    "tree": "ee9bf7321eac1730f894f1dbf511ef675c70a6ff",
+    "htmlSha": "ba948a6fb1269255dd92d51d88beffe5aee39803fd9ca6d722a4d27c3b397f21",
+    "evidence_sha256": "a3301d6ad6785248ed83b1ec60e8caaa8474d5984109f0e7a3424adde5f3891a"
+  }
+]

@@ -1,0 +1,519 @@
+{
+  "direct": [
+    {
+      "role": "wood",
+      "construction": "solid",
+      "direct": {
+        "error": "UNKNOWN_FIELD:seed"
+      },
+      "canonicalBridge": {
+        "ok": true,
+        "id": "test/diag/e0",
+        "tri": 12,
+        "maxPerp": 0.019999999341613214
+      }
+    },
+    {
+      "role": "wood",
+      "construction": "slats",
+      "direct": {
+        "error": "UNKNOWN_FIELD:seed"
+      },
+      "canonicalBridge": {
+        "ok": true,
+        "id": "test/diag/e0",
+        "tri": 228,
+        "maxPerp": 0.020000028317571566
+      }
+    },
+    {
+      "role": "wood",
+      "construction": "runningBond",
+      "direct": {
+        "error": "UNKNOWN_FIELD:seed"
+      },
+      "canonicalBridge": {
+        "ok": true,
+        "id": "test/diag/e0",
+        "tri": 1500,
+        "maxPerp": 0.020000028317571566
+      }
+    },
+    {
+      "role": "wood",
+      "construction": "precast",
+      "direct": {
+        "error": "UNKNOWN_FIELD:seed"
+      },
+      "canonicalBridge": {
+        "ok": true,
+        "id": "test/diag/e0",
+        "tri": 216,
+        "maxPerp": 0.020000028317571566
+      }
+    },
+    {
+      "role": "wood",
+      "construction": "thinRibs",
+      "direct": {
+        "error": "UNKNOWN_FIELD:seed"
+      },
+      "canonicalBridge": {
+        "ok": true,
+        "id": "test/diag/e0",
+        "tri": 252,
+        "maxPerp": 0.020000028317571566
+      }
+    },
+    {
+      "role": "wood",
+      "construction": "openFrame",
+      "direct": {
+        "error": "UNKNOWN_FIELD:seed"
+      },
+      "canonicalBridge": {
+        "ok": true,
+        "id": "test/diag/e0",
+        "tri": 576,
+        "maxPerp": 0.020000028317571566
+      }
+    },
+    {
+      "role": "wood",
+      "construction": "glazedFrame",
+      "direct": {
+        "error": "UNKNOWN_FIELD:seed"
+      },
+      "canonicalBridge": {
+        "ok": true,
+        "id": "test/diag/e0",
+        "tri": 720,
+        "maxPerp": 0.020000028317571566
+      }
+    },
+    {
+      "role": "tile",
+      "construction": "solid",
+      "direct": {
+        "error": "UNKNOWN_FIELD:seed"
+      },
+      "canonicalBridge": {
+        "ok": true,
+        "id": "test/diag/e0",
+        "tri": 12,
+        "maxPerp": 0.019999999341613214
+      }
+    },
+    {
+      "role": "tile",
+      "construction": "slats",
+      "direct": {
+        "error": "UNKNOWN_FIELD:seed"
+      },
+      "canonicalBridge": {
+        "ok": true,
+        "id": "test/diag/e0",
+        "tri": 228,
+        "maxPerp": 0.020000028317571566
+      }
+    },
+    {
+      "role": "tile",
+      "construction": "runningBond",
+      "direct": {
+        "error": "UNKNOWN_FIELD:seed"
+      },
+      "canonicalBridge": {
+        "ok": true,
+        "id": "test/diag/e0",
+        "tri": 1500,
+        "maxPerp": 0.020000028317571566
+      }
+    },
+    {
+      "role": "tile",
+      "construction": "precast",
+      "direct": {
+        "error": "UNKNOWN_FIELD:seed"
+      },
+      "canonicalBridge": {
+        "ok": true,
+        "id": "test/diag/e0",
+        "tri": 216,
+        "maxPerp": 0.020000028317571566
+      }
+    },
+    {
+      "role": "tile",
+      "construction": "thinRibs",
+      "direct": {
+        "error": "UNKNOWN_FIELD:seed"
+      },
+      "canonicalBridge": {
+        "ok": true,
+        "id": "test/diag/e0",
+        "tri": 252,
+        "maxPerp": 0.020000028317571566
+      }
+    },
+    {
+      "role": "tile",
+      "construction": "openFrame",
+      "direct": {
+        "error": "UNKNOWN_FIELD:seed"
+      },
+      "canonicalBridge": {
+        "ok": true,
+        "id": "test/diag/e0",
+        "tri": 576,
+        "maxPerp": 0.020000028317571566
+      }
+    },
+    {
+      "role": "tile",
+      "construction": "glazedFrame",
+      "direct": {
+        "error": "UNKNOWN_FIELD:seed"
+      },
+      "canonicalBridge": {
+        "ok": true,
+        "id": "test/diag/e0",
+        "tri": 720,
+        "maxPerp": 0.020000028317571566
+      }
+    },
+    {
+      "role": "concrete",
+      "construction": "solid",
+      "direct": {
+        "error": "UNKNOWN_FIELD:seed"
+      },
+      "canonicalBridge": {
+        "ok": true,
+        "id": "test/diag/e0",
+        "tri": 12,
+        "maxPerp": 0.019999999341613214
+      }
+    },
+    {
+      "role": "concrete",
+      "construction": "slats",
+      "direct": {
+        "error": "UNKNOWN_FIELD:seed"
+      },
+      "canonicalBridge": {
+        "ok": true,
+        "id": "test/diag/e0",
+        "tri": 228,
+        "maxPerp": 0.020000028317571566
+      }
+    },
+    {
+      "role": "concrete",
+      "construction": "runningBond",
+      "direct": {
+        "error": "UNKNOWN_FIELD:seed"
+      },
+      "canonicalBridge": {
+        "ok": true,
+        "id": "test/diag/e0",
+        "tri": 1500,
+        "maxPerp": 0.020000028317571566
+      }
+    },
+    {
+      "role": "concrete",
+      "construction": "precast",
+      "direct": {
+        "error": "UNKNOWN_FIELD:seed"
+      },
+      "canonicalBridge": {
+        "ok": true,
+        "id": "test/diag/e0",
+        "tri": 216,
+        "maxPerp": 0.020000028317571566
+      }
+    },
+    {
+      "role": "concrete",
+      "construction": "thinRibs",
+      "direct": {
+        "error": "UNKNOWN_FIELD:seed"
+      },
+      "canonicalBridge": {
+        "ok": true,
+        "id": "test/diag/e0",
+        "tri": 252,
+        "maxPerp": 0.020000028317571566
+      }
+    },
+    {
+      "role": "concrete",
+      "construction": "openFrame",
+      "direct": {
+        "error": "UNKNOWN_FIELD:seed"
+      },
+      "canonicalBridge": {
+        "ok": true,
+        "id": "test/diag/e0",
+        "tri": 576,
+        "maxPerp": 0.020000028317571566
+      }
+    },
+    {
+      "role": "concrete",
+      "construction": "glazedFrame",
+      "direct": {
+        "error": "UNKNOWN_FIELD:seed"
+      },
+      "canonicalBridge": {
+        "ok": true,
+        "id": "test/diag/e0",
+        "tri": 720,
+        "maxPerp": 0.020000028317571566
+      }
+    },
+    {
+      "role": "metal",
+      "construction": "solid",
+      "direct": {
+        "error": "UNKNOWN_FIELD:seed"
+      },
+      "canonicalBridge": {
+        "ok": true,
+        "id": "test/diag/e0",
+        "tri": 12,
+        "maxPerp": 0.019999999341613214
+      }
+    },
+    {
+      "role": "metal",
+      "construction": "slats",
+      "direct": {
+        "error": "UNKNOWN_FIELD:seed"
+      },
+      "canonicalBridge": {
+        "ok": true,
+        "id": "test/diag/e0",
+        "tri": 228,
+        "maxPerp": 0.020000028317571566
+      }
+    },
+    {
+      "role": "metal",
+      "construction": "runningBond",
+      "direct": {
+        "error": "UNKNOWN_FIELD:seed"
+      },
+      "canonicalBridge": {
+        "ok": true,
+        "id": "test/diag/e0",
+        "tri": 1500,
+        "maxPerp": 0.020000028317571566
+      }
+    },
+    {
+      "role": "metal",
+      "construction": "precast",
+      "direct": {
+        "error": "UNKNOWN_FIELD:seed"
+      },
+      "canonicalBridge": {
+        "ok": true,
+        "id": "test/diag/e0",
+        "tri": 216,
+        "maxPerp": 0.020000028317571566
+      }
+    },
+    {
+      "role": "metal",
+      "construction": "thinRibs",
+      "direct": {
+        "error": "UNKNOWN_FIELD:seed"
+      },
+      "canonicalBridge": {
+        "ok": true,
+        "id": "test/diag/e0",
+        "tri": 252,
+        "maxPerp": 0.020000028317571566
+      }
+    },
+    {
+      "role": "metal",
+      "construction": "openFrame",
+      "direct": {
+        "error": "UNKNOWN_FIELD:seed"
+      },
+      "canonicalBridge": {
+        "ok": true,
+        "id": "test/diag/e0",
+        "tri": 576,
+        "maxPerp": 0.020000028317571566
+      }
+    },
+    {
+      "role": "metal",
+      "construction": "glazedFrame",
+      "direct": {
+        "error": "UNKNOWN_FIELD:seed"
+      },
+      "canonicalBridge": {
+        "ok": true,
+        "id": "test/diag/e0",
+        "tri": 720,
+        "maxPerp": 0.020000028317571566
+      }
+    },
+    {
+      "role": "glass",
+      "construction": "solid",
+      "direct": {
+        "error": "UNKNOWN_FIELD:seed"
+      },
+      "canonicalBridge": {
+        "ok": true,
+        "id": "test/diag/e0",
+        "tri": 12,
+        "maxPerp": 0.019999999341613214
+      }
+    },
+    {
+      "role": "glass",
+      "construction": "slats",
+      "direct": {
+        "error": "UNKNOWN_FIELD:seed"
+      },
+      "canonicalBridge": {
+        "ok": true,
+        "id": "test/diag/e0",
+        "tri": 228,
+        "maxPerp": 0.020000028317571566
+      }
+    },
+    {
+      "role": "glass",
+      "construction": "runningBond",
+      "direct": {
+        "error": "UNKNOWN_FIELD:seed"
+      },
+      "canonicalBridge": {
+        "ok": true,
+        "id": "test/diag/e0",
+        "tri": 1500,
+        "maxPerp": 0.020000028317571566
+      }
+    },
+    {
+      "role": "glass",
+      "construction": "precast",
+      "direct": {
+        "error": "UNKNOWN_FIELD:seed"
+      },
+      "canonicalBridge": {
+        "ok": true,
+        "id": "test/diag/e0",
+        "tri": 216,
+        "maxPerp": 0.020000028317571566
+      }
+    },
+    {
+      "role": "glass",
+      "construction": "thinRibs",
+      "direct": {
+        "error": "UNKNOWN_FIELD:seed"
+      },
+      "canonicalBridge": {
+        "ok": true,
+        "id": "test/diag/e0",
+        "tri": 252,
+        "maxPerp": 0.020000028317571566
+      }
+    },
+    {
+      "role": "glass",
+      "construction": "openFrame",
+      "direct": {
+        "error": "UNKNOWN_FIELD:seed"
+      },
+      "canonicalBridge": {
+        "ok": true,
+        "id": "test/diag/e0",
+        "tri": 576,
+        "maxPerp": 0.020000028317571566
+      }
+    },
+    {
+      "role": "glass",
+      "construction": "glazedFrame",
+      "direct": {
+        "error": "UNKNOWN_FIELD:seed"
+      },
+      "canonicalBridge": {
+        "ok": true,
+        "id": "test/diag/e0",
+        "tri": 720,
+        "maxPerp": 0.020000028317571566
+      }
+    }
+  ],
+  "variants": [
+    {
+      "label": "original spec",
+      "errors": {
+        "error": "UNKNOWN_FIELD:seed"
+      },
+      "spec": {
+        "id": "test/diag/e0",
+        "origin": [
+          2,
+          3,
+          2
+        ],
+        "widthM": 5.656854249492381,
+        "height": 2.4,
+        "depthM": 0.04,
+        "yawRad": 0.7853981633974483,
+        "baseY": 3,
+        "role": "wood",
+        "construction": "solid",
+        "seed": 7
+      }
+    },
+    {
+      "label": "drop seed only",
+      "result": {
+        "error": "INVALID_ORIGIN"
+      }
+    },
+    {
+      "label": "fix seed and origin, keep R3 yaw",
+      "result": {
+        "ok": true,
+        "id": "test/diag/e0",
+        "tri": 12,
+        "maxPerp": 2.828427194551908
+      }
+    },
+    {
+      "label": "fix seed, origin, yaw",
+      "result": {
+        "ok": true,
+        "id": "test/diag/e0",
+        "tri": 12,
+        "maxPerp": 0.019999999341613214
+      }
+    }
+  ],
+  "token": {
+    "auth": "suggest_close",
+    "replayed": true,
+    "first": "test/ring",
+    "second": "test/reused",
+    "secondHeight": 3,
+    "other": "suggest_close",
+    "commit": {
+      "rev": 2,
+      "count": 38
+    }
+  }
+}

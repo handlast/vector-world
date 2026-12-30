@@ -1,0 +1,156 @@
+From 4599c4fde182c14b4baa806f053e5cb95fbeef83 Mon Sep 17 00:00:00 2001
+From: Vector World Worker <worker@vector-world.local>
+Date: Wed, 30 Dec 2026 15:08:26 +0000
+Subject: [PATCH 1/4] fix(control_point_wall): align 5x7 real enums, add
+ wallToManualPartSpecs, fix closed delete edge IDs, and bind suggest_close
+ tokens
+
+---
+ .../control_point_wall.mjs                    | 80 ++++++++++++++++---
+ 1 file changed, 68 insertions(+), 12 deletions(-)
+
+diff --git a/tools/creative_corner_stroke_fit/control_point_wall.mjs b/tools/creative_corner_stroke_fit/control_point_wall.mjs
+index b83b2f0..d74a146 100644
+--- a/tools/creative_corner_stroke_fit/control_point_wall.mjs
++++ b/tools/creative_corner_stroke_fit/control_point_wall.mjs
+@@ -22,8 +22,9 @@ export const MAX_WALL_HEIGHT_M = 12.0;
+ export const MAX_WALL_DEPTH_M = 2.0;
+ export const DEFAULT_ARC_CHORD_ERR_M = 0.03;
+ export const DEFAULT_MAX_ARC_SEGMENTS = 256;
+-export const SUPPORTED_WALL_ROLES = Object.freeze(['wood', 'tile', 'stone', 'concrete', 'plaster', 'metal', 'glass']);
+-export const SUPPORTED_WALL_CONSTRUCTIONS = Object.freeze(['solid', 'runningBond', 'framed', 'plank', 'lattice']);
++export const SUPPORTED_WALL_ROLES = Object.freeze(['wood', 'tile', 'concrete', 'metal', 'glass']);
++export const SUPPORTED_WALL_CONSTRUCTIONS = Object.freeze(['solid', 'slats', 'runningBond', 'precast', 'thinRibs', 'openFrame', 'glazedFrame']);
++const VALID_SUGGESTIONS = new WeakSet();
+ 
+ const TWO_PI = Math.PI * 2;
+ 
+@@ -122,9 +123,25 @@ export function subdivideArcAdaptive(
+   if (!Number.isFinite(radius) || radius < 0.2) {
+     throw makeStrokeError('INVALID_ARC_PARAM', 'radius must be finite and >= 0.2m', { radius });
+   }
++  if (!Number.isFinite(startAngleRad)) {
++    throw makeStrokeError('INVALID_ARC_PARAM', 'startAngleRad must be finite', { startAngleRad });
++  }
+   const absSweep = Math.abs(sweepRad);
+-  if (!Number.isFinite(absSweep) || absSweep <= 1e-6) {
+-    throw makeStrokeError('INVALID_ARC_PARAM', 'sweepRad must be finite and non-zero', { sweepRad });
++  if (!Number.isFinite(absSweep) || absSweep <= 1e-6 || absSweep > HARD_MAX_SINGLE_CIRCLE_SPAN_RAD + 1e-6) {
++    throw makeStrokeError('INVALID_ARC_PARAM', 'sweepRad must be finite, non-zero, and <= 380deg', { sweepRad });
++  }
++  if (!Number.isFinite(minSegM) || minSegM < MIN_CONTROL_SEG_M) {
++    throw makeStrokeError('INVALID_ARC_PARAM', `minSegM must be finite and >= ${MIN_CONTROL_SEG_M}m`, { minSegM });
++  }
++  if (!Number.isFinite(maxChordErrM) || maxChordErrM <= 0) {
++    throw makeStrokeError('INVALID_ARC_PARAM', 'maxChordErrM must be finite and > 0', { maxChordErrM });
++  }
++  if (!Number.isInteger(maxSegments) || maxSegments < 2) {
++    throw makeStrokeError('INVALID_ARC_PARAM', 'maxSegments must be an integer >= 2', { maxSegments });
++  }
++  const arcLen = radius * absSweep;
++  if (arcLen < 2 * minSegM - 1e-6) {
++    throw makeStrokeError('ARC_TOO_SHORT', `Arc length ${arcLen.toFixed(4)}m cannot fit 2 segments >= ${minSegM}m`, { arcLen });
+   }
+   // Exact sagitta step: dTheta = 2 * acos(1 - err / r)
+   const ratio = Math.min(0.99, Math.max(1e-6, maxChordErrM / radius));
+@@ -132,8 +149,11 @@ export function subdivideArcAdaptive(
+   // Enforce minimum chord length >= minSegM
+   const sinHalfMin = Math.min(0.99, minSegM / (2 * radius));
+   const dThetaMin = 2 * Math.asin(sinHalfMin);
++  const maxByMinLen = Math.floor(absSweep / dThetaMin);
++  if (maxByMinLen < 2) {
++    throw makeStrokeError('ARC_TOO_SHORT', 'Arc sweep cannot fit 2 chords >= minSegM', { absSweep, minSegM });
++  }
+   let count = Math.ceil(absSweep / dThetaErr);
+-  const maxByMinLen = Math.max(2, Math.floor(absSweep / dThetaMin));
+   count = Math.max(2, Math.min(count, maxByMinLen, maxSegments));
+   const isFullCircle = Math.abs(absSweep - TWO_PI) <= 1e-4;
+   const ptCount = isFullCircle ? count : count + 1;
+@@ -231,6 +251,34 @@ export function wallToSegments(wall) {
+   return deepFreezeClone(out);
+ }
+ 
++// Emits real buildManualPartFromSpec fields: origin [mx, baseY, mz], widthM, height, depthM, yawRad, baseY, role, construction, seed, id.
++export function wallToManualPartSpecs(wall) {
++  const n = wall.points.length;
++  const segCount = wall.closed ? n : n - 1;
++  const out = [];
++  for (let i = 0; i < segCount; i++) {
++    const start = wall.points[i];
++    const end = wall.points[(i + 1) % n];
++    const dx = end[0] - start[0];
++    const dz = end[1] - start[1];
++    const widthM = Math.hypot(dx, dz);
++    const yawRad = Math.atan2(dz, dx);
++    out.push({
++      id: wall.edgeIds[i],
++      origin: [(start[0] + end[0]) * 0.5, wall.baseY, (start[1] + end[1]) * 0.5],
++      widthM,
++      height: wall.height,
++      depthM: wall.depthM,
++      yawRad,
++      baseY: wall.baseY,
++      role: wall.role,
++      construction: wall.construction,
++      seed: wall.seed,
++    });
++  }
++  return deepFreezeClone(out);
++}
++
+ export function moveControlPoint(wall, index, nextPt) {
+   if (!Number.isInteger(index) || index < 0 || index >= wall.points.length) {
+     throw makeStrokeError('INVALID_CONTROL_INDEX', `Index ${index} out of bounds`, { index, count: wall.points.length });
+@@ -274,10 +322,16 @@ export function removeControlPoint(wall, index) {
+   const nextPointIds = wall.pointIds.filter((_, i) => i !== index);
+   const nextEdgeIds = wall.edgeIds.slice();
+   if (wall.closed) {
+-    const prevEdgeIdx = (index - 1 + wall.edgeIds.length) % wall.edgeIds.length;
+-    nextEdgeIds.splice(prevEdgeIdx, 1, `${wall.id}/e${wall.nextEdgeSeq}`);
+-    const removeIdx = index === 0 ? nextEdgeIds.length - 1 : index - 1;
+-    nextEdgeIds.splice(removeIdx, 1);
++    const mergedId = `${wall.id}/e${wall.nextEdgeSeq}`;
++    if (index === 0) {
++      // Old edges [e0, e1, ..., e_{n-2}, e_{n-1}] -> remove e0 & e_{n-1}, append merged edge at end
++      nextEdgeIds.shift();
++      nextEdgeIds.pop();
++      nextEdgeIds.push(mergedId);
++    } else {
++      // Replace [e_{index-1}, e_{index}] with [mergedId]; all other edge IDs stay identical!
++      nextEdgeIds.splice(index - 1, 2, mergedId);
++    }
+   } else if (index === 0) {
+     nextEdgeIds.splice(0, 1);
+   } else if (index === wall.points.length - 1) {
+@@ -312,8 +366,8 @@ export function setWallClosed(wall, closed) {
+ }
+ 
+ export function confirmClosedCircleSuggestion(suggestion, wallOpts = {}) {
+-  if (!suggestion || suggestion.status !== 'suggest_close') {
+-    throw makeStrokeError('INVALID_SUGGESTION', 'Expected a suggest_close suggestion object');
++  if (!suggestion || suggestion.status !== 'suggest_close' || !VALID_SUGGESTIONS.has(suggestion)) {
++    throw makeStrokeError('INVALID_SUGGESTION', 'Expected an authenticated suggest_close suggestion produced by evaluateWallSuggestion');
+   }
+   const sub = subdivideArcAdaptive(suggestion.center, suggestion.radius, 0, TWO_PI);
+   return createControlPointWall({ ...wallOpts, points: sub.points, closed: true });
+@@ -334,7 +388,7 @@ export function evaluateWallSuggestion(rawSamples, wallOpts = {}) {
+   const fit = fitStroke(cleanRaw);
+ 
+   if (fit.kind === 'circle' && !fit.geometry.rejected && fit.geometry.sweepRad <= HARD_MAX_SINGLE_CIRCLE_SPAN_RAD) {
+-    return deepFreezeClone({
++    const sug = deepFreezeClone({
+       status: 'suggest_close',
+       reason: rawSelfIntersecting ? 'OVERDRAW_CIRCLE_SUGGESTION' : 'CLOSED_CIRCLE_SUGGESTION',
+       rawSelfIntersecting,
+@@ -345,6 +399,8 @@ export function evaluateWallSuggestion(rawSamples, wallOpts = {}) {
+       proposedWall: null,
+       segments: [],
+     });
++    VALID_SUGGESTIONS.add(sug);
++    return sug;
+   }
+ 
+   if (rawSelfIntersecting || fit.geometry.rejected) {
+-- 
+2.39.5
+

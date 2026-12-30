@@ -1,0 +1,55 @@
+VW-613 / VW-680 / H13-CP-R3 (Real 5x7 Enums, ManualPart Specs, Closed Delete IDs & Forged Token Guard)
+Generated: 2026-12-30 (isolated local workspace; zero git push, zero main/branch changes)
+Closes every item in: agent-briefs 23:05 (c9a1b871c3e7e11fe854790a148ef940cfb2ae4b)
+
+Remote Anchors (Read-Only Scan):
+- handlast/agent-briefs main: c9a1b871c3e7e11fe854790a148ef940cfb2ae4b
+- handlast/vector-world main (untouched): c24d267347167d932f0bc8b84139ff7ddfd53852
+- handlast/vector-world archive/verified-tools: 7ad2d45a49b756d2f9fcb66790c9c81917137ccb
+
+Replay Base & Tree Verification:
+- Base commit: 215d6326b0fe9c27a8b598cfd4a9ed93dfd41236
+- BASE_TREE: adf7c1ef86e58dd39720ee748856deb5de70b6a1 (H13-CP-R2 tree)
+- HEAD_TREE: d6c2a723ce0f66da63f2db571c8b4c5a53785c9e
+- REPLAY_TREE (git am): d6c2a723ce0f66da63f2db571c8b4c5a53785c9e -> TREE_MATCH=OK
+- REV_TREE (git apply -R --index): adf7c1ef86e58dd39720ee748856deb5de70b6a1 -> ROUNDTRIP_INDEX_MATCH=OK
+
+Patches (4 standalone .patch files):
+1. 0001-fix-control_point_wall-align-5x7-real-enums-add-wall.patch (7616 B)
+   SHA256: 8d4ac535d1a2b83f943f9742ee77a81cf2d9ab861da3e1380a6d6bc340a2ba0b
+2. 0002-test-control_point_wall-add-R3-suite-for-5x7-enums-c.patch (7754 B)
+   SHA256: 2f9f0e9d7715bed97fc4ed24b76b2124b5be70162f0215bcbd91a00bd87ccc8e
+3. 0003-fix-control_point_wall-enforce-finite-world-bounds-1.patch (1365 B)
+   SHA256: 6274f423b0778e56bdce245d9e096dd836cee876b0465ba59bfc846a2174dbec
+4. 0004-test-control_point_wall-add-baseY-bounds-spread-clon.patch (2754 B)
+   SHA256: 533bc1b7afaa61705d3e684ebe0f2eca580267ebbf157076fabc2df332de5efe
+
+What Was Fixed:
+1. Real 5x7 material/construction contract & buildManualPartFromSpec schema:
+   - SUPPORTED_WALL_ROLES = ['wood', 'tile', 'concrete', 'metal', 'glass'] (rejects stone, plaster).
+   - SUPPORTED_WALL_CONSTRUCTIONS = ['solid', 'slats', 'runningBond', 'precast', 'thinRibs', 'openFrame', 'glazedFrame']
+     (rejects framed, plank, lattice).
+   - Added wallToManualPartSpecs(wall) emitting real fields:
+     { id, origin: [mx, baseY, mz], widthM, height, depthM, yawRad, baseY, role, construction, seed }.
+   - Enforced finite world bounds [-100, 500]m on baseY.
+2. Closed 4-point quad delete bug fix:
+   - Fixed removeControlPoint() on closed polygons: deleting index 0/1/2/3 now strictly removes the
+     two incident old edges, preserves the other two unaffected edge IDs verbatim, and assigns one
+     fresh merged edgeId.
+3. Forged suggest_close protection:
+   - Registered authentic suggest_close objects from evaluateWallSuggestion() in a private WeakSet;
+     forged literals or spread-cloned objects throw INVALID_SUGGESTION in confirmClosedCircleSuggestion().
+4. Strict subdivideArcAdaptive() bounds:
+   - Rejects maxSegments < 2 / non-integer, maxChordErrM <= 0 / NaN, minSegM < 0.05m, non-finite
+     startAngleRad/center, negative radius, sweepRad > 380deg, and arcs shorter than 2 * 0.05m.
+
+Direct Verification Evidence (Node.js v18.20.4, ms timings):
+- control_point_r3.test.mjs + control_point_r2.test.mjs + control_point_wall.test.mjs +
+  stroke_r7.test.mjs + stroke_fit.test.mjs + stroke_r5.test.mjs + stroke_r6.test.mjs:
+  112/112 PASS, 0 FAIL, duration_ms=2212.558218
+
+Honest WAIT_INPUT Boundaries:
+- Full live consumer tests against private dbf3d352/b80bae644 planGesture/ManualPartTransactionPort,
+  live 256/1024 inventory, direct mouse-shaping UI, fancy-rat avatar (VW-681), A2/A3 lighting/materials,
+  and hardware GPU/WebGL2 screenshots remain WAIT_INPUT.
+- Excluded/paused tasks untouched: VW-088, VW-100..103, VW-039, VW-017/031/032/037/053/059.

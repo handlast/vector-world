@@ -1,0 +1,553 @@
+diff --git a/tools/creative_corner/app.mjs b/tools/creative_corner/app.mjs
+index a576951c361228fe83ab488911f15d74340e371c..26919510774995bcf286a8e954cd8a02b8125851 100644
+--- a/tools/creative_corner/app.mjs
++++ b/tools/creative_corner/app.mjs
+@@ -26,14 +26,9 @@ import {createPartWithOptionalDefaults, previewMaterialChange, previewThicknessC
+ 
+ const $ = id => document.getElementById(id);
+ const canvas = document.querySelector('canvas'), status = document.querySelector('footer');
+-let statusTimer=0;
+ function tell(text, error=false) {
+-  clearTimeout(statusTimer);
+   status.textContent = text;
+   status.dataset.level = error ? 'error' : 'info';
+-  if(text&&!error)statusTimer=setTimeout(()=>{
+-    if(status.textContent===text)status.textContent='';
+-  },3400);
+ }
+ if (!canvas.getContext('webgl2',{antialias:true})) {
+   tell('无法启动，请使用支持 WebGL 2 的浏览器并开启图形加速。',true);
+@@ -251,13 +246,6 @@ function directToolUi(){
+ }
+ function rotationUi(){
+   const drawTool=mouseDrawTool();
+-  $('tools').dataset.placement=placing&&!pathMode&&!drawTool?'point':'';
+-  const construction=$('construction-select');
+-  const dockConstruction=pathMode||placing&&!drawTool;
+-  const constructionHost=dockConstruction?$('path-size').parentElement:$('precise-placement');
+-  if(construction.parentElement!==constructionHost){
+-    constructionHost.insertBefore(construction,dockConstruction?$('path-size'):null);
+-  }
+   $('rotate').setAttribute('aria-pressed',String(rotationOpen&&rotationKind==='yaw'));$('tilt').setAttribute('aria-pressed',String(rotationOpen&&rotationKind==='tilt'));$('rotation-panel').hidden=!rotationOpen||!!selectedGesture;
+   $('draw-path').setAttribute('aria-pressed',String(pathMode));
+   $('cp-options').hidden=!pathMode;
+@@ -353,9 +341,9 @@ function draw() {
+   updateHandles();updateGhostTools();
+   stroke.renderControls((point,y)=>{
+     const p=projection(new T.Vector3(point[0],y+.025,point[1]));
+-    if(!p||p.z>1||p.x<0||p.y<0||p.x>innerWidth||p.y>innerHeight)return null;
++    if(!p||p.z>1||p.x<22||p.y<22||p.x>innerWidth-22||p.y>innerHeight-22)return null;
+     return p;
+-  },()=>['tools','menu','advanced','direct-build','cp-draft','fps-ui','selection'].map(visibleRect).filter(Boolean));
++  },()=>['tools','menu','advanced','direct-build','cp-draft','fps-ui'].map(visibleRect).filter(Boolean));
+   renderer.render(scene,camera);
+ }
+ function size() {
+@@ -396,40 +384,30 @@ function rectAt(x,y,w,h){return {left:x-w/2,right:x+w/2,top:y-h/2,bottom:y+h/2};
+ function buttonFootprint(el){return {w:el.offsetWidth,h:el.offsetHeight};}
+ function visibleRect(id){const el=$(id);if(!el||el.hidden||!el.offsetWidth||!el.offsetHeight)return null;return el.getBoundingClientRect();}
+ function freeScreenSlot(preferred,w,h,occupied,optional=[]){
+-  const minX=w/2+6,maxX=innerWidth-w/2-6,minY=h/2+6,maxY=innerHeight-h/2-6;
++  const minX=w/2+7,maxX=innerWidth-w/2-7,minY=h/2+7,maxY=innerHeight-h/2-7;
+   const clamp=([x,y])=>[Math.max(minX,Math.min(maxX,x)),Math.max(minY,Math.min(maxY,y))];
++  const candidates=preferred.map(clamp);
+   const [ox,oy]=preferred[0];
+-  const close=preferred.map(clamp);
+-  for(const radius of [20,35,51,70,96,128,175])for(let k=0;k<12;k++){
+-    const theta=k*Math.PI/6;
+-    close.push(clamp([ox+radius*Math.cos(theta),oy+radius*Math.sin(theta)]));
+-  }
+-  function fits([x,y],blockers){
+-    const r=rectAt(x,y,w,h);
+-    return !blockers.some(b=>overlaps(r,b,3));
+-  }
+-  for(const blockers of [[...occupied,...optional],occupied]){
+-    const here=close.find(p=>fits(p,blockers));
+-    if(here)return here;
+-    let best=null,distance=Infinity;
+-    for(let y=minY;y<=maxY;y+=12)for(let x=minX;x<=maxX;x+=12){
+-      const d=(x-ox)**2+(y-oy)**2;
+-      if(d<distance&&fits([x,y],blockers)){best=[x,y];distance=d;}
+-    }
+-    if(best)return best;
++  for(const radius of [22,38,54,72,94,120,152,190,240,300])for(let k=0;k<16;k++){
++    const theta=k*Math.PI/8;candidates.push(clamp([ox+radius*Math.cos(theta),oy+radius*Math.sin(theta)]));
+   }
+-  return null;
++  // Fallback search across the actual visible viewport, not magic mobile offsets.
++  // Sort by nearest displacement to the actual projected geometry anchor.
++  const grid=[];
++  for(let y=minY;y<=maxY;y+=12)for(let x=minX;x<=maxX;x+=12)grid.push([x,y]);
++  grid.sort((a,b)=>Math.hypot(a[0]-ox,a[1]-oy)-Math.hypot(b[0]-ox,b[1]-oy));candidates.push(...grid);
++  function find(blockers){return candidates.find(([x,y])=>{const r=rectAt(x,y,w,h);return x>=minX&&x<=maxX&&y>=minY&&y<=maxY&&!blockers.some(b=>overlaps(r,b));});}
++  // If viewport is constrained by text, preserve access to interactive controls;
++  // noninteractive selection text may be covered only on a cramped viewport.
++  return find([...occupied,...optional])??find(occupied)??clamp([ox,oy]);
+ }
+ function placeElement(el,xy){el.style.left=xy[0]+'px';el.style.top=xy[1]+'px';}
+ function setLeader(axis,projected,xy){
+   const group=$('leader-'+axis);
+-  if(!xy||!projected||projected.z>1||projected.x<0||projected.x>innerWidth||projected.y<0||projected.y>innerHeight||Math.hypot(projected.x-xy[0],projected.y-xy[1])<12){group.style.display='none';return;}
++  if(!projected||projected.z>1||projected.x<0||projected.x>innerWidth||projected.y<0||projected.y>innerHeight||Math.hypot(projected.x-xy[0],projected.y-xy[1])<12){group.style.display='none';return;}
+   group.style.display='';
+   const line=group.querySelector('line'),dot=group.querySelector('circle');
+-  const distance=Math.hypot(projected.x-xy[0],projected.y-xy[1]);
+-  const inset=10/distance;
+-  line.setAttribute('x1',projected.x);line.setAttribute('y1',projected.y);
+-  line.setAttribute('x2',xy[0]+(projected.x-xy[0])*inset);line.setAttribute('y2',xy[1]+(projected.y-xy[1])*inset);dot.setAttribute('cx',projected.x);dot.setAttribute('cy',projected.y);
++  line.setAttribute('x1',projected.x);line.setAttribute('y1',projected.y);line.setAttribute('x2',xy[0]);line.setAttribute('y2',xy[1]);dot.setAttribute('cx',projected.x);dot.setAttribute('cy',projected.y);
+ }
+ function updateHandles(){
+   if(!baked)return;
+@@ -445,60 +423,33 @@ function updateHandles(){
+   for(const el of handleEls)el.hidden=!visible;
+   if(!visible){selectedLayout=null;$('measure').hidden=true;return;}
+   const part=resizing?.draft?.part??rotationDraft?.part??board.get(selected).part;
+-  const frame=manualTiltFrame(part);
+-  const projected={center:projection(frameVector(frame.center)),top:projection(frameVector(frame.topCenter)),
+-    foot:projection(frameVector(frame.lowestCenter))};
+-  for(const el of handleEls)projected[el.dataset.axis]=projection(handlePoint(part,el.dataset.axis));
+-  const fallback=[innerWidth/2,Math.max(95,innerHeight*.36)];
+-  const xy=p=>p?[p.x,p.y]:fallback;
+-  const c=xy(projected.center),t=xy(projected.top),foot=xy(projected.foot);
+-  const corners=frame.corners.map(p=>projection(frameVector(p))).filter(p=>p&&p.z<1);
+-  const extent=corners.length?{
+-    left:Math.min(...corners.map(p=>p.x)),right:Math.max(...corners.map(p=>p.x)),
+-    top:Math.min(...corners.map(p=>p.y)),bottom:Math.max(...corners.map(p=>p.y)),
+-  }:rectAt(...c,46,46);
+-  // Prefer to keep the entire hit region outside the visible model silhouette.
+-  // At large zoom the model can fill the screen; the panel and pointer targets
+-  // always take precedence over this optional obstacle.
+-  const silhouette={left:extent.left+9,right:extent.right-9,top:extent.top+8,bottom:extent.bottom-9};
+-  const dock=visibleRect('tools');
+-  const fixed=['tools','menu','advanced','touch-actions','rotation-panel','preview-size-panel','fps-ui','selection']
+-    .map(visibleRect).filter(Boolean);
+-  if(dock)fixed.push({left:0,right:innerWidth,top:dock.top-33,bottom:innerHeight});
+-  const quiet=['title'].map(visibleRect).filter(Boolean);
+-  if(silhouette.left<silhouette.right&&silhouette.top<silhouette.bottom)quiet.push(silhouette);
+-  const topY=extent.top-27,bottomY=extent.bottom+28;
+-  const leftX=extent.left-28,rightX=extent.right+28;
+-  const entries=[
+-    ['y',$('handle-y'),projected.y,[[t[0],topY],[rightX,t[1]],[leftX,t[1]]]],
+-    ['x',$('handle-x'),projected.x,[[rightX,xy(projected.x)[1]],[leftX,xy(projected.x)[1]],[c[0]+32,bottomY]]],
+-    ['z',$('handle-z'),projected.z,[[xy(projected.z)[0]-24,bottomY],[leftX,foot[1]],[rightX,foot[1]]]],
+-    ['rotation',$('selected-rotate'),projected.top??projected.center,[[t[0]-51,topY],[leftX,t[1]],[rightX,t[1]-45]]],
+-    ['tilt',$('selected-tilt'),projected.top??projected.center,[[t[0]+51,topY],[rightX,t[1]],[leftX,t[1]-45]]],
+-    ['move',$('selected-move'),projected.foot??projected.center,[[foot[0],bottomY],[leftX,foot[1]],[rightX,foot[1]]]],
+-  ];
+-  // The target beneath a captured pointer must stay put until its gesture ends.
++  const frame=manualTiltFrame(part),center=projection(frameVector(frame.center)),top=projection(frameVector(frame.topCenter));
++  const fallback=[innerWidth/2,Math.max(100,innerHeight*.32)];
++  const c=center?[center.x,center.y]:fallback,t=top?[top.x,top.y]:c;
++  const fixed=['tools','menu','advanced','touch-actions','rotation-panel','preview-size-panel','fps-ui'].map(visibleRect).filter(Boolean);
++  fixed.push({left:0,right:innerWidth,top:$('tools').getBoundingClientRect().top-86,bottom:innerHeight});
++  const optional=['title','selection'].map(visibleRect).filter(Boolean);
++  const size=buttonFootprint(controlsBox);
++  const projected={};for(const el of handleEls)projected[el.dataset.axis]=projection(handlePoint(part,el.dataset.axis));
++  // Preserve spatial stability under a captured gesture. Recompute true lines
++  // to the draft, but keep the actual DOM targets fixed until release/cancel.
+   const frozen=!!(resizing||selectedGesture)&&selectedLayout?.width===innerWidth&&selectedLayout?.height===innerHeight;
+-  const positions=frozen?selectedLayout.positions:{};
++  let positions=frozen?selectedLayout.positions:{};
+   if(!frozen){
+     const occupied=[...fixed];
+-    for(const [key,button,,preferred] of entries){
+-      button.hidden=false;
+-      const size=buttonFootprint(button);
+-      const position=freeScreenSlot(preferred,size.w,size.h,occupied,quiet);
+-      positions[key]=position;
+-      if(position)occupied.push(rectAt(...position,size.w,size.h));
++    const rotatePos=freeScreenSlot([[t[0]+size.w/2+24,t[1]-size.h/2-16],[t[0]-size.w/2-24,t[1]-size.h/2-16],[t[0],t[1]-size.h-12],[c[0],c[1]-size.h-15]],size.w,size.h,occupied,optional);
++    positions.rotation=rotatePos;occupied.push(rectAt(...rotatePos,size.w,size.h));
++    for(const el of handleEls){
++      const axis=el.dataset.axis,pt=projected[axis],origin=pt?[pt.x,pt.y]:c,sz=buttonFootprint(el);
++      const xy=freeScreenSlot([origin],sz.w,sz.h,occupied,optional);
++      positions[axis]=xy;occupied.push(rectAt(...xy,sz.w,sz.h));
+     }
+     selectedLayout={width:innerWidth,height:innerHeight,positions};
+   }
+-  for(const [key,button,anchor] of entries){
+-    const position=positions[key];
+-    button.hidden=!position;
+-    if(position)placeElement(button,position);
+-    setLeader(key,anchor,position);
+-  }
++  placeElement(controlsBox,positions.rotation);
++  setLeader('rotation',top??center,positions.rotation);
+   for(const el of handleEls){
+-    const axis=el.dataset.axis;
++    const axis=el.dataset.axis;placeElement(el,positions[axis]);setLeader(axis,projected[axis],positions[axis]);
+     el.disabled=rotationOpen||!!(resizing&&resizing.axis!==axis)||!!selectedGesture;
+     el.dataset.active=String(resizing?.axis===axis);
+     const entry=dimensions.find(d=>d[2]===axis);el.title=entry[1]+' '+Number(part.meta[entry[0]].toFixed(3))+'m · 拖动调整';
+@@ -1048,6 +999,7 @@ function removeSelected() {
+   refresh(); // No placement sound on delete (E5)
+   tell(res.emptyBoard?'已拆除最后一件 · 可撤销或继续建造':'已拆除构件 · 可撤销');
+ }
++on($('undo'),'click',undo);
+ 
+ // The source ledger is the only save authority. Never serialize a transient
+ // placement, the preview mesh, display derivatives or undo history.
+@@ -1379,8 +1331,8 @@ function openRotationKind(kind){
+   rotationUi();draw();
+   tell(placing?'拖动角度条预览'+rotationName(kind)+'；不会自动放置':'预览'+rotationName(kind)+'；点应用旋转确认一次');
+ }
+-on($('rotate'),'click',()=>{$('advanced').open=false;openRotationKind('yaw');});
+-on($('tilt'),'click',()=>{$('advanced').open=false;openRotationKind('tilt');});
++on($('rotate'),'click',()=>openRotationKind('yaw'));
++on($('tilt'),'click',()=>openRotationKind('tilt'));
+ on($('rotation-angle'),'input',e=>rotatePreview(Number(e.target.value)));
+ on($('rotate-minus'),'click',()=>rotatePreview(Number($('rotation-angle').value)-15));
+ on($('rotate-plus'),'click',()=>rotatePreview(Number($('rotation-angle').value)+15));
+@@ -1484,7 +1436,7 @@ const stroke=bindStrokeInput({
+   readBake:()=>baked,floorSupport,
+   controlUI:{handles:[...$('cp-handles').children],actions:$('cp-draft'),
+     commit:$('cp-commit'),cancel:$('cp-cancel'),straighten:$('cp-straighten'),
+-    height:$('direct-height'),readout:$('direct-measure'),leaders:$('draft-leaders')},
++    height:$('direct-height'),readout:$('direct-measure')},
+   enabled:event=>pathMode||!!mouseDrawTool()&&(!event||event.pointerType==='mouse'),
+   ready:()=>firstPerson.canEdit()&&!closed&&placing&&!rotationOpen&&!resizing&&!move.enabled&&
+     (!mouseDrawTool()||!$('menu').open&&!$('advanced').open)&&
+@@ -1620,7 +1572,6 @@ bindButtonActions({
+     [$('move-selected'),()=>{finishAppearance();move.toggle();}],
+     [$('selected-move'),()=>{finishAppearance();move.toggle();}],
+     [$('remove-selected'),removeSelected],
+-    [$('undo'),undo],
+     [$('selected-remove'),removeSelected],
+     [$('camera-tool'),toggleCameraMode]
+   ])
+@@ -1720,7 +1671,7 @@ export function close() {
+   stopDirectSize(false);closeSizePanel(false);stopDirectRotation(false);closeRotation(false);finishAppearance();
+   closed=true;
+   sound.close();
+-  subscription.abort();clearTimeout(statusTimer);
++  subscription.abort();
+   dockObserver.disconnect();observer.disconnect();
+   controls.removeEventListener('change',viewChanged);
+   controls.dispose();
+@@ -1743,3 +1694,6 @@ cancel();
+ size();
+ view();
+ refresh();
++tell('WASD 移动视角（可同时拖绘） · 选择构件开始建造 · 点选已有构件可调整。');
++const initialHint=status.textContent;
++setTimeout(()=>{if(status.textContent===initialHint)tell('');},6500);
+diff --git a/tools/creative_corner/first_person.mjs b/tools/creative_corner/first_person.mjs
+index f64a6268d4551316cf80e630794ad29a588e1da4..46a4797348a865b8f4e15e5f5607e200decbdef9 100644
+--- a/tools/creative_corner/first_person.mjs
++++ b/tools/creative_corner/first_person.mjs
+@@ -31,12 +31,7 @@ export function bindFirstPerson({
+ 
+   function renderUi() {
+     document.body.dataset.view = orbit ? (edit ? 'first-edit' : 'first-look') : 'orbit';
+-    const viewLabel=orbit?'鸟瞰':'第一人称';
+-    const viewText=ui.toggle.querySelector?.('.sr-only');
+-    if(viewText)viewText.textContent=viewLabel;
+-    else ui.toggle.textContent=viewLabel;
+-    ui.toggle.setAttribute('aria-label',viewLabel);
+-    ui.toggle.setAttribute('title',viewLabel);
++    ui.toggle.textContent = orbit ? '鸟瞰' : '第一人称';
+     ui.toggle.setAttribute('aria-pressed', String(!!orbit));
+     ui.tools.hidden = !orbit;
+     ui.edit.textContent = edit ? '观察' : '建造';
+diff --git a/tools/creative_corner/index.html b/tools/creative_corner/index.html
+index 164aa2be4337d0da8e807201b3ea9dab5b441477..c11b120473ddcb0778bf22a1139b4d6eeb601c81 100644
+--- a/tools/creative_corner/index.html
++++ b/tools/creative_corner/index.html
+@@ -221,160 +221,13 @@ body:has(details[open]) :is(#cp-options,#cp-draft,#cp-handles){visibility:hidden
+ body:has(#direct-build:not([hidden])) #cp-draft{top:180px}
+ body:has(details[open]) :is(#direct-build,#direct-height,#direct-measure){visibility:hidden}
+ @media(max-width:560px){#direct-build{top:110px;left:8px}}
+-/* Viewport chrome and projected editing controls. Keep visual marks separate
+-   from pointer targets so touch editing does not depend on the paint size. */
+-:root{--ui-ink:#313c35;--ui-paper:#fcfaefec;--ui-border:#47492f35;--ui-active:#e1e8d2;--glyph:#fffef5;--glyph-shadow:#27362f}
+-.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+-#title{color:#24352c;font-size:13px;font-weight:700;letter-spacing:.09em;left:15px;top:17px;text-shadow:0 1px 3px #fff}
+-#title small{font-size:8px}
+-#menu{top:8px;right:8px}
+-#advanced{top:8px;left:auto;right:55px}
+-#fps-ui{top:8px;left:auto;right:102px;justify-items:end;max-width:180px}
+-#menu,#advanced{width:max-content;max-width:calc(100vw - 22px)}
+-#menu summary,#advanced summary,#fps-ui>button{
+-  display:grid;place-items:center;position:relative;width:44px;height:44px;min-width:44px;min-height:44px;
+-  margin-left:auto;padding:0;background:transparent;border:0;box-shadow:none;color:var(--ui-ink)
+-}
+-#menu summary::before,#advanced summary::before,#fps-ui>button::before{
+-  content:"";position:absolute;inset:6px;border-radius:11px;background:var(--ui-paper);border:1px solid var(--ui-border);pointer-events:none
+-}
+-#menu summary svg,#advanced summary svg,#fps-ui>button svg{position:relative;width:19px;height:19px;stroke-width:1.4;pointer-events:none}
+-#fps-ui>button[aria-pressed=true]::before{background:var(--ui-active)}
+-#fps-tools{justify-items:end}
+-#fps-tools button{border-radius:8px;box-shadow:none;background:var(--ui-paper);border-color:var(--ui-border)}
+-#advanced .surface{width:min(254px,calc(100vw - 79px))}
+-#precise-placement{display:flex;gap:5px}
+-#precise-placement button{min-width:44px;min-height:44px;padding:4px 8px}
+-#precise-placement button[hidden]{display:none}
+-#precise-placement button svg{width:17px;height:17px;vertical-align:middle}
+-
+-#tools{grid-template-columns:auto;max-width:calc(100vw - 10px);width:max-content;
+-  padding:3px 5px;gap:0;bottom:max(8px,env(safe-area-inset-bottom));border-radius:13px;
+-  border-color:var(--ui-border);background:var(--ui-paper);box-shadow:0 3px 11px #252b251f}
+-#tools .sep,#tools .row-label{display:none}
+-#tools .tool-row,#catalog,#finish{gap:2px}
+-#tools .tool,#tools .label-tool,#finish button{
+-  width:44px;height:44px;min-width:44px;min-height:44px;padding:2px;gap:1px;border:0;
+-  border-radius:8px;justify-content:center;flex-shrink:0;font-size:9px;color:var(--ui-ink);background:transparent
+-}
+-#tools .tool svg{width:19px;height:19px;stroke-width:1.4;flex:none}
+-#tools .tool[aria-pressed=true],#finish button[aria-pressed=true]{background:var(--ui-active);color:#263c2b}
+-#tools .tool [aria-hidden=true]{pointer-events:none}
+-#tools .label-tool{flex-direction:column}
+-#tools .tool[hidden]{display:none}
+-#finish button{display:flex;flex-direction:column;align-items:center;font-size:9px}
+-#finish i{width:13px;height:13px;box-shadow:inset 0 0 0 1px #0003}
+-#tools .utility-row{border:0;padding:0}
+-#tools .utility-row:not(:has(:is(button:not([hidden]),#path-size:not([hidden])))){display:none}
+-#tools:not([data-mouse-draw=true]) #construction-select,#tools .construction-label{display:none}
+-#tools:has(#path-size:not([hidden])) #construction-select,
+-#tools[data-placement=point] #construction-select{display:block}
+-#tools:not([data-placement=point]) .utility-row:not(:has(#path-size:not([hidden]),#camera-tool:not([hidden]),#suggest-mode:not([hidden]),#move-selected[aria-pressed=true])){display:none}
+-#tools #move-selected:not([aria-pressed=true]){display:none}
+-#tools #remove-selected{color:#883f34}
+-#material-note{display:none}
+-#tools[data-mouse-draw=true] .utility-row:not(:has(#camera-tool:not([hidden]))){display:none}
+-
+-#selection,body:has(#material-note:not([hidden])) #selection{
+-  bottom:calc(var(--dock,108px) + 2px);background:none;padding:1px 4px;font-size:10px;
+-  font-weight:650;color:#fffef3;text-shadow:0 1px 3px #242d22,0 0 2px #242d22
+-}
+-footer,body:has(#material-note:not([hidden])) footer{
+-  bottom:calc(var(--dock,108px) + 18px);padding:1px 6px;
+-  background:#25372eda;border-radius:4px;box-shadow:none;font-size:11px;color:#fffcee;line-height:1.35
+-}
+-footer[data-level=error]{background:#53352f;color:#fff2e7}
+-#touch-actions,body:has(#material-note:not([hidden])) #touch-actions{bottom:calc(var(--dock,108px) + 49px);padding:1px;gap:4px;box-shadow:none;border-radius:8px;background:var(--ui-paper)}
+-#touch-actions button{height:44px;min-width:44px;font-size:11px;border-radius:7px}
+-
+-#selected-rotation-tools{
+-  display:block;position:absolute;width:auto;max-width:none;inset:0;transform:none;padding:0;
+-  border:0;background:none;box-shadow:none;pointer-events:none
+-}
+-#selected-rotation-tools[hidden],#selected-rotation-tools button[hidden]{display:none}
+-#selected-rotation-tools button,.handle,#cp-handles button,#direct-height{
+-  width:44px;height:44px;min-width:44px;min-height:44px;padding:0;margin:0;
+-  position:absolute;transform:translate(-50%,-50%);display:grid;place-items:center;
+-  background:transparent;border:0;border-radius:50%;box-shadow:none;outline:none;color:var(--glyph);
+-  line-height:1;touch-action:none
+-}
+-#handles :is(.handle,#selected-rotation-tools button):hover:not(:disabled),
+-#handles :is(.handle,#selected-rotation-tools button)[data-active=true],
+-#cp-handles button[data-editable=true],#cp-handles button:hover,#direct-height:hover{
+-  color:#fff;box-shadow:none;background:none;outline:none
+-}
+-#handles :is(.handle,#selected-rotation-tools button):focus-visible,
+-#cp-handles button:focus-visible,#direct-height:focus-visible{
+-  outline:1.5px dashed var(--glyph);outline-offset:-7px
+-}
+-#handles :is(.handle,#selected-rotation-tools button)[data-active=true] svg,
+-#handles :is(.handle,#selected-rotation-tools button):hover:not(:disabled) svg,
+-#cp-handles button[data-editable=true]:hover svg,#direct-height:hover svg{stroke-width:2.2}
+-#handles :is(.handle,#selected-rotation-tools button):disabled{opacity:.45}
+-#handles .handle[hidden],#cp-handles button[hidden],#direct-height[hidden]{display:none}
+-#handles .handle small,#selected-rotation-tools span,#selected-rotation-tools output{display:none}
+-#selected-rotation-tools button[data-active=true] output{
+-  display:block;position:absolute;top:36px;min-width:0;pointer-events:none;
+-  font-size:10px;white-space:nowrap;color:var(--glyph);text-shadow:0 1px 2px var(--glyph-shadow)
+-}
+-#selected-rotation-tools button[data-active=true] output:empty{display:none}
+-#handles :is(.handle,#selected-rotation-tools button) svg,#cp-handles button svg,#direct-height svg{
+-  display:block;width:22px;height:22px;stroke-width:1.55;pointer-events:none;
+-  filter:drop-shadow(0 1px 1px var(--glyph-shadow)) drop-shadow(0 0 1px #233129bb)
+-}
+-#selected-rotation-tools #selected-tilt svg{color:#fff0cf}
+-#cp-handles button svg{width:19px;height:19px}
+-#direct-height{position:fixed;z-index:2}
+-#selected-leaders,#draft-leaders{
+-  position:fixed;inset:0;width:100%;height:100%;z-index:1;pointer-events:none;overflow:hidden;
+-  color:var(--glyph);stroke-width:1.05;stroke-dasharray:none;
+-  filter:drop-shadow(0 1px 1px #26352bb0)
+-}
+-#selected-leaders g,#draft-leaders g{stroke:currentColor;opacity:.89}
+-#selected-leaders circle,#draft-leaders circle{r:1.8;fill:var(--glyph);stroke:none}
+-#selected-leaders :is(#leader-rotation,#leader-tilt) line{stroke-dasharray:2.5 3}
+-#selected-leaders #leader-tilt{color:#fff0cf}
+-#selected-leaders #leader-move,#draft-leaders g{stroke-dasharray:2 2}
+-
+-#measure,#direct-measure{
+-  padding:2px 5px;font-size:11px;border-radius:4px;
+-  color:var(--glyph);background:#2b3c32db;box-shadow:none
+-}
+-#direct-build{top:57px;left:8px;gap:3px;align-items:center}
+-#direct-build-hint{font-size:10px;background:none;color:#fffef2;text-shadow:0 1px 3px #233526;padding:0 4px}
+-#cp-options,#cp-draft,body:has(#direct-build:not([hidden])) #cp-draft{top:104px;left:8px;gap:3px}
+-#cp-options{top:58px}
+-#cp-options button,#cp-draft button,#direct-adjust{
+-  min-height:44px;min-width:44px;font-size:11px;padding:4px 8px;
+-  background:var(--ui-paper);border:1px solid var(--ui-border);border-radius:7px;box-shadow:none
+-}
+-#cp-adjust[aria-pressed=true],#cp-toggle[aria-pressed=true],#direct-adjust[aria-pressed=true],#cp-commit{background:#50734e;color:white}
+-body:has(details[open]) :is(#draft-leaders,#direct-build,#cp-options,#cp-draft){visibility:hidden}
+-
+-/* Point placement preview remains available without a raised toolbar. */
+-#ghost-tools{background:none;border:0;box-shadow:none;padding:0;gap:1px}
+-#ghost-tools button{border:0;color:var(--glyph);box-shadow:none;background:#27372e9e;min-width:44px;min-height:44px;border-radius:7px;font-size:10px}
+-#ghost-tools button svg{width:17px;height:17px;stroke-width:1.45}
+-#ghost-tools .preview-size{background:#27372e9e;color:var(--glyph);min-height:44px}
+-#suggest-reason{background:#27372e9e;color:var(--glyph);border-radius:4px}
+-
+-@media(max-width:560px){
+-  #title{top:18px;left:11px}
+-  #title small{display:none}
+-  #tools{gap:0;padding:2px 4px;border-radius:11px}
+-  #tools .tool-row,#catalog,#finish{gap:1px}
+-  #tools .tool,#tools .label-tool,#finish button{font-size:8.5px}
+-  #tools .tool svg{width:18px;height:18px}
+-  #tools .tool-row .label-tool small{font-size:9px}
+-  #advanced .surface,#menu .surface{max-width:min(275px,calc(100vw - 69px))}
+-}
+ </style>
+ <script type="importmap">{"imports":{"three":"../../web/vendor/three/build/three.module.min.js"}}</script>
+ </head>
+ <body>
+ <canvas aria-label="街角建造区，拖动观察，点击构件选中"></canvas>
+ <div id="title">街角工坊<small>VECTOR WORLD</small></div>
+-<details id="menu" name="inspector"><summary aria-label="街区与存档" title="街区与存档"><svg class="" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16M8 5v4m8 1v4m-6 1v4"/></svg><span class="sr-only">街区与存档</span></summary><div class="surface">
++<details id="menu" name="inspector"><summary title="街景与视角">⚙ 街区与存档</summary><div class="surface">
+ <div class="lighting" id="files">
+ <button type="button" id="save-work">保存作品</button><button type="button" id="load-work">打开作品</button>
+ <input id="work-file" type="file" accept=".json,application/json" hidden>
+@@ -386,7 +239,7 @@ body:has(details[open]) :is(#draft-leaders,#direct-build,#cp-options,#cp-draft){
+ <small id="camera-keys-hint">WASD 移动视角（8米/秒，可同时拖绘） · 鼠标拖动旋转 · 滚轮缩放</small><button id="street">街面视角</button><button id="home">回到全景</button><p id="info"></p>
+ </div></details>
+ <div id="fps-ui" aria-label="视角">
+-<button id="view-mode" aria-pressed="false" aria-label="第一人称" title="第一人称"><svg class="" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12s3.4-5 9-5 9 5 9 5-3.4 5-9 5-9-5-9-5Zm9-2.2a2.2 2.2 0 1 0 0 4.4 2.2 2.2 0 0 0 0-4.4Z"/></svg><span class="sr-only">第一人称</span></button>
++<button id="view-mode" aria-pressed="false">第一人称</button>
+ <div id="fps-tools" hidden>
+ <div><button id="fps-edit" aria-pressed="false">建造</button> <button id="fps-lock">锁定鼠标</button></div>
+ <div id="fps-walk" aria-label="第一人称移动">
+@@ -398,23 +251,23 @@ body:has(details[open]) :is(#draft-leaders,#direct-build,#cp-options,#cp-draft){
+ <small id="fps-hint"></small>
+ </div>
+ </div>
+-<details id="advanced" name="inspector"><summary title="精确尺寸" aria-label="精确尺寸"><svg class="" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 16 16 4l4 4L8 20zM8 12l2 2m1-5 2 2m1-5 2 2"/></svg><span class="sr-only">精确尺寸</span></summary><div class="surface">
++<details id="advanced" name="inspector"><summary>精确尺寸</summary><div class="surface">
+ <label for="parts">选中构件 <span id="count"></span></label><select id="parts" aria-label="选中构件"></select>
+ <label for="surface-finish-select">表面工艺</label><select id="surface-finish-select" aria-label="表面工艺"></select>
+ <label for="surface-color-input">基色／漆色 <input id="surface-color-input" type="color" aria-label="基础颜色" value="#d28a49" style="width:48px;height:30px;padding:2px;vertical-align:middle"></label>
+ <label><input id="legacy-point-place" type="checkbox"> 墙和地板使用点放</label>
+-<div id="precise-placement" aria-label="精确构件操作"><button id="rotate" class="tool label-tool" aria-pressed="false" title="旋转构件" aria-label="旋转构件"><svg viewBox="0 0 24 24"><path d="M5 11a7 7 0 1 1 2 6M3 6v5h5M11 12h4v4h-4z"/></svg><small>水平</small></button><button id="tilt" class="tool label-tool" aria-pressed="false" title="局部纵面倾斜" aria-label="局部纵面倾斜"><svg viewBox="0 0 24 24"><path d="M4 20 20 8M6 16 3 19 6 22M18 12l3-3-3-3M12 3v6"/></svg><small>倾斜</small></button></div><div id="sizes"></div></div></details>
+-<div id="handles" aria-label="直接建造尺寸工具"><svg id="selected-leaders" aria-hidden="true"><g id="leader-x"><line/><circle r="3"/></g><g id="leader-y"><line/><circle r="3"/></g><g id="leader-z"><line/><circle r="3"/></g><g id="leader-rotation"><line/><circle r="2"/></g><g id="leader-tilt"><line/><circle r="2"/></g><g id="leader-move"><line/><circle r="2"/></g></svg><div id="selected-rotation-tools" hidden aria-label="选中构件直接操作"><button id="selected-move" aria-label="移动已放置构件" title="点击进入水平移动，保持高度"><svg class="line-glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v18M3 12h18M9 6l3-3 3 3m-6 12 3 3 3-3M6 9l-3 3 3 3m12-6 3 3-3 3"/></svg><span>移动</span></button><button id="selected-rotate" aria-label="左右拖转已放置构件" title="左右拖动，松手应用 · 轻点精确角度"><svg class="line-glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M4.4 15.4c-1.9-2 .5-5 4.4-6.4 4.2-1.5 8.8-1.2 10.7.8 2.3 2.3-1 5.9-5.6 7m1.1-3.4-2 3.8 4.1 1"/></svg><span>水平拖转</span><output>0°</output></button><button id="selected-tilt" aria-label="上下倾斜已放置构件" title="上下拖动倾斜，松手应用 · 轻点精确角度"><svg class="line-glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 19.4C5.2 17.9 5.1 13 7.9 8.2 10.6 3.5 15 2 17.3 4.5c1.5 1.7 1.3 5.2-.2 8.8m-2.2-3.6 1.6 4.6 4.1-2.6"/></svg><span>倾斜</span><output>0°</output></button><button id="selected-remove" hidden aria-label="拆除已放置构件" title="拆除当前构件（Delete），可撤销"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6"/></svg><span>拆除</span></button></div>
+-<button class="handle" id="handle-x" data-axis="x" title="拖动改变宽度" aria-label="拖动改变宽度"><svg class="line-glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 12h17m-13-3.5L4 12l3.5 3.5m9-7 3.5 3.5-3.5 3.5"/></svg><small>宽</small></button>
+-<button class="handle" id="handle-y" data-axis="y" title="拖动改变高度" aria-label="拖动改变高度"><svg class="line-glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5v17m-3.5-13L12 4l3.5 3.5m-7 9 3.5 3.5 3.5-3.5"/></svg><small>高</small></button>
+-<button class="handle" id="handle-z" data-axis="z" title="拖动改变厚度" aria-label="拖动改变厚度"><svg class="line-glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 19 14-14M5 13.5V19h5.5m3-14H19v5.5"/></svg><small>厚</small></button>
++<div id="sizes"></div></div></details>
++<div id="handles" aria-label="直接建造尺寸工具"><svg id="selected-leaders" aria-hidden="true"><g id="leader-x"><line/><circle r="3"/></g><g id="leader-y"><line/><circle r="3"/></g><g id="leader-z"><line/><circle r="3"/></g><g id="leader-rotation"><line/><circle r="3"/></g></svg><div id="selected-rotation-tools" hidden aria-label="选中构件直接操作"><button id="selected-move" aria-label="移动已放置构件" title="点击进入水平移动，保持高度"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v20M2 12h20M8 6l4-4 4 4M8 18l4 4 4-4"/></svg><span>移动</span></button><button id="selected-rotate" aria-label="左右拖转已放置构件" title="左右拖动，松手应用 · 轻点精确角度"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 11a7 7 0 1 1 2 6M3 6v5h5"/></svg><span>水平拖转</span><output>0°</output></button><button id="selected-tilt" aria-label="上下倾斜已放置构件" title="上下拖动倾斜，松手应用 · 轻点精确角度"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20 20 8M6 16 3 19 6 22M18 12l3-3-3-3M12 3v6"/></svg><span>倾斜</span><output>0°</output></button><button id="selected-remove" aria-label="拆除已放置构件" title="拆除当前构件（Delete），可撤销"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6"/></svg><span>拆除</span></button></div>
++<button class="handle" id="handle-x" data-axis="x" title="拖动改变宽度" aria-label="拖动改变宽度"><svg viewBox="0 0 24 24"><path d="M3 12h18m-18 0 4-4m-4 4 4 4m14-4-4-4m4 4-4 4"/></svg><small>宽</small></button>
++<button class="handle" id="handle-y" data-axis="y" title="拖动改变高度" aria-label="拖动改变高度"><svg viewBox="0 0 24 24"><path d="M12 3v18m0-18-4 4m4-4 4 4m-4 14-4-4m4 4 4-4"/></svg><small>高</small></button>
++<button class="handle" id="handle-z" data-axis="z" title="拖动改变厚度" aria-label="拖动改变厚度"><svg viewBox="0 0 24 24"><path d="M5 19 19 5m-14 8v6h6m8-8V5h-6"/></svg><small>厚</small></button>
+ <div id="measure" hidden></div><div id="ghost-tools" hidden aria-label="虚影直接操作"><button id="preview-rotate" aria-label="左右拖动旋转虚影，轻点精确角度" title="左右拖动旋转虚影，轻点精确角度"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 11a7 7 0 1 1 2 6M3 6v5h5"/></svg><span>水平</span><output>0°</output></button><button id="preview-tilt" aria-label="上下拖动局部倾斜虚影，轻点精确角度" title="上下拖动倾斜（局部纵面），另一旋转轴暂不支持"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20 20 8M6 16 3 19 6 22M18 12l3-3-3-3M12 3v6"/></svg><span>倾斜</span><output>0°</output></button><button id="preview-angle-reset" hidden aria-label="复原此次预览旋转">复原水平</button><button id="preview-tilt-reset" hidden aria-label="复原此次预览倾斜">复原倾斜</button><div id="preview-size-controls" aria-label="虚影尺寸拖动"><button id="preview-size-x" class="preview-size" data-axis="x" aria-label="左右拖动虚影宽度，轻点精确尺寸"><strong>宽 ↔</strong><output>1.8m</output></button><button id="preview-size-y" class="preview-size" data-axis="y" aria-label="上下拖动虚影高度，轻点精确尺寸"><strong>高 ↕</strong><output>1.8m</output></button><button id="preview-size-z" class="preview-size" data-axis="z" aria-label="左右拖动虚影厚度，轻点精确尺寸"><strong>厚 ↔</strong><output>0.18m</output></button></div><button id="preview-size-reset" hidden>复原尺寸</button><button id="preview-suggestion" hidden>采纳建议</button><div id="suggest-reason" hidden></div></div>
+ </div>
+ <div id="direct-build" hidden>
+   <span id="direct-build-hint"></span>
+   <button id="direct-adjust" aria-pressed="false" title="先拖出轮廓，松手后直接拖手柄，再点建造">微调这一笔</button>
+ </div>
+-<button id="direct-height" hidden title="拖动调整墙高" aria-label="拖动调整墙高"><svg class="line-glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5v17m-3.5-13L12 4l3.5 3.5m-7 9 3.5 3.5 3.5-3.5"/></svg></button>
++<button id="direct-height" hidden aria-label="拖动调整墙高">↕ 高</button>
+ <output id="direct-measure" hidden></output>
+ <div id="cp-options" hidden>
+   <button id="cp-toggle" aria-pressed="false" title="切换原连绘和控制点实验">A · 原连绘</button>
+@@ -425,11 +278,10 @@ body:has(details[open]) :is(#draft-leaders,#direct-build,#cp-options,#cp-draft){
+   <button id="cp-cancel">取消草稿</button>
+   <button id="cp-commit">建造</button>
+ </div>
+-<svg id="draft-leaders" aria-hidden="true"><g><line/><circle/></g><g><line/><circle/></g><g><line/><circle/></g><g><line/><circle/></g></svg>
+-<div id="cp-handles" aria-label="草稿控制点">
+-  <button hidden title="调整第一个控制点" aria-label="调整第一个控制点"><svg class="line-glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8a4 4 0 1 0 0 8 4 4 0 1 0 0-8Z"/></svg></button>
+-  <button hidden title="调整第二个控制点" aria-label="调整第二个控制点"><svg class="line-glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 7l5 5-5 5-5-5z"/></svg></button>
+-  <button hidden title="调整第三个控制点" aria-label="调整第三个控制点"><svg class="line-glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8a4 4 0 1 0 0 8 4 4 0 1 0 0-8Z"/></svg></button>
++<div id="cp-handles" aria-label="实验控制点">
++  <button hidden aria-label="调整第一个控制点">1</button>
++  <button hidden aria-label="调整第二个控制点">2</button>
++  <button hidden aria-label="调整第三个控制点">3</button>
+ </div>
+ <div id="selection"></div>
+ <div id="tools" role="toolbar" aria-label="建造工具">
+@@ -439,9 +291,9 @@ body:has(details[open]) :is(#draft-leaders,#direct-build,#cp-options,#cp-draft){
+ <div class="sep"></div><button id="undo" class="tool" disabled title="撤销" aria-label="撤销"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5-5 5 5 5M4 10h10a6 6 0 0 1 6 6v2"/></svg><span>撤销</span></button>
+ </div>
+ <div class="tool-row"><span class="row-label">材质</span><div id="finish" role="group" aria-label="构件材质"></div>
+-<button id="draw-path" class="tool label-tool" aria-pressed="false" title="连续拖绘墙或栏杆" aria-label="连续拖绘墙或栏杆"><svg viewBox="0 0 24 24"><path d="M3 19 10 7l10 6M3 19V12L10 2l10 5v6M10 2v5"/></svg><small>连绘</small></button><button id="remove-selected" class="tool label-tool" aria-label="拆除选中构件" title="拆除当前构件（Delete），可撤销"><svg class="line-glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 7h12M9 7l1-2h4l1 2M8 9l1 10h6l1-10m-5 1v6m2-6v6"/></svg><small>拆除</small></button></div>
++<button id="draw-path" class="tool label-tool" aria-pressed="false" title="连续拖绘墙或栏杆" aria-label="连续拖绘墙或栏杆"><svg viewBox="0 0 24 24"><path d="M3 19 10 7l10 6M3 19V12L10 2l10 5v6M10 2v5"/></svg><small>连绘</small></button></div>
+ <div class="tool-row utility-row"><label class="construction-label" for="construction-select">构法</label><select id="construction-select" aria-label="构法"></select>
+-<span id="path-size" hidden><label>高 <input id="path-height" type="number" inputmode="decimal" min="0.01" step="any" value="2.4"></label><label>厚 <input id="path-depth" type="number" inputmode="decimal" min="0.01" step="any" value="0.12"></label>米</span><button id="move-selected" class="tool label-tool" aria-pressed="false" aria-label="移动选中构件" title="开启后拖动选中件，保持高度"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v20M2 12h20M8 6l4-4 4 4M8 18l4 4 4-4M6 8l-4 4 4 4M18 8l4 4-4 4"/></svg><small>移动</small></button><button id="camera-tool" hidden class="tool label-tool" aria-pressed="false" title="转动视角" aria-label="转动视角"><svg viewBox="0 0 24 24"><path d="M3 7h4l2-2h6l2 2h4v12H3z"/><circle cx="12" cy="13" r="4"/></svg><small>转视角</small></button><button id="suggest-mode" class="tool label-tool" hidden aria-pressed="true" aria-label="切换几何建议"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 2.5 6.5L21 12l-6.5 2.5L12 21l-2.5-6.5L3 12l6.5-2.5z"/></svg><small>建议开</small></button></div>
++<span id="path-size" hidden><label>高 <input id="path-height" type="number" inputmode="decimal" min="0.01" step="any" value="2.4"></label><label>厚 <input id="path-depth" type="number" inputmode="decimal" min="0.01" step="any" value="0.12"></label>米</span><button id="rotate" class="tool label-tool" aria-pressed="false" title="旋转构件" aria-label="旋转构件"><svg viewBox="0 0 24 24"><path d="M5 11a7 7 0 1 1 2 6M3 6v5h5M11 12h4v4h-4z"/></svg><small>水平</small></button><button id="tilt" class="tool label-tool" aria-pressed="false" title="局部纵面倾斜" aria-label="局部纵面倾斜"><svg viewBox="0 0 24 24"><path d="M4 20 20 8M6 16 3 19 6 22M18 12l3-3-3-3M12 3v6"/></svg><small>倾斜</small></button><button id="move-selected" class="tool label-tool" aria-pressed="false" aria-label="移动选中构件" title="开启后拖动选中件，保持高度"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v20M2 12h20M8 6l4-4 4 4M8 18l4 4 4-4M6 8l-4 4 4 4M18 8l4 4-4 4"/></svg><small>移动</small></button><button id="remove-selected" class="tool label-tool" aria-label="拆除选中构件" title="拆除当前构件（Delete），可撤销"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg><small>拆除</small></button><button id="camera-tool" hidden class="tool label-tool" aria-pressed="false" title="转动视角" aria-label="转动视角"><svg viewBox="0 0 24 24"><path d="M3 7h4l2-2h6l2 2h4v12H3z"/><circle cx="12" cy="13" r="4"/></svg><small>转视角</small></button><button id="suggest-mode" class="tool label-tool" hidden aria-pressed="true" aria-label="切换几何建议"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 2.5 6.5L21 12l-6.5 2.5L12 21l-2.5-6.5L3 12l6.5-2.5z"/></svg><small>建议开</small></button></div>
+ <div id="material-note" hidden>玻璃：创作透视预览，非物理折射</div>
+ </div>
+ <div id="touch-actions" hidden><button id="cancel-placement">取消</button><button id="confirm-placement" disabled>✓ 建造</button></div>
+diff --git a/tools/creative_corner/stroke_input.mjs b/tools/creative_corner/stroke_input.mjs
+index b1d3f904a44c168b5ec8f6b76b249da6e4d3c12d..c8fc5af0a27db648cf09ecfa4784c76cabd0a740 100644
+--- a/tools/creative_corner/stroke_input.mjs
++++ b/tools/creative_corner/stroke_input.mjs
+@@ -217,26 +217,11 @@ export function bindStrokeInput({on,canvas,camera,controls,board,marker,markerOu
+     const active=!!g?.direct&&!!g.plan;
+     controlUI.actions.hidden=!draft;
+     controlUI.straighten.hidden=g?.wall?.points.length!==3;
+-    const leaders=[...controlUI.leaders.children];
+-    const fixedHandle=g?.handle;
+-    const taken=fixedHandle?[fixedHandle.screen]:[];
++    const taken=[];
+     const bounds=screenBounds();
+-    function position(element,screen,allowShift,leader){
+-      leader.style.display='none';
++    function position(element,screen,allowShift){
+       element.hidden=true;
+-      if(!screen&&fixedHandle?.element!==element)return;
+-      function show(x,y){
+-        element.style.left=x+'px';element.style.top=y+'px';element.hidden=false;
+-        if(!screen)return;
+-        const d=Math.hypot(screen.x-x,screen.y-y);
+-        if(d<=13)return;
+-        const line=leader.querySelector('line'),dot=leader.querySelector('circle');
+-        line.setAttribute('x1',screen.x);line.setAttribute('y1',screen.y);
+-        line.setAttribute('x2',x+(screen.x-x)*9/d);line.setAttribute('y2',y+(screen.y-y)*9/d);
+-        dot.setAttribute('cx',screen.x);dot.setAttribute('cy',screen.y);
+-        leader.style.display='';
+-      }
+-      if(fixedHandle?.element===element){show(fixedHandle.screen.x,fixedHandle.screen.y);return;}
++      if(!screen)return;
+       const offsets=allowShift?[[0,0],[0,-52],[52,0],[-52,0],[0,52],[52,-52],[-52,-52]]:[[0,0]];
+       for(const [dx,dy] of offsets){
+         const x=screen.x+dx,y=screen.y+dy;
+@@ -244,7 +229,7 @@ export function bindStrokeInput({on,canvas,camera,controls,board,marker,markerOu
+         if(taken.some(p=>Math.abs(p.x-x)<47&&Math.abs(p.y-y)<47))continue;
+         if(bounds.some(r=>x+22>r.left&&x-22<r.right&&y+22>r.top&&y-22<r.bottom))continue;
+         taken.push({x,y});
+-        show(x,y);
++        element.style.left=x+'px';element.style.top=y+'px';element.hidden=false;
+         return;
+       }
+     }
+@@ -253,12 +238,12 @@ export function bindStrokeInput({on,canvas,camera,controls,board,marker,markerOu
+       const foot=project(points[0],g.host.topY+.2);
+       const unit=project(points[0],g.host.topY+1.2);
+       g.heightScale=foot&&unit?Math.max(14,Math.hypot(foot.x-unit.x,foot.y-unit.y)):40;
+-      position(controlUI.height,top??foot,true,leaders[0]);
+-    }else{controlUI.height.hidden=true;leaders[0].style.display='none';}
++      position(controlUI.height,top??foot,true);
++    }else controlUI.height.hidden=true;
+     for(const [index,element] of controlUI.handles.entries()){
+       const point=points?.[index];
+       element.dataset.editable=String(draft);
+-      position(element,point&&project(point,g.host.topY+.025),draft,leaders[index+1]);
++      position(element,point&&project(point,g.host.topY+.025),draft);
+     }
+     const readout=controlUI.readout;
+     readout.hidden=!active;
+@@ -288,7 +273,6 @@ export function bindStrokeInput({on,canvas,camera,controls,board,marker,markerOu
+       try{
+         const point=heightHandle?null:pointAt(g,event);
+         g.handle={element,id:event.pointerId,point,clientY:event.clientY,scale:g.heightScale,
+-          screen:{x:parseFloat(element.style.left),y:parseFloat(element.style.top)},
+           original:{wall:g.wall,corners:g.corners,options:g.options}};
+         element.setPointerCapture(event.pointerId);
+       }catch{g.handle=null;}

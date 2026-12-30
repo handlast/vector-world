@@ -1,0 +1,51 @@
+From 706973c41d363d8ffd629d3bfca54ac3e2e009e6 Mon Sep 17 00:00:00 2001
+From: Vector World Worker <worker@vector-world.local>
+Date: Wed, 30 Dec 2026 15:08:58 +0000
+Subject: [PATCH 4/4] test(control_point_wall): add baseY bounds, spread-clone
+ forgery, arc edge cases, and 45deg spec tests
+
+---
+ .../control_point_r3.test.mjs                 | 30 +++++++++++++++++++
+ 1 file changed, 30 insertions(+)
+
+diff --git a/tools/creative_corner_stroke_fit/control_point_r3.test.mjs b/tools/creative_corner_stroke_fit/control_point_r3.test.mjs
+index aeb7d39..3421489 100644
+--- a/tools/creative_corner_stroke_fit/control_point_r3.test.mjs
++++ b/tools/creative_corner_stroke_fit/control_point_r3.test.mjs
+@@ -127,3 +127,33 @@ test('CPR3-N06: subdivideArcAdaptive rejects sweepRad > 380deg and too-short arc
+ test('CPR3-N07: subdivideArcAdaptive rejects non-finite startAngleRad', () => {
+   assert.throws(() => subdivideArcAdaptive([0, 0], 2, Infinity, Math.PI), (e) => e.code === 'INVALID_ARC_PARAM');
+ });
++
++test('CPR3-N08: baseY out of world bounds [-100, 500]m rejected', () => {
++  assert.throws(() => createControlPointWall({ points: [[0, 0], [3, 0]], baseY: -101 }), (e) => e.code === 'INVALID_WALL_PARAM');
++  assert.throws(() => createControlPointWall({ points: [[0, 0], [3, 0]], baseY: 501 }), (e) => e.code === 'INVALID_WALL_PARAM');
++});
++
++test('CPR3-N09: confirmClosedCircleSuggestion rejects forged clone copied with spread syntax', () => {
++  const real = evaluateWallSuggestion(makeArc(0, 0, 2, 0, (361 * Math.PI) / 180, 96));
++  const clone = { ...real };
++  assert.throws(() => confirmClosedCircleSuggestion(clone), (e) => e.code === 'INVALID_SUGGESTION');
++});
++
++test('CPR3-N10: subdivideArcAdaptive rejects negative chord error and negative radius', () => {
++  assert.throws(() => subdivideArcAdaptive([0, 0], 2, 0, Math.PI, { maxChordErrM: -0.01 }), (e) => e.code === 'INVALID_ARC_PARAM');
++  assert.throws(() => subdivideArcAdaptive([0, 0], -2, 0, Math.PI), (e) => e.code === 'INVALID_ARC_PARAM');
++});
++
++test('CPR3-N11: subdivideArcAdaptive rejects non-finite center coordinates', () => {
++  assert.throws(() => subdivideArcAdaptive([NaN, 0], 2, 0, Math.PI), (e) => e.code === 'INVALID_CONTROL_POINT');
++});
++
++test('CPR3-N12: wallToManualPartSpecs preserves yaw and origin accuracy on 45deg rotated segment', () => {
++  const d = Math.SQRT2 * 2;
++  const w = createControlPointWall({ id: 'w/45', points: [[0, 0], [d, d]], role: 'glass', construction: 'glazedFrame', baseY: 0.18 });
++  const spec = wallToManualPartSpecs(w)[0];
++  assert.ok(Math.abs(spec.widthM - 4) < 1e-9);
++  assert.ok(Math.abs(spec.yawRad - Math.PI / 4) < 1e-9);
++  assert.equal(spec.role, 'glass');
++  assert.equal(spec.construction, 'glazedFrame');
++});
+-- 
+2.39.5
+
