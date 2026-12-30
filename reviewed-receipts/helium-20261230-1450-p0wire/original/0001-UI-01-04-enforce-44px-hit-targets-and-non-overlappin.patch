@@ -1,0 +1,53 @@
+From cd2028693a1191156d0716980539044003e04019 Mon Sep 17 00:00:00 2001
+From: Vector World Bot <bot@vector-world.local>
+Date: Wed, 30 Dec 2026 06:22:26 +0000
+Subject: [PATCH 1/4] UI-01~04: enforce >=44px hit targets and non-overlapping
+ responsive dock
+
+---
+ tools/creative_corner/index.html | 29 +++++++++++++++++++++++++++++
+ 1 file changed, 29 insertions(+)
+
+diff --git a/tools/creative_corner/index.html b/tools/creative_corner/index.html
+index fcaa025..0f71449 100644
+--- a/tools/creative_corner/index.html
++++ b/tools/creative_corner/index.html
+@@ -124,6 +124,35 @@ body:has(#material-note:not([hidden])) #selection{bottom:181px}body:has(#materia
+ #path-size input{padding:4px 5px;width:52px;height:32px;border-radius:8px}
+ #draw-path[aria-pressed=true]{background:#537340;color:white}
+ @media(max-width:560px){#tools .row-label{display:none}#tools #draw-path{min-width:34px}}
++/* UI-01~04: >=44px touch targets and non-overlapping responsive dock (Desktop / 430x900 / 360x740). */
++#tools .tool,#tools .label-tool,#tools #draw-path,#finish button,#selected-rotation-tools button,#ghost-tools button,#ghost-tools .preview-size,#rotation-panel button,#touch-actions button,#menu summary,#advanced summary,.handle{min-width:44px;min-height:44px}
++#tools .tool,#tools .label-tool,#tools #draw-path,#finish button{height:auto}
++#preview-size-reset{min-height:44px!important;min-width:44px}
++#construction-select,#path-size input{min-height:44px}
++#menu summary,#advanced summary{display:inline-flex;align-items:center;justify-content:center}
++#tools{max-width:calc(100vw - 12px)}
++.tool-row{flex-wrap:wrap}
++#catalog,#finish{overflow-x:auto;max-width:100%;scrollbar-width:none}
++#selected-rotation-tools{max-width:calc(100vw - 12px);flex-wrap:wrap;justify-content:center}
++@media(max-width:560px){
++  #tools{width:calc(100vw - 12px);padding:6px;gap:4px}
++  .tool-row{gap:4px;justify-content:center;flex-wrap:wrap}
++  #tools .utility-row{gap:4px;flex-wrap:wrap}
++  #tools .tool,#tools .label-tool,#tools #draw-path{min-width:44px;min-height:44px;padding:3px 4px}
++  #finish{gap:4px}
++  #finish button{min-width:44px;min-height:44px;padding:3px 6px}
++  .handle{min-width:44px;min-height:44px;width:47px;height:44px}
++  #construction-select{min-height:44px;max-width:108px}
++  #selection{bottom:192px}
++  footer{bottom:228px}
++  #touch-actions{bottom:272px}
++  body:has(#material-note:not([hidden])) #selection{bottom:212px}
++  body:has(#material-note:not([hidden])) footer{bottom:248px}
++  body:has(#material-note:not([hidden])) #touch-actions{bottom:292px}
++}
++@media(max-width:340px){
++  #tools .tool,#finish button{min-width:44px;min-height:44px;padding:2px 4px}
++}
+ </style>
+ <script type="importmap">{"imports":{"three":"../../web/vendor/three/build/three.module.min.js"}}</script>
+ </head>
+-- 
+2.39.5
+

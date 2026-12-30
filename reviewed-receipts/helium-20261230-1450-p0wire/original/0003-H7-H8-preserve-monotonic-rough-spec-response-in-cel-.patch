@@ -1,0 +1,41 @@
+From 05c57d74bfcc86cc581779443f60e4d70f31cbaa Mon Sep 17 00:00:00 2001
+From: Vector World Bot <bot@vector-world.local>
+Date: Wed, 30 Dec 2026 06:22:45 +0000
+Subject: [PATCH 3/4] H7/H8: preserve monotonic rough/spec response in cel mode
+ across day/dusk/night
+
+---
+ web/tw-buildings/city/shaders.mjs | 13 ++++++++-----
+ 1 file changed, 8 insertions(+), 5 deletions(-)
+
+diff --git a/web/tw-buildings/city/shaders.mjs b/web/tw-buildings/city/shaders.mjs
+index 2aa83ee..b7779dd 100644
+--- a/web/tw-buildings/city/shaders.mjs
++++ b/web/tw-buildings/city/shaders.mjs
+@@ -194,15 +194,18 @@ vec3 shadeUrban(S s,vec3 Ng,vec3 N,vec3 wp,vec2 uv){
+    vec3 envSmear=.5*(skyEnv(reflect(-V,normalize(N+T*.11*s.aniso)))+skyEnv(reflect(-V,normalize(N-T*.11*s.aniso))));
+    envR=mix(envR,envSmear,s.aniso*.55);
+   }
+-  col+=uSunCol*sp*F*sunT*mix(1.15,2.25,s.metal);
+-  col+=envR*F*pow(clamp(1.-s.rough,0.,1.),1.25)*aov*s.ao*mix(1.0,1.45,s.metal);
++  float celMatGain=cel?mix(1.0,1.45,uNight):1.0;
++  col+=uSunCol*sp*F*sunT*mix(1.15,2.25,s.metal)*celMatGain;
++  col+=envR*F*pow(clamp(1.-s.rough,0.,1.),1.25)*aov*s.ao*mix(1.0,1.45,s.metal)*celMatGain;
+   return paintedSurface(col,s,sunT,aov,Ng)+s.emis;
+  }
+  vec3 col=s.alb*diff*s.ao*(1.-s.metal*.82)+s.alb*loc*(1.-s.metal*.65);
++ float celMatGain=cel?mix(1.0,1.45,uNight):1.0;
++ float spSpec=cel?max(s.spec,.02):s.spec;
+  float sp=pow(nh,mix(8.,200.,1.-s.rough))*(1.-s.rough);
+- col+=uSunCol*sp*s.spec*sunT*mix(1.,s.alb.r*2.8+.25,s.metal);
+- float fr=s.spec+(1.-s.spec)*pow(1.-max(dot(N,V),0.),5.);
+- col+=envR*fr*(1.-s.rough)*aov*mix(vec3(1.),s.alb*1.75,s.metal);
++ col+=uSunCol*sp*spSpec*sunT*mix(1.,s.alb.r*2.8+.25,s.metal)*celMatGain;
++ float fr=spSpec+(1.-spSpec)*pow(1.-max(dot(N,V),0.),5.);
++ col+=envR*fr*(1.-s.rough)*aov*mix(vec3(1.),s.alb*1.75,s.metal)*celMatGain;
+  return paintedSurface(col,s,sunT,aov,Ng)+s.emis;}
+ vec3 finishCol(vec3 col,vec3 wp){
+  if(uFc.z>.5){
+-- 
+2.39.5
+

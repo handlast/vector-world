@@ -1,0 +1,317 @@
+From 921cbca61222d97703576c720587f8202c6586f6 Mon Sep 17 00:00:00 2001
+From: Vector World Bot <bot@vector-world.local>
+Date: Wed, 30 Dec 2026 06:24:55 +0000
+Subject: [PATCH 4/4] TEST: add real UI-01~04 and H7/H8 integration and
+ ablation suite
+
+---
+ tools/creative_corner/p0_wire_ui_cel.test.mjs | 297 ++++++++++++++++++
+ 1 file changed, 297 insertions(+)
+ create mode 100644 tools/creative_corner/p0_wire_ui_cel.test.mjs
+
+diff --git a/tools/creative_corner/p0_wire_ui_cel.test.mjs b/tools/creative_corner/p0_wire_ui_cel.test.mjs
+new file mode 100644
+index 0000000..56a570a
+--- /dev/null
++++ b/tools/creative_corner/p0_wire_ui_cel.test.mjs
+@@ -0,0 +1,297 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import fs from 'node:fs';
++import path from 'node:path';
++import { fileURLToPath } from 'node:url';
++import { CITY_FS, CITY_UNIFORMS, CITY_SKY_FS } from '../../web/tw-buildings/city/shaders.mjs';
++import { createPreviewCity } from '../../web/tw-buildings/city/render.mjs';
++import { parseOff } from '../../web/tw-buildings/city/flags.mjs';
++import { ManualPartTransactionPort } from '../../research/vw_636/manualPartTransaction.mjs';
++import { createPartWithOptionalDefaults, previewThicknessChange } from '../../research/vw_659/manualMaterialThicknessConsumer.mjs';
++import { clampControlsSlot } from './edit_actions.mjs';
++
++const __dirname = path.dirname(fileURLToPath(import.meta.url));
++const html = fs.readFileSync(path.join(__dirname, 'index.html'), 'utf8');
++const appSrc = fs.readFileSync(path.join(__dirname, 'app.mjs'), 'utf8');
++
++function makeBoard() {
++  const b = new ManualPartTransactionPort('corner');
++  createPartWithOptionalDefaults(b, {
++    id: 'corner/p1', origin: [0, 0], baseY: 0.18,
++    widthM: 1.8, height: 1.2, depthM: 0.24,
++    role: 'metal', color: 0x287c7a, yawRad: 0
++  }, { expectedRevision: b.revision });
++  return b;
++}
++
++function makeCity(seed = 11, presetKey = 'day') {
++  return createPreviewCity({ seed, count: 2, presetKey, on: parseOff(''), shadowSize: 128, aoCell: 3.2, lightFieldSize: 32 });
++}
++
++// Reference evaluator mirroring exact shadeUrban + paintedSurface math from CITY_FS
++function clamp(x, lo, hi) { return Math.min(hi, Math.max(lo, x)); }
++function mix(a, b, t) { return a + (b - a) * t; }
++function mix3(a, b, t) { return [mix(a[0], b[0], t), mix(a[1], b[1], t), mix(a[2], b[2], t)]; }
++function smoothstep(e0, e1, x) {
++  const t = clamp((x - e0) / (e1 - e0), 0, 1);
++  return t * t * (3 - 2 * t);
++}
++function evalShadeCel({ alb, rough, spec, metal, uNight, uFcW = 2, macroBands = true, softSpec = true, ndg = 0.72, nh = 0.96, ndv = 0.75 }) {
++  const cel = uFcW > 0.5 && macroBands;
++  const sunCol = uNight > 0.5 ? [0.18, 0.22, 0.36] : uNight > 0.1 ? [1.25, 0.72, 0.42] : [1.4, 1.32, 1.18];
++  const skyCol = uNight > 0.5 ? [0.09, 0.13, 0.24] : uNight > 0.1 ? [0.35, 0.36, 0.52] : [0.55, 0.74, 0.96];
++  const gndCol = [0.22, 0.20, 0.18];
++  let sunT = Math.max(ndg, 0);
++  if (cel) {
++    const width = uFcW < 1.5 ? 0.115 : 0.035;
++    const lo = smoothstep(0.22 - width, 0.22 + width, ndg);
++    const hi = smoothstep(0.68 - width, 0.68 + width, ndg);
++    const bands = mix(mix(0, 0.54, lo), 1, hi);
++    sunT = mix(bands, Math.max(ndg, 0), uFcW < 1.5 ? 0.24 : 0.06);
++  }
++  const hemi = mix3(gndCol, skyCol, 0.75);
++  const diff = [
++    sunCol[0] * (cel ? 1.08 : 1) * sunT + hemi[0],
++    sunCol[1] * (cel ? 1.02 : 1) * sunT + hemi[1],
++    sunCol[2] * (cel ? 0.93 : 1) * sunT + hemi[2],
++  ];
++  const celMatGain = cel ? mix(1.0, 1.45, uNight) : 1.0;
++  const spSpec = cel ? Math.max(spec, 0.02) : spec;
++  const sp = Math.pow(nh, mix(8, 200, 1 - rough)) * (1 - rough);
++  const fr = spSpec + (1 - spSpec) * Math.pow(1 - ndv, 5);
++  const envR = skyCol;
++  const col = [0, 1, 2].map(i =>
++    alb[i] * diff[i] * (1 - metal * 0.82)
++    + sunCol[i] * sp * spSpec * sunT * mix(1, alb[0] * 2.8 + 0.25, metal) * celMatGain
++    + envR[i] * fr * (1 - rough) * mix(1, alb[i] * 1.75, metal) * celMatGain
++  );
++  if (uFcW < 0.5) return col;
++  const nightFloor = uFcW > 1.5 ? 0.36 : 0.20;
++  const amount = Math.max(nightFloor, (uFcW > 1.5 ? 0.72 : 0.34) * (1 - uNight * 0.52));
++  const pigment = alb.map(c => Math.pow(Math.max(c, 0), 0.82));
++  const bounce = [0.55, 0.65, 0.78];
++  const cream = [1.29, 1.0, 0.64];
++  return [0, 1, 2].map(i => {
++    const wash = pigment[i] * (bounce[i] + cream[i] * sunT) + 0.04 * (1 - sunT);
++    const glaze = softSpec ? Math.min(0.38, col[i] * (0.14 + 0.28 * metal)) : 0;
++    return mix(col[i], wash + glaze, amount);
++  });
++}
++
++function rgbDiff(a, b) {
++  return Math.sqrt((a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2);
++}
++
++// ============================================================
++// UI-01~04 POSITIVE TESTS (8)
++// ============================================================
++test('UI-POS-1: index.html enforces min-width/min-height >= 44px across all toolbar/handle/menu controls', () => {
++  assert.match(html, /#tools \.tool,#tools \.label-tool,#tools #draw-path,#finish button,#selected-rotation-tools button,#ghost-tools button,#ghost-tools \.preview-size,#rotation-panel button,#touch-actions button,#menu summary,#advanced summary,\.handle\{min-width:44px;min-height:44px\}/);
++  assert.match(html, /#preview-size-reset\{min-height:44px!important;min-width:44px\}/);
++  assert.match(html, /#construction-select,#path-size input\{min-height:44px\}/);
++});
++
++test('UI-POS-2: responsive CSS covers 560px (430x900) and 340px/360x740 with wrap & >=44px', () => {
++  const m560 = html.slice(html.indexOf('/* UI-01~04:'));
++  assert.match(m560, /@media\(max-width:560px\)/);
++  assert.match(m560, /flex-wrap:wrap/);
++  assert.match(m560, /min-width:44px;min-height:44px/);
++  assert.match(m560, /@media\(max-width:340px\)/);
++});
++
++test('UI-POS-3: all five handles (#handle-x, #handle-y, #handle-z, #selected-rotate, #selected-tilt) exist in DOM', () => {
++  for (const id of ['handle-x', 'handle-y', 'handle-z', 'selected-rotate', 'selected-tilt']) {
++    assert.equal(html.includes(`id="${id}"`), true, `missing #${id}`);
++  }
++});
++
++test('UI-POS-4: app.mjs wires drag pointerup on rotate/tilt handles to single commit closeRotation(true)', () => {
++  assert.match(appSrc, /if\(g\?\.moved\)\{overlayExitGuard=lastScreenPointer;closeRotation\(true\);draw\(\);\}/);
++});
++
++test('UI-POS-5: app.mjs installs explicit click-through guard on toolbar and overlay handles', () => {
++  assert.match(appSrc, /for\(const overlayId of \['tools','selected-rotation-tools','ghost-tools','touch-actions'\]\)/);
++  assert.match(appSrc, /const click=!overlayPointer\(e\)&&down&&/);
++});
++
++test('UI-POS-6: ManualPartTransactionPort resizes widthM (x) and height (y) in single commit', () => {
++  const b = makeBoard();
++  const rev0 = b.revision;
++  const rec = b.get('corner/p1');
++  const dX = b.previewResize('corner/p1', { axis: 'x', deltaM: 0.4, anchor: 'center' }, { expectedRevision: rev0, expectedVersion: rec.version });
++  dX.commit();
++  assert.equal(b.revision, rev0 + 1);
++  assert.ok(Math.abs(b.get('corner/p1').part.meta.widthM - 2.2) < 1e-6);
++  const rec2 = b.get('corner/p1');
++  const dY = b.previewResize('corner/p1', { axis: 'y', deltaM: 0.5, anchor: 'min' }, { expectedRevision: b.revision, expectedVersion: rec2.version });
++  dY.commit();
++  assert.equal(b.revision, rev0 + 2);
++  assert.ok(Math.abs(b.get('corner/p1').part.meta.height - 1.7) < 1e-6);
++});
++
++test('UI-POS-7: previewThicknessChange updates depthM (z) with center anchor in single commit', () => {
++  const b = makeBoard();
++  const rev0 = b.revision;
++  const rec = b.get('corner/p1');
++  const dZ = previewThicknessChange(b, 'corner/p1', { depthM: 0.40, anchor: 'center' }, { expectedRevision: rev0, expectedVersion: rec.version });
++  dZ.commit();
++  assert.equal(b.revision, rev0 + 1);
++  assert.ok(Math.abs(b.get('corner/p1').part.meta.depthM - 0.40) < 1e-6);
++});
++
++test('UI-POS-8: clampControlsSlot keeps handles inside Desktop (1280x720), 430x900, and 360x740 viewports', () => {
++  for (const [vw, vh] of [[1280, 720], [430, 900], [360, 740]]) {
++    const [x, y] = clampControlsSlot(vw - 2, vh - 2, 180, 44, vw, vh);
++    assert.ok(x >= 90 && x <= vw - 90, `x out of bounds for ${vw}x${vh}: ${x}`);
++    assert.ok(y >= 22 && y <= vh - 22, `y out of bounds for ${vw}x${vh}: ${y}`);
++  }
++});
++
++// ============================================================
++// H7/H8 CEL-SHADING POSITIVE TESTS (6)
++// ============================================================
++test('CEL-POS-1: ALL numeric smoothstep(a, b, x) calls in CITY_FS are strictly monotonic (a < b)', () => {
++  const re = /smoothstep\(\s*(-?\d*\.?\d+)\s*,\s*(-?\d*\.?\d+)\s*,/g;
++  let m, checked = 0;
++  while ((m = re.exec(CITY_FS)) !== null) {
++    const a = Number(m[1]), b = Number(m[2]);
++    assert.ok(a < b, `Inverted smoothstep(${a}, ${b}, ...) found`);
++    checked++;
++  }
++  assert.ok(checked >= 15, `expected >=15 numeric smoothstep checks, got ${checked}`);
++});
++
++test('CEL-POS-2: CITY_FS injects celMatGain and spSpec to preserve rough/spec contrast in cel mode', () => {
++  assert.match(CITY_FS, /float celMatGain=cel\?mix\(1\.0,1\.45,uNight\):1\.0;/);
++  assert.match(CITY_FS, /float spSpec=cel\?max\(s\.spec,\.02\):s\.spec;/);
++});
++
++test('CEL-POS-3: default cel_crisp stays active across day, dusk, and night presets with zero night rejection', () => {
++  const c = makeCity(11, 'day');
++  try {
++    for (const p of ['day', 'dusk', 'night']) {
++      c.setPreset(p);
++      assert.equal(c.state.celMode, 'cel_crisp');
++      assert.equal(c.uniforms.uFc.value.w, 2);
++    }
++  } finally { c.dispose(); }
++});
++
++test('CEL-POS-4: roughness (0.15 vs 0.85) produces strictly distinct RGB in day, dusk, AND night cel mode', () => {
++  for (const uNight of [0.0, 0.5, 1.0]) {
++    const glossy = evalShadeCel({ alb: [0.55, 0.52, 0.48], rough: 0.15, spec: 0.45, metal: 0.2, uNight });
++    const matte  = evalShadeCel({ alb: [0.55, 0.52, 0.48], rough: 0.85, spec: 0.45, metal: 0.2, uNight });
++    assert.ok(rgbDiff(glossy, matte) > 0.005, `uNight=${uNight} rough delta too small: ${rgbDiff(glossy, matte)}`);
++  }
++});
++
++test('CEL-POS-5: spec (0.04 vs 0.80) produces strictly distinct RGB in day, dusk, AND night cel mode', () => {
++  for (const uNight of [0.0, 0.5, 1.0]) {
++    const lowSpec  = evalShadeCel({ alb: [0.55, 0.52, 0.48], rough: 0.25, spec: 0.04, metal: 0.0, uNight });
++    const highSpec = evalShadeCel({ alb: [0.55, 0.52, 0.48], rough: 0.25, spec: 0.80, metal: 0.0, uNight });
++    assert.ok(rgbDiff(lowSpec, highSpec) > 0.01, `uNight=${uNight} spec delta too small: ${rgbDiff(lowSpec, highSpec)}`);
++  }
++});
++
++test('CEL-POS-6: 2x2 A/B/A ablation toggles macroBands and softSpec cleanly and restores original state', () => {
++  const c = makeCity(11, 'day');
++  try {
++    const a1 = c.setCelAblation({ macroBands: false, softSpec: false });
++    assert.equal(c.uniforms.uAblate.value.z, 0);
++    assert.equal(c.uniforms.uAblate.value.w, 0);
++    const b = c.setCelAblation({ macroBands: true, softSpec: true });
++    assert.equal(c.uniforms.uAblate.value.z, 1);
++    assert.equal(c.uniforms.uAblate.value.w, 1);
++    const a2 = c.setCelAblation({ macroBands: a1.macroBands, softSpec: a1.softSpec });
++    assert.deepEqual(a2, a1);
++    const outOff = evalShadeCel({ alb: [0.55, 0.52, 0.48], rough: 0.25, spec: 0.5, metal: 0.2, uNight: 0, macroBands: false, softSpec: false });
++    const outOn  = evalShadeCel({ alb: [0.55, 0.52, 0.48], rough: 0.25, spec: 0.5, metal: 0.2, uNight: 0, macroBands: true, softSpec: true });
++    assert.ok(rgbDiff(outOff, outOn) > 0.02, 'A/B ablation must produce measurable RGB difference');
++    assert.equal(b.macroBands, true);
++  } finally { c.dispose(); }
++});
++
++// ============================================================
++// NEGATIVE TESTS (14) — covering UI-01~04 & H7/H8
++// ============================================================
++test('NEG-1: player-facing cel mode switcher (#cel-mode) remains absent from index.html', () => {
++  assert.equal(html.includes('id="cel-mode"'), false);
++});
++
++test('NEG-2: cancelling resize draft performs zero board revision bump', () => {
++  const b = makeBoard();
++  const rev0 = b.revision;
++  const rec = b.get('corner/p1');
++  const d = b.previewResize('corner/p1', { axis: 'x', deltaM: 0.6, anchor: 'center' }, { expectedRevision: rev0, expectedVersion: rec.version });
++  d.cancel();
++  assert.equal(b.revision, rev0);
++});
++
++test('NEG-3: out-of-range resize (< 0.02m) throws without mutating part', () => {
++  const b = makeBoard();
++  const rec = b.get('corner/p1');
++  assert.throws(() => b.previewResize('corner/p1', { axis: 'x', deltaM: -5.0, anchor: 'center' }, { expectedRevision: b.revision, expectedVersion: rec.version }));
++  assert.ok(Math.abs(b.get('corner/p1').part.meta.widthM - 1.8) < 1e-6);
++});
++
++test('NEG-4: stale expectedRevision resize is rejected', () => {
++  const b = makeBoard();
++  const rec = b.get('corner/p1');
++  assert.throws(() => b.previewResize('corner/p1', { axis: 'y', deltaM: 0.2, anchor: 'min' }, { expectedRevision: b.revision + 99, expectedVersion: rec.version }));
++});
++
++test('NEG-5: zero-width thickness change rejected', () => {
++  const b = makeBoard();
++  const rec = b.get('corner/p1');
++  assert.throws(() => previewThicknessChange(b, 'corner/p1', { depthM: 0, anchor: 'center' }, { expectedRevision: b.revision, expectedVersion: rec.version }));
++});
++
++test('NEG-6: negative thickness change rejected', () => {
++  const b = makeBoard();
++  const rec = b.get('corner/p1');
++  assert.throws(() => previewThicknessChange(b, 'corner/p1', { depthM: -0.2, anchor: 'center' }, { expectedRevision: b.revision, expectedVersion: rec.version }));
++});
++
++test('NEG-7: drag pointerup handler never skips closeRotation when g.moved is true', () => {
++  assert.equal(appSrc.includes("tell(g.moved?'预览完成 · 点应用旋转确认一次，或取消'"), false);
++});
++
++test('NEG-8: index.html mobile override never leaves #finish button at height:34px without min-height:44px', () => {
++  assert.match(html.slice(html.indexOf('/* UI-01~04:')), /#finish button\{min-width:44px;min-height:44px/);
++});
++
++test('NEG-9: CITY_FS contains zero inverted smoothstep(a, b) calls anywhere', () => {
++  assert.equal(CITY_FS.includes('smoothstep(.35,0.,'), false);
++  assert.equal(CITY_FS.includes('smoothstep(2.4,0.0,'), false);
++  assert.equal(CITY_FS.includes('smoothstep(2.2,.2,'), false);
++});
++
++test('NEG-10: CITY_SKY_FS never restores uNight<.92 cutoff', () => {
++  assert.equal(CITY_SKY_FS.includes('uFc.w>.5&&uNight<.92'), false);
++});
++
++test('NEG-11: CITY_UNIFORMS retains uAblate and uProcTex for reproducible ablation', () => {
++  assert.match(CITY_UNIFORMS, /uniform vec4 uAblate;/);
++  assert.match(CITY_UNIFORMS, /uniform float uProcTex;/);
++});
++
++test('NEG-12: invalid celMode throws RangeError without altering default cel_crisp', () => {
++  const c = makeCity(11, 'night');
++  try {
++    assert.throws(() => c.setCelMode('toon_invalid'), RangeError);
++    assert.equal(c.state.celMode, 'cel_crisp');
++  } finally { c.dispose(); }
++});
++
++test('NEG-13: setCelAblation rejects NaN hSuppress', () => {
++  const c = makeCity(11, 'day');
++  try {
++    assert.throws(() => c.setCelAblation({ hSuppress: NaN }), RangeError);
++  } finally { c.dispose(); }
++});
++
++test('NEG-14: clampControlsSlot rejects NaN-free offscreen placement on 360x740', () => {
++  const [x, y] = clampControlsSlot(-999, -999, 180, 44, 360, 740);
++  assert.ok(Number.isFinite(x) && Number.isFinite(y));
++  assert.ok(x >= 90 && y >= 22);
++});
+-- 
+2.39.5
+

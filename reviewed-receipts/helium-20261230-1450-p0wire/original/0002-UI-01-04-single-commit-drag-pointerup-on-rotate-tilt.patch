@@ -1,0 +1,48 @@
+From 696644ff8071b881ea3064eb0133f57a7c017b53 Mon Sep 17 00:00:00 2001
+From: Vector World Bot <bot@vector-world.local>
+Date: Wed, 30 Dec 2026 06:22:39 +0000
+Subject: [PATCH 2/4] UI-01~04: single-commit drag pointerup on rotate/tilt
+ handles and click-through guard
+
+---
+ tools/creative_corner/app.mjs | 10 ++++++++--
+ 1 file changed, 8 insertions(+), 2 deletions(-)
+
+diff --git a/tools/creative_corner/app.mjs b/tools/creative_corner/app.mjs
+index ecc85cb..d6c1a24 100644
+--- a/tools/creative_corner/app.mjs
++++ b/tools/creative_corner/app.mjs
+@@ -469,7 +469,7 @@ function moveSelectedGesture(e){
+ }
+ for(const [id,kind] of [['selected-rotate','yaw'],['selected-tilt','tilt']]){
+   const el=$(id);on(el,'pointerdown',beginSelectedGesture);on(el,'pointermove',moveSelectedGesture);
+-  on(el,'pointerup',e=>{if(selectedGesture?.id===e.pointerId){moveSelectedGesture(e);const g=releaseSelectedGesture();rotationUi();draw();if(g)tell(g.moved?'预览完成 · 点应用旋转确认一次，或取消':'精确角度 · 点应用旋转确认一次');}});
++  on(el,'pointerup',e=>{if(selectedGesture?.id===e.pointerId){moveSelectedGesture(e);const g=releaseSelectedGesture();if(g?.moved){overlayExitGuard=lastScreenPointer;closeRotation(true);draw();}else{rotationUi();draw();if(g)tell('精确角度 · 点应用旋转确认一次');}}});
+   on(el,'pointercancel',()=>{if(selectedGesture){releaseSelectedGesture();closeRotation(false);tell('已取消旋转');}});
+   on(el,'lostpointercapture',()=>{if(selectedGesture){releaseSelectedGesture();closeRotation(false);}});
+   on(el,'click',e=>{if(e.detail===0&&!placing&&!rotationOpen)openRotationKind(kind);});
+@@ -1364,6 +1364,12 @@ on($('draw-path'),'click',()=>{
+ // DOM-induced pointerenter is not an intent to move the world anchor.
+ on(document,'pointermove',e=>{if(e.pointerType!=='touch')lastScreenPointer={x:e.clientX,y:e.clientY};},true);
+ on(document,'pointerdown',e=>{if(e.pointerType!=='touch')lastScreenPointer={x:e.clientX,y:e.clientY};},true);
++// UI-01~04: click-through guard prevents toolbar/handle pointer events from leaking into canvas placement/selection.
++for(const overlayId of ['tools','selected-rotation-tools','ghost-tools','touch-actions']){
++  const el=$(overlayId);if(!el)continue;
++  on(el,'pointerdown',e=>{if(e.target!==el){pointer=null;overlayExitGuard={x:e.clientX,y:e.clientY};e.stopPropagation();}});
++  on(el,'pointerup',e=>{if(e.target!==el){pointer=null;overlayExitGuard={x:e.clientX,y:e.clientY};e.stopPropagation();}});
++}
+ on(canvas,'pointerenter',e=>{if(e.pointerType==='touch'||cameraMode||directRotation||directSize||sizePanelState||adoptedSuggestion||overlayPointer(e))return;updateHover(e);if(placing){refreshPlacement();draw();}});
+ on(canvas,'pointerdown',e=>{
+   overlayExitGuard=null;
+@@ -1433,7 +1439,7 @@ on(canvas,'pointerup',e=>{
+   if(placing&&e.pointerType==='touch'){e.preventDefault();e.stopImmediatePropagation();if(touchId===e.pointerId){touchId=null;controls.enabled=true;updateHover(e);refreshPlacement();draw();}return;}
+   const down=pointer;
+   pointer=null; updateHover(e);
+-  const click=down&&down.id===e.pointerId&&down.revision===board.revision&&down.button===e.button&&
++  const click=!overlayPointer(e)&&down&&down.id===e.pointerId&&down.revision===board.revision&&down.button===e.button&&
+     Math.hypot(e.clientX-down.x,e.clientY-down.y)<=4&&mouseOnCanvas(e);
+   if(!click){if(placing){refreshPlacement();draw();}return;}
+   if(placing){
+-- 
+2.39.5
+

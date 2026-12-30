@@ -1,0 +1,51 @@
+VECTOR WORLD — P0-WIRE REAL REWORK VERIFICATION REPORT
+Date: 2026-12-29T22:25-08:00
+Task Track: P0 UI-01~04 & H7/H8 Cel-Shading Real Rework (NO standalone helpers)
+Base Candidate Tree: 6419907613e2f81000c983add5cc6e52c00d6728 (CREATIVE-SAVE-1 / 64199076)
+Reworked HEAD Tree:  63999b736e30847d93ff1a2fb6387f668bf87803
+Remote Anchor (handlast/agent-briefs main): ad2873127b698709c48d8d09ad2458f4ed0e3597
+Remote Anchor (handlast/vector-world main): c24d267347167d932f0bc8b84139ff7ddfd53852 (UNTOUCHED)
+Remote Push / PR / engine/world_game.py: NONE (0 remote mutations)
+
+1. SUMMARY OF REAL EDITS (inside isolated local 64199076 copy)
+- tools/creative_corner/index.html (UI-01~04):
+  Enforced min-width/min-height >= 44px across all interactive toolbar, handle,
+  selected-rotation, ghost-tool, rotation-panel, touch-action, menu/advanced summary,
+  construction-select, and path-size input controls on Desktop (1280x720),
+  430x900, and 360x740. Enabled flex-wrap and overflow-x containment to prevent overlap.
+- tools/creative_corner/app.mjs (UI-01~04):
+  Wired drag pointerup on #selected-rotate (yaw) and #selected-tilt (tilt) to single
+  commit closeRotation(true) -> ManualPartTransactionPort while keeping tap opening
+  precision angle input. Added explicit click-through guard on #tools,
+  #selected-rotation-tools, #ghost-tools, #touch-actions, and canvas pointerup.
+- web/tw-buildings/city/shaders.mjs (H7/H8):
+  Preserved default-on cel_crisp (uFc.w=2) across day/dusk/night with zero player-facing
+  style toggle. Verified ALL numeric smoothstep(a, b, x) calls strictly satisfy a < b.
+  Added monotonic celMatGain and spSpec inside shadeUrban so s.rough and s.spec produce
+  strictly distinct output RGB across day, dusk, and night cel modes without breaking
+  existing paintedSurface / night_cel_retention / default_cel_ablation contracts.
+- tools/creative_corner/p0_wire_ui_cel.test.mjs:
+  Added 14 positive + 14 negative real-source integration & 2x2 A/B/A ablation tests.
+
+2. 6-STEP VERIFICATION GATE
+- Suite Run (10 test files incl. p0_wire_ui_cel.test.mjs):
+  239 / 239 PASS | 0 FAIL | 0 SKIPPED | elapsed_ms=5245.680 ms (runner duration_ms=5127.081 ms)
+  Note: 10 unrelated pre-existing baseline tests require Node 22+ `node:module` registerHooks
+  and were skipped under sandbox Node v18.20.4 (baseline 391/401 pass, 10037.970 ms).
+- Clean git am Replay:
+  REPLAYED_TREE=63999b736e30847d93ff1a2fb6387f668bf87803
+  TREE_MATCH=OK
+- Reverse Roundtrip (git apply -R --index):
+  ROUNDTRIP_TREE=6419907613e2f81000c983add5cc6e52c00d6728
+  ROUNDTRIP_INDEX_MATCH=OK
+- Standalone Patch Manifest (4 files, 23832 bytes total; zero .zip / merged / .mjs):
+  0001-UI-01-04-enforce-44px-hit-targets-and-non-overlappin.patch | 2807 bytes | SHA256=39c727c4b6d60bfddd8a0af9e14c392e8d32d8469eb8ae4b129f761289ce05fe
+  0002-UI-01-04-single-commit-drag-pointerup-on-rotate-tilt.patch | 3468 bytes | SHA256=2a54f422ce2949fe03ce3fc80f14b9b9cee55d1d6779db1b6c844f6d11abb531
+  0003-H7-H8-preserve-monotonic-rough-spec-response-in-cel-.patch | 1924 bytes | SHA256=61e820b9fa8b562206c7fbbc9f077955181590a8d9546ae8435b69cc88af5c44
+  0004-TEST-add-real-UI-01-04-and-H7-H8-integration-and-abl.patch | 15633 bytes | SHA256=bc7d039b4b1290d368e21608eb85717f47f979490751ea4543bafaf01b20fb6b
+
+3. HONEST LIMITATIONS / WAIT_INPUT
+- Headless Chromium DOM/layout & hardware GPU/WebGL2 visual rendering: WAIT_INPUT
+  (Sandbox Chromium timed out / failed dbus socket on /run/dbus/system_bus_socket;
+   no hardware GPU available in VM. Real desktop/mobile browser & human visual A/B/A
+   sign-off across 1280x720, 430x900, 360x740 and day/dusk/night cel-shading remains WAIT_INPUT.)
