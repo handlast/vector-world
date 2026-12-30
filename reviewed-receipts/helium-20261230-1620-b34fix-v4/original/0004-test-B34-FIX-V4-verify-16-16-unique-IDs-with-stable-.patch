@@ -1,0 +1,87 @@
+From 59d19eff99fafa88667c456e28bba60acb9ea3ad Mon Sep 17 00:00:00 2001
+From: Vector World Agent <agent@vector-world.local>
+Date: Wed, 30 Dec 2026 07:58:12 +0000
+Subject: [PATCH 4/4] test(B34-FIX-V4): verify 16/16 unique IDs with stable
+ seed, duplicate ID & disconnected loop rejection
+
+---
+ .../b34fix_v3_counterexamples.test.mjs        | 47 ++++++++++++++++---
+ 1 file changed, 40 insertions(+), 7 deletions(-)
+
+diff --git a/tools/creative_corner_b34/b34fix_v3_counterexamples.test.mjs b/tools/creative_corner_b34/b34fix_v3_counterexamples.test.mjs
+index eb83457..daac4a3 100644
+--- a/tools/creative_corner_b34/b34fix_v3_counterexamples.test.mjs
++++ b/tools/creative_corner_b34/b34fix_v3_counterexamples.test.mjs
+@@ -116,29 +116,62 @@ test('V3-H1H3-P3: grainX wood slat preserves exact barycentric UV (<=1e-5m) and
+   assert.deepEqual(m.bevSemW, m.origSemW);
+ });
+ 
+-test('V3-H10-P1: doorway clip keeps exact source.id and aSem.y material seed on every surviving piece', () => {
++test('V4-H10-P1: doorway clip keeps 16/16 UNIQUE piece IDs AND identical aSem.y material seed', () => {
+   const wall = makeWall();
+   const origParts = deriveCreativeParts(wall).map((x) => x.part);
+   const origSeeds = new Map(origParts.map((p) => [p.id, bakeSector([p]).geometry.attributes.aSem.array[1]]));
+   const clip = clipWallForDoorway({ id: wall.id, subparts: origParts }, { cx: -1, width: 0.6, yMin: 0.18, yMax: 2.23 });
+   assert.equal(clip.ok, true);
+-  assert.ok(clip.subparts.length > origParts.length);
++  assert.equal(clip.subparts.length, 16);
++  const uniqueIds = new Set(clip.subparts.map((sp) => sp.id));
++  assert.equal(uniqueIds.size, 16, `expected 16 unique IDs, got ${uniqueIds.size}`);
+   for (const sp of clip.subparts) {
+-    const expectedId = sp.meta?.clippedFrom ?? sp.id;
+-    assert.equal(sp.id, expectedId);
+-    const oldSeed = origSeeds.get(expectedId);
++    const lineageId = sp.meta?.seedSourceId ?? sp.meta?.clippedFrom ?? sp.id;
++    const oldSeed = origSeeds.get(lineageId);
+     const newSeed = bakeSector([sp]).geometry.attributes.aSem.array[1];
+     assert.ok(Math.abs(newSeed - oldSeed) <= 1e-7, `seed drift on ${sp.id}: ${oldSeed} -> ${newSeed}`);
+   }
+ });
+ 
+-test('V3-H11-N1: open single upright wall rejected with OPEN_WALL_FOOTPRINT and no revision bump', () => {
++test('V4-H11-N1: open single upright wall rejected without revision bump', () => {
+   const port = new ManualPartTransactionPort('v3_open');
+   port.create({ id: 'v3_open/w', role: 'wood', construction: 'slats', color: 0xa09c90, origin: [0, 2], widthM: 4, height: 2.4, depthM: 0.2, baseY: 0.18, yawRad: 0.43, lod: 'detail' });
+   const revBefore = port.revision;
+   const res = attachRoofInSingleLedger(port, { roofId: 'v3_open/r', wallIds: ['v3_open/w'] });
+   assert.equal(res.ok, false);
+-  assert.equal(res.error, 'OPEN_WALL_FOOTPRINT');
++  assert.equal(res.error, 'INSUFFICIENT_WALLS');
++  assert.equal(res.closed2D, false);
++  assert.equal(port.revision, revBefore);
++});
++
++test('V4-H11-N2: 3 copies of the SAME wall ID rejected with DUPLICATE_WALL_ID', () => {
++  const port = new ManualPartTransactionPort('v4_dup');
++  port.create({ id: 'v4_dup/w', role: 'wood', construction: 'slats', color: 0xa09c90, origin: [0, 2], widthM: 4, height: 2.4, depthM: 0.2, baseY: 0.18, yawRad: 0.43, lod: 'detail' });
++  const revBefore = port.revision;
++  const res = attachRoofInSingleLedger(port, { roofId: 'v4_dup/r', wallIds: ['v4_dup/w', 'v4_dup/w', 'v4_dup/w'] });
++  assert.equal(res.ok, false);
++  assert.equal(res.error, 'DUPLICATE_WALL_ID');
++  assert.equal(res.closed2D, false);
++  assert.equal(port.revision, revBefore);
++});
++
++test('V4-H11-N3: two disjoint 4x4m closed wall loops 20m apart rejected with DISCONNECTED_WALL_LOOPS', () => {
++  const port = new ManualPartTransactionPort('v4_two');
++  const addLoop = (prefix, cx) => {
++    port.create({ id: `${prefix}/n`, role: 'wood', construction: 'slats', color: 0xa09c90, origin: [cx, -2], widthM: 4, height: 2.4, depthM: 0.2, baseY: 0.18, yawRad: 0, lod: 'detail' });
++    port.create({ id: `${prefix}/s`, role: 'wood', construction: 'slats', color: 0xa09c90, origin: [cx, 2], widthM: 4, height: 2.4, depthM: 0.2, baseY: 0.18, yawRad: 0, lod: 'detail' });
++    port.create({ id: `${prefix}/e`, role: 'wood', construction: 'slats', color: 0xa09c90, origin: [cx + 2, 0], widthM: 4, height: 2.4, depthM: 0.2, baseY: 0.18, yawRad: Math.PI / 2, lod: 'detail' });
++    port.create({ id: `${prefix}/w`, role: 'wood', construction: 'slats', color: 0xa09c90, origin: [cx - 2, 0], widthM: 4, height: 2.4, depthM: 0.2, baseY: 0.18, yawRad: Math.PI / 2, lod: 'detail' });
++  };
++  addLoop('v4_two/a', 0);
++  addLoop('v4_two/b', 20);
++  const revBefore = port.revision;
++  const res = attachRoofInSingleLedger(port, {
++    roofId: 'v4_two/r',
++    wallIds: ['v4_two/a/n', 'v4_two/a/s', 'v4_two/a/e', 'v4_two/a/w', 'v4_two/b/n', 'v4_two/b/s', 'v4_two/b/e', 'v4_two/b/w'],
++  });
++  assert.equal(res.ok, false);
++  assert.equal(res.error, 'DISCONNECTED_WALL_LOOPS');
+   assert.equal(res.closed2D, false);
+   assert.equal(port.revision, revBefore);
+ });
+-- 
+2.39.5
+

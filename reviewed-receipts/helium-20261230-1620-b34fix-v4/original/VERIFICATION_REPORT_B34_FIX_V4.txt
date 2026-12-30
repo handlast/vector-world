@@ -1,0 +1,63 @@
+VERIFICATION REPORT — B34-FIX-V4 (H10 Unique Piece IDs + Stable Seed Lineage & H11 Graph Closure)
+Generated: 2026-12-30 (America/Los_Angeles 2026-12-29T23:58-08:00)
+
+=== 1. ANCHORS & ISOLATION ===
+- handlast/agent-briefs main: 7fc53fd71eeadcc1412880a3e148df2bba69c2b0
+- handlast/vector-world main (untouched): c24d267347167d932f0bc8b84139ff7ddfd53852
+- handlast/vector-world archive/verified-tools: 0102f05914e637703b7de7bcd4d31b0aaf24dc7e
+- Review receipt addressed: helium-20261230-1554-b34fix-v3/INDEPENDENT.md
+- Sole playable baseline (untouched): b80bae64408c29c8adb8d39c101fb9f82d9940c1
+- Prior B34-FIX-V3 base commit / tree: ef04413ae6f16408673be2a752785617a1c70cd4 / fbdb9a5dd3874b118268dde7b49197b29a6b645c
+- Candidate commit / tree: 59d19eff99fafa88667c456e28bba60acb9ea3ad / bbaaeed8173cf031410d19b9dd1de513a55a02e1
+- Isolation: ZERO git push, ZERO remote branches/PRs, ZERO changes to product main, engine/world_game.py, tools/creative_corner/index.html, or tools/creative_corner/app.mjs.
+- H1/H3 and H12: already LIMITED_PREP in V3 receipt (no rework duplicated here).
+
+=== 2. TWO COUNTEREXAMPLE FIXES ===
+1. H10 (web/tw-buildings/city/bake.mjs + tools/creative_corner_b34/doorway_subpart_clip_v3.mjs):
+   - bake.mjs line 76 now hashes stableSubpartSeed using p.meta?.seedSourceId ?? p.meta?.clippedFrom ?? p.id (1-line surgical change, zero behavior change for unclipped parts).
+   - doorway_subpart_clip_v3.mjs restores unique geometry piece IDs (`${source.id}/${suffix}`) while recording canonical lineage in meta.seedSourceId / meta.clippedFrom / meta.clipPiece.
+   - Verified: 16/16 unique piece IDs AND 0 seed01 drift across all 16 surviving subparts after doorway clip.
+2. H11 (tools/creative_corner_b34/roof_real_meta_port_v3.mjs + roof_real_meta_port_v3.test.mjs):
+   - Replaces naive nearest-endpoint check with strict graph closure validation in test2DFootprintClosure:
+     * rejects duplicate wall IDs (DUPLICATE_WALL_ID)
+     * rejects degenerate zero-length self-loops (DEGENERATE_WALL_EDGE)
+     * rejects duplicate edges between same clustered vertices (DUPLICATE_WALL_EDGE)
+     * rejects open endpoints (degree === 1 -> OPEN_WALL_FOOTPRINT)
+     * rejects T-junctions/branches (degree > 2 -> BRANCHED_WALL_GRAPH)
+     * rejects disconnected closed loops via BFS reachability (DISCONNECTED_WALL_LOOPS)
+   - attachRoofInSingleLedger propagates exact closure.reason without mutating port.revision.
+   - Verified: single open wall -> INSUFFICIENT_WALLS (rev 1->1); 3 copies of same wall ID -> DUPLICATE_WALL_ID (rev 1->1); two disjoint 4x4m closed loops 20m apart -> DISCONNECTED_WALL_LOOPS (rev 8->8).
+
+=== 3. 6-STEP VERIFICATION GATE ===
+- Node v18.20.4 full test run (--loader ./tools/vw138_three_loader.mjs --test):
+  - 228/228 PASS, 0 FAIL, 0 SKIP, duration_ms: 6028.75 ms
+- Clean git am replay against BASE_COMMIT (ef04413ae6f16408673be2a752785617a1c70cd4):
+  - REPLAY_TREE=bbaaeed8173cf031410d19b9dd1de513a55a02e1
+  - TREE_MATCH=OK
+- Reverse git apply -R --index roundtrip:
+  - RT_TREE=fbdb9a5dd3874b118268dde7b49197b29a6b645c
+  - ROUNDTRIP_INDEX_MATCH=OK
+- All timings strictly in ms (zero FPS metrics).
+- WAIT_INPUT / Out-of-scope notes:
+  - Hardware GPU/WebGL2 visual sign-off and real Chromium screenshots remain WAIT_INPUT in this headless sandbox.
+  - Note: agent-briefs 7fc53fd also defines P0 Track A (original painterly cel-shading A1-A8) and P1 Track B (low-poly fancy rat first-person asset B1-B7), which require visual WebGL2 rendering/screenshots not available in this headless scheduled sandbox.
+  - Excluded/paused tasks untouched: VW-088, VW-100-103, VW-039, VW-017/031/032/037/053/059.
+
+=== 4. PATCH MANIFEST (SHA256 & BYTES) ===
+0001-fix-H10-bake-honor-canonical-seedSourceId-clippedFro.patch
+  bytes:  1233
+  sha256: 969d572abe7c64b12221c3b21251f6070c290066a3fb5adec72636f9e408efe3
+
+0002-fix-H10-restore-unique-subpart-geometry-IDs-while-ke.patch
+  bytes:  1325
+  sha256: 5e74bc6d7a0ec047eee478886b3b819b6847c9a1dfd3ff98899e43793a10b8c6
+
+0003-fix-H11-enforce-unique-ID-single-connected-degree-2-.patch
+  bytes:  5862
+  sha256: 8204423f51c857cdd542633d47a71e94d30dc4175e860d1579b63ae41c176d9d
+
+0004-test-B34-FIX-V4-verify-16-16-unique-IDs-with-stable-.patch
+  bytes:  5108
+  sha256: 0990f4f27aa7ec4f9938c50867ccb7ef4ebb6127a431367f3e3438daba0f7608
+
+Total patch payload: 13528 bytes (well under 25 MB; zero .zip / merged .patch / .mjs).

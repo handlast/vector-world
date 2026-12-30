@@ -1,0 +1,30 @@
+From e93f4ff31622d852aaef77f79426c8eb292ca2cb Mon Sep 17 00:00:00 2001
+From: Vector World Agent <agent@vector-world.local>
+Date: Wed, 30 Dec 2026 07:58:12 +0000
+Subject: [PATCH 2/4] fix(H10): restore unique subpart geometry IDs while
+ keeping seedSourceId lineage
+
+---
+ tools/creative_corner_b34/doorway_subpart_clip_v3.mjs | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/tools/creative_corner_b34/doorway_subpart_clip_v3.mjs b/tools/creative_corner_b34/doorway_subpart_clip_v3.mjs
+index f892292..6b80678 100644
+--- a/tools/creative_corner_b34/doorway_subpart_clip_v3.mjs
++++ b/tools/creative_corner_b34/doorway_subpart_clip_v3.mjs
+@@ -88,10 +88,10 @@ export function getSubpartBounds(part) {
+ function makeSubpartRect(source, suffix, x0, x1, y0, y1) {
+   return {
+     ...source,
+-    id: source.id,
++    id: `${source.id}/${suffix}`,
+     poly: [[x0, y0], [x1, y0], [x1, y1], [x0, y1]],
+     z: [source.z[0], source.z[1]],
+-    meta: { ...(source.meta ?? {}), widthM: x1 - x0, height: y1 - y0, baseY: y0, clippedFrom: source.id, clipPiece: suffix },
++    meta: { ...(source.meta ?? {}), widthM: x1 - x0, height: y1 - y0, baseY: y0, seedSourceId: source.meta?.seedSourceId ?? source.meta?.clippedFrom ?? source.id, clippedFrom: source.id, clipPiece: suffix },
+     triCount: 12,
+   };
+ }
+-- 
+2.39.5
+
