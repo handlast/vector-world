@@ -1,0 +1,120 @@
+From 12603ec67ddecb80290643c47d77c95e0b1dad18 Mon Sep 17 00:00:00 2001
+From: Vector World Worker <worker@vector-world.local>
+Date: Wed, 30 Dec 2026 08:47:50 +0000
+Subject: [PATCH 1/4] fix(VW-613/680/H13-R2): preserve open arc gaps and block
+ false doorway closure
+
+---
+ .../creative_corner_stroke_fit/stroke_fit.mjs | 45 +++++++++++++++----
+ 1 file changed, 37 insertions(+), 8 deletions(-)
+
+diff --git a/tools/creative_corner_stroke_fit/stroke_fit.mjs b/tools/creative_corner_stroke_fit/stroke_fit.mjs
+index dd15350..e28a7fa 100644
+--- a/tools/creative_corner_stroke_fit/stroke_fit.mjs
++++ b/tools/creative_corner_stroke_fit/stroke_fit.mjs
+@@ -32,12 +32,16 @@ export const DEFAULT_FIT_OPTIONS = Object.freeze({
+   circleMaxErrM: 0.24,
+   circleRmsRatioMax: 0.055,
+   minArcSpanRad: (35 * Math.PI) / 180,
+-  minCircleSpanRad: (300 * Math.PI) / 180,
++  minCircleSpanRad: (340 * Math.PI) / 180,
+   minRadiusM: 0.20,
+   maxRadiusM: 500.0,
+   minSagittaM: 0.08,
+-  closeGapMaxM: DEFAULT_CLOSE_GAP_MAX_M,
+-  closeGapRatio: DEFAULT_CLOSE_GAP_RATIO,
++  // Strict auto-close tolerance so intentional doorway openings (e.g. >=0.5m) are NEVER sealed.
++  closeGapMaxM: 0.35,
++  closeGapRatio: 0.08,
++  suggestCloseGapMaxM: DEFAULT_CLOSE_GAP_MAX_M,
++  suggestCloseGapRatio: DEFAULT_CLOSE_GAP_RATIO,
++  allowAutoClose: true,
+   hysteresisMargin: 0.015,
+   forceFreeform: false,
+   prevKind: null,
+@@ -363,12 +367,22 @@ export function fitStroke(rawPoints, userOpts = {}) {
+ 
+   const isCircleSpan =
+     !!circle &&
+-    (circle.spanRad >= opts.minCircleSpanRad - (opts.prevKind === 'circle' ? 0.12 : 0) ||
+-      circle.totalSpanRad >= opts.minCircleSpanRad - (opts.prevKind === 'circle' ? 0.12 : 0));
++    (circle.spanRad >= opts.minCircleSpanRad - (opts.prevKind === 'circle' ? 0.06 : 0) ||
++      circle.totalSpanRad >= opts.minCircleSpanRad - (opts.prevKind === 'circle' ? 0.06 : 0));
++  // Hard cap: never scale auto-close limit above opts.closeGapMaxM (prevents sealing doorways on large rings).
+   const circleCloseLimitM = circle
+-    ? Math.min(opts.closeGapMaxM * Math.max(1, circle.radius / 2.5), opts.closeGapRatio * circle.radius)
++    ? Math.min(opts.closeGapMaxM, opts.closeGapRatio * circle.radius)
+     : 0;
++  const suggestCloseLimitM = circle
++    ? Math.min(opts.suggestCloseGapMaxM * Math.max(1, circle.radius / 2.5), opts.suggestCloseGapRatio * circle.radius)
++    : 0;
++  const nearClosedOpening =
++    !!circle &&
++    circle.endpointGapM > circleCloseLimitM &&
++    circle.endpointGapM <= suggestCloseLimitM &&
++    circle.spanRad >= (290 * Math.PI) / 180;
+   const circlePass =
++    opts.allowAutoClose &&
+     !!circle &&
+     isCircleSpan &&
+     circle.directionConsistency >= 0.85 &&
+@@ -382,7 +396,7 @@ export function fitStroke(rawPoints, userOpts = {}) {
+     !!circle &&
+     !circlePass &&
+     circle.spanRad >= opts.minArcSpanRad - (opts.prevKind === 'arc' ? 0.08 : 0) &&
+-    circle.spanRad < opts.minCircleSpanRad + 0.1 &&
++    circle.spanRad < TWO_PI &&
+     circle.directionConsistency >= 0.85 &&
+     sharpCorner < 1.15 &&
+     circle.sagittaM >= opts.minSagittaM &&
+@@ -396,6 +410,8 @@ export function fitStroke(rawPoints, userOpts = {}) {
+     chosen = {
+       kind: 'circle',
+       closed: true,
++      openingPreserved: false,
++      openingGapM: 0,
+       center: circle.center,
+       radius: circle.radius,
+       startAngleRad: circle.startAngleRad,
+@@ -410,6 +426,8 @@ export function fitStroke(rawPoints, userOpts = {}) {
+     chosen = {
+       kind: 'line',
+       closed: false,
++      openingPreserved: true,
++      openingGapM: line.lengthM,
+       start: line.start,
+       end: line.end,
+       lengthM: line.lengthM,
+@@ -420,9 +438,20 @@ export function fitStroke(rawPoints, userOpts = {}) {
+     };
+     reason = 'LINE_FIT';
+   } else if (arcPass) {
++    const startPt = [cleanPoints[0][0], cleanPoints[0][1]];
++    const endPt = [cleanPoints[cleanPoints.length - 1][0], cleanPoints[cleanPoints.length - 1][1]];
++    const openingGapM = dist2D(startPt, endPt);
++    const openingPreserved = !circlePass && openingGapM > 1e-6;
+     chosen = {
+       kind: 'arc',
+       closed: false,
++      openingPreserved,
++      openingGapM,
++      start: startPt,
++      end: endPt,
++      closeSuggestion: nearClosedOpening || (!opts.allowAutoClose && isCircleSpan)
++        ? { suggested: true, gapM: openingGapM, reason: !opts.allowAutoClose ? 'AUTO_CLOSE_DISABLED' : 'NEAR_CLOSED_GAP_PRESERVED' }
++        : { suggested: false, gapM: openingGapM, reason: 'OPEN_ARC' },
+       center: circle.center,
+       radius: circle.radius,
+       startAngleRad: circle.startAngleRad,
+@@ -434,7 +463,7 @@ export function fitStroke(rawPoints, userOpts = {}) {
+       residualRatio: circle.residualRatio,
+       sagittaM: circle.sagittaM,
+     };
+-    reason = 'ARC_FIT';
++    reason = nearClosedOpening ? 'OPEN_ARC_GAP_PRESERVED' : (!opts.allowAutoClose && isCircleSpan ? 'OPEN_ARC_NO_AUTOCLOSE' : 'ARC_FIT');
+   } else {
+     const fbReason =
+       inflections > 0
+-- 
+2.39.5
+

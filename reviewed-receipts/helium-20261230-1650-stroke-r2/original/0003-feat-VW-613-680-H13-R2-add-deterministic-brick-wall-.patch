@@ -1,0 +1,231 @@
+From d76ce1fa9a10cddcc58b3a253e76b5a8d73b64b1 Mon Sep 17 00:00:00 2001
+From: Vector World Worker <worker@vector-world.local>
+Date: Wed, 30 Dec 2026 08:47:50 +0000
+Subject: [PATCH 3/4] feat(VW-613/680/H13-R2): add deterministic brick-wall and
+ curvature budget planner
+
+---
+ .../stroke_budget.mjs                         | 211 ++++++++++++++++++
+ 1 file changed, 211 insertions(+)
+ create mode 100644 tools/creative_corner_stroke_fit/stroke_budget.mjs
+
+diff --git a/tools/creative_corner_stroke_fit/stroke_budget.mjs b/tools/creative_corner_stroke_fit/stroke_budget.mjs
+new file mode 100644
+index 0000000..42be8e7
+--- /dev/null
++++ b/tools/creative_corner_stroke_fit/stroke_budget.mjs
+@@ -0,0 +1,211 @@
++// VW-613 / VW-680 / H13-R2: deterministic brick-wall & segment budget planner.
++// Couples fitStroke geometry (line / arc / circle / polyline) to curvature-adaptive
++// subdivision, MIN_SEG_M (0.05m), brick count, and triangle budget (12 tri/brick).
++// Never silently overflows: either explicitly rejects ('reject') or deterministically
++// downsamples with exact before/after metrics ('downsample').
++import { deepFreezeClone } from '../../research/vw_633_635_r5/manualVectorPartPort.mjs';
++import { computeArcLength, dist2D, makeStrokeError } from './stroke_preprocess.mjs';
++
++export const MIN_SEG_M = 0.05;
++export const TRIANGLES_PER_BRICK = 12;
++
++export const DEFAULT_BRICK_BUDGET = Object.freeze({
++  wallHeightM: 2.0,
++  brickLengthM: 0.24,
++  brickHeightM: 0.08,
++  mortarM: 0.01,
++  maxChordErrorM: 0.04,
++  maxSegments: 64,
++  maxBricks: 1200,
++  maxTriangles: 14400,
++  budgetMode: 'reject', // 'reject' | 'downsample'
++});
++
++function estimateCourseCount(wallHeightM, brickHeightM, mortarM) {
++  const pitch = brickHeightM + mortarM;
++  if (!Number.isFinite(pitch) || pitch <= 0) return 1;
++  return Math.max(1, Math.ceil(wallHeightM / pitch));
++}
++
++function estimateBricksForPoints(points, courses, brickLengthM, mortarM) {
++  const pitch = brickLengthM + mortarM;
++  let totalBricks = 0;
++  let segmentCount = 0;
++  let minSegLenM = Infinity;
++  let maxSegLenM = 0;
++  for (let i = 1; i < points.length; i++) {
++    const segLen = dist2D(points[i - 1], points[i]);
++    if (segLen <= 1e-9) continue;
++    segmentCount++;
++    if (segLen < minSegLenM) minSegLenM = segLen;
++    if (segLen > maxSegLenM) maxSegLenM = segLen;
++    totalBricks += courses * Math.max(1, Math.ceil(segLen / pitch));
++  }
++  return {
++    segmentCount,
++    totalBricks,
++    totalTriangles: totalBricks * TRIANGLES_PER_BRICK,
++    minSegLenM: segmentCount > 0 ? minSegLenM : 0,
++    maxSegLenM,
++  };
++}
++
++function chordErrorForArc(radius, segSweepRad) {
++  if (!Number.isFinite(radius) || radius <= 0) return 0;
++  const half = Math.min(Math.PI / 2, Math.abs(segSweepRad) / 2);
++  return radius * (1 - Math.cos(half));
++}
++
++function sampleArcPoints(center, radius, startAngleRad, sweepRad, segments) {
++  const pts = [];
++  for (let i = 0; i <= segments; i++) {
++    const a = startAngleRad + (sweepRad * i) / segments;
++    pts.push([center[0] + radius * Math.cos(a), center[1] + radius * Math.sin(a)]);
++  }
++  return pts;
++}
++
++// Compute minimum segment count required to stay within maxChordErrorM while keeping segLen >= MIN_SEG_M.
++function adaptiveArcSegmentCount(radius, absSweepRad, maxChordErrorM, isClosedCircle) {
++  const arcLen = radius * absSweepRad;
++  const maxByMinLen = Math.max(isClosedCircle ? 12 : 2, Math.floor(arcLen / MIN_SEG_M));
++  if (!Number.isFinite(maxChordErrorM) || maxChordErrorM <= 0 || radius <= maxChordErrorM) {
++    return isClosedCircle ? 12 : 2;
++  }
++  const cosVal = Math.max(-1, Math.min(1, 1 - maxChordErrorM / radius));
++  const maxAngle = 2 * Math.acos(cosVal);
++  const needed = maxAngle > 1e-6 ? Math.ceil(absSweepRad / maxAngle) : maxByMinLen;
++  const floorSegs = isClosedCircle ? 12 : 2;
++  return Math.max(floorSegs, Math.min(maxByMinLen, needed));
++}
++
++export function planBrickWallBudget(fitResult, userOpts = {}) {
++  const g = fitResult?.geometry;
++  if (!g || typeof g.kind !== 'string') {
++    throw makeStrokeError('INVALID_FIT_RESULT', 'Expected a fitStroke result with geometry');
++  }
++  const opts = { ...DEFAULT_BRICK_BUDGET, ...userOpts };
++  if (!(opts.wallHeightM > 0 && opts.brickLengthM > 0 && opts.brickHeightM > 0 && opts.mortarM >= 0)) {
++    throw makeStrokeError('INVALID_BRICK_DIMENSIONS', 'Brick and wall dimensions must be positive finite numbers');
++  }
++  if (!Number.isInteger(opts.maxSegments) || opts.maxSegments < 1) {
++    throw makeStrokeError('INVALID_BUDGET_CONFIG', 'maxSegments must be a positive integer');
++  }
++  if (!Number.isInteger(opts.maxBricks) || opts.maxBricks < 1) {
++    throw makeStrokeError('INVALID_BUDGET_CONFIG', 'maxBricks must be a positive integer');
++  }
++  if (!Number.isInteger(opts.maxTriangles) || opts.maxTriangles < TRIANGLES_PER_BRICK) {
++    throw makeStrokeError('INVALID_BUDGET_CONFIG', 'maxTriangles must be >= TRIANGLES_PER_BRICK (12)');
++  }
++  if (opts.budgetMode !== 'reject' && opts.budgetMode !== 'downsample') {
++    throw makeStrokeError('INVALID_BUDGET_MODE', `Unsupported budgetMode: ${opts.budgetMode}`);
++  }
++
++  const courses = estimateCourseCount(opts.wallHeightM, opts.brickHeightM, opts.mortarM);
++  let points;
++  let requestedSegments;
++  let chordErrorM = 0;
++  let downsampled = false;
++  let budgetReason = 'WITHIN_BUDGET';
++
++  if (g.kind === 'line') {
++    points = [[g.start[0], g.start[1]], [g.end[0], g.end[1]]];
++    requestedSegments = 1;
++    if (dist2D(points[0], points[1]) < MIN_SEG_M) {
++      throw makeStrokeError('SEGMENT_TOO_SHORT', 'Line segment shorter than MIN_SEG_M (0.05m)');
++    }
++  } else if (g.kind === 'circle' || g.kind === 'arc') {
++    const isCircle = g.kind === 'circle';
++    const absSweep = Math.abs(g.sweepRad);
++    requestedSegments = adaptiveArcSegmentCount(g.radius, absSweep, opts.maxChordErrorM, isCircle);
++    let chosenSegs = requestedSegments;
++
++    if (chosenSegs > opts.maxSegments) {
++      if (opts.budgetMode === 'reject') {
++        throw makeStrokeError(
++          'STROKE_SEGMENT_BUDGET_EXCEEDED',
++          `Requested ${chosenSegs} segments exceeds maxSegments ${opts.maxSegments}`,
++          { requestedSegments: chosenSegs, maxSegments: opts.maxSegments, kind: g.kind },
++        );
++      }
++      const floorSegs = isCircle ? 12 : 2;
++      if (opts.maxSegments < floorSegs) {
++        throw makeStrokeError(
++          'STROKE_SEGMENT_BUDGET_EXCEEDED',
++          `maxSegments (${opts.maxSegments}) is below minimum valid ${g.kind} segments (${floorSegs})`,
++          { maxSegments: opts.maxSegments, minRequired: floorSegs },
++        );
++      }
++      chosenSegs = opts.maxSegments;
++      downsampled = true;
++      budgetReason = 'DOWNSAMPLED_SEGMENT_BUDGET';
++    }
++
++    points = sampleArcPoints(g.center, g.radius, g.startAngleRad, g.sweepRad, chosenSegs);
++    chordErrorM = chordErrorForArc(g.radius, g.sweepRad / chosenSegs);
++  } else {
++    points = g.points.map((p) => [p[0], p[1]]);
++    requestedSegments = Math.max(0, points.length - 1);
++    if (requestedSegments === 0) {
++      throw makeStrokeError('SEGMENT_TOO_SHORT', 'Polyline has zero segments');
++    }
++    if (requestedSegments > opts.maxSegments) {
++      if (opts.budgetMode === 'reject') {
++        throw makeStrokeError(
++          'STROKE_SEGMENT_BUDGET_EXCEEDED',
++          `Polyline has ${requestedSegments} segments, exceeding maxSegments ${opts.maxSegments}`,
++          { requestedSegments, maxSegments: opts.maxSegments, kind: 'polyline' },
++        );
++      }
++      // Safe deterministic endpoint-preserving thinning down to maxSegments.
++      const thinned = [points[0]];
++      const step = (points.length - 1) / opts.maxSegments;
++      for (let i = 1; i < opts.maxSegments; i++) {
++        thinned.push(points[Math.round(i * step)]);
++      }
++      thinned.push(points[points.length - 1]);
++      points = thinned;
++      downsampled = true;
++      budgetReason = 'DOWNSAMPLED_POLYLINE_SEGMENTS';
++    }
++  }
++
++  const stats = estimateBricksForPoints(points, courses, opts.brickLengthM, opts.mortarM);
++  if (stats.minSegLenM < MIN_SEG_M - 1e-6) {
++    throw makeStrokeError('SEGMENT_TOO_SHORT', `Subdivided segment ${stats.minSegLenM.toFixed(4)}m < MIN_SEG_M (0.05m)`, {
++      minSegLenM: stats.minSegLenM,
++    });
++  }
++  if (stats.totalBricks > opts.maxBricks) {
++    throw makeStrokeError(
++      'STROKE_BRICK_BUDGET_EXCEEDED',
++      `Estimated ${stats.totalBricks} bricks exceeds maxBricks ${opts.maxBricks}`,
++      { totalBricks: stats.totalBricks, maxBricks: opts.maxBricks, courses },
++    );
++  }
++  if (stats.totalTriangles > opts.maxTriangles) {
++    throw makeStrokeError(
++      'STROKE_TRIANGLE_BUDGET_EXCEEDED',
++      `Estimated ${stats.totalTriangles} triangles exceeds maxTriangles ${opts.maxTriangles}`,
++      { totalTriangles: stats.totalTriangles, maxTriangles: opts.maxTriangles },
++    );
++  }
++
++  return deepFreezeClone({
++    kind: g.kind,
++    closed: !!g.closed,
++    openingPreserved: g.openingPreserved ?? !g.closed,
++    budgetStatus: downsampled ? 'DOWNSAMPLED' : 'OK',
++    budgetReason,
++    courses,
++    requestedSegments,
++    segmentCount: stats.segmentCount,
++    totalBricks: stats.totalBricks,
++    totalTriangles: stats.totalTriangles,
++    arcLengthM: computeArcLength(points),
++    minSegLenM: stats.minSegLenM,
++    maxSegLenM: stats.maxSegLenM,
++    chordErrorM,
++    points,
++  });
++}
+-- 
+2.39.5
+

@@ -1,0 +1,58 @@
+{"ablation":"jittered_4m_circle_161pts","trueCircumferenceM":25.1327,"raw":{"points":161,"arcLengthM":25.8409,"duration_ms":0.014},"resampled":{"points":104,"arcLengthM":25.3757,"duration_ms":0.223},"fitStroke":{"kind":"circle","radiusM":4.002,"arcLengthM":25.1452,"rmsResidualM":0.0249,"duration_ms":1.183}}
+✔ SF-P01: exact diagonal straight line classified as line with sub-micron residual (16.804817ms)
+✔ SF-P02: noisy hand-drawn straight line still snaps to line (6.864527ms)
+✔ SF-P03: exact 2m, 4m, and 8m full circles fit accurately with Taubin (46.996977ms)
+✔ SF-P04: hand-jittered full circle (+/-0.06m radial noise) fits circle (1.547955ms)
+✔ SF-P05: semicircle (180 deg) and 120 deg arc fit as open arc (1.755072ms)
+✔ SF-P06: sample-density invariance across 9 / 81 / 161 samples for 4m circle and 6m line (20.647783ms)
+✔ SF-P07: forceFreeform opt-out keeps polyline even on an exact circle (2.296415ms)
+✔ SF-P08: lossless raw retention and deep-frozen immutable output (2.630138ms)
+✔ SF-P09: hysteresis preserves classification near line RMS boundary (3.899082ms)
+✔ SF-P10: sampleFittedGeometry emits >=0.05m finite segments and closed loop for circle (3.167003ms)
+✔ SF-N01: non-array input rejected with INVALID_STROKE_INPUT (1.28864ms)
+✔ SF-N02: single point input rejected with INSUFFICIENT_POINTS (0.237574ms)
+✔ SF-N03: NaN and Infinity coordinates rejected with NON_FINITE_COORDINATE (0.372627ms)
+✔ SF-N04: coordinates exceeding MAX_ABS_COORD_M (1e4) rejected with COORD_OUT_OF_RANGE (0.172302ms)
+✔ SF-N05: sample array exceeding 4096 rejected with STROKE_SAMPLE_LIMIT (1.29936ms)
+✔ SF-N06: malformed point tuples rejected with INVALID_POINT_2D (0.201216ms)
+✔ SF-N07: all identical duplicate points rejected with STROKE_TOO_SHORT (0.346688ms)
+✔ SF-N08: intentional 240 deg open arc is NOT falsely closed into a circle (0.712993ms)
+✔ SF-N09: collinear points do NOT explode into huge-radius circle (0.355805ms)
+✔ SF-N10: S-curve inflection falls back to polyline (not arc or circle) (0.888672ms)
+✔ SF-N11: sharp 90-degree L-corner falls back to polyline (not circle/arc/line) (0.555439ms)
+✔ SF-N12: tiny micro-jitter cluster (< 0.05m total length) rejected cleanly (0.934537ms)
+✔ SF-N13: large valid world offset [9990, 9990] keeps Taubin fit numerically stable (0.838439ms)
+✔ SF-ABLATION: raw vs arc-length resampled vs full fitStroke on jittered 4m circle (3.44329ms)
+{"ablation":"4m_ring_with_0.9m_doorway","looseOld":{"kind":"circle","closed":true,"openingGapM":0,"duration_ms":1.078},"r2Strict":{"kind":"arc","closed":false,"openingPreserved":true,"openingGapM":0.9,"segmentCount":22,"totalBricks":2530,"totalTriangles":30360,"chordErrorM":0.0378,"duration_ms":1.162}}
+✔ R2-P01: 0.9m doorway opening on 4m ring preserved as open arc with closeSuggestion (18.592029ms)
+✔ R2-P02: allowAutoClose=false keeps even tiny 0.1m gap open as arc (9.10068ms)
+✔ R2-P03: genuine accidental 0.05m gap on 358 deg circle closes cleanly into circle (4.995633ms)
+✔ R2-P04: drag-back retraction trims tail points cleanly and keeps rawTrace lossless (11.122961ms)
+✔ R2-P05: retraction restores prevKind hysteresis cleanly (1.392335ms)
+✔ R2-P06: resetStrokeSession clears active stroke, trace, and counters (0.563333ms)
+✔ R2-P07: straight line brick-wall budget computes deterministic courses & 12 tri/brick (1.364652ms)
+✔ R2-P08: curvature-adaptive arc subdivision stays within maxChordErrorM and >=0.05m segLen (1.416379ms)
+✔ R2-P09: downsample mode caps segments safely and reports DOWNSAMPLED status (2.186018ms)
+✔ R2-P10: line geometry explicitly reports openingPreserved=true and non-zero openingGapM (0.870087ms)
+✔ R2-N01: 0.50m opening on 4m ring must NOT auto-close into circle (4.710098ms)
+✔ R2-N02: 330 deg arc (below 340 deg threshold) stays open arc even with small radius (1.982047ms)
+✔ R2-N03: pushStrokeSample rejects NaN/Infinity coordinates (1.067737ms)
+✔ R2-N04: pushStrokeSample rejects out-of-range coordinate > MAX_ABS_COORD_M (0.388767ms)
+✔ R2-N05: retractToIndex rejects out-of-bounds or negative index (0.916513ms)
+✔ R2-N06: invalid stroke session rejected cleanly (0.332311ms)
+✔ R2-N07: strict reject mode throws STROKE_SEGMENT_BUDGET_EXCEEDED (5.965857ms)
+✔ R2-N08: brick budget overflow throws STROKE_BRICK_BUDGET_EXCEEDED (1.689981ms)
+✔ R2-N09: triangle budget overflow throws STROKE_TRIANGLE_BUDGET_EXCEEDED (0.862673ms)
+✔ R2-N10: downsample mode still rejects maxSegments below circle minimum (12) (4.247734ms)
+✔ R2-N11: unsupported budgetMode rejected with INVALID_BUDGET_MODE (0.720899ms)
+✔ R2-N12: non-positive brick/wall dimensions rejected with INVALID_BRICK_DIMENSIONS (3.824974ms)
+✔ R2-N13: degenerate line shorter than MIN_SEG_M rejected with SEGMENT_TOO_SHORT (0.341909ms)
+✔ R2-ABLATION: old loose auto-close vs R2 opening preservation + retraction + brick budget (5.5716ms)
+ℹ tests 48
+ℹ suites 0
+ℹ pass 48
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 919.415138

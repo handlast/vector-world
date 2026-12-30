@@ -1,0 +1,223 @@
+From 147f95076eaef6b92f8d486309c8472c5693e44e Mon Sep 17 00:00:00 2001
+From: Vector World Worker <worker@vector-world.local>
+Date: Wed, 30 Dec 2026 08:47:50 +0000
+Subject: [PATCH 2/4] feat(VW-613/680/H13-R2): add lossless drag-back stroke
+ retraction session
+
+---
+ .../stroke_retraction.mjs                     | 203 ++++++++++++++++++
+ 1 file changed, 203 insertions(+)
+ create mode 100644 tools/creative_corner_stroke_fit/stroke_retraction.mjs
+
+diff --git a/tools/creative_corner_stroke_fit/stroke_retraction.mjs b/tools/creative_corner_stroke_fit/stroke_retraction.mjs
+new file mode 100644
+index 0000000..00067c1
+--- /dev/null
++++ b/tools/creative_corner_stroke_fit/stroke_retraction.mjs
+@@ -0,0 +1,203 @@
++// VW-613 / VW-680 / H13-R2: pure CPU drag-back / stroke retraction state contract.
++// Allows a player dragging backward along their own active stroke to smoothly trim
++// back recent segments with ZERO ghost segments, while preserving prevKind hysteresis
++// and the full lossless raw trace history. Zero DOM / WebGL deps.
++import { MAX_ABS_COORD_M, deepFreezeClone } from '../../research/vw_633_635_r5/manualVectorPartPort.mjs';
++import { dist2D, makeStrokeError } from './stroke_preprocess.mjs';
++import { fitStroke } from './stroke_fit.mjs';
++
++export const DEFAULT_RETRACT_OPTIONS = Object.freeze({
++  retractRadiusM: 0.35,
++  minStepM: 0.02,
++  minTurnBackRad: (125 * Math.PI) / 180,
++  maxHistoryDepth: 512,
++  fitOptions: Object.freeze({}),
++});
++
++function validatePoint2D(pt, maxAbsCoordM = MAX_ABS_COORD_M) {
++  if (!Array.isArray(pt) || pt.length !== 2) {
++    throw makeStrokeError('INVALID_POINT_2D', 'Sample must be a 2-element [x, z] pair');
++  }
++  const [x, z] = pt;
++  if (typeof x !== 'number' || typeof z !== 'number' || !Number.isFinite(x) || !Number.isFinite(z)) {
++    throw makeStrokeError('NON_FINITE_COORDINATE', 'Sample contains non-finite coordinate', { x, z });
++  }
++  if (Math.abs(x) > maxAbsCoordM || Math.abs(z) > maxAbsCoordM) {
++    throw makeStrokeError('COORD_OUT_OF_RANGE', `Sample exceeds MAX_ABS_COORD_M (${maxAbsCoordM})`, { x, z });
++  }
++  return [x, z];
++}
++
++function turnAngleRad(a, b, c) {
++  const v1x = b[0] - a[0];
++  const v1z = b[1] - a[1];
++  const v2x = c[0] - b[0];
++  const v2z = c[1] - b[1];
++  const l1 = Math.hypot(v1x, v1z);
++  const l2 = Math.hypot(v2x, v2z);
++  if (l1 < 1e-9 || l2 < 1e-9) return 0;
++  return Math.abs(Math.atan2(v1x * v2z - v1z * v2x, v1x * v2x + v1z * v2z));
++}
++
++export function createStrokeSession(userOpts = {}) {
++  const opts = {
++    ...DEFAULT_RETRACT_OPTIONS,
++    ...userOpts,
++    fitOptions: { ...(userOpts.fitOptions ?? {}) },
++  };
++  return {
++    options: opts,
++    activePoints: [],
++    rawTrace: [],
++    // Each snapshot captures { activeLen, prevKind, fitKind, event } so retraction restores hysteresis cleanly.
++    snapshots: [],
++    retractedCount: 0,
++    prevKind: opts.fitOptions.prevKind ?? null,
++    lastFit: null,
++  };
++}
++
++export function resetStrokeSession(session) {
++  if (!session || !Array.isArray(session.activePoints)) {
++    throw makeStrokeError('INVALID_STROKE_SESSION', 'Expected stroke session object');
++  }
++  session.activePoints = [];
++  session.rawTrace = [];
++  session.snapshots = [];
++  session.retractedCount = 0;
++  session.prevKind = session.options.fitOptions.prevKind ?? null;
++  session.lastFit = null;
++  return getStrokeSessionSnapshot(session);
++}
++
++function trySafeFit(session) {
++  if (session.activePoints.length < 2) {
++    session.lastFit = null;
++    return null;
++  }
++  try {
++    const res = fitStroke(session.activePoints, {
++      ...session.options.fitOptions,
++      prevKind: session.prevKind,
++    });
++    session.lastFit = res;
++    session.prevKind = res.kind;
++    return res;
++  } catch (err) {
++    if (err?.code === 'STROKE_TOO_SHORT' || err?.code === 'INSUFFICIENT_POINTS') {
++      session.lastFit = null;
++      return null;
++    }
++    throw err;
++  }
++}
++
++// Push a new live pointer sample; automatically detects drag-back over the recent
++// tail of the active stroke and trims retracted segments without leaving ghost points.
++export function pushStrokeSample(session, samplePt) {
++  if (!session || !Array.isArray(session.activePoints)) {
++    throw makeStrokeError('INVALID_STROKE_SESSION', 'Expected stroke session object');
++  }
++  const pt = validatePoint2D(samplePt, session.options.maxAbsCoordM ?? MAX_ABS_COORD_M);
++  const { retractRadiusM, minStepM, minTurnBackRad, maxHistoryDepth } = session.options;
++
++  session.rawTrace.push([pt[0], pt[1]]);
++  const active = session.activePoints;
++
++  if (active.length === 0) {
++    active.push([pt[0], pt[1]]);
++    session.snapshots.push({ activeLen: 1, prevKind: session.prevKind, event: 'start' });
++    return { action: 'start', trimmedPoints: 0, snapshot: getStrokeSessionSnapshot(session) };
++  }
++
++  const last = active[active.length - 1];
++  const stepDist = dist2D(last, pt);
++
++  // Detect drag-back onto an earlier point on the recent tail (never trigger on a valid
++  // full closed loop where index 0 is far away in arc order from the tip and moving forward).
++  if (active.length >= 3) {
++    const prev = active[active.length - 2];
++    const turn = turnAngleRad(prev, last, pt);
++    // Search backward over the tail (excluding index 0 so intentional loop closure isn't eaten as retract).
++    const minIdx = 1;
++    let retractIdx = -1;
++    let bestDist = Infinity;
++    for (let i = active.length - 2; i >= minIdx; i--) {
++      const d = dist2D(active[i], pt);
++      if (d <= retractRadiusM && d < bestDist) {
++        bestDist = d;
++        retractIdx = i;
++      }
++      // Also catch sharp reversal strictly back toward the immediately preceding segment.
++      if (retractIdx === -1 && i === active.length - 2 && turn >= minTurnBackRad && stepDist >= minStepM) {
++        if (dist2D(pt, active[i]) < dist2D(last, active[i])) {
++          retractIdx = i;
++          bestDist = d;
++        }
++      }
++    }
++    if (retractIdx >= minIdx && retractIdx < active.length - 1) {
++      const trimmed = active.length - 1 - retractIdx;
++      active.length = retractIdx + 1;
++      active[retractIdx] = [pt[0], pt[1]];
++      session.retractedCount += trimmed;
++      // Roll back hysteresis prevKind to the matching snapshot depth when available.
++      while (session.snapshots.length > active.length) {
++        session.snapshots.pop();
++      }
++      const restored = session.snapshots[session.snapshots.length - 1];
++      if (restored) {
++        session.prevKind = restored.prevKind;
++      }
++      trySafeFit(session);
++      return { action: 'retract', trimmedPoints: trimmed, snapshot: getStrokeSessionSnapshot(session) };
++    }
++  }
++
++  if (stepDist < minStepM) {
++    return { action: 'ignore_micro', trimmedPoints: 0, snapshot: getStrokeSessionSnapshot(session) };
++  }
++
++  active.push([pt[0], pt[1]]);
++  if (session.snapshots.length >= maxHistoryDepth) {
++    session.snapshots.shift();
++  }
++  const prevKindBefore = session.prevKind;
++  trySafeFit(session);
++  session.snapshots.push({ activeLen: active.length, prevKind: prevKindBefore, event: 'append' });
++  return { action: 'append', trimmedPoints: 0, snapshot: getStrokeSessionSnapshot(session) };
++}
++
++// Explicit deterministic retraction to an anchor index (e.g. keyboard/UI step-back).
++export function retractToIndex(session, targetIndex) {
++  if (!session || !Array.isArray(session.activePoints)) {
++    throw makeStrokeError('INVALID_STROKE_SESSION', 'Expected stroke session object');
++  }
++  if (!Number.isInteger(targetIndex) || targetIndex < 0 || targetIndex >= session.activePoints.length) {
++    throw makeStrokeError('INVALID_RETRACT_INDEX', `Invalid targetIndex ${targetIndex}`, {
++      targetIndex,
++      activeLength: session.activePoints.length,
++    });
++  }
++  const trimmed = session.activePoints.length - 1 - targetIndex;
++  session.activePoints.length = targetIndex + 1;
++  session.retractedCount += trimmed;
++  while (session.snapshots.length > session.activePoints.length) {
++    session.snapshots.pop();
++  }
++  const restored = session.snapshots[session.snapshots.length - 1];
++  session.prevKind = restored ? restored.prevKind : null;
++  trySafeFit(session);
++  return { action: 'retract_index', trimmedPoints: trimmed, snapshot: getStrokeSessionSnapshot(session) };
++}
++
++export function getStrokeSessionSnapshot(session) {
++  return deepFreezeClone({
++    activeCount: session.activePoints.length,
++    rawTraceCount: session.rawTrace.length,
++    retractedCount: session.retractedCount,
++    prevKind: session.prevKind,
++    activePoints: session.activePoints,
++    lastFit: session.lastFit,
++  });
++}
+-- 
+2.39.5
+

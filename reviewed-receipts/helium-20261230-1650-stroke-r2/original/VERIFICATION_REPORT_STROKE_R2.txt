@@ -1,0 +1,71 @@
+VERIFICATION REPORT — [VW-613/680/H13-R2] Stroke Opening Preservation, Drag-Back & Brick-Wall Budget
+Generated: 2026-12-30 (America/Los_Angeles 2026-12-30T00:47-08:00)
+
+=== 1. ANCHORS & ISOLATION ===
+- Base commit / tree (R1 fitStroke): aeda62086155340f4fab1789b6d73357146d3920 / 5a3ccee14dadfefdd65efa50dc3e435a21fc2af8
+- Candidate commit / tree (R2): 6342a9b6db6bc8b00ca4ed27089b2ed1040236dd / 53ead0e962303bc28723737779f233ca69aa32ce
+- handlast/vector-world main (untouched): c24d267347167d932f0bc8b84139ff7ddfd53852
+- Isolation: ZERO git push, ZERO new remote branches/PRs, ZERO changes to main, engine/world_game.py, tools/creative_corner/index.html, or app.mjs.
+
+=== 2. 6-STEP VECTOR-WORLD-PROOF GATE ===
+Step 1 (Define outcome):
+  Three targeted rework contracts on top of tools/creative_corner_stroke_fit/:
+  1. Opening preservation: prevent false auto-closure of intentional doorway gaps on circular walls.
+  2. Drag-back / stroke retraction: lossless tail trimming & prevKind hysteresis rollback without ghost segments.
+  3. Brick-wall budget: curvature-adaptive subdivision, MIN_SEG_M (0.05m), brick & 12-tri/brick budget with explicit reject/downsample modes.
+
+Step 2 (Reproduce original defect):
+  Previously closeGapMaxM scaled with radius (0.6 * (4/2.5) = 0.96m) and minCircleSpanRad=300 deg,
+  so a 4m ring with an intentional 0.9m doorway gap was silently sealed into a closed 360 deg circle.
+  (Verified in R2-ABLATION: looseOld -> kind:'circle', closed:true, openingGapM:0.)
+
+Step 3 (Reuse existing implementation & constants):
+  Reuses MAX_ABS_COORD_M (1e4), deepFreezeClone, MIN_SEG_M (0.05m), TRIANGLES_PER_BRICK (12),
+  and real vendored loader ./tools/vw138_three_loader.mjs.
+
+Step 4 (Make errors catchable & fix root causes):
+  - Hard-capped auto-close tolerance at closeGapMaxM=0.35m, closeGapRatio=0.08, minCircleSpanRad=340 deg.
+  - Added allowAutoClose opt-out, openingPreserved, openingGapM, exact start/end endpoints, and non-destructive closeSuggestion.
+  - Added stroke_retraction.mjs with tail proximity/reversal detection, lossless rawTrace retention, and prevKind snapshot rollback.
+  - Added stroke_budget.mjs rejecting segment/brick/triangle overflows or explicitly reporting DOWNSAMPLED status with exact chordErrorM.
+
+Step 5 (Same-condition retest — all timings in ms, ZERO FPS):
+  - Combined test run: node --loader ./tools/vw138_three_loader.mjs --test tools/creative_corner_stroke_fit/stroke_fit.test.mjs tools/creative_corner_stroke_fit/stroke_r2.test.mjs
+  - Result: 48/48 PASS, 0 FAIL, 0 SKIP (24 R1 + 24 R2: 10 pos + 13 neg + 1 ablation)
+  - Total suite duration_ms: 754.438 ms
+  - R2 Ablation (4m ring with 0.9m doorway opening):
+    * looseOld (prior thresholds): kind='circle', closed=true, openingGapM=0, duration_ms=0.809 ms
+    * r2Strict + brick budget:     kind='arc', closed=false, openingPreserved=true, openingGapM=0.9000 m,
+                                   segmentCount=22, totalBricks=2530, totalTriangles=30360, chordErrorM=0.0378 m,
+                                   duration_ms=3.700 ms
+
+Step 6 (Evidence-based delivery status):
+  - PASS: All 48 tests, clean git am replay, reverse roundtrip, opening preservation, drag-back retraction, and brick-wall budget.
+  - WAIT_INPUT: Real-time growth animation and real browser/GPU visual sign-off remain WAIT_INPUT in this headless sandbox.
+
+=== 3. GIT AM REPLAY & ROUNDTRIP ===
+- Clean git am replay against aeda62086155340f4fab1789b6d73357146d3920:
+  REPLAY_TREE=53ead0e962303bc28723737779f233ca69aa32ce
+  TREE_MATCH=OK
+- Reverse git apply -R --index roundtrip:
+  RT_TREE=5a3ccee14dadfefdd65efa50dc3e435a21fc2af8
+  ROUNDTRIP_INDEX_MATCH=OK
+
+=== 4. PATCH MANIFEST (64-CHAR SHA256 & BYTES) ===
+0001-fix-VW-613-680-H13-R2-preserve-open-arc-gaps-and-blo.patch
+  bytes:  5008
+  sha256: 41ea3659cf0772b1ff4643d6cb3ec662729ea9941c6182557ddfafb969087209
+
+0002-feat-VW-613-680-H13-R2-add-lossless-drag-back-stroke.patch
+  bytes:  8684
+  sha256: b24870cfb198d155db7c956dd164fe0508ccf94f3ca004cc0b7914fa719a4272
+
+0003-feat-VW-613-680-H13-R2-add-deterministic-brick-wall-.patch
+  bytes:  9465
+  sha256: 5a1454d9912f8b45ad95fe6183b1a8d941e9c79812a06fd317dcbf8459953211
+
+0004-test-VW-613-680-H13-R2-add-10-pos-13-neg-and-ablatio.patch
+  bytes:  12742
+  sha256: f4c730b81b0e680a51576da65f54d2923205befa9d07cf0ad104e3a041346ab5
+
+Total patch payload: 35899 bytes (well under 25 MB; zero .zip / merged .patch / .mjs).

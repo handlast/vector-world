@@ -1,0 +1,305 @@
+From 6342a9b6db6bc8b00ca4ed27089b2ed1040236dd Mon Sep 17 00:00:00 2001
+From: Vector World Worker <worker@vector-world.local>
+Date: Wed, 30 Dec 2026 08:47:50 +0000
+Subject: [PATCH 4/4] test(VW-613/680/H13-R2): add 10 pos, 13 neg, and ablation
+ tests for opening/retract/budget
+
+---
+ .../stroke_r2.test.mjs                        | 285 ++++++++++++++++++
+ 1 file changed, 285 insertions(+)
+ create mode 100644 tools/creative_corner_stroke_fit/stroke_r2.test.mjs
+
+diff --git a/tools/creative_corner_stroke_fit/stroke_r2.test.mjs b/tools/creative_corner_stroke_fit/stroke_r2.test.mjs
+new file mode 100644
+index 0000000..b1a25dc
+--- /dev/null
++++ b/tools/creative_corner_stroke_fit/stroke_r2.test.mjs
+@@ -0,0 +1,285 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import { performance } from 'node:perf_hooks';
++import { dist2D } from './stroke_preprocess.mjs';
++import { fitStroke } from './stroke_fit.mjs';
++import {
++  createStrokeSession,
++  pushStrokeSample,
++  resetStrokeSession,
++  retractToIndex,
++} from './stroke_retraction.mjs';
++import {
++  TRIANGLES_PER_BRICK,
++  planBrickWallBudget,
++} from './stroke_budget.mjs';
++
++function makeArc(cx, cz, r, a0, a1, n) {
++  const pts = [];
++  for (let i = 0; i < n; i++) {
++    const t = i / (n - 1);
++    const a = a0 + t * (a1 - a0);
++    pts.push([cx + r * Math.cos(a), cz + r * Math.sin(a)]);
++  }
++  return pts;
++}
++
++// ---------- POSITIVE TESTS (10) ----------
++
++test('R2-P01: 0.9m doorway opening on 4m ring preserved as open arc with closeSuggestion', () => {
++  const gapAngle = 2 * Math.asin(0.9 / (2 * 4)); // chord gap ~= 0.9m
++  const pts = makeArc(0, 0, 4, 0, Math.PI * 2 - gapAngle, 96);
++  const res = fitStroke(pts);
++  assert.equal(res.kind, 'arc');
++  assert.equal(res.geometry.closed, false);
++  assert.equal(res.geometry.openingPreserved, true);
++  assert.ok(Math.abs(res.geometry.openingGapM - 0.9) < 0.02);
++  assert.ok(dist2D(res.geometry.start, pts[0]) < 1e-6);
++  assert.ok(dist2D(res.geometry.end, pts[pts.length - 1]) < 1e-6);
++  assert.equal(res.geometry.closeSuggestion.suggested, true);
++});
++
++test('R2-P02: allowAutoClose=false keeps even tiny 0.1m gap open as arc', () => {
++  const gapAngle = 2 * Math.asin(0.1 / (2 * 4));
++  const pts = makeArc(0, 0, 4, 0, Math.PI * 2 - gapAngle, 96);
++  const res = fitStroke(pts, { allowAutoClose: false });
++  assert.equal(res.kind, 'arc');
++  assert.equal(res.geometry.closed, false);
++  assert.equal(res.geometry.openingPreserved, true);
++  assert.equal(res.reason, 'OPEN_ARC_NO_AUTOCLOSE');
++  assert.ok(Math.abs(res.geometry.openingGapM - 0.1) < 0.01);
++});
++
++test('R2-P03: genuine accidental 0.05m gap on 358 deg circle closes cleanly into circle', () => {
++  const gapAngle = 2 * Math.asin(0.05 / (2 * 3));
++  const pts = makeArc(0, 0, 3, 0, Math.PI * 2 - gapAngle, 81);
++  const res = fitStroke(pts);
++  assert.equal(res.kind, 'circle');
++  assert.equal(res.geometry.closed, true);
++  assert.equal(res.geometry.openingPreserved, false);
++  assert.equal(res.geometry.openingGapM, 0);
++});
++
++test('R2-P04: drag-back retraction trims tail points cleanly and keeps rawTrace lossless', () => {
++  const session = createStrokeSession({ retractRadiusM: 0.35 });
++  const forward = [[0, 0], [1, 0], [2, 0], [3, 0], [4, 0]];
++  for (const pt of forward) pushStrokeSample(session, pt);
++  assert.equal(session.activePoints.length, 5);
++  // Drag back over [3, 0] and [2, 0]
++  const r1 = pushStrokeSample(session, [3.05, 0.02]);
++  assert.equal(r1.action, 'retract');
++  assert.ok(r1.trimmedPoints >= 1);
++  const r2 = pushStrokeSample(session, [2.02, -0.01]);
++  assert.equal(r2.action, 'retract');
++  assert.equal(r2.snapshot.activeCount, 3);
++  assert.equal(r2.snapshot.rawTraceCount, 7); // Lossless full trace retained
++  assert.ok(r2.snapshot.retractedCount >= 2);
++});
++
++test('R2-P05: retraction restores prevKind hysteresis cleanly', () => {
++  const session = createStrokeSession({ retractRadiusM: 0.3 });
++  pushStrokeSample(session, [0, 0]);
++  pushStrokeSample(session, [1, 0]);
++  pushStrokeSample(session, [2, 0]);
++  assert.equal(session.prevKind, 'line');
++  const r = retractToIndex(session, 0);
++  assert.equal(r.trimmedPoints, 2);
++  assert.equal(r.snapshot.activeCount, 1);
++  assert.equal(r.snapshot.prevKind, null);
++  assert.equal(r.snapshot.lastFit, null);
++});
++
++test('R2-P06: resetStrokeSession clears active stroke, trace, and counters', () => {
++  const session = createStrokeSession();
++  pushStrokeSample(session, [0, 0]);
++  pushStrokeSample(session, [2, 0]);
++  const snap = resetStrokeSession(session);
++  assert.equal(snap.activeCount, 0);
++  assert.equal(snap.rawTraceCount, 0);
++  assert.equal(snap.retractedCount, 0);
++  assert.equal(snap.prevKind, null);
++});
++
++test('R2-P07: straight line brick-wall budget computes deterministic courses & 12 tri/brick', () => {
++  const fit = fitStroke([[0, 0], [2.5, 0], [5.0, 0]]);
++  const plan = planBrickWallBudget(fit, { wallHeightM: 1.8, brickLengthM: 0.24, brickHeightM: 0.08, mortarM: 0.01 });
++  assert.equal(plan.budgetStatus, 'OK');
++  assert.equal(plan.segmentCount, 1);
++  assert.equal(plan.courses, Math.ceil(1.8 / 0.09)); // 20
++  assert.equal(plan.totalBricks, 20 * Math.ceil(5.0 / 0.25)); // 20 * 20 = 400
++  assert.equal(plan.totalTriangles, plan.totalBricks * TRIANGLES_PER_BRICK);
++});
++
++test('R2-P08: curvature-adaptive arc subdivision stays within maxChordErrorM and >=0.05m segLen', () => {
++  const fit = fitStroke(makeArc(0, 0, 3, 0, Math.PI, 48));
++  const plan = planBrickWallBudget(fit, { maxChordErrorM: 0.04, maxSegments: 64, maxBricks: 2000, maxTriangles: 24000 });
++  assert.equal(plan.budgetStatus, 'OK');
++  assert.equal(plan.openingPreserved, true);
++  assert.ok(plan.chordErrorM <= 0.04 + 1e-6);
++  assert.ok(plan.minSegLenM >= 0.05 - 1e-6);
++});
++
++test('R2-P09: downsample mode caps segments safely and reports DOWNSAMPLED status', () => {
++  const fit = fitStroke(makeArc(0, 0, 4, 0, Math.PI * 2, 96));
++  const plan = planBrickWallBudget(fit, {
++    maxChordErrorM: 0.01, // requests many segments
++    maxSegments: 24,
++    maxBricks: 5000,
++    maxTriangles: 60000,
++    budgetMode: 'downsample',
++  });
++  assert.equal(plan.budgetStatus, 'DOWNSAMPLED');
++  assert.equal(plan.budgetReason, 'DOWNSAMPLED_SEGMENT_BUDGET');
++  assert.equal(plan.segmentCount, 24);
++  assert.ok(plan.requestedSegments > 24);
++  assert.ok(plan.chordErrorM > 0.01);
++});
++
++test('R2-P10: line geometry explicitly reports openingPreserved=true and non-zero openingGapM', () => {
++  const res = fitStroke([[0, 0], [3, 0]]);
++  assert.equal(res.kind, 'line');
++  assert.equal(res.geometry.openingPreserved, true);
++  assert.ok(Math.abs(res.geometry.openingGapM - 3) < 1e-4);
++});
++
++// ---------- NEGATIVE / COUNTEREXAMPLE TESTS (13) ----------
++
++test('R2-N01: 0.50m opening on 4m ring must NOT auto-close into circle', () => {
++  const gapAngle = 2 * Math.asin(0.5 / (2 * 4));
++  const pts = makeArc(0, 0, 4, 0, Math.PI * 2 - gapAngle, 96);
++  const res = fitStroke(pts);
++  assert.equal(res.kind, 'arc');
++  assert.equal(res.geometry.closed, false);
++  assert.equal(res.geometry.openingPreserved, true);
++});
++
++test('R2-N02: 330 deg arc (below 340 deg threshold) stays open arc even with small radius', () => {
++  const pts = makeArc(0, 0, 1.0, 0, (330 * Math.PI) / 180, 60);
++  const res = fitStroke(pts);
++  assert.equal(res.kind, 'arc');
++  assert.equal(res.geometry.closed, false);
++});
++
++test('R2-N03: pushStrokeSample rejects NaN/Infinity coordinates', () => {
++  const s = createStrokeSession();
++  assert.throws(() => pushStrokeSample(s, [NaN, 0]), (e) => e.code === 'NON_FINITE_COORDINATE');
++  assert.throws(() => pushStrokeSample(s, [0, Infinity]), (e) => e.code === 'NON_FINITE_COORDINATE');
++});
++
++test('R2-N04: pushStrokeSample rejects out-of-range coordinate > MAX_ABS_COORD_M', () => {
++  const s = createStrokeSession();
++  assert.throws(() => pushStrokeSample(s, [10005, 0]), (e) => e.code === 'COORD_OUT_OF_RANGE');
++});
++
++test('R2-N05: retractToIndex rejects out-of-bounds or negative index', () => {
++  const s = createStrokeSession();
++  pushStrokeSample(s, [0, 0]);
++  pushStrokeSample(s, [1, 0]);
++  assert.throws(() => retractToIndex(s, -1), (e) => e.code === 'INVALID_RETRACT_INDEX');
++  assert.throws(() => retractToIndex(s, 5), (e) => e.code === 'INVALID_RETRACT_INDEX');
++});
++
++test('R2-N06: invalid stroke session rejected cleanly', () => {
++  assert.throws(() => pushStrokeSample(null, [0, 0]), (e) => e.code === 'INVALID_STROKE_SESSION');
++  assert.throws(() => resetStrokeSession({}), (e) => e.code === 'INVALID_STROKE_SESSION');
++});
++
++test('R2-N07: strict reject mode throws STROKE_SEGMENT_BUDGET_EXCEEDED', () => {
++  const fit = fitStroke(makeArc(0, 0, 4, 0, Math.PI * 2, 96));
++  assert.throws(
++    () => planBrickWallBudget(fit, { maxChordErrorM: 0.01, maxSegments: 16, budgetMode: 'reject' }),
++    (e) => e.code === 'STROKE_SEGMENT_BUDGET_EXCEEDED',
++  );
++});
++
++test('R2-N08: brick budget overflow throws STROKE_BRICK_BUDGET_EXCEEDED', () => {
++  const fit = fitStroke([[0, 0], [10, 0]]);
++  assert.throws(
++    () => planBrickWallBudget(fit, { wallHeightM: 3.0, maxBricks: 200, maxTriangles: 50000 }),
++    (e) => e.code === 'STROKE_BRICK_BUDGET_EXCEEDED',
++  );
++});
++
++test('R2-N09: triangle budget overflow throws STROKE_TRIANGLE_BUDGET_EXCEEDED', () => {
++  const fit = fitStroke([[0, 0], [5, 0]]);
++  assert.throws(
++    () => planBrickWallBudget(fit, { wallHeightM: 2.0, maxBricks: 2000, maxTriangles: 1000 }),
++    (e) => e.code === 'STROKE_TRIANGLE_BUDGET_EXCEEDED',
++  );
++});
++
++test('R2-N10: downsample mode still rejects maxSegments below circle minimum (12)', () => {
++  const fit = fitStroke(makeArc(0, 0, 3, 0, Math.PI * 2, 64));
++  assert.throws(
++    () => planBrickWallBudget(fit, { maxChordErrorM: 0.01, maxSegments: 6, budgetMode: 'downsample' }),
++    (e) => e.code === 'STROKE_SEGMENT_BUDGET_EXCEEDED',
++  );
++});
++
++test('R2-N11: unsupported budgetMode rejected with INVALID_BUDGET_MODE', () => {
++  const fit = fitStroke([[0, 0], [2, 0]]);
++  assert.throws(
++    () => planBrickWallBudget(fit, { budgetMode: 'silent_drop' }),
++    (e) => e.code === 'INVALID_BUDGET_MODE',
++  );
++});
++
++test('R2-N12: non-positive brick/wall dimensions rejected with INVALID_BRICK_DIMENSIONS', () => {
++  const fit = fitStroke([[0, 0], [2, 0]]);
++  assert.throws(
++    () => planBrickWallBudget(fit, { brickLengthM: 0 }),
++    (e) => e.code === 'INVALID_BRICK_DIMENSIONS',
++  );
++  assert.throws(
++    () => planBrickWallBudget(fit, { wallHeightM: -1 }),
++    (e) => e.code === 'INVALID_BRICK_DIMENSIONS',
++  );
++});
++
++test('R2-N13: degenerate line shorter than MIN_SEG_M rejected with SEGMENT_TOO_SHORT', () => {
++  const fake = { geometry: { kind: 'line', closed: false, start: [0, 0], end: [0.02, 0] } };
++  assert.throws(() => planBrickWallBudget(fake), (e) => e.code === 'SEGMENT_TOO_SHORT');
++});
++
++// ---------- ABLATION COMPARISON (timings strictly in ms, zero FPS) ----------
++
++test('R2-ABLATION: old loose auto-close vs R2 opening preservation + retraction + brick budget', () => {
++  const gapAngle = 2 * Math.asin(0.9 / (2 * 4));
++  const doorwayArc = makeArc(0, 0, 4, 0, Math.PI * 2 - gapAngle, 96);
++
++  const t0 = performance.now();
++  const looseOld = fitStroke(doorwayArc, {
++    closeGapMaxM: 1.0,
++    closeGapRatio: 0.28,
++    minCircleSpanRad: (300 * Math.PI) / 180,
++  });
++  const looseMs = performance.now() - t0;
++
++  const t1 = performance.now();
++  const r2Strict = fitStroke(doorwayArc);
++  const r2Budget = planBrickWallBudget(r2Strict, { maxChordErrorM: 0.04, maxSegments: 48, maxBricks: 4000, maxTriangles: 48000 });
++  const r2Ms = performance.now() - t1;
++
++  assert.equal(looseOld.kind, 'circle'); // Demonstrates the old defect: sealed the 0.9m doorway!
++  assert.equal(r2Strict.kind, 'arc'); // R2 preserves the real doorway!
++  assert.equal(r2Strict.geometry.openingPreserved, true);
++  assert.equal(r2Budget.budgetStatus, 'OK');
++
++  console.log(
++    JSON.stringify({
++      ablation: '4m_ring_with_0.9m_doorway',
++      looseOld: { kind: looseOld.kind, closed: looseOld.geometry.closed, openingGapM: looseOld.geometry.openingGapM, duration_ms: Number(looseMs.toFixed(3)) },
++      r2Strict: {
++        kind: r2Strict.kind,
++        closed: r2Strict.geometry.closed,
++        openingPreserved: r2Strict.geometry.openingPreserved,
++        openingGapM: Number(r2Strict.geometry.openingGapM.toFixed(4)),
++        segmentCount: r2Budget.segmentCount,
++        totalBricks: r2Budget.totalBricks,
++        totalTriangles: r2Budget.totalTriangles,
++        chordErrorM: Number(r2Budget.chordErrorM.toFixed(4)),
++        duration_ms: Number(r2Ms.toFixed(3)),
++      },
++    }),
++  );
++});
+-- 
+2.39.5
+
