@@ -1,0 +1,219 @@
+{
+  "H7": {
+    "actual": {
+      "portable": false,
+      "count": 5,
+      "findings": [
+        {
+          "edge0": 0,
+          "edge1": -0.35,
+          "line": 26,
+          "match": "smoothstep(0.,-.35,"
+        },
+        {
+          "edge0": 2.4,
+          "edge1": 0,
+          "line": 77,
+          "match": "smoothstep(2.4,0.0,"
+        },
+        {
+          "edge0": 2.2,
+          "edge1": 0.2,
+          "line": 238,
+          "match": "smoothstep(2.2,.2,"
+        },
+        {
+          "edge0": 0.34,
+          "edge1": 0.18,
+          "line": 336,
+          "match": "smoothstep(.34,.18,"
+        },
+        {
+          "edge0": 0.55,
+          "edge1": 0,
+          "line": 850,
+          "match": "smoothstep(.55,0.,"
+        }
+      ]
+    },
+    "exponent": {
+      "portable": true,
+      "count": 0,
+      "findings": []
+    },
+    "equal": {
+      "portable": false,
+      "count": 1,
+      "findings": [
+        {
+          "edge0": 1,
+          "edge1": 1,
+          "line": 1,
+          "match": "smoothstep(1.,1.,"
+        }
+      ]
+    },
+    "samples": [
+      [
+        -1,
+        1
+      ],
+      [
+        0,
+        1
+      ],
+      [
+        0.25,
+        0.84375
+      ],
+      [
+        0.5,
+        0.5
+      ],
+      [
+        0.75,
+        0.15625
+      ],
+      [
+        1,
+        0
+      ],
+      [
+        2,
+        0
+      ]
+    ]
+  },
+  "H14": {
+    "actual": {
+      "recordKeys": [
+        "id",
+        "sourceId",
+        "part",
+        "generation",
+        "version"
+      ],
+      "partKeys": [
+        "id",
+        "role",
+        "color",
+        "poly",
+        "z",
+        "origin",
+        "yaw",
+        "lod",
+        "seedVal",
+        "meta"
+      ],
+      "meta": {
+        "yawRad": 0.43,
+        "widthM": 2.2999999999999994,
+        "depthM": 0.19,
+        "height": 1.7,
+        "baseY": 3,
+        "origin": [
+          0,
+          2
+        ],
+        "construction": "slats"
+      },
+      "count": 5,
+      "triangles": 1596,
+      "result": {
+        "valid": false,
+        "reason": "MISSING_MATERIAL"
+      }
+    },
+    "selfHostAndNestedDerived": {
+      "valid": true,
+      "reason": null,
+      "partCount": 1
+    },
+    "exportLost": [
+      "yaw",
+      "construction",
+      "surfaceFinish"
+    ]
+  },
+  "H4": {
+    "status": "VERIFIED",
+    "receiverKind": "DYNAMIC_MANUAL_CANDIDATE",
+    "hasStaticSunShadow": false,
+    "hasDynamicShadowToken": true,
+    "looksUnlitWhite": false,
+    "castShadow": false,
+    "reasons": []
+  },
+  "H9": {
+    "realElevMismatch": {
+      "valid": false,
+      "reasons": [
+        "FLOOR_ELEVATION_MISMATCH",
+        "JOIN_OVERHANGS_WALL_TOP"
+      ],
+      "baseY": 3,
+      "height": 2.4,
+      "topY": 5.4,
+      "baseDeltaMax": 3,
+      "topDeltaMax": 3.0000000000000004
+    },
+    "unequalWall": {
+      "valid": true,
+      "reasons": [],
+      "baseY": 3,
+      "height": 2.4,
+      "topY": 5.4,
+      "baseDeltaMax": 0,
+      "topDeltaMax": 1.4000000000000004
+    },
+    "disposalThrow": {
+      "error": "dispose failed",
+      "disposed": 1,
+      "snapshot": {
+        "version": 1,
+        "sourceIds": [
+          "a"
+        ],
+        "joinIds": [
+          "j"
+        ],
+        "triCount": 12,
+        "history": [],
+        "selectedId": null,
+        "disposedCount": 0
+      }
+    }
+  },
+  "H6": {
+    "oldBudget": {
+      "accepted": false,
+      "reason": "MANDATORY_EXCEEDS_TOTAL_BUDGET",
+      "committedTotalTris": 0,
+      "overageTris": 48
+    },
+    "pair": [
+      "1:c|3:a|b",
+      "1:a|3:b|c"
+    ],
+    "unsafeCell": {
+      "lo": [
+        200000000000000000,
+        200000000000000000,
+        200000000000000000
+      ],
+      "hi": [
+        200000000000000000,
+        200000000000000000,
+        200000000000000000
+      ],
+      "cellCount": 1
+    },
+    "unsafeBudget": {
+      "accepted": true,
+      "reason": "WITHIN_BUDGET",
+      "committedTotalTris": 9007199254740992,
+      "allocatedDetailTris": 0,
+      "degraded": false
+    }
+  }
+}

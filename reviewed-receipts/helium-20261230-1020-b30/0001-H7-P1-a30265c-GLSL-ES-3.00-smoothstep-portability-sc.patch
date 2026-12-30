@@ -1,0 +1,200 @@
+From 846361ddec93c58f9563867c5d8821f3b52505ed Mon Sep 17 00:00:00 2001
+From: Vector World Worker <noreply@local>
+Date: Tue, 29 Dec 2026 19:57:10 +0000
+Subject: [PATCH 1/6] H7 (P1, a30265c): GLSL ES 3.00 smoothstep portability
+ scanner & descending helper
+
+---
+ .../glsl_smoothstep_portability.mjs           |  50 +++++++
+ .../glsl_smoothstep_portability.test.mjs      | 122 ++++++++++++++++++
+ 2 files changed, 172 insertions(+)
+ create mode 100644 tools/creative_corner_revise/glsl_smoothstep_portability.mjs
+ create mode 100644 tools/creative_corner_revise/glsl_smoothstep_portability.test.mjs
+
+diff --git a/tools/creative_corner_revise/glsl_smoothstep_portability.mjs b/tools/creative_corner_revise/glsl_smoothstep_portability.mjs
+new file mode 100644
+index 0000000..036ad61
+--- /dev/null
++++ b/tools/creative_corner_revise/glsl_smoothstep_portability.mjs
+@@ -0,0 +1,50 @@
++// H7 (P1, a30265c): GLSL ES 3.00 Rev 6 §8.3 smoothstep portability guard.
++// smoothstep(edge0, edge1, x) is undefined when edge0 >= edge1.
++// Detects constant reversed-edge calls in shader source (after stripping comments)
++// and provides a portable descending smoothstep helper with identical curve semantics.
++
++export function stripGlslComments(src) {
++  if (typeof src !== 'string') throw Error('INVALID_GLSL_SOURCE');
++  return src
++    .replace(/\/\*[\s\S]*?\*\//g, '')
++    .replace(/\/\/[^\r\n]*/g, '');
++}
++
++/**
++ * Find constant smoothstep(edge0, edge1, ...) calls where edge0 >= edge1.
++ * Ignores comments and non-constant expressions (flagged separately if needed).
++ */
++export function findReversedSmoothsteps(src) {
++  const clean = stripGlslComments(src);
++  const re = /\bsmoothstep\s*\(\s*(-?(?:\d+\.?\d*|\.\d+))\s*,\s*(-?(?:\d+\.?\d*|\.\d+))\s*,/g;
++  const findings = [];
++  let m;
++  while ((m = re.exec(clean)) !== null) {
++    const edge0 = Number(m[1]);
++    const edge1 = Number(m[2]);
++    if (Number.isFinite(edge0) && Number.isFinite(edge1) && edge0 >= edge1) {
++      const line = clean.slice(0, m.index).split('\n').length;
++      findings.push({ edge0, edge1, line, match: m[0] });
++    }
++  }
++  return {
++    portable: findings.length === 0,
++    count: findings.length,
++    findings,
++  };
++}
++
++/**
++ * Portable descending smoothstep equivalent to 1.0 - smoothstep(low, high, x)
++ * with strictly ordered low < high.
++ */
++export function safeSmoothstepDescending(low, high, x) {
++  if (!Number.isFinite(low) || !Number.isFinite(high) || !Number.isFinite(x)) {
++    throw Error('NON_FINITE_SMOOTHSTEP_ARG');
++  }
++  if (low >= high) {
++    throw Error('EDGES_NOT_STRICTLY_ORDERED');
++  }
++  const t = Math.min(1, Math.max(0, (x - low) / (high - low)));
++  return 1 - (t * t * (3 - 2 * t));
++}
+diff --git a/tools/creative_corner_revise/glsl_smoothstep_portability.test.mjs b/tools/creative_corner_revise/glsl_smoothstep_portability.test.mjs
+new file mode 100644
+index 0000000..ec4ff2b
+--- /dev/null
++++ b/tools/creative_corner_revise/glsl_smoothstep_portability.test.mjs
+@@ -0,0 +1,122 @@
++import assert from 'node:assert/strict';
++import test from 'node:test';
++import {
++  findReversedSmoothsteps,
++  safeSmoothstepDescending,
++  stripGlslComments,
++} from './glsl_smoothstep_portability.mjs';
++
++// ---- 8 POSITIVE TESTS ----
++test('H7 POS-1: ordered smoothstep(0.0, 1.0, x) is portable', () => {
++  const r = findReversedSmoothsteps('float a = smoothstep(0.0, 1.0, h);');
++  assert.equal(r.portable, true);
++  assert.equal(r.count, 0);
++});
++
++test('H7 POS-2: ordered negative-to-positive smoothstep(-0.5, 0.5, x) is portable', () => {
++  const r = findReversedSmoothsteps('float a = smoothstep(-0.5, 0.5, v);');
++  assert.equal(r.portable, true);
++});
++
++test('H7 POS-3: commented-out reversed smoothstep does not false-positive', () => {
++  const r = findReversedSmoothsteps('// smoothstep(1.0, 0.0, h)\n/* smoothstep(0.8, 0.2, h) */\nfloat x = 1.0;');
++  assert.equal(r.portable, true);
++  assert.equal(r.count, 0);
++});
++
++test('H7 POS-4: safeSmoothstepDescending returns 1 at or below low edge', () => {
++  assert.equal(safeSmoothstepDescending(0.2, 0.8, 0.2), 1);
++  assert.equal(safeSmoothstepDescending(0.2, 0.8, -1.0), 1);
++});
++
++test('H7 POS-5: safeSmoothstepDescending returns 0 at or above high edge', () => {
++  assert.equal(safeSmoothstepDescending(0.2, 0.8, 0.8), 0);
++  assert.equal(safeSmoothstepDescending(0.2, 0.8, 2.0), 0);
++});
++
++test('H7 POS-6: safeSmoothstepDescending returns 0.5 at exact midpoint', () => {
++  const v = safeSmoothstepDescending(0.2, 0.8, 0.5);
++  assert.ok(Math.abs(v - 0.5) < 1e-12);
++});
++
++test('H7 POS-7: safeSmoothstepDescending is monotonically non-increasing across 100 samples', () => {
++  let prev = safeSmoothstepDescending(0, 1, -0.1);
++  for (let i = 0; i <= 100; i++) {
++    const cur = safeSmoothstepDescending(0, 1, -0.1 + (1.2 * i) / 100);
++    assert.ok(cur <= prev + 1e-12);
++    prev = cur;
++  }
++});
++
++test('H7 POS-8: stripGlslComments removes both line and block comments', () => {
++  const out = stripGlslComments('a // b\n/* c\nd */ e');
++  assert.ok(!out.includes('b') && !out.includes('c') && out.includes('a') && out.includes('e'));
++});
++
++// ---- 12 NEGATIVE TESTS ----
++test('H7 NEG-1: detects smoothstep(1.0, 0.0, h) reversed edges', () => {
++  const r = findReversedSmoothsteps('float a = smoothstep(1.0, 0.0, h);');
++  assert.equal(r.portable, false);
++  assert.equal(r.count, 1);
++  assert.equal(r.findings[0].edge0, 1);
++  assert.equal(r.findings[0].edge1, 0);
++});
++
++test('H7 NEG-2: detects equal edges smoothstep(0.5, 0.5, h)', () => {
++  const r = findReversedSmoothsteps('float a = smoothstep(0.5, 0.5, h);');
++  assert.equal(r.portable, false);
++  assert.equal(r.count, 1);
++});
++
++test('H7 NEG-3: detects shorthand decimal reversed smoothstep(.9, .1, h)', () => {
++  const r = findReversedSmoothsteps('float a = smoothstep(.9, .1, h);');
++  assert.equal(r.portable, false);
++  assert.equal(r.count, 1);
++});
++
++test('H7 NEG-4: detects all 5 reversed calls across multi-line shader', () => {
++  const src = [
++    'float a = smoothstep(1.0, 0.2, x);',
++    'float b = smoothstep(0.8, 0.1, x);',
++    'float c = smoothstep(0.5, 0.0, x);',
++    'float d = smoothstep(0.9, 0.3, x);',
++    'float e = smoothstep(0.7, 0.4, x);',
++  ].join('\n');
++  const r = findReversedSmoothsteps(src);
++  assert.equal(r.portable, false);
++  assert.equal(r.count, 5);
++  assert.deepEqual(r.findings.map((f) => f.line), [1, 2, 3, 4, 5]);
++});
++
++test('H7 NEG-5: detects negative reversed edges smoothstep(-0.1, -0.5, x)', () => {
++  const r = findReversedSmoothsteps('float a = smoothstep(-0.1, -0.5, x);');
++  assert.equal(r.portable, false);
++});
++
++test('H7 NEG-6: safeSmoothstepDescending rejects edge0 > edge1', () => {
++  assert.throws(() => safeSmoothstepDescending(1, 0, 0.5), /EDGES_NOT_STRICTLY_ORDERED/);
++});
++
++test('H7 NEG-7: safeSmoothstepDescending rejects equal edges', () => {
++  assert.throws(() => safeSmoothstepDescending(0.5, 0.5, 0.5), /EDGES_NOT_STRICTLY_ORDERED/);
++});
++
++test('H7 NEG-8: safeSmoothstepDescending rejects NaN low', () => {
++  assert.throws(() => safeSmoothstepDescending(NaN, 1, 0.5), /NON_FINITE_SMOOTHSTEP_ARG/);
++});
++
++test('H7 NEG-9: safeSmoothstepDescending rejects Infinity high', () => {
++  assert.throws(() => safeSmoothstepDescending(0, Infinity, 0.5), /NON_FINITE_SMOOTHSTEP_ARG/);
++});
++
++test('H7 NEG-10: safeSmoothstepDescending rejects NaN x', () => {
++  assert.throws(() => safeSmoothstepDescending(0, 1, NaN), /NON_FINITE_SMOOTHSTEP_ARG/);
++});
++
++test('H7 NEG-11: stripGlslComments rejects non-string input', () => {
++  assert.throws(() => stripGlslComments(null), /INVALID_GLSL_SOURCE/);
++});
++
++test('H7 NEG-12: findReversedSmoothsteps rejects numeric input', () => {
++  assert.throws(() => findReversedSmoothsteps(123), /INVALID_GLSL_SOURCE/);
++});
+-- 
+2.39.5
+

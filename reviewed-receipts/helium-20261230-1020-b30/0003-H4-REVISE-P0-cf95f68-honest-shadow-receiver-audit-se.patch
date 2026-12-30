@@ -1,0 +1,179 @@
+From da57d3aaf90864b8b8a2e0cb585704c249ffdfee Mon Sep 17 00:00:00 2001
+From: Vector World Worker <noreply@local>
+Date: Tue, 29 Dec 2026 19:57:10 +0000
+Subject: [PATCH 3/6] H4 REVISE (P0, cf95f68): honest shadow receiver audit
+ separating static vs dynamic
+
+---
+ .../shadow_receiver_audit_revise.mjs          | 67 +++++++++++++++
+ .../shadow_receiver_audit_revise.test.mjs     | 84 +++++++++++++++++++
+ 2 files changed, 151 insertions(+)
+ create mode 100644 tools/creative_corner_revise/shadow_receiver_audit_revise.mjs
+ create mode 100644 tools/creative_corner_revise/shadow_receiver_audit_revise.test.mjs
+
+diff --git a/tools/creative_corner_revise/shadow_receiver_audit_revise.mjs b/tools/creative_corner_revise/shadow_receiver_audit_revise.mjs
+new file mode 100644
+index 0000000..bbd98d0
+--- /dev/null
++++ b/tools/creative_corner_revise/shadow_receiver_audit_revise.mjs
+@@ -0,0 +1,67 @@
++// H4 REVISE (P0, cf95f68): Honest shadow receiver pre-screen & evidence gate.
++// Distinguishes static city shadow sampling (CITY_FS.sunShadow / uShadow) from
++// dynamic manual object shadow receiving (lightsEnabled && receiveShadow === true).
++
++export function stripShaderComments(src) {
++  if (typeof src !== 'string') throw Error('INVALID_SHADER_SOURCE');
++  return src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\r\n]*/g, '');
++}
++
++export function auditShadowReceiverHonest(spec = {}) {
++  if (!spec || typeof spec !== 'object') throw Error('INVALID_AUDIT_SPEC');
++  const {
++    shaderSource = '',
++    lightsEnabled = false,
++    receiveShadow = false,
++    castShadow = false,
++    renderEvidence = null,
++  } = spec;
++
++  if (typeof shaderSource !== 'string') throw Error('INVALID_SHADER_SOURCE');
++  if (typeof lightsEnabled !== 'boolean') throw Error('INVALID_LIGHTS_FLAG');
++  if (typeof receiveShadow !== 'boolean') throw Error('INVALID_RECEIVE_SHADOW_FLAG');
++  if (typeof castShadow !== 'boolean') throw Error('INVALID_CAST_SHADOW_FLAG');
++
++  const stripped = stripShaderComments(shaderSource);
++  const hasStaticSunShadow = /\buShadow\b/.test(stripped) || /\bsunShadow\b/.test(stripped);
++  const hasDynamicShadowToken =
++    /\bUSE_SHADOWMAP\b/.test(stripped) ||
++    /\bgetShadow\s*\(/.test(stripped) ||
++    /\bdirectionalLightShadows\b/.test(stripped);
++  const looksUnlitWhite =
++    /gl_FragColor\s*=\s*vec4\s*\(\s*1(?:\.0*)?\s*,\s*1(?:\.0*)?\s*,\s*1(?:\.0*)?\s*,\s*1(?:\.0*)?\s*\)/.test(stripped);
++
++  const receiverKind = hasDynamicShadowToken && lightsEnabled && receiveShadow
++    ? 'DYNAMIC_MANUAL_CANDIDATE'
++    : hasStaticSunShadow
++      ? 'STATIC_CITY_SHADOW'
++      : 'NO_SHADOW_RECEIVER';
++
++  const reasons = [];
++  if (looksUnlitWhite) reasons.push('UNLIT_WHITE_OUTPUT');
++  if (receiverKind === 'STATIC_CITY_SHADOW' && !lightsEnabled) reasons.push('STATIC_SHADOW_NOT_DYNAMIC_RECEIVER');
++  if (hasDynamicShadowToken && !lightsEnabled) reasons.push('LIGHTS_DISABLED');
++  if (hasDynamicShadowToken && !receiveShadow) reasons.push('RECEIVE_SHADOW_FALSE');
++  if (!hasStaticSunShadow && !hasDynamicShadowToken) reasons.push('NO_ACTIVE_SHADOW_SAMPLING');
++
++  const hasRenderProof =
++    renderEvidence &&
++    typeof renderEvidence === 'object' &&
++    renderEvidence.abaPassed === true &&
++    renderEvidence.movingBlockerVerified === true &&
++    renderEvidence.negativeControlPassed === true &&
++    renderEvidence.contactNearFarVerified === true;
++
++  let status;
++  if (looksUnlitWhite || receiverKind === 'NO_SHADOW_RECEIVER') {
++    status = 'REJECTED';
++  } else if (receiverKind === 'STATIC_CITY_SHADOW') {
++    status = 'STATIC_ONLY_NOT_DYNAMIC';
++  } else if (!hasRenderProof) {
++    status = 'WAIT_RENDER_EVIDENCE';
++  } else {
++    status = 'VERIFIED';
++  }
++
++  return { status, receiverKind, hasStaticSunShadow, hasDynamicShadowToken, looksUnlitWhite, castShadow, reasons };
++}
+diff --git a/tools/creative_corner_revise/shadow_receiver_audit_revise.test.mjs b/tools/creative_corner_revise/shadow_receiver_audit_revise.test.mjs
+new file mode 100644
+index 0000000..b2ae837
+--- /dev/null
++++ b/tools/creative_corner_revise/shadow_receiver_audit_revise.test.mjs
+@@ -0,0 +1,84 @@
++import assert from 'node:assert/strict';
++import test from 'node:test';
++import { auditShadowReceiverHonest, stripShaderComments } from './shadow_receiver_audit_revise.mjs';
++
++const DYNAMIC_SHADER = '#ifdef USE_SHADOWMAP\nfloat sh = getShadow(directionalLightShadows[0], vShadowCoord);\n#endif\ngl_FragColor = vec4(baseColor * sh, 1.0);';
++const STATIC_CITY_SHADER = 'uniform sampler2D uShadow;\nvoid main() { float s = sunShadow(vWorldPos); gl_FragColor = vec4(vec3(0.5) * s, 1.0); }';
++const FULL_PROOF = { abaPassed: true, movingBlockerVerified: true, negativeControlPassed: true, contactNearFarVerified: true };
++
++test('H4 POS-1: strips line and block comments', () => {
++  const out = stripShaderComments('float a = 1.0; // USE_SHADOWMAP\n/* getShadow(x) */\nfloat b = 2.0;');
++  assert.ok(!out.includes('USE_SHADOWMAP') && !out.includes('getShadow'));
++});
++test('H4 POS-2: dynamic candidate with full A/B/A proof is VERIFIED', () => {
++  const r = auditShadowReceiverHonest({ shaderSource: DYNAMIC_SHADER, lightsEnabled: true, receiveShadow: true, castShadow: true, renderEvidence: FULL_PROOF });
++  assert.equal(r.status, 'VERIFIED');
++});
++test('H4 POS-3: dynamic candidate without render proof is WAIT_RENDER_EVIDENCE', () => {
++  const r = auditShadowReceiverHonest({ shaderSource: DYNAMIC_SHADER, lightsEnabled: true, receiveShadow: true });
++  assert.equal(r.status, 'WAIT_RENDER_EVIDENCE');
++});
++test('H4 POS-4: static city shader classified STATIC_ONLY_NOT_DYNAMIC', () => {
++  const r = auditShadowReceiverHonest({ shaderSource: STATIC_CITY_SHADER, lightsEnabled: false, receiveShadow: false });
++  assert.equal(r.status, 'STATIC_ONLY_NOT_DYNAMIC');
++});
++test('H4 POS-5: static city shader with receiveShadow=true stays STATIC_ONLY_NOT_DYNAMIC', () => {
++  const r = auditShadowReceiverHonest({ shaderSource: STATIC_CITY_SHADER, lightsEnabled: true, receiveShadow: true, renderEvidence: FULL_PROOF });
++  assert.equal(r.status, 'STATIC_ONLY_NOT_DYNAMIC');
++});
++test('H4 POS-6: directionalLightShadows counts as dynamic candidate', () => {
++  const r = auditShadowReceiverHonest({ shaderSource: 'float s = directionalLightShadows[0].x; gl_FragColor = vec4(vec3(s), 1.0);', lightsEnabled: true, receiveShadow: true });
++  assert.equal(r.receiverKind, 'DYNAMIC_MANUAL_CANDIDATE');
++});
++test('H4 POS-7: castShadow flag preserved', () => {
++  const r = auditShadowReceiverHonest({ shaderSource: DYNAMIC_SHADER, lightsEnabled: true, receiveShadow: true, castShadow: true });
++  assert.equal(r.castShadow, true);
++});
++test('H4 POS-8: partial proof stays WAIT_RENDER_EVIDENCE', () => {
++  const r = auditShadowReceiverHonest({ shaderSource: DYNAMIC_SHADER, lightsEnabled: true, receiveShadow: true, renderEvidence: { ...FULL_PROOF, movingBlockerVerified: false } });
++  assert.equal(r.status, 'WAIT_RENDER_EVIDENCE');
++});
++
++test('H4 NEG-1: comment-only USE_SHADOWMAP is REJECTED', () => {
++  const r = auditShadowReceiverHonest({ shaderSource: '// #ifdef USE_SHADOWMAP\ngl_FragColor = vec4(0.4, 0.4, 0.4, 1.0);', lightsEnabled: true, receiveShadow: true, renderEvidence: FULL_PROOF });
++  assert.equal(r.status, 'REJECTED');
++});
++test('H4 NEG-2: unlit vec4(1.0,1.0,1.0,1.0) is REJECTED', () => {
++  const r = auditShadowReceiverHonest({ shaderSource: '#ifdef USE_SHADOWMAP\n#endif\ngl_FragColor = vec4(1.0, 1.0, 1.0, 1.0);', lightsEnabled: true, receiveShadow: true, renderEvidence: FULL_PROOF });
++  assert.equal(r.status, 'REJECTED');
++});
++test('H4 NEG-3: unlit integer vec4(1,1,1,1) is REJECTED', () => {
++  const r = auditShadowReceiverHonest({ shaderSource: 'uniform sampler2D uShadow; gl_FragColor = vec4(1, 1, 1, 1);' });
++  assert.equal(r.status, 'REJECTED');
++});
++test('H4 NEG-4: dynamic tokens with lightsEnabled=false rejected', () => {
++  const r = auditShadowReceiverHonest({ shaderSource: DYNAMIC_SHADER, lightsEnabled: false, receiveShadow: true, renderEvidence: FULL_PROOF });
++  assert.equal(r.status, 'REJECTED');
++});
++test('H4 NEG-5: dynamic tokens with receiveShadow=false rejected', () => {
++  const r = auditShadowReceiverHonest({ shaderSource: DYNAMIC_SHADER, lightsEnabled: true, receiveShadow: false, renderEvidence: FULL_PROOF });
++  assert.equal(r.status, 'REJECTED');
++});
++test('H4 NEG-6: empty shader source rejected', () => {
++  assert.equal(auditShadowReceiverHonest({ shaderSource: '', lightsEnabled: true, receiveShadow: true }).status, 'REJECTED');
++});
++test('H4 NEG-7: missing negativeControlPassed keeps WAIT_RENDER_EVIDENCE', () => {
++  const r = auditShadowReceiverHonest({ shaderSource: DYNAMIC_SHADER, lightsEnabled: true, receiveShadow: true, renderEvidence: { ...FULL_PROOF, negativeControlPassed: false } });
++  assert.equal(r.status, 'WAIT_RENDER_EVIDENCE');
++});
++test('H4 NEG-8: missing contactNearFarVerified keeps WAIT_RENDER_EVIDENCE', () => {
++  const r = auditShadowReceiverHonest({ shaderSource: DYNAMIC_SHADER, lightsEnabled: true, receiveShadow: true, renderEvidence: { ...FULL_PROOF, contactNearFarVerified: false } });
++  assert.equal(r.status, 'WAIT_RENDER_EVIDENCE');
++});
++test('H4 NEG-9: non-string shaderSource throws', () => {
++  assert.throws(() => auditShadowReceiverHonest({ shaderSource: 123 }), /INVALID_SHADER_SOURCE/);
++});
++test('H4 NEG-10: non-boolean lightsEnabled throws', () => {
++  assert.throws(() => auditShadowReceiverHonest({ shaderSource: '', lightsEnabled: 'yes' }), /INVALID_LIGHTS_FLAG/);
++});
++test('H4 NEG-11: non-boolean receiveShadow throws', () => {
++  assert.throws(() => auditShadowReceiverHonest({ shaderSource: '', receiveShadow: 1 }), /INVALID_RECEIVE_SHADOW_FLAG/);
++});
++test('H4 NEG-12: non-boolean castShadow throws', () => {
++  assert.throws(() => auditShadowReceiverHonest({ shaderSource: '', castShadow: null }), /INVALID_CAST_SHADOW_FLAG/);
++});
+-- 
+2.39.5
+

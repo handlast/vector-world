@@ -1,0 +1,133 @@
+From 03590df95aba55adc3cde670314018de40eee5ab Mon Sep 17 00:00:00 2001
+From: Vector World Worker <noreply@local>
+Date: Tue, 29 Dec 2026 19:57:10 +0000
+Subject: [PATCH 4/6] B25P-21/23 REVISE (P0, fb85fd1): cross-floor elevation &
+ host mismatch join guard
+
+---
+ .../same_floor_join_guard.mjs                 | 45 ++++++++++++++
+ .../same_floor_join_guard.test.mjs            | 60 +++++++++++++++++++
+ 2 files changed, 105 insertions(+)
+ create mode 100644 tools/creative_corner_revise/same_floor_join_guard.mjs
+ create mode 100644 tools/creative_corner_revise/same_floor_join_guard.test.mjs
+
+diff --git a/tools/creative_corner_revise/same_floor_join_guard.mjs b/tools/creative_corner_revise/same_floor_join_guard.mjs
+new file mode 100644
+index 0000000..971cc76
+--- /dev/null
++++ b/tools/creative_corner_revise/same_floor_join_guard.mjs
+@@ -0,0 +1,45 @@
++// B25P-21/23 REVISE (P0, fb85fd1):
++// Guards against cross-floor elevation drift and host mismatches between
++// two wall segments and their outer-corner join.
++
++export function validateSameFloorJoin(segA, segB, joinSpec, options = {}) {
++  const { elevationTolM = 0.02, heightTolM = 0.02, requireSameHost = true, requireTopAlign = false } = options;
++  if (!segA || typeof segA !== 'object') throw Error('INVALID_SEG_A');
++  if (!segB || typeof segB !== 'object') throw Error('INVALID_SEG_B');
++  if (!joinSpec || typeof joinSpec !== 'object') throw Error('INVALID_JOIN_SPEC');
++  if (!Number.isFinite(elevationTolM) || elevationTolM < 0) throw Error('INVALID_ELEVATION_TOL');
++  if (!Number.isFinite(heightTolM) || heightTolM < 0) throw Error('INVALID_HEIGHT_TOL');
++
++  const finiteNum = (v, err) => {
++    if (!Number.isFinite(v)) throw Error(err);
++    return v;
++  };
++  const aBase = finiteNum(segA.baseY, 'INVALID_SEG_A_BASE_Y');
++  const bBase = finiteNum(segB.baseY, 'INVALID_SEG_B_BASE_Y');
++  const jBase = finiteNum(joinSpec.baseY, 'INVALID_JOIN_BASE_Y');
++  const aHeight = finiteNum(segA.height, 'INVALID_SEG_A_HEIGHT');
++  const bHeight = finiteNum(segB.height, 'INVALID_SEG_B_HEIGHT');
++  const jHeight = finiteNum(joinSpec.height, 'INVALID_JOIN_HEIGHT');
++  if (aHeight <= 0 || bHeight <= 0 || jHeight <= 0) throw Error('NON_POSITIVE_HEIGHT');
++
++  const reasons = [];
++  if (requireSameHost) {
++    const hostA = segA.hostId ?? null;
++    const hostB = segB.hostId ?? null;
++    const hostJ = joinSpec.hostId ?? null;
++    if (hostA === null || hostB === null || hostJ === null) reasons.push('MISSING_HOST_ID');
++    else if (hostA !== hostB || hostA !== hostJ) reasons.push('HOST_MISMATCH');
++  }
++
++  const baseDeltaMax = Math.max(Math.abs(aBase - bBase), Math.abs(aBase - jBase), Math.abs(bBase - jBase));
++  if (baseDeltaMax > elevationTolM) reasons.push('FLOOR_ELEVATION_MISMATCH');
++
++  const aTop = aBase + aHeight;
++  const bTop = bBase + bHeight;
++  const jTop = jBase + jHeight;
++  const topDeltaMax = Math.max(Math.abs(aTop - bTop), Math.abs(aTop - jTop), Math.abs(bTop - jTop));
++  if (requireTopAlign && topDeltaMax > heightTolM) reasons.push('TOP_ELEVATION_MISMATCH');
++  else if (!requireTopAlign && jTop > Math.max(aTop, bTop) + heightTolM) reasons.push('JOIN_OVERHANGS_WALL_TOP');
++
++  return { valid: reasons.length === 0, reasons, baseY: jBase, height: jHeight, topY: jTop, baseDeltaMax, topDeltaMax };
++}
+diff --git a/tools/creative_corner_revise/same_floor_join_guard.test.mjs b/tools/creative_corner_revise/same_floor_join_guard.test.mjs
+new file mode 100644
+index 0000000..ad97a91
+--- /dev/null
++++ b/tools/creative_corner_revise/same_floor_join_guard.test.mjs
+@@ -0,0 +1,60 @@
++import assert from 'node:assert/strict';
++import test from 'node:test';
++import { validateSameFloorJoin } from './same_floor_join_guard.mjs';
++
++const A = { hostId: 'slab_L1', baseY: 0, height: 2.4 };
++const B = { hostId: 'slab_L1', baseY: 0, height: 2.4 };
++const J = { hostId: 'slab_L1', baseY: 0, height: 2.4 };
++
++test('B25P-21/23 POS-1: matching L1 passes', () => assert.equal(validateSameFloorJoin(A, B, J).valid, true));
++test('B25P-21/23 POS-2: matching L2 baseY=3.0 passes', () => {
++  const s = { hostId: 'slab_L2', baseY: 3, height: 2.38 };
++  assert.equal(validateSameFloorJoin(s, s, s, { requireTopAlign: true }).valid, true);
++});
++test('B25P-21/23 POS-3: 1.5cm jitter within 2cm tolerance passes', () => {
++  assert.equal(validateSameFloorJoin({ ...A, baseY: 0 }, { ...B, baseY: 0.015 }, { ...J, baseY: 0.005 }).valid, true);
++});
++test('B25P-21/23 POS-4: shorter join matching lower wall passes when requireTopAlign=false', () => {
++  assert.equal(validateSameFloorJoin(A, { ...B, height: 2.0 }, { ...J, height: 2.0 }).valid, true);
++});
++test('B25P-21/23 POS-5: negative basement baseY=-2.8 passes', () => {
++  const b = { hostId: 'slab_B1', baseY: -2.8, height: 2.6 };
++  assert.equal(validateSameFloorJoin(b, b, b, { requireTopAlign: true }).valid, true);
++});
++test('B25P-21/23 POS-6: requireSameHost=false permits distinct hosts on same floor', () => {
++  assert.equal(validateSameFloorJoin({ ...A, hostId: 'e' }, { ...B, hostId: 'w' }, { ...J, hostId: 'c' }, { requireSameHost: false }).valid, true);
++});
++test('B25P-21/23 POS-7: custom elevationTolM=0.05 passes 4cm step', () => {
++  assert.equal(validateSameFloorJoin(A, { ...B, baseY: 0.04 }, { ...J, baseY: 0.02 }, { elevationTolM: 0.05 }).valid, true);
++});
++test('B25P-21/23 POS-8: frozen inputs remain unmutated', () => {
++  assert.equal(validateSameFloorJoin(Object.freeze(A), Object.freeze(B), Object.freeze(J)).valid, true);
++});
++
++test('B25P-21/23 NEG-1: walls baseY=0 vs floating join baseY=3 rejected', () => {
++  const r = validateSameFloorJoin({ ...A, height: 2.38 }, { ...B, height: 2.38 }, { ...J, baseY: 3 });
++  assert.equal(r.valid, false);
++  assert.ok(r.reasons.includes('FLOOR_ELEVATION_MISMATCH'));
++  assert.ok(r.reasons.includes('JOIN_OVERHANGS_WALL_TOP'));
++});
++test('B25P-21/23 NEG-2: cross-floor wall segments rejected', () => {
++  assert.ok(validateSameFloorJoin(A, { ...B, baseY: 3 }, J).reasons.includes('FLOOR_ELEVATION_MISMATCH'));
++});
++test('B25P-21/23 NEG-3: host mismatch rejected', () => {
++  assert.ok(validateSameFloorJoin(A, { ...B, hostId: 'L2' }, J).reasons.includes('HOST_MISMATCH'));
++});
++test('B25P-21/23 NEG-4: missing hostId rejected', () => {
++  assert.ok(validateSameFloorJoin(A, B, { baseY: 0, height: 2.4 }).reasons.includes('MISSING_HOST_ID'));
++});
++test('B25P-21/23 NEG-5: top mismatch rejected with requireTopAlign=true', () => {
++  assert.ok(validateSameFloorJoin(A, B, { ...J, height: 2.0 }, { requireTopAlign: true }).reasons.includes('TOP_ELEVATION_MISMATCH'));
++});
++test('B25P-21/23 NEG-6: join taller than walls rejected', () => {
++  assert.ok(validateSameFloorJoin(A, B, { ...J, height: 2.8 }).reasons.includes('JOIN_OVERHANGS_WALL_TOP'));
++});
++test('B25P-21/23 NEG-7: null segA throws', () => assert.throws(() => validateSameFloorJoin(null, B, J), /INVALID_SEG_A/));
++test('B25P-21/23 NEG-8: NaN baseY throws', () => assert.throws(() => validateSameFloorJoin({ ...A, baseY: NaN }, B, J), /INVALID_SEG_A_BASE_Y/));
++test('B25P-21/23 NEG-9: zero height throws', () => assert.throws(() => validateSameFloorJoin(A, B, { ...J, height: 0 }), /NON_POSITIVE_HEIGHT/));
++test('B25P-21/23 NEG-10: negative height throws', () => assert.throws(() => validateSameFloorJoin(A, { ...B, height: -1 }, J), /NON_POSITIVE_HEIGHT/));
++test('B25P-21/23 NEG-11: negative elevationTolM throws', () => assert.throws(() => validateSameFloorJoin(A, B, J, { elevationTolM: -0.1 }), /INVALID_ELEVATION_TOL/));
++test('B25P-21/23 NEG-12: Infinity height throws', () => assert.throws(() => validateSameFloorJoin(A, B, { ...J, height: Infinity }), /INVALID_JOIN_HEIGHT/));
+-- 
+2.39.5
+

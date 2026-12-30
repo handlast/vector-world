@@ -1,0 +1,24 @@
+✔ H4 NEG-9: non-string shaderSource throws (1.333403ms)
+✔ H4 NEG-10: non-boolean lightsEnabled throws (0.301253ms)
+✔ H4 NEG-11: non-boolean receiveShadow throws (0.320229ms)
+✔ H4 NEG-12: non-boolean castShadow throws (0.269323ms)
+ℹ tests 120
+ℹ suites 0
+ℹ pass 120
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 1581.65037
+✔ H4 NEG-9: non-string shaderSource throws (0.915051ms)
+✔ H4 NEG-10: non-boolean lightsEnabled throws (0.118872ms)
+✔ H4 NEG-11: non-boolean receiveShadow throws (0.263532ms)
+✔ H4 NEG-12: non-boolean castShadow throws (0.113843ms)
+ℹ tests 1372
+ℹ suites 0
+ℹ pass 1372
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 6350.844456

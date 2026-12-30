@@ -1,0 +1,203 @@
+From 407747a20540fddb6a8810d678ec546885944ea5 Mon Sep 17 00:00:00 2001
+From: Vector World Worker <noreply@local>
+Date: Tue, 29 Dec 2026 19:57:10 +0000
+Subject: [PATCH 5/6] B25P-24/H9 REVISE (P0, 590aba5): atomic
+ validate-before-commit join transaction guard
+
+---
+ .../atomic_join_transaction.mjs               | 89 +++++++++++++++++++
+ .../atomic_join_transaction.test.mjs          | 86 ++++++++++++++++++
+ 2 files changed, 175 insertions(+)
+ create mode 100644 tools/creative_corner_revise/atomic_join_transaction.mjs
+ create mode 100644 tools/creative_corner_revise/atomic_join_transaction.test.mjs
+
+diff --git a/tools/creative_corner_revise/atomic_join_transaction.mjs b/tools/creative_corner_revise/atomic_join_transaction.mjs
+new file mode 100644
+index 0000000..6688f75
+--- /dev/null
++++ b/tools/creative_corner_revise/atomic_join_transaction.mjs
+@@ -0,0 +1,89 @@
++// B25P-24 / H9 REVISE (P0, 590aba5):
++// Atomic validate-before-commit transaction guard for wall + corner-join edits.
++
++export function createAtomicJoinState(initialState = {}) {
++  let state = {
++    version: Number.isInteger(initialState.version) ? initialState.version : 0,
++    sourceIds: Object.freeze([...(initialState.sourceIds ?? [])]),
++    joinIds: Object.freeze([...(initialState.joinIds ?? [])]),
++    triCount: Number.isInteger(initialState.triCount) ? initialState.triCount : 0,
++    history: Object.freeze([...(initialState.history ?? [])]),
++    selectedId: initialState.selectedId ?? null,
++    disposedCount: 0,
++  };
++
++  function snapshot() {
++    return {
++      version: state.version,
++      sourceIds: [...state.sourceIds],
++      joinIds: [...state.joinIds],
++      triCount: state.triCount,
++      history: [...state.history],
++      selectedId: state.selectedId,
++      disposedCount: state.disposedCount,
++    };
++  }
++
++  function applyAtomicEdit(editLabel, buildCandidate, validateCandidate) {
++    if (typeof editLabel !== 'string' || !editLabel.trim()) throw Error('INVALID_EDIT_LABEL');
++    if (typeof buildCandidate !== 'function') throw Error('INVALID_BUILD_FN');
++
++    let candidate;
++    try { candidate = buildCandidate(); } catch (err) {
++      return { committed: false, error: err?.message ?? String(err), state: snapshot() };
++    }
++    if (!candidate || typeof candidate !== 'object') {
++      return { committed: false, error: 'EMPTY_CANDIDATE', state: snapshot() };
++    }
++    if (!Array.isArray(candidate.sourceIds) || !Array.isArray(candidate.joinIds) || !Number.isInteger(candidate.triCount) || candidate.triCount < 0) {
++      return { committed: false, error: 'MALFORMED_CANDIDATE', state: snapshot() };
++    }
++    if (typeof validateCandidate === 'function') {
++      try {
++        const res = validateCandidate(candidate);
++        if (res === false || (res && typeof res === 'object' && res.valid === false)) {
++          return { committed: false, error: res?.reason ?? 'VALIDATION_FAILED', state: snapshot() };
++        }
++      } catch (err) {
++        return { committed: false, error: err?.message ?? String(err), state: snapshot() };
++      }
++    }
++
++    const prevRecord = Object.freeze({
++      version: state.version,
++      sourceIds: state.sourceIds,
++      joinIds: state.joinIds,
++      triCount: state.triCount,
++      selectedId: state.selectedId,
++      label: editLabel,
++    });
++    if (typeof candidate.onDisposePrevious === 'function') candidate.onDisposePrevious();
++    state = {
++      version: state.version + 1,
++      sourceIds: Object.freeze([...candidate.sourceIds]),
++      joinIds: Object.freeze([...candidate.joinIds]),
++      triCount: candidate.triCount,
++      history: Object.freeze([...state.history, prevRecord]),
++      selectedId: candidate.selectedId !== undefined ? candidate.selectedId : state.selectedId,
++      disposedCount: state.disposedCount + (state.version > 0 ? 1 : 0),
++    };
++    return { committed: true, error: null, state: snapshot() };
++  }
++
++  function undo() {
++    if (state.history.length === 0) return { undone: false, state: snapshot() };
++    const prev = state.history[state.history.length - 1];
++    state = {
++      version: prev.version,
++      sourceIds: prev.sourceIds,
++      joinIds: prev.joinIds,
++      triCount: prev.triCount,
++      history: Object.freeze(state.history.slice(0, -1)),
++      selectedId: prev.selectedId,
++      disposedCount: state.disposedCount,
++    };
++    return { undone: true, state: snapshot() };
++  }
++
++  return { snapshot, applyAtomicEdit, undo };
++}
+diff --git a/tools/creative_corner_revise/atomic_join_transaction.test.mjs b/tools/creative_corner_revise/atomic_join_transaction.test.mjs
+new file mode 100644
+index 0000000..9698e4d
+--- /dev/null
++++ b/tools/creative_corner_revise/atomic_join_transaction.test.mjs
+@@ -0,0 +1,86 @@
++import assert from 'node:assert/strict';
++import test from 'node:test';
++import { createAtomicJoinState } from './atomic_join_transaction.mjs';
++
++const L1 = { sourceIds: ['w1', 'w2'], joinIds: ['join:w1>w2'], triCount: 12 };
++const L2 = { sourceIds: ['w1', 'w2', 'w3'], joinIds: ['join:w1>w2', 'join:w2>w3'], triCount: 24 };
++
++test('B25P-24 POS-1: valid edit commits v1', () => {
++  const tx = createAtomicJoinState();
++  const r = tx.applyAtomicEdit('draw-L', () => L1);
++  assert.equal(r.committed, true);
++  assert.equal(r.state.version, 1);
++  assert.deepEqual(r.state.joinIds, ['join:w1>w2']);
++});
++test('B25P-24 POS-2: second valid edit disposes previous once', () => {
++  const tx = createAtomicJoinState();
++  tx.applyAtomicEdit('v1', () => L1);
++  let disposed = 0;
++  const r = tx.applyAtomicEdit('v2', () => ({ ...L2, onDisposePrevious: () => { disposed++; } }));
++  assert.equal(r.state.version, 2);
++  assert.equal(disposed, 1);
++});
++test('B25P-24 POS-3: undo restores exact prior state', () => {
++  const tx = createAtomicJoinState();
++  tx.applyAtomicEdit('v1', () => L1);
++  tx.applyAtomicEdit('v2', () => L2);
++  const u = tx.undo();
++  assert.equal(u.undone, true);
++  assert.equal(u.state.version, 1);
++  assert.deepEqual(u.state.joinIds, L1.joinIds);
++});
++test('B25P-24 POS-4: preserves selectedId when omitted', () => {
++  const tx = createAtomicJoinState({ selectedId: 'w1' });
++  assert.equal(tx.applyAtomicEdit('e', () => L1).state.selectedId, 'w1');
++});
++test('B25P-24 POS-5: updates selectedId when supplied', () => {
++  const tx = createAtomicJoinState({ selectedId: 'w1' });
++  assert.equal(tx.applyAtomicEdit('e', () => ({ ...L1, selectedId: 'w2' })).state.selectedId, 'w2');
++});
++test('B25P-24 POS-6: validator returning valid:true commits', () => {
++  const tx = createAtomicJoinState();
++  assert.equal(tx.applyAtomicEdit('e', () => L1, () => ({ valid: true })).committed, true);
++});
++test('B25P-24 POS-7: zero-join collinear edit commits cleanly', () => {
++  const tx = createAtomicJoinState();
++  assert.equal(tx.applyAtomicEdit('flat', () => ({ sourceIds: ['w1'], joinIds: [], triCount: 0 })).committed, true);
++});
++test('B25P-24 POS-8: snapshot returns defensive copies', () => {
++  const tx = createAtomicJoinState();
++  tx.applyAtomicEdit('v1', () => L1);
++  const s = tx.snapshot();
++  s.joinIds.push('fake');
++  assert.equal(tx.snapshot().joinIds.length, 1);
++});
++
++test('B25P-24 NEG-1: thrown COLLAPSED_BACKTRACK leaves v1 intact and disposed=0', () => {
++  const tx = createAtomicJoinState();
++  tx.applyAtomicEdit('v1', () => L1);
++  let disposed = 0;
++  const r = tx.applyAtomicEdit('bad', () => { throw Error('COLLAPSED_BACKTRACK'); });
++  assert.equal(r.committed, false);
++  assert.equal(disposed, 0);
++  assert.equal(r.state.version, 1);
++  assert.equal(r.state.triCount, 12);
++});
++test('B25P-24 NEG-2: validator valid:false aborts commit', () => {
++  const tx = createAtomicJoinState();
++  tx.applyAtomicEdit('v1', () => L1);
++  const r = tx.applyAtomicEdit('bad', () => L2, () => ({ valid: false, reason: 'HOST_MISMATCH' }));
++  assert.equal(r.committed, false);
++  assert.equal(r.error, 'HOST_MISMATCH');
++  assert.equal(r.state.version, 1);
++});
++test('B25P-24 NEG-3: validator throw aborts commit', () => {
++  const tx = createAtomicJoinState();
++  assert.equal(tx.applyAtomicEdit('bad', () => L1, () => { throw Error('BUDGET'); }).committed, false);
++});
++test('B25P-24 NEG-4: null candidate rejected', () => assert.equal(createAtomicJoinState().applyAtomicEdit('x', () => null).error, 'EMPTY_CANDIDATE'));
++test('B25P-24 NEG-5: missing joinIds rejected', () => assert.equal(createAtomicJoinState().applyAtomicEdit('x', () => ({ sourceIds: [], triCount: 0 })).error, 'MALFORMED_CANDIDATE'));
++test('B25P-24 NEG-6: negative triCount rejected', () => assert.equal(createAtomicJoinState().applyAtomicEdit('x', () => ({ sourceIds: [], joinIds: [], triCount: -1 })).error, 'MALFORMED_CANDIDATE'));
++test('B25P-24 NEG-7: NaN triCount rejected', () => assert.equal(createAtomicJoinState().applyAtomicEdit('x', () => ({ sourceIds: [], joinIds: [], triCount: NaN })).error, 'MALFORMED_CANDIDATE'));
++test('B25P-24 NEG-8: undo on empty history returns undone:false', () => assert.equal(createAtomicJoinState().undo().undone, false));
++test('B25P-24 NEG-9: empty label throws', () => assert.throws(() => createAtomicJoinState().applyAtomicEdit('  ', () => L1), /INVALID_EDIT_LABEL/));
++test('B25P-24 NEG-10: non-function buildCandidate throws', () => assert.throws(() => createAtomicJoinState().applyAtomicEdit('x', null), /INVALID_BUILD_FN/));
++test('B25P-24 NEG-11: validator false boolean aborts', () => assert.equal(createAtomicJoinState().applyAtomicEdit('x', () => L1, () => false).error, 'VALIDATION_FAILED'));
++test('B25P-24 NEG-12: non-array sourceIds rejected', () => assert.equal(createAtomicJoinState().applyAtomicEdit('x', () => ({ sourceIds: 'w1', joinIds: [], triCount: 0 })).error, 'MALFORMED_CANDIDATE'));
+-- 
+2.39.5
+

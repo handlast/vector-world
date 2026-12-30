@@ -1,0 +1,54 @@
+Vector World Batch 30 — Verification & Acceptance Report (Autonomous Draft)
+Date: 2026-12-29T11:57 PT
+Remote scan anchors:
+- handlast/agent-briefs main: 521943c6e1ca4fc5e3a7175594f52c9ef8ef1fb5
+- handlast/vector-world archive/verified-tools: a2e36ed0fb04ad333ee2cb37c19e32f2da2cef02
+- handlast/vector-world main: c24d267347167d932f0bc8b84139ff7ddfd53852 (untouched)
+
+Exact Git Identities (isolated local worktree; zero git push, zero edits to main/app.mjs/index.html):
+- BASE_COMMIT: c24d267347167d932f0bc8b84139ff7ddfd53852
+- BASE_TREE:   031f1e56c44b5c59385326641c1f3e8a7841e388
+- CAND_COMMIT: 2569cdf378cc6f13b5470ac44108e4f267691b75
+- CAND_TREE:   be1a3c8403d54a289c4345758f6943c8f7d2d67e
+- REPLAY_TREE: be1a3c8403d54a289c4345758f6943c8f7d2d67e (TREE_MATCH=OK via git am)
+- ROUNDTRIP:   031f1e56c44b5c59385326641c1f3e8a7841e388 (ROUNDTRIP_INDEX_MATCH=OK via reverse git apply -R --index)
+
+Note: Earlier scheduled sends using gmail:send_message were interrupted awaiting confirmation cards; this batch is saved cleanly as a Gmail draft via gmail:create_draft with all 6 standalone .patch files + 1 .txt report (<25 MB, no .zip / no merged .patch / no .mjs).
+
+Standalone Patches (6 files, 120/120 PASS in 1153.902368 ms, Node v18.20.4):
+1. 0001-H7-P1-a30265c-GLSL-ES-3.00-smoothstep-portability-sc.patch
+   Size: 7812 bytes
+   SHA256: 2578e11aa85c00ae2a99072428e6bb759bf29eeedd6e2b0ae3b8a125ea31cfa2
+   Scope: H7 (P1, a30265c) — strips GLSL comments, detects constant reversed-edge smoothstep(edge0>=edge1) per Khronos GLSL ES 3.00 Rev 6 §8.3, and provides safeSmoothstepDescending(low, high, x). 8 pos + 12 neg tests.
+
+2. 0002-H14-H15-P0-d1bea9a-portable-scene-persistence-export.patch
+   Size: 11213 bytes
+   SHA256: 8846c6dd371aa2bcb4fc80c35c11a23980e3ffebe8e13246f73519026299f2b9
+   Scope: H14/H15 (P0, d1bea9a) — portable scene export/import schema validator rejecting unsupported schemaVersion, duplicate IDs, missing host refs, derived mesh buffers, and malformed JSON; atomic import leaves currentScene untouched on failure. 8 pos + 12 neg tests.
+
+3. 0003-H4-REVISE-P0-cf95f68-honest-shadow-receiver-audit-se.patch
+   Size: 9907 bytes
+   SHA256: c8dafbe9f3589d0061487ba6087491bed4be20d8cfd86c9b5e44aa635a214536
+   Scope: H4 REVISE (P0, cf95f68) — strips comments before token scan, rejects comment-only USE_SHADOWMAP and unlit vec4(1,1,1,1), separates static CITY_FS.sunShadow/uShadow from dynamic lightsEnabled/receiveShadow=true candidates, requires rendered A/B/A proof before VERIFIED. 8 pos + 12 neg tests.
+
+4. 0004-B25P-21-23-REVISE-P0-fb85fd1-cross-floor-elevation-h.patch
+   Size: 7673 bytes
+   SHA256: 6db153248f614b7f24ce263a1717208c705ba1bd169d2556125f6e57f95a6a3b
+   Scope: B25P-21/23 REVISE (P0, fb85fd1) — validateSameFloorJoin rejects cross-floor elevation drift (e.g. walls baseY=0 vs floating join baseY=3), host mismatch, missing hostId, and overhang above wall top. 8 pos + 12 neg tests.
+
+5. 0005-B25P-24-H9-REVISE-P0-590aba5-atomic-validate-before-.patch
+   Size: 9764 bytes
+   SHA256: e86c12f73e56742d9d6cbfa0da63210fd427b72fcc74c8393cf617dcde4356a9
+   Scope: B25P-24/H9 REVISE (P0, 590aba5) — createAtomicJoinState validate-before-commit guard; thrown COLLAPSED_BACKTRACK or validator rejection leaves version, sourceIds, joinIds, triCount, history, and disposal untouched. 8 pos + 12 neg tests.
+
+6. 0006-B25P-28-16-REVISE-P1-590aba5-total-budget-collision-.patch
+   Size: 8434 bytes
+   SHA256: 60925bc53fbf6a91d9684df78325f076b4c3cf353fdf753baae8cf835e16355c
+   Scope: B25P-28/16 REVISE (P1, 590aba5) — total scene triangle budget reserving mandatory base+join before optional detail, length-prefixed collision-free contact pair keys ("a|b"+"c" !== "a"+"b|c"), and boundedGridCellSpan preventing tiny cellSize/extreme-AABB loops. 8 pos + 12 neg tests.
+
+Honest Boundaries & WAIT_INPUT:
+- All 6 modules live under isolated tools/creative_corner_revise/ (zero edits to app.mjs, index.html, main, or B29 files).
+- H4 live WebGL2 moving-blocker A/B/A pixel capture: WAIT_INPUT.
+- H7 native GPU cross-device shader check & H14/H15 live browser download/refresh/import UI: WAIT_INPUT.
+- H15 slope attachment vs free-build UI boundary: documented in agent-briefs d8efab7 / 521943c; not claimed complete.
+- Exclusions honored: VW-088, VW-100-103, VW-039, VW-017/031/032/037/053/059 untouched; P3+ not executed.

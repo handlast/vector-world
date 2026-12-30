@@ -1,0 +1,145 @@
+From 2569cdf378cc6f13b5470ac44108e4f267691b75 Mon Sep 17 00:00:00 2001
+From: Vector World Worker <noreply@local>
+Date: Tue, 29 Dec 2026 19:57:10 +0000
+Subject: [PATCH 6/6] B25P-28/16 REVISE (P1, 590aba5): total budget,
+ collision-free pair keys & grid guard
+
+---
+ .../budget_and_pair_guards.mjs                | 62 +++++++++++++++++++
+ .../budget_and_pair_guards.test.mjs           | 55 ++++++++++++++++
+ 2 files changed, 117 insertions(+)
+ create mode 100644 tools/creative_corner_revise/budget_and_pair_guards.mjs
+ create mode 100644 tools/creative_corner_revise/budget_and_pair_guards.test.mjs
+
+diff --git a/tools/creative_corner_revise/budget_and_pair_guards.mjs b/tools/creative_corner_revise/budget_and_pair_guards.mjs
+new file mode 100644
+index 0000000..1b7279b
+--- /dev/null
++++ b/tools/creative_corner_revise/budget_and_pair_guards.mjs
+@@ -0,0 +1,62 @@
++// B25P-28 & B25P-16 REVISE (P1, 590aba5):
++// - Total scene triangle budget reserving mandatory base + real joins FIRST
++// - Collision-free length-prefixed contact pair keys ("a|b"+"c" !== "a"+"b|c")
++// - Bounded spatial grid cell span guard preventing runaway loops
++
++export const MIN_GRID_CELL_SIZE_M = 0.05;
++export const MAX_GRID_CELLS_PER_ITEM = 4096;
++
++export function evaluateTotalTriangleBudget({
++  baseTris = 0,
++  joinTris = 0,
++  optionalDetailTris = 0,
++  totalBudgetTris = 0,
++  allowDetailDegrade = true,
++} = {}) {
++  for (const [name, val] of [
++    ['baseTris', baseTris],
++    ['joinTris', joinTris],
++    ['optionalDetailTris', optionalDetailTris],
++    ['totalBudgetTris', totalBudgetTris],
++  ]) {
++    if (!Number.isInteger(val) || val < 0) throw Error(`INVALID_${name.toUpperCase()}`);
++  }
++  if (typeof allowDetailDegrade !== 'boolean') throw Error('INVALID_ALLOW_DETAIL_DEGRADE');
++
++  const mandatoryTris = baseTris + joinTris;
++  const requestedTotalTris = mandatoryTris + optionalDetailTris;
++  if (mandatoryTris > totalBudgetTris) {
++    return { accepted: false, reason: 'MANDATORY_EXCEEDS_TOTAL_BUDGET', committedTotalTris: 0, overageTris: mandatoryTris - totalBudgetTris };
++  }
++  const rem = totalBudgetTris - mandatoryTris;
++  if (optionalDetailTris <= rem) {
++    return { accepted: true, reason: 'WITHIN_BUDGET', committedTotalTris: requestedTotalTris, allocatedDetailTris: optionalDetailTris, degraded: false };
++  }
++  if (!allowDetailDegrade) {
++    return { accepted: false, reason: 'TOTAL_BUDGET_EXCEEDED', committedTotalTris: 0, overageTris: requestedTotalTris - totalBudgetTris };
++  }
++  return { accepted: true, reason: 'DETAIL_DEGRADED_TO_FIT_BUDGET', committedTotalTris: mandatoryTris + rem, allocatedDetailTris: rem, degraded: true };
++}
++
++export function canonicalContactPairKey(idA, idB) {
++  if (typeof idA !== 'string' || idA.length === 0) throw Error('INVALID_PAIR_ID_A');
++  if (typeof idB !== 'string' || idB.length === 0) throw Error('INVALID_PAIR_ID_B');
++  if (idA === idB) throw Error('SELF_CONTACT_PAIR');
++  const fA = `${idA.length}:${idA}`;
++  const fB = `${idB.length}:${idB}`;
++  return fA <= fB ? `${fA}|${fB}` : `${fB}|${fA}`;
++}
++
++export function boundedGridCellSpan(min, max, cellSize, maxCells = MAX_GRID_CELLS_PER_ITEM) {
++  if (!Array.isArray(min) || min.length !== 3 || !min.every(Number.isFinite)) throw Error('INVALID_AABB_MIN');
++  if (!Array.isArray(max) || max.length !== 3 || !max.every(Number.isFinite)) throw Error('INVALID_AABB_MAX');
++  if (min[0] > max[0] || min[1] > max[1] || min[2] > max[2]) throw Error('INVERTED_AABB');
++  if (!Number.isFinite(cellSize) || cellSize < MIN_GRID_CELL_SIZE_M) throw Error('CELL_SIZE_BELOW_FLOOR');
++  if (!Number.isInteger(maxCells) || maxCells < 1) throw Error('INVALID_MAX_CELLS');
++
++  const lo = [Math.floor(min[0] / cellSize), Math.floor(min[1] / cellSize), Math.floor(min[2] / cellSize)];
++  const hi = [Math.floor(max[0] / cellSize), Math.floor(max[1] / cellSize), Math.floor(max[2] / cellSize)];
++  const cellCount = (hi[0] - lo[0] + 1) * (hi[1] - lo[1] + 1) * (hi[2] - lo[2] + 1);
++  if (!Number.isSafeInteger(cellCount) || cellCount > maxCells) throw Error('GRID_CELL_BUDGET_EXCEEDED');
++  return { lo, hi, cellCount };
++}
+diff --git a/tools/creative_corner_revise/budget_and_pair_guards.test.mjs b/tools/creative_corner_revise/budget_and_pair_guards.test.mjs
+new file mode 100644
+index 0000000..2ef7cd3
+--- /dev/null
++++ b/tools/creative_corner_revise/budget_and_pair_guards.test.mjs
+@@ -0,0 +1,55 @@
++import assert from 'node:assert/strict';
++import test from 'node:test';
++import {
++  MIN_GRID_CELL_SIZE_M,
++  boundedGridCellSpan,
++  canonicalContactPairKey,
++  evaluateTotalTriangleBudget,
++} from './budget_and_pair_guards.mjs';
++
++test('B25P-28/16 POS-1: base 144 + join 24 + detail 24 fits budget 192', () => {
++  const r = evaluateTotalTriangleBudget({ baseTris: 144, joinTris: 24, optionalDetailTris: 24, totalBudgetTris: 192 });
++  assert.equal(r.accepted, true);
++  assert.equal(r.committedTotalTris, 192);
++});
++test('B25P-28/16 POS-2: 590aba5 regression base 192 + join 48 vs budget 192 rejected', () => {
++  const r = evaluateTotalTriangleBudget({ baseTris: 192, joinTris: 48, optionalDetailTris: 0, totalBudgetTris: 192 });
++  assert.equal(r.accepted, false);
++  assert.equal(r.overageTris, 48);
++});
++test('B25P-28/16 POS-3: degrades detail first to fit total budget', () => {
++  const r = evaluateTotalTriangleBudget({ baseTris: 120, joinTris: 48, optionalDetailTris: 64, totalBudgetTris: 192 });
++  assert.equal(r.degraded, true);
++  assert.equal(r.allocatedDetailTris, 24);
++});
++test('B25P-28/16 POS-4: 590aba5 regression ("a|b","c") !== ("a","b|c")', () => {
++  assert.notEqual(canonicalContactPairKey('a|b', 'c'), canonicalContactPairKey('a', 'b|c'));
++});
++test('B25P-28/16 POS-5: symmetric pair key ordering', () => {
++  assert.equal(canonicalContactPairKey('wall_1', 'slab_2'), canonicalContactPairKey('slab_2', 'wall_1'));
++});
++test('B25P-28/16 POS-6: brute-force uniqueness over 5 delimiter IDs', () => {
++  const ids = ['a', 'b', 'c', 'a|b', 'b|c'];
++  const keys = new Set();
++  for (let i = 0; i < ids.length; i++) for (let j = i + 1; j < ids.length; j++) keys.add(canonicalContactPairKey(ids[i], ids[j]));
++  assert.equal(keys.size, 10);
++});
++test('B25P-28/16 POS-7: normal positive AABB cellCount exact', () => {
++  assert.equal(boundedGridCellSpan([0, 0, 0], [0.9, 0.9, 0.9], 0.5).cellCount, 8);
++});
++test('B25P-28/16 POS-8: negative origin-crossing AABB with min cellSize passes', () => {
++  assert.equal(boundedGridCellSpan([-0.02, 0, 0], [0.02, 0.02, 0.02], MIN_GRID_CELL_SIZE_M).cellCount, 2);
++});
++
++test('B25P-28/16 NEG-1: negative baseTris throws', () => assert.throws(() => evaluateTotalTriangleBudget({ baseTris: -1, totalBudgetTris: 10 }), /INVALID_BASETRIS/));
++test('B25P-28/16 NEG-2: strict mode rejects detail overage', () => assert.equal(evaluateTotalTriangleBudget({ baseTris: 120, joinTris: 48, optionalDetailTris: 64, totalBudgetTris: 192, allowDetailDegrade: false }).accepted, false));
++test('B25P-28/16 NEG-3: float joinTris throws', () => assert.throws(() => evaluateTotalTriangleBudget({ joinTris: 1.5, totalBudgetTris: 10 }), /INVALID_JOINTRIS/));
++test('B25P-28/16 NEG-4: self-contact pair throws', () => assert.throws(() => canonicalContactPairKey('w1', 'w1'), /SELF_CONTACT_PAIR/));
++test('B25P-28/16 NEG-5: empty idA throws', () => assert.throws(() => canonicalContactPairKey('', 'w1'), /INVALID_PAIR_ID_A/));
++test('B25P-28/16 NEG-6: empty idB throws', () => assert.throws(() => canonicalContactPairKey('w1', ''), /INVALID_PAIR_ID_B/));
++test('B25P-28/16 NEG-7: non-string idA throws', () => assert.throws(() => canonicalContactPairKey(9, 'w1'), /INVALID_PAIR_ID_A/));
++test('B25P-28/16 NEG-8: tiny cellSize below floor throws', () => assert.throws(() => boundedGridCellSpan([0, 0, 0], [1, 1, 1], 0.001), /CELL_SIZE_BELOW_FLOOR/));
++test('B25P-28/16 NEG-9: zero cellSize throws', () => assert.throws(() => boundedGridCellSpan([0, 0, 0], [1, 1, 1], 0), /CELL_SIZE_BELOW_FLOOR/));
++test('B25P-28/16 NEG-10: extreme AABB throws GRID_CELL_BUDGET_EXCEEDED', () => assert.throws(() => boundedGridCellSpan([0, 0, 0], [1e6, 1e6, 1e6], 0.5), /GRID_CELL_BUDGET_EXCEEDED/));
++test('B25P-28/16 NEG-11: inverted AABB throws', () => assert.throws(() => boundedGridCellSpan([2, 0, 0], [1, 0, 0], 0.5), /INVERTED_AABB/));
++test('B25P-28/16 NEG-12: NaN coordinate throws', () => assert.throws(() => boundedGridCellSpan([NaN, 0, 0], [1, 1, 1], 0.5), /INVALID_AABB_MIN/));
+-- 
+2.39.5
+

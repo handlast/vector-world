@@ -1,0 +1,309 @@
+From 496dd969677a697d77bb461259bcc96ffa3db016 Mon Sep 17 00:00:00 2001
+From: Vector World Worker <noreply@local>
+Date: Tue, 29 Dec 2026 19:57:10 +0000
+Subject: [PATCH 2/6] H14/H15 (P0, d1bea9a): portable scene persistence
+ export/import contract validator
+
+---
+ .../scene_persistence_contract.mjs            | 102 ++++++++++
+ .../scene_persistence_contract.test.mjs       | 179 ++++++++++++++++++
+ 2 files changed, 281 insertions(+)
+ create mode 100644 tools/creative_corner_revise/scene_persistence_contract.mjs
+ create mode 100644 tools/creative_corner_revise/scene_persistence_contract.test.mjs
+
+diff --git a/tools/creative_corner_revise/scene_persistence_contract.mjs b/tools/creative_corner_revise/scene_persistence_contract.mjs
+new file mode 100644
+index 0000000..cd83f62
+--- /dev/null
++++ b/tools/creative_corner_revise/scene_persistence_contract.mjs
+@@ -0,0 +1,102 @@
++// H14/H15 (P0, d1bea9a): Portable scene persistence export/import contract guard.
++// Validates schema version, required fields, unique stable IDs, valid host refs,
++// rejects derived mesh payloads, and guarantees zero mutation on failed import.
++
++export const PERSISTENCE_SCHEMA_VERSION = 1;
++export const MAX_PERSISTENCE_PARTS = 4096;
++
++export function validateSceneEnvelope(envelope) {
++  if (!envelope || typeof envelope !== 'object' || Array.isArray(envelope)) {
++    return { valid: false, reason: 'INVALID_ENVELOPE' };
++  }
++  if (envelope.schemaVersion !== PERSISTENCE_SCHEMA_VERSION) {
++    return { valid: false, reason: 'UNSUPPORTED_SCHEMA_VERSION' };
++  }
++  if ('meshBuffers' in envelope || 'geometry' in envelope || 'derivedMeshes' in envelope) {
++    return { valid: false, reason: 'DERIVED_MESH_NOT_ALLOWED' };
++  }
++  if (!Number.isInteger(envelope.seed) || envelope.seed < 0) {
++    return { valid: false, reason: 'INVALID_SEED' };
++  }
++  if (!Array.isArray(envelope.parts)) {
++    return { valid: false, reason: 'MISSING_PARTS_ARRAY' };
++  }
++  if (envelope.parts.length > MAX_PERSISTENCE_PARTS) {
++    return { valid: false, reason: 'PARTS_BUDGET_EXCEEDED' };
++  }
++
++  const ids = new Set();
++  for (const part of envelope.parts) {
++    if (!part || typeof part !== 'object' || typeof part.id !== 'string' || !part.id.trim()) {
++      return { valid: false, reason: 'INVALID_PART_ID' };
++    }
++    if (ids.has(part.id)) {
++      return { valid: false, reason: 'DUPLICATE_PART_ID' };
++    }
++    if (typeof part.material !== 'string' || !part.material.trim()) {
++      return { valid: false, reason: 'MISSING_MATERIAL' };
++    }
++    if (!Array.isArray(part.size) || part.size.length !== 3 || !part.size.every((n) => Number.isFinite(n) && n > 0)) {
++      return { valid: false, reason: 'INVALID_PART_SIZE' };
++    }
++    if (!Array.isArray(part.pos) || part.pos.length !== 3 || !part.pos.every(Number.isFinite)) {
++      return { valid: false, reason: 'INVALID_PART_POS' };
++    }
++    ids.add(part.id);
++  }
++
++  for (const part of envelope.parts) {
++    if (part.hostId !== undefined && part.hostId !== null) {
++      if (typeof part.hostId !== 'string' || (!ids.has(part.hostId) && part.hostId !== 'ground')) {
++        return { valid: false, reason: 'MISSING_HOST_REF' };
++      }
++    }
++  }
++
++  return { valid: true, reason: null, partCount: envelope.parts.length };
++}
++
++export function exportSceneJson(scene) {
++  const envelope = {
++    schemaVersion: PERSISTENCE_SCHEMA_VERSION,
++    seed: scene.seed,
++    parts: (scene.parts ?? []).map((p) => ({
++      id: p.id,
++      material: p.material,
++      size: [...p.size],
++      pos: [...p.pos],
++      ...(p.hostId !== undefined ? { hostId: p.hostId } : {}),
++    })),
++  };
++  const check = validateSceneEnvelope(envelope);
++  if (!check.valid) throw Error(check.reason);
++  return JSON.stringify(envelope);
++}
++
++/**
++ * Atomic import: parses JSON, validates full schema, and returns a cloned scene
++ * only on success. On any failure, currentScene is untouched.
++ */
++export function importSceneJsonAtomic(rawJson, currentScene) {
++  if (typeof rawJson !== 'string') {
++    return { imported: false, reason: 'INVALID_JSON_INPUT', scene: currentScene };
++  }
++  let parsed;
++  try {
++    parsed = JSON.parse(rawJson);
++  } catch {
++    return { imported: false, reason: 'MALFORMED_JSON', scene: currentScene };
++  }
++  const check = validateSceneEnvelope(parsed);
++  if (!check.valid) {
++    return { imported: false, reason: check.reason, scene: currentScene };
++  }
++  return {
++    imported: true,
++    reason: null,
++    scene: {
++      seed: parsed.seed,
++      parts: parsed.parts.map((p) => ({ ...p, size: [...p.size], pos: [...p.pos] })),
++    },
++  };
++}
+diff --git a/tools/creative_corner_revise/scene_persistence_contract.test.mjs b/tools/creative_corner_revise/scene_persistence_contract.test.mjs
+new file mode 100644
+index 0000000..14d3a72
+--- /dev/null
++++ b/tools/creative_corner_revise/scene_persistence_contract.test.mjs
+@@ -0,0 +1,179 @@
++import assert from 'node:assert/strict';
++import test from 'node:test';
++import {
++  PERSISTENCE_SCHEMA_VERSION,
++  exportSceneJson,
++  importSceneJsonAtomic,
++  validateSceneEnvelope,
++} from './scene_persistence_contract.mjs';
++
++const VALID_SCENE = {
++  seed: 11,
++  parts: [
++    { id: 'slab_1', material: 'concrete', size: [4, 0.2, 4], pos: [0, 0, 0], hostId: 'ground' },
++    { id: 'wall_1', material: 'brick', size: [4, 2.4, 0.2], pos: [0, 0.2, 0], hostId: 'slab_1' },
++  ],
++};
++
++// ---- 8 POSITIVE TESTS ----
++test('H14 POS-1: roundtrip export -> import preserves seed, IDs, materials, sizes, positions, hosts', () => {
++  const json = exportSceneJson(VALID_SCENE);
++  const res = importSceneJsonAtomic(json, { seed: 1, parts: [] });
++  assert.equal(res.imported, true);
++  assert.deepEqual(res.scene, VALID_SCENE);
++});
++
++test('H14 POS-2: empty scene (0 parts) exports and imports cleanly', () => {
++  const empty = { seed: 0, parts: [] };
++  const res = importSceneJsonAtomic(exportSceneJson(empty), VALID_SCENE);
++  assert.equal(res.imported, true);
++  assert.deepEqual(res.scene, empty);
++});
++
++test('H14 POS-3: ground host reference is accepted without explicit ground part', () => {
++  const r = validateSceneEnvelope({
++    schemaVersion: PERSISTENCE_SCHEMA_VERSION,
++    seed: 7,
++    parts: [{ id: 'w1', material: 'wood', size: [2, 2, 0.2], pos: [0, 0, 0], hostId: 'ground' }],
++  });
++  assert.equal(r.valid, true);
++});
++
++test('H14 POS-4: null hostId is allowed for freestanding part', () => {
++  const r = validateSceneEnvelope({
++    schemaVersion: PERSISTENCE_SCHEMA_VERSION,
++    seed: 3,
++    parts: [{ id: 'p1', material: 'metal', size: [1, 1, 1], pos: [0, 0, 0], hostId: null }],
++  });
++  assert.equal(r.valid, true);
++});
++
++test('H14 POS-5: omitted hostId is allowed', () => {
++  const r = validateSceneEnvelope({
++    schemaVersion: PERSISTENCE_SCHEMA_VERSION,
++    seed: 5,
++    parts: [{ id: 'p1', material: 'glass', size: [1, 2, 0.05], pos: [1, 0, 0] }],
++  });
++  assert.equal(r.valid, true);
++});
++
++test('H14 POS-6: imported scene deep-clones arrays so caller mutation cannot leak', () => {
++  const json = exportSceneJson(VALID_SCENE);
++  const res = importSceneJsonAtomic(json, { seed: 1, parts: [] });
++  res.scene.parts[0].pos[0] = 999;
++  const res2 = importSceneJsonAtomic(json, { seed: 1, parts: [] });
++  assert.equal(res2.scene.parts[0].pos[0], 0);
++});
++
++test('H14 POS-7: validateSceneEnvelope reports exact partCount', () => {
++  const r = validateSceneEnvelope({ schemaVersion: 1, seed: 11, parts: VALID_SCENE.parts });
++  assert.equal(r.valid, true);
++  assert.equal(r.partCount, 2);
++});
++
++test('H14 POS-8: negative coordinates in part.pos are allowed', () => {
++  const r = validateSceneEnvelope({
++    schemaVersion: 1,
++    seed: 1,
++    parts: [{ id: 'b1', material: 'tile', size: [2, 0.2, 2], pos: [-3.5, -0.5, -1.2] }],
++  });
++  assert.equal(r.valid, true);
++});
++
++// ---- 12 NEGATIVE TESTS ----
++test('H14 NEG-1: malformed JSON leaves currentScene intact', () => {
++  const res = importSceneJsonAtomic('{bad json', VALID_SCENE);
++  assert.equal(res.imported, false);
++  assert.equal(res.reason, 'MALFORMED_JSON');
++  assert.equal(res.scene, VALID_SCENE);
++});
++
++test('H14 NEG-2: unsupported schemaVersion rejected without mutation', () => {
++  const res = importSceneJsonAtomic(JSON.stringify({ schemaVersion: 99, seed: 1, parts: [] }), VALID_SCENE);
++  assert.equal(res.imported, false);
++  assert.equal(res.reason, 'UNSUPPORTED_SCHEMA_VERSION');
++  assert.equal(res.scene, VALID_SCENE);
++});
++
++test('H14 NEG-3: derived meshBuffers payload rejected', () => {
++  const r = validateSceneEnvelope({ schemaVersion: 1, seed: 1, parts: [], meshBuffers: {} });
++  assert.equal(r.valid, false);
++  assert.equal(r.reason, 'DERIVED_MESH_NOT_ALLOWED');
++});
++
++test('H14 NEG-4: duplicate part ID rejected', () => {
++  const r = validateSceneEnvelope({
++    schemaVersion: 1,
++    seed: 1,
++    parts: [
++      { id: 'dup', material: 'wood', size: [1, 1, 1], pos: [0, 0, 0] },
++      { id: 'dup', material: 'brick', size: [1, 1, 1], pos: [2, 0, 0] },
++    ],
++  });
++  assert.equal(r.valid, false);
++  assert.equal(r.reason, 'DUPLICATE_PART_ID');
++});
++
++test('H14 NEG-5: missing host reference rejected', () => {
++  const r = validateSceneEnvelope({
++    schemaVersion: 1,
++    seed: 1,
++    parts: [{ id: 'w1', material: 'brick', size: [1, 2, 0.2], pos: [0, 0, 0], hostId: 'ghost_slab' }],
++  });
++  assert.equal(r.valid, false);
++  assert.equal(r.reason, 'MISSING_HOST_REF');
++});
++
++test('H14 NEG-6: zero part size rejected', () => {
++  const r = validateSceneEnvelope({
++    schemaVersion: 1,
++    seed: 1,
++    parts: [{ id: 'w1', material: 'brick', size: [1, 0, 0.2], pos: [0, 0, 0] }],
++  });
++  assert.equal(r.valid, false);
++  assert.equal(r.reason, 'INVALID_PART_SIZE');
++});
++
++test('H14 NEG-7: negative seed rejected', () => {
++  const r = validateSceneEnvelope({ schemaVersion: 1, seed: -1, parts: [] });
++  assert.equal(r.valid, false);
++  assert.equal(r.reason, 'INVALID_SEED');
++});
++
++test('H14 NEG-8: missing material rejected', () => {
++  const r = validateSceneEnvelope({
++    schemaVersion: 1,
++    seed: 1,
++    parts: [{ id: 'w1', material: '', size: [1, 1, 1], pos: [0, 0, 0] }],
++  });
++  assert.equal(r.valid, false);
++  assert.equal(r.reason, 'MISSING_MATERIAL');
++});
++
++test('H14 NEG-9: empty part id rejected', () => {
++  const r = validateSceneEnvelope({
++    schemaVersion: 1,
++    seed: 1,
++    parts: [{ id: '  ', material: 'wood', size: [1, 1, 1], pos: [0, 0, 0] }],
++  });
++  assert.equal(r.valid, false);
++  assert.equal(r.reason, 'INVALID_PART_ID');
++});
++
++test('H14 NEG-10: non-array parts rejected', () => {
++  const r = validateSceneEnvelope({ schemaVersion: 1, seed: 1, parts: {} });
++  assert.equal(r.valid, false);
++  assert.equal(r.reason, 'MISSING_PARTS_ARRAY');
++});
++
++test('H14 NEG-11: non-string rawJson input rejected', () => {
++  const res = importSceneJsonAtomic(null, VALID_SCENE);
++  assert.equal(res.imported, false);
++  assert.equal(res.reason, 'INVALID_JSON_INPUT');
++});
++
++test('H14 NEG-12: invalid envelope array rejected', () => {
++  const r = validateSceneEnvelope([]);
++  assert.equal(r.valid, false);
++  assert.equal(r.reason, 'INVALID_ENVELOPE');
++});
+-- 
+2.39.5
+
