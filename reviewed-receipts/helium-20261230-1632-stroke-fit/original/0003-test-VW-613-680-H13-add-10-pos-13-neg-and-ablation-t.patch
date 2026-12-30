@@ -1,0 +1,300 @@
+From aeda62086155340f4fab1789b6d73357146d3920 Mon Sep 17 00:00:00 2001
+From: Vector World Worker <worker@vector-world.local>
+Date: Wed, 30 Dec 2026 08:28:28 +0000
+Subject: [PATCH 3/3] test(VW-613/680/H13): add 10 pos, 13 neg, and ablation
+ tests for fitStroke
+
+---
+ .../stroke_fit.test.mjs                       | 280 ++++++++++++++++++
+ 1 file changed, 280 insertions(+)
+ create mode 100644 tools/creative_corner_stroke_fit/stroke_fit.test.mjs
+
+diff --git a/tools/creative_corner_stroke_fit/stroke_fit.test.mjs b/tools/creative_corner_stroke_fit/stroke_fit.test.mjs
+new file mode 100644
+index 0000000..24d9392
+--- /dev/null
++++ b/tools/creative_corner_stroke_fit/stroke_fit.test.mjs
+@@ -0,0 +1,280 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import { performance } from 'node:perf_hooks';
++import {
++  computeArcLength,
++  dedupeAndDejitter,
++  dist2D,
++  resampleByArcLength,
++} from './stroke_preprocess.mjs';
++import {
++  fitCircleTaubin,
++  fitStroke,
++  sampleFittedGeometry,
++} from './stroke_fit.mjs';
++
++function makeDeterministicRng(seed) {
++  let s = seed >>> 0;
++  return () => {
++    s = (s * 1664525 + 1013904223) >>> 0;
++    return s / 4294967296 - 0.5;
++  };
++}
++
++function makeLine(x0, z0, x1, z1, n, noiseM = 0, seed = 1) {
++  const rng = makeDeterministicRng(seed);
++  const dx = x1 - x0;
++  const dz = z1 - z0;
++  const len = Math.hypot(dx, dz) || 1;
++  const nx = -dz / len;
++  const nz = dx / len;
++  const pts = [];
++  for (let i = 0; i < n; i++) {
++    const t = i / (n - 1);
++    const jitter = i === 0 || i === n - 1 ? 0 : rng() * 2 * noiseM;
++    pts.push([x0 + t * dx + jitter * nx, z0 + t * dz + jitter * nz]);
++  }
++  return pts;
++}
++
++function makeArc(cx, cz, r, a0, a1, n, noiseM = 0, seed = 7) {
++  const rng = makeDeterministicRng(seed);
++  const pts = [];
++  for (let i = 0; i < n; i++) {
++    const t = i / (n - 1);
++    const a = a0 + t * (a1 - a0);
++    const jitter = noiseM > 0 ? rng() * 2 * noiseM : 0;
++    const rr = r + jitter;
++    pts.push([cx + rr * Math.cos(a), cz + rr * Math.sin(a)]);
++  }
++  return pts;
++}
++
++// ---------- POSITIVE TESTS (10) ----------
++
++test('SF-P01: exact diagonal straight line classified as line with sub-micron residual', () => {
++  const pts = makeLine(-3, -2, 3, 2, 25);
++  const res = fitStroke(pts);
++  assert.equal(res.kind, 'line');
++  assert.equal(res.reason, 'LINE_FIT');
++  assert.ok(res.geometry.rmsResidualM < 1e-6);
++  assert.ok(Math.abs(res.geometry.lengthM - Math.hypot(6, 4)) < 1e-4);
++});
++
++test('SF-P02: noisy hand-drawn straight line still snaps to line', () => {
++  const pts = makeLine(0, 0, 8, 0, 64, 0.04, 11);
++  const res = fitStroke(pts);
++  assert.equal(res.kind, 'line');
++  assert.ok(res.geometry.rmsResidualM <= 0.08);
++  assert.ok(dist2D(res.geometry.start, [0, 0]) < 0.05);
++  assert.ok(dist2D(res.geometry.end, [8, 0]) < 0.05);
++});
++
++test('SF-P03: exact 2m, 4m, and 8m full circles fit accurately with Taubin', () => {
++  for (const r of [2, 4, 8]) {
++    const pts = makeArc(1.5, -2.0, r, 0, Math.PI * 2, 81);
++    const res = fitStroke(pts);
++    assert.equal(res.kind, 'circle', `radius ${r}m should fit circle`);
++    assert.equal(res.geometry.closed, true);
++    assert.ok(Math.abs(res.geometry.radius - r) < 0.02, `radius error for ${r}m`);
++    assert.ok(Math.hypot(res.geometry.center[0] - 1.5, res.geometry.center[1] + 2.0) < 0.02);
++  }
++});
++
++test('SF-P04: hand-jittered full circle (+/-0.06m radial noise) fits circle', () => {
++  const pts = makeArc(0, 0, 4, 0, Math.PI * 2 - 0.05, 96, 0.06, 23);
++  const res = fitStroke(pts);
++  assert.equal(res.kind, 'circle');
++  assert.equal(res.geometry.closed, true);
++  assert.ok(Math.abs(res.geometry.radius - 4) < 0.12);
++});
++
++test('SF-P05: semicircle (180 deg) and 120 deg arc fit as open arc', () => {
++  for (const deg of [120, 180]) {
++    const span = (deg * Math.PI) / 180;
++    const pts = makeArc(0, 0, 3.5, 0, span, 48, 0.015, deg);
++    const res = fitStroke(pts);
++    assert.equal(res.kind, 'arc', `${deg} deg should fit arc`);
++    assert.equal(res.geometry.closed, false);
++    assert.ok(Math.abs(res.geometry.radius - 3.5) < 0.08);
++    assert.ok(Math.abs(Math.abs(res.geometry.sweepRad) - span) < 0.12);
++  }
++});
++
++test('SF-P06: sample-density invariance across 9 / 81 / 161 samples for 4m circle and 6m line', () => {
++  const circleRadii = [9, 81, 161].map((n) => fitStroke(makeArc(0, 0, 4, 0, Math.PI * 2, n)).geometry.radius);
++  for (const r of circleRadii) {
++    assert.ok(Math.abs(r - 4) < 0.06, `density-invariant circle radius ${r}`);
++  }
++  const lineLens = [9, 81, 161].map((n) => fitStroke(makeLine(-3, 0, 3, 0, n)).geometry.lengthM);
++  for (const l of lineLens) {
++    assert.ok(Math.abs(l - 6) < 0.02, `density-invariant line length ${l}`);
++  }
++});
++
++test('SF-P07: forceFreeform opt-out keeps polyline even on an exact circle', () => {
++  const pts = makeArc(0, 0, 3, 0, Math.PI * 2, 40);
++  const res = fitStroke(pts, { forceFreeform: true });
++  assert.equal(res.kind, 'polyline');
++  assert.equal(res.reason, 'FORCE_FREEFORM');
++  assert.equal(res.geometry.closed, false);
++});
++
++test('SF-P08: lossless raw retention and deep-frozen immutable output', () => {
++  const pts = makeLine(0, 0, 5, 0, 12, 0.01, 5);
++  const res = fitStroke(pts);
++  assert.equal(res.rawPoints.length, 12);
++  assert.deepEqual(res.rawPoints[0], [0, 0]);
++  assert.deepEqual(res.rawPoints[11], [5, 0]);
++  assert.ok(Object.isFrozen(res));
++  assert.ok(Object.isFrozen(res.geometry));
++  assert.ok(Object.isFrozen(res.rawPoints));
++  pts[0][0] = 999; // Mutating caller input must not mutate retained copy.
++  assert.equal(res.rawPoints[0][0], 0);
++});
++
++test('SF-P09: hysteresis preserves classification near line RMS boundary', () => {
++  const pts = makeLine(0, 0, 5, 0, 21);
++  // Push midpoint slightly off line so RMS sits just above default lineRmsMaxM (0.08m)
++  // while remaining within hysteresis margin when prevKind='line'.
++  const mid = 10;
++  pts[mid][1] = 0.083 * Math.sqrt(21);
++  const cold = fitStroke(pts, { lineMaxErrM: 1.0, lineRmsRatioMax: 1.0, minSagittaM: 1.0 });
++  const warm = fitStroke(pts, { prevKind: 'line', lineMaxErrM: 1.0, lineRmsRatioMax: 1.0, minSagittaM: 1.0 });
++  assert.equal(cold.kind, 'polyline');
++  assert.equal(warm.kind, 'line');
++});
++
++test('SF-P10: sampleFittedGeometry emits >=0.05m finite segments and closed loop for circle', () => {
++  const circle = fitStroke(makeArc(0, 0, 3, 0, Math.PI * 2, 48));
++  const sampled = sampleFittedGeometry(circle, { stepM: 0.35 });
++  assert.ok(sampled.length >= 13);
++  assert.ok(dist2D(sampled[0], sampled[sampled.length - 1]) < 1e-6);
++  for (let i = 1; i < sampled.length; i++) {
++    assert.ok(dist2D(sampled[i - 1], sampled[i]) >= 0.05 - 1e-6);
++    assert.ok(Number.isFinite(sampled[i][0]) && Number.isFinite(sampled[i][1]));
++  }
++});
++
++// ---------- NEGATIVE / COUNTEREXAMPLE TESTS (13) ----------
++
++test('SF-N01: non-array input rejected with INVALID_STROKE_INPUT', () => {
++  assert.throws(() => fitStroke('not-an-array'), (e) => e.code === 'INVALID_STROKE_INPUT');
++});
++
++test('SF-N02: single point input rejected with INSUFFICIENT_POINTS', () => {
++  assert.throws(() => fitStroke([[0, 0]]), (e) => e.code === 'INSUFFICIENT_POINTS');
++});
++
++test('SF-N03: NaN and Infinity coordinates rejected with NON_FINITE_COORDINATE', () => {
++  assert.throws(() => fitStroke([[0, 0], [NaN, 1]]), (e) => e.code === 'NON_FINITE_COORDINATE');
++  assert.throws(() => fitStroke([[0, 0], [1, Infinity]]), (e) => e.code === 'NON_FINITE_COORDINATE');
++});
++
++test('SF-N04: coordinates exceeding MAX_ABS_COORD_M (1e4) rejected with COORD_OUT_OF_RANGE', () => {
++  assert.throws(() => fitStroke([[0, 0], [10001, 0]]), (e) => e.code === 'COORD_OUT_OF_RANGE');
++});
++
++test('SF-N05: sample array exceeding 4096 rejected with STROKE_SAMPLE_LIMIT', () => {
++  const huge = Array.from({ length: 4097 }, (_, i) => [i * 0.01, 0]);
++  assert.throws(() => fitStroke(huge), (e) => e.code === 'STROKE_SAMPLE_LIMIT');
++});
++
++test('SF-N06: malformed point tuples rejected with INVALID_POINT_2D', () => {
++  assert.throws(() => fitStroke([[0, 0], [1]]), (e) => e.code === 'INVALID_POINT_2D');
++  assert.throws(() => fitStroke([[0, 0], [1, 2, 3]]), (e) => e.code === 'INVALID_POINT_2D');
++});
++
++test('SF-N07: all identical duplicate points rejected with STROKE_TOO_SHORT', () => {
++  const dups = Array.from({ length: 20 }, () => [1.5, -2.5]);
++  assert.throws(() => fitStroke(dups), (e) => e.code === 'STROKE_TOO_SHORT');
++});
++
++test('SF-N08: intentional 240 deg open arc is NOT falsely closed into a circle', () => {
++  const pts = makeArc(0, 0, 3, 0, (240 * Math.PI) / 180, 48);
++  const res = fitStroke(pts);
++  assert.notEqual(res.kind, 'circle');
++  assert.equal(res.geometry.closed, false);
++});
++
++test('SF-N09: collinear points do NOT explode into huge-radius circle', () => {
++  const pts = makeLine(0, 0, 10, 0, 30);
++  const c = fitCircleTaubin(pts);
++  assert.equal(c, null);
++  const res = fitStroke(pts);
++  assert.equal(res.kind, 'line');
++});
++
++test('SF-N10: S-curve inflection falls back to polyline (not arc or circle)', () => {
++  const pts = [];
++  for (let i = 0; i < 40; i++) {
++    const t = (i / 39) * Math.PI * 2;
++    pts.push([t * 1.2, Math.sin(t) * 1.5]);
++  }
++  const res = fitStroke(pts);
++  assert.equal(res.kind, 'polyline');
++  assert.equal(res.reason, 'INFLECTION_DETECTED');
++});
++
++test('SF-N11: sharp 90-degree L-corner falls back to polyline (not circle/arc/line)', () => {
++  const leg1 = makeLine(0, 0, 4, 0, 20);
++  const leg2 = makeLine(4, 0, 4, 4, 20).slice(1);
++  const res = fitStroke(leg1.concat(leg2));
++  assert.equal(res.kind, 'polyline');
++  assert.equal(res.reason, 'SHARP_CORNER_DETECTED');
++});
++
++test('SF-N12: tiny micro-jitter cluster (< 0.05m total length) rejected cleanly', () => {
++  const rng = makeDeterministicRng(99);
++  const pts = Array.from({ length: 15 }, () => [rng() * 0.008, rng() * 0.008]);
++  assert.throws(() => fitStroke(pts), (e) => e.code === 'STROKE_TOO_SHORT');
++});
++
++test('SF-N13: large valid world offset [9990, 9990] keeps Taubin fit numerically stable', () => {
++  const pts = makeArc(9990, 9990, 3, 0, Math.PI * 2, 64);
++  const res = fitStroke(pts);
++  assert.equal(res.kind, 'circle');
++  assert.ok(Number.isFinite(res.geometry.radius));
++  assert.ok(Math.abs(res.geometry.radius - 3) < 0.02);
++  assert.ok(Math.hypot(res.geometry.center[0] - 9990, res.geometry.center[1] - 9990) < 0.02);
++});
++
++// ---------- ABLATION COMPARISON (timings strictly in ms, zero FPS) ----------
++
++test('SF-ABLATION: raw vs arc-length resampled vs full fitStroke on jittered 4m circle', () => {
++  const raw = makeArc(0, 0, 4, 0, Math.PI * 2, 161, 0.05, 42);
++  const t0 = performance.now();
++  const rawArcLen = computeArcLength(raw);
++  const tRawMs = performance.now() - t0;
++
++  const t1 = performance.now();
++  const clean = dedupeAndDejitter(raw);
++  const resampled = resampleByArcLength(clean, 0.25);
++  const resampledArcLen = computeArcLength(resampled);
++  const tResampleMs = performance.now() - t1;
++
++  const t2 = performance.now();
++  const fitted = fitStroke(raw);
++  const tFitMs = performance.now() - t2;
++
++  const trueCircumference = 2 * Math.PI * 4;
++  assert.equal(fitted.kind, 'circle');
++  assert.ok(Math.abs(fitted.geometry.arcLengthM - trueCircumference) < 0.5);
++  assert.ok(resampled.length > 0 && resampled.length <= raw.length);
++  // Log structured ablation summary in ms for verification report capture.
++  console.log(
++    JSON.stringify({
++      ablation: 'jittered_4m_circle_161pts',
++      trueCircumferenceM: Number(trueCircumference.toFixed(4)),
++      raw: { points: raw.length, arcLengthM: Number(rawArcLen.toFixed(4)), duration_ms: Number(tRawMs.toFixed(3)) },
++      resampled: { points: resampled.length, arcLengthM: Number(resampledArcLen.toFixed(4)), duration_ms: Number(tResampleMs.toFixed(3)) },
++      fitStroke: {
++        kind: fitted.kind,
++        radiusM: Number(fitted.geometry.radius.toFixed(4)),
++        arcLengthM: Number(fitted.geometry.arcLengthM.toFixed(4)),
++        rmsResidualM: Number(fitted.geometry.rmsResidualM.toFixed(4)),
++        duration_ms: Number(tFitMs.toFixed(3)),
++      },
++    }),
++  );
++});
+-- 
+2.39.5
+

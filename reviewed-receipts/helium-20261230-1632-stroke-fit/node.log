@@ -1,0 +1,33 @@
+{"ablation":"jittered_4m_circle_161pts","trueCircumferenceM":25.1327,"raw":{"points":161,"arcLengthM":25.8409,"duration_ms":0.015},"resampled":{"points":104,"arcLengthM":25.3757,"duration_ms":0.219},"fitStroke":{"kind":"circle","radiusM":4.002,"arcLengthM":25.1452,"rmsResidualM":0.0249,"duration_ms":1.018}}
+✔ SF-P01: exact diagonal straight line classified as line with sub-micron residual (15.326798ms)
+✔ SF-P02: noisy hand-drawn straight line still snaps to line (3.826457ms)
+✔ SF-P03: exact 2m, 4m, and 8m full circles fit accurately with Taubin (46.547892ms)
+✔ SF-P04: hand-jittered full circle (+/-0.06m radial noise) fits circle (1.668235ms)
+✔ SF-P05: semicircle (180 deg) and 120 deg arc fit as open arc (1.107097ms)
+✔ SF-P06: sample-density invariance across 9 / 81 / 161 samples for 4m circle and 6m line (18.469349ms)
+✔ SF-P07: forceFreeform opt-out keeps polyline even on an exact circle (3.199577ms)
+✔ SF-P08: lossless raw retention and deep-frozen immutable output (4.4329ms)
+✔ SF-P09: hysteresis preserves classification near line RMS boundary (5.968418ms)
+✔ SF-P10: sampleFittedGeometry emits >=0.05m finite segments and closed loop for circle (6.751821ms)
+✔ SF-N01: non-array input rejected with INVALID_STROKE_INPUT (1.108491ms)
+✔ SF-N02: single point input rejected with INSUFFICIENT_POINTS (0.465188ms)
+✔ SF-N03: NaN and Infinity coordinates rejected with NON_FINITE_COORDINATE (0.682455ms)
+✔ SF-N04: coordinates exceeding MAX_ABS_COORD_M (1e4) rejected with COORD_OUT_OF_RANGE (0.128871ms)
+✔ SF-N05: sample array exceeding 4096 rejected with STROKE_SAMPLE_LIMIT (3.964484ms)
+✔ SF-N06: malformed point tuples rejected with INVALID_POINT_2D (1.28979ms)
+✔ SF-N07: all identical duplicate points rejected with STROKE_TOO_SHORT (0.423782ms)
+✔ SF-N08: intentional 240 deg open arc is NOT falsely closed into a circle (0.951279ms)
+✔ SF-N09: collinear points do NOT explode into huge-radius circle (2.029521ms)
+✔ SF-N10: S-curve inflection falls back to polyline (not arc or circle) (2.758609ms)
+✔ SF-N11: sharp 90-degree L-corner falls back to polyline (not circle/arc/line) (0.354602ms)
+✔ SF-N12: tiny micro-jitter cluster (< 0.05m total length) rejected cleanly (0.609427ms)
+✔ SF-N13: large valid world offset [9990, 9990] keeps Taubin fit numerically stable (1.226671ms)
+✔ SF-ABLATION: raw vs arc-length resampled vs full fitStroke on jittered 4m circle (4.487612ms)
+ℹ tests 24
+ℹ suites 0
+ℹ pass 24
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 856.052881

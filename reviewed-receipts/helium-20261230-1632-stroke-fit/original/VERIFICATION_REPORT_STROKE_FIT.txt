@@ -1,0 +1,79 @@
+VERIFICATION REPORT — [VW-613/680/H13] Stroke Auto-Fit (Line/Arc/Circle) Prerequisite Contract
+Generated: 2026-12-30 (America/Los_Angeles 2026-12-30T00:28-08:00)
+
+=== 1. ANCHORS & ISOLATION ===
+- handlast/agent-briefs main: 9e04876ed33df7e922ccd65a2070eda66658cc01 (scanned 7fc53fd + 9e04876)
+- handlast/vector-world main (untouched): c24d267347167d932f0bc8b84139ff7ddfd53852
+- Sole playable baseline (untouched): b80bae64408c29c8adb8d39c101fb9f82d9940c1
+- Isolated replay base commit / tree: eefa8126d58b3b212e4a16907f61706d05a3c167 / bbaaeed8173cf031410d19b9dd1de513a55a02e1
+- Candidate commit / tree: aeda62086155340f4fab1789b6d73357146d3920 / 5a3ccee14dadfefdd65efa50dc3e435a21fc2af8
+- Isolation: ZERO git push, ZERO new remote branches/PRs, ZERO changes to product main, engine/world_game.py, tools/creative_corner/index.html, or tools/creative_corner/app.mjs.
+- Excluded tasks untouched: VW-088, VW-100-103, VW-039, VW-017/031/032/037/053/059.
+
+=== 2. 6-STEP VECTOR-WORLD-PROOF GATE ===
+Step 1 (Define outcome):
+  Pure CPU/geometry prerequisite module tools/creative_corner_stroke_fit/ implementing
+  world-metre [x, z] stroke validation, deduplication/dejitter, arc-length resampling,
+  PCA orthogonal line fit, centroid-shifted Taubin circle/arc fit, hysteresis selection,
+  explicit polyline fallback (zero forced snapping), and lossless frozen rawPoints retention.
+
+Step 2 (Reproduce current gap):
+  Existing tools/creative_corner/gesture.mjs performs Douglas-Peucker simplification and
+  5cm short-segment collapse, turning hand-jittered circles/arcs into jagged multi-segment
+  polylines with no line/arc/circle primitive recognition or Taubin radius stability.
+
+Step 3 (Reuse existing implementation & constants):
+  Reuses MAX_ABS_COORD_M (1e4) and deepFreezeClone from
+  research/vw_633_635_r5/manualVectorPartPort.mjs, MIN_SEG_M (0.05m) contract,
+  world-metre [x, z] coordinates, and real vendored loader ./tools/vw138_three_loader.mjs.
+
+Step 4 (Make errors catchable & fix root causes):
+  - Two real failures caught and fixed during self-test:
+    1. Point-to-point angle jitter falsely triggered INFLECTION_DETECTED on noisy circles/arcs
+       (fixed by coarse DP-simplified macroscopic inflection check).
+    2. Linear chord resampling shrunk sparse 9-point 4m circles toward octagon apothem (3.803m)
+       (fixed by fitting clean vertices directly when cleanPoints.length <= 24).
+  - Strict guards: INVALID_STROKE_INPUT, INSUFFICIENT_POINTS, INVALID_POINT_2D,
+    NON_FINITE_COORDINATE, COORD_OUT_OF_RANGE, STROKE_SAMPLE_LIMIT (>4096),
+    STROKE_TOO_SHORT (<0.05m), NON_FINITE_FIT_OUTPUT.
+
+Step 5 (Same-condition retest — all timings in ms, ZERO FPS):
+  - Test runner: node --loader ./tools/vw138_three_loader.mjs --test tools/creative_corner_stroke_fit/stroke_fit.test.mjs
+  - Result: 24/24 PASS, 0 FAIL, 0 SKIP (10 positive + 13 negative + 1 ablation)
+  - Total suite duration_ms: 347.149 ms
+  - Ablation (jittered 4m circle, 161 raw pts, true circumference 25.1327 m):
+    * (A) Raw jittered polyline:   161 pts | arcLengthM = 25.8409 m (+0.7082 m) | duration_ms = 0.009 ms
+    * (B) Arc-length resampled:    104 pts | arcLengthM = 25.3757 m (+0.2430 m) | duration_ms = 0.146 ms
+    * (C) Full fitStroke (Taubin): circle  | radiusM = 4.0020 m (+0.0020 m) | arcLengthM = 25.1452 m (+0.0125 m) | rmsResidualM = 0.0249 m | duration_ms = 0.579 ms
+
+Step 6 (Evidence-based delivery status):
+  - PASS: Preprocess/validation, PCA line fit, Taubin circle/arc fit, hysteresis,
+          sample-density invariance (9/81/161), large offset [9990, 9990] stability,
+          forceFreeform opt-out, lossless frozen rawPoints, sampleFittedGeometry (>=0.05m),
+          all 13 negative counterexamples, and clean git am / reverse roundtrip.
+  - WAIT_INPUT: Real browser mouse/touch drag feel, trajectory-driven growth animation,
+                and hardware GPU/WebGL2 visual sign-off remain WAIT_INPUT in this headless sandbox.
+                Shared UI files (tools/creative_corner/index.html, app.mjs) were intentionally untouched.
+
+=== 3. GIT AM REPLAY & ROUNDTRIP ===
+- Clean git am replay against eefa8126d58b3b212e4a16907f61706d05a3c167:
+  REPLAY_TREE=5a3ccee14dadfefdd65efa50dc3e435a21fc2af8
+  TREE_MATCH=OK
+- Reverse git apply -R --index roundtrip:
+  RT_TREE=bbaaeed8173cf031410d19b9dd1de513a55a02e1
+  ROUNDTRIP_INDEX_MATCH=OK
+
+=== 4. PATCH MANIFEST (64-CHAR SHA256 & BYTES) ===
+0001-feat-VW-613-680-H13-add-stroke-preprocessing-and-arc.patch
+  bytes:  7798
+  sha256: 04197d7c1c539f11e2e7638ee61cbfde1d28a45376a1768ac4f0e01512395cc7
+
+0002-feat-VW-613-680-H13-add-Taubin-circle-arc-and-PCA-li.patch
+  bytes:  18237
+  sha256: 761693367b3fe1219c64c417f64541b881f3b0baa4aedf73a04292965ea76386
+
+0003-test-VW-613-680-H13-add-10-pos-13-neg-and-ablation-t.patch
+  bytes:  12251
+  sha256: ffd162e11c13c220f0f6fe29cca49cf227cd7df3b920a754cfe3163f52d7542c
+
+Total patch payload: 38286 bytes (well under 25 MB; zero .zip / merged .patch / .mjs).

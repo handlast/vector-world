@@ -1,0 +1,342 @@
+[
+  {
+    "name": "circle4_9",
+    "kind": "circle",
+    "reason": "CIRCLE_FIT",
+    "radius": 3.9999999999999996,
+    "closed": true,
+    "rawEnd": [
+      4,
+      -9.797174393178826e-16
+    ],
+    "fittedEnd": [
+      3.9999999999999996,
+      -4.930380657631324e-32
+    ],
+    "endDrift": 1.075667926085389e-15,
+    "count": 102,
+    "minSegment": 0.24879889815869288,
+    "maxAbsCoord": 3.9999999999999996,
+    "consumer": {
+      "ok": true,
+      "segments": 64,
+      "children": 64,
+      "triangles": 768,
+      "rev": 1,
+      "remainder": 0
+    }
+  },
+  {
+    "name": "circle4_24",
+    "kind": "circle",
+    "reason": "CIRCLE_FIT",
+    "radius": 3.9999999999999996,
+    "closed": true,
+    "rawEnd": [
+      4,
+      -9.797174393178826e-16
+    ],
+    "fittedEnd": [
+      3.9999999999999996,
+      -4.930380657631324e-32
+    ],
+    "endDrift": 1.075667926085389e-15,
+    "count": 102,
+    "minSegment": 0.24879889815869288,
+    "maxAbsCoord": 3.9999999999999996,
+    "consumer": {
+      "ok": true,
+      "segments": 64,
+      "children": 64,
+      "triangles": 768,
+      "rev": 1,
+      "remainder": 0
+    }
+  },
+  {
+    "name": "circle4_25",
+    "kind": "circle",
+    "reason": "CIRCLE_FIT",
+    "radius": 3.9773793460339824,
+    "closed": true,
+    "rawEnd": [
+      4,
+      -9.797174393178826e-16
+    ],
+    "fittedEnd": [
+      3.9779342025153657,
+      -3.4290496010141833e-18
+    ],
+    "endDrift": 0.02206579748463433,
+    "count": 101,
+    "minSegment": 0.2498650088011919,
+    "maxAbsCoord": 3.9779342025153657,
+    "consumer": {
+      "ok": true,
+      "segments": 64,
+      "children": 64,
+      "triangles": 768,
+      "rev": 1,
+      "remainder": 0
+    }
+  },
+  {
+    "name": "circle4_81",
+    "kind": "circle",
+    "reason": "CIRCLE_FIT",
+    "radius": 3.99796124159547,
+    "closed": true,
+    "rawEnd": [
+      4,
+      -9.797174393178826e-16
+    ],
+    "fittedEnd": [
+      3.9979852451989806,
+      4.413274051776579e-19
+    ],
+    "endDrift": 0.002014754801019425,
+    "count": 102,
+    "minSegment": 0.248672087947528,
+    "maxAbsCoord": 3.9979852451989806,
+    "consumer": {
+      "ok": true,
+      "segments": 64,
+      "children": 64,
+      "triangles": 768,
+      "rev": 1,
+      "remainder": 0
+    }
+  },
+  {
+    "name": "circle4_161",
+    "kind": "circle",
+    "reason": "CIRCLE_FIT",
+    "radius": 3.9994901698483054,
+    "closed": true,
+    "rawEnd": [
+      4,
+      -9.797174393178826e-16
+    ],
+    "fittedEnd": [
+      3.999496168988053,
+      2.913341475869881e-20
+    ],
+    "endDrift": 0.0005038310119469536,
+    "count": 102,
+    "minSegment": 0.24876718686369512,
+    "maxAbsCoord": 3.999496168988053,
+    "consumer": {
+      "ok": true,
+      "segments": 64,
+      "children": 64,
+      "triangles": 768,
+      "rev": 1,
+      "remainder": 0
+    }
+  },
+  {
+    "name": "backtrack",
+    "kind": "line",
+    "reason": "LINE_FIT",
+    "closed": false,
+    "rawEnd": [
+      3,
+      0
+    ],
+    "fittedEnd": [
+      4.9361702127659575,
+      0
+    ],
+    "endDrift": 1.9361702127659575,
+    "count": 2,
+    "minSegment": 4.9361702127659575,
+    "maxAbsCoord": 4.9361702127659575,
+    "consumer": {
+      "ok": true,
+      "segments": 1,
+      "children": 1,
+      "triangles": 12,
+      "rev": 1,
+      "remainder": 0
+    }
+  },
+  {
+    "name": "doubletrace",
+    "kind": "circle",
+    "reason": "CIRCLE_FIT",
+    "radius": 1.9973860271443429,
+    "closed": true,
+    "rawEnd": [
+      2,
+      -9.797174393178826e-16
+    ],
+    "fittedEnd": [
+      1.9974330613085696,
+      4.202748599025702e-20
+    ],
+    "endDrift": 0.0025669386914304315,
+    "count": 52,
+    "minSegment": 0.24592178746056284,
+    "maxAbsCoord": 1.9974330613085696,
+    "consumer": {
+      "ok": true,
+      "segments": 51,
+      "children": 51,
+      "triangles": 612,
+      "rev": 1,
+      "remainder": 0
+    }
+  },
+  {
+    "name": "deliberate_gap_4m_352deg",
+    "kind": "circle",
+    "reason": "CIRCLE_FIT",
+    "radius": 3.999511979368662,
+    "closed": true,
+    "rawEnd": [
+      3.961072274966281,
+      -0.5566924038402635
+    ],
+    "fittedEnd": [
+      3.999519050417772,
+      -5.945219759265555e-11
+    ],
+    "endDrift": 0.5580184468007087,
+    "count": 102,
+    "minSegment": 0.2487685434098538,
+    "maxAbsCoord": 3.999519050417772,
+    "consumer": {
+      "ok": true,
+      "segments": 64,
+      "children": 64,
+      "triangles": 768,
+      "rev": 1,
+      "remainder": 0
+    }
+  },
+  {
+    "name": "small_closed_point2",
+    "kind": "polyline",
+    "reason": "SHARP_CORNER_DETECTED",
+    "closed": false,
+    "rawEnd": [
+      0.2,
+      -4.898587196589413e-17
+    ],
+    "fittedEnd": [
+      0.2,
+      -4.898587196589413e-17
+    ],
+    "endDrift": 0,
+    "count": 9,
+    "minSegment": 0.15307337294603587,
+    "maxAbsCoord": 0.2,
+    "consumer": {
+      "ok": true,
+      "segments": 8,
+      "children": 8,
+      "triangles": 96,
+      "rev": 1,
+      "remainder": 0
+    }
+  },
+  {
+    "name": "arc_short_step",
+    "kind": "line",
+    "reason": "LINE_FIT",
+    "closed": false,
+    "rawEnd": [
+      0.2298133329356934,
+      0.19283628290596178
+    ],
+    "fittedEnd": [
+      0.22981333293569337,
+      0.19283628290596178
+    ],
+    "endDrift": 2.7755575615628914e-17,
+    "count": 2,
+    "minSegment": 0.20521208599540125,
+    "maxAbsCoord": 0.3,
+    "consumer": {
+      "ok": true,
+      "segments": 1,
+      "children": 1,
+      "triangles": 12,
+      "rev": 1,
+      "remainder": 0
+    }
+  },
+  {
+    "name": "circle_brick",
+    "kind": "circle",
+    "reason": "CIRCLE_FIT",
+    "radius": 3.99796124159547,
+    "closed": true,
+    "rawEnd": [
+      4,
+      -9.797174393178826e-16
+    ],
+    "fittedEnd": [
+      3.9979852451989806,
+      4.413274051776579e-19
+    ],
+    "endDrift": 0.002014754801019425,
+    "count": 102,
+    "minSegment": 0.248672087947528,
+    "maxAbsCoord": 3.9979852451989806,
+    "consumer": {
+      "ok": false,
+      "error": "BOARD_BUDGET_EXCEEDED",
+      "revision": 0
+    }
+  },
+  {
+    "name": "nan_options",
+    "kind": "line",
+    "reason": "LINE_FIT",
+    "closed": false,
+    "rawEnd": [
+      3,
+      0
+    ],
+    "fittedEnd": [
+      3,
+      0
+    ],
+    "endDrift": 0,
+    "count": 2,
+    "minSegment": 3,
+    "maxAbsCoord": 3,
+    "consumer": {
+      "ok": true,
+      "segments": 1,
+      "children": 1,
+      "triangles": 12,
+      "rev": 1,
+      "remainder": 0
+    }
+  },
+  {
+    "name": "override_limit",
+    "kind": "line",
+    "reason": "LINE_FIT",
+    "closed": false,
+    "rawEnd": [
+      10001,
+      0
+    ],
+    "fittedEnd": [
+      10001,
+      0
+    ],
+    "endDrift": 0,
+    "count": 2,
+    "minSegment": 10001,
+    "maxAbsCoord": 10001,
+    "consumer": {
+      "ok": false,
+      "error": "WORLD_COORD_OUT_OF_RANGE",
+      "revision": 0
+    }
+  }
+]
