@@ -1,0 +1,245 @@
+{
+  "H14": {
+    "fixtureByteEqual": true,
+    "valid": {
+      "ok": true,
+      "errors": []
+    },
+    "exportOK": true,
+    "importOK": true,
+    "sameRecords": true,
+    "beforeTriangles": 1596,
+    "rebuildTriangles": 1596,
+    "sixHashExact": true,
+    "packetKeys": [
+      "schemaVersion",
+      "records"
+    ],
+    "badRecipeCheck": {
+      "ok": true,
+      "errors": []
+    },
+    "badRecipeActual": "Error: UNKNOWN_CONSTRUCTION",
+    "badPolyCheck": {
+      "ok": true,
+      "errors": []
+    },
+    "badPolyActual": "Error: INVALID_TILT_SOURCE"
+  },
+  "H4": {
+    "old": {
+      "status": "NOT_CANDIDATE",
+      "errors": [
+        "SHADOW_DECLARED_BUT_UNUSED_IN_MAIN"
+      ]
+    },
+    "fake": {
+      "status": "VERIFIED",
+      "errors": [],
+      "digestA1": "d91146469a2be307505bdddf3c6a7ce174a652675e23091d740f06db89aab993",
+      "digestB": "a4a3f9e5af7026223704808b5d16e56524cdd6054fea078c4f04e584effd85ef",
+      "digestA2": "d91146469a2be307505bdddf3c6a7ce174a652675e23091d740f06db89aab993",
+      "occludedDiffCount": 1,
+      "nonOccludedDiffCount": 0
+    }
+  },
+  "H9": {
+    "oldUneven": {
+      "ok": false,
+      "status": "REJECTED",
+      "errors": [
+        "JOIN_EXCEEDS_MIN_WALL_TOP"
+      ],
+      "allowedTopM": 1,
+      "exposedHeightM": 1.4
+    },
+    "hostMismatch": {
+      "ok": false,
+      "status": "REJECTED",
+      "errors": [
+        "CROSS_HOST_JOIN_FORBIDDEN"
+      ]
+    },
+    "sameLabelCrossElevation": {
+      "ok": false,
+      "status": "REJECTED",
+      "errors": [
+        "DISJOINT_Y_INTERVAL"
+      ],
+      "overlapMin": 3,
+      "overlapMax": 1
+    },
+    "overflow": {
+      "ok": true,
+      "status": "ALLOWED_ATTACHED",
+      "committed": true,
+      "overlapMin": 1e+308,
+      "overlapMax": null,
+      "clampedTopY": null,
+      "exposedHeightM": 0,
+      "errors": []
+    },
+    "atomic": {
+      "frozen": true,
+      "firstCommit": {
+        "ok": false,
+        "committed": false,
+        "version": 1,
+        "triCount": 12,
+        "disposeInvoked": false,
+        "disposeSucceeded": false,
+        "cleanupWarnings": [],
+        "errors": [
+          "PRE_VALIDATE_THREW:Cannot assign to read only property 'triCount' of object '#<Object>'"
+        ]
+      },
+      "nested": {
+        "ok": false,
+        "committed": false,
+        "version": 2,
+        "triCount": 12,
+        "disposeInvoked": false,
+        "disposeSucceeded": false,
+        "cleanupWarnings": [],
+        "errors": [
+          "PRE_VALIDATE_REJECTED"
+        ]
+      },
+      "nestedSideEffect": {
+        "version": 2,
+        "triCount": 12,
+        "pickIds": [
+          "c"
+        ],
+        "parts": [
+          {
+            "id": "c",
+            "tris": 12
+          }
+        ],
+        "meta": {}
+      },
+      "history": 1
+    }
+  },
+  "H6": {
+    "unsafeGrid": {
+      "ok": false,
+      "errors": [
+        "UNSAFE_GRID_INDEX@0"
+      ]
+    },
+    "unsafeBudget": {
+      "ok": false,
+      "errors": [
+        "BUDGET_SUM_UNSAFE_INTEGER"
+      ]
+    },
+    "normalBudget": {
+      "ok": false,
+      "totalTris": 240,
+      "budgetTris": 192,
+      "overflowTris": 48,
+      "errors": [
+        "TRIANGLE_BUDGET_EXCEEDED"
+      ]
+    },
+    "callerMax": {
+      "ok": false,
+      "errors": [
+        "CALLER_MAX_CELLS_EXCEEDED"
+      ]
+    },
+    "keyDistinct": true,
+    "empty": "RangeError: EMPTY_PAIR_ID"
+  },
+  "H1": {
+    "actual": {
+      "ok": true,
+      "degenerateTris": 0,
+      "nonManifoldEdges": 0,
+      "realTriCount": 12,
+      "errors": []
+    },
+    "updated": {
+      "ok": true,
+      "degenerateTris": 0,
+      "nonManifoldEdges": 0,
+      "realTriCount": 60,
+      "errors": []
+    },
+    "zero": {
+      "ok": true,
+      "degenerateTris": 0,
+      "nonManifoldEdges": 0,
+      "realTriCount": 12,
+      "errors": []
+    },
+    "zeroHashesEqual": {
+      "positions": false,
+      "normals": false,
+      "uvs": false,
+      "aCol": true,
+      "aSem": false,
+      "indices": true
+    },
+    "rays": {
+      "vertical": 0,
+      "top": 0,
+      "bottom": 0,
+      "center": 2
+    },
+    "lockedRays": {
+      "vertical": 0,
+      "top": 2,
+      "bottom": 0,
+      "center": 2
+    },
+    "lockChanged": true,
+    "actualSem": [
+      13,
+      0.420833945274353,
+      0,
+      129
+    ],
+    "candidateSem": [
+      13,
+      0.420833945274353,
+      0,
+      129
+    ],
+    "badAttributes": {
+      "ok": true,
+      "degenerateTris": 0,
+      "nonManifoldEdges": 0,
+      "realTriCount": 60,
+      "errors": []
+    },
+    "reversedOneTriangle": {
+      "ok": true,
+      "degenerateTris": 0,
+      "nonManifoldEdges": 0,
+      "realTriCount": 60,
+      "errors": []
+    },
+    "bigShape": {
+      "audit": {
+        "ok": false,
+        "degenerateTris": 0,
+        "nonManifoldEdges": 12,
+        "realTriCount": 40,
+        "errors": [
+          "NON_MANIFOLD_EDGES:12"
+        ]
+      }
+    },
+    "budget": {
+      "ok": false,
+      "realTriCount": 60,
+      "budgetTris": 59,
+      "errors": [
+        "TRI_BUDGET_EXCEEDED"
+      ]
+    }
+  }
+}

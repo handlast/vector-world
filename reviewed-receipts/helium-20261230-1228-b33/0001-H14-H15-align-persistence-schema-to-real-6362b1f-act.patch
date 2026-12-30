@@ -1,0 +1,715 @@
+From f85e4a475345d99cc68b7916add86c83182a4133 Mon Sep 17 00:00:00 2001
+From: Vector World Bot <bot@vector-world.local>
+Date: Wed, 30 Dec 2026 03:34:16 +0000
+Subject: [PATCH 1/6] H14/H15: align persistence schema to real 6362b1f
+ actual-record-fixture.json
+
+---
+ .../actual-record-fixture.json                | 265 ++++++++++++++++++
+ .../scene_persistence_v3.mjs                  | 264 +++++++++++++++++
+ .../scene_persistence_v3.test.mjs             | 150 ++++++++++
+ 3 files changed, 679 insertions(+)
+ create mode 100644 tools/creative_corner_b33/actual-record-fixture.json
+ create mode 100644 tools/creative_corner_b33/scene_persistence_v3.mjs
+ create mode 100644 tools/creative_corner_b33/scene_persistence_v3.test.mjs
+
+diff --git a/tools/creative_corner_b33/actual-record-fixture.json b/tools/creative_corner_b33/actual-record-fixture.json
+new file mode 100644
+index 0000000..2f97530
+--- /dev/null
++++ b/tools/creative_corner_b33/actual-record-fixture.json
+@@ -0,0 +1,265 @@
++{
++  "schemaVersion": 2,
++  "records": [
++    {
++      "id": "probe/p0",
++      "sourceId": "probe/p0",
++      "part": {
++        "id": "probe/p0",
++        "role": "wood",
++        "color": 10066329,
++        "poly": [
++          [
++            -1.15,
++            3
++          ],
++          [
++            1.133459862463892,
++            3.2753380767645144
++          ],
++          [
++            0.9299491100727292,
++            4.963112757716087
++          ],
++          [
++            -1.353510752391163,
++            4.687774680951573
++          ]
++        ],
++        "z": [
++          -0.095,
++          0.095
++        ],
++        "origin": [
++          0,
++          2
++        ],
++        "yaw": 0.43,
++        "lod": "detail",
++        "seedVal": 0.1,
++        "meta": {
++          "yawRad": 0.43,
++          "widthM": 2.2999999999999994,
++          "depthM": 0.19,
++          "height": 1.7,
++          "baseY": 3,
++          "origin": [
++            0,
++            2
++          ],
++          "construction": "slats"
++        }
++      },
++      "generation": 1,
++      "version": 1
++    },
++    {
++      "id": "probe/p1",
++      "sourceId": "probe/p1",
++      "part": {
++        "id": "probe/p1",
++        "role": "tile",
++        "color": 10066329,
++        "poly": [
++          [
++            -1.15,
++            3
++          ],
++          [
++            1.133459862463892,
++            3.2753380767645144
++          ],
++          [
++            0.9299491100727292,
++            4.963112757716087
++          ],
++          [
++            -1.353510752391163,
++            4.687774680951573
++          ]
++        ],
++        "z": [
++          -0.095,
++          0.095
++        ],
++        "origin": [
++          4,
++          2
++        ],
++        "yaw": 0.43,
++        "lod": "detail",
++        "seedVal": 0.1,
++        "meta": {
++          "yawRad": 0.43,
++          "widthM": 2.2999999999999994,
++          "depthM": 0.19,
++          "height": 1.7,
++          "baseY": 3,
++          "origin": [
++            4,
++            2
++          ],
++          "construction": "runningBond"
++        }
++      },
++      "generation": 2,
++      "version": 2
++    },
++    {
++      "id": "probe/p2",
++      "sourceId": "probe/p2",
++      "part": {
++        "id": "probe/p2",
++        "role": "concrete",
++        "color": 10066329,
++        "poly": [
++          [
++            -1.15,
++            3
++          ],
++          [
++            1.133459862463892,
++            3.2753380767645144
++          ],
++          [
++            0.9299491100727292,
++            4.963112757716087
++          ],
++          [
++            -1.353510752391163,
++            4.687774680951573
++          ]
++        ],
++        "z": [
++          -0.095,
++          0.095
++        ],
++        "origin": [
++          8,
++          2
++        ],
++        "yaw": 0.43,
++        "lod": "detail",
++        "seedVal": 0.1,
++        "meta": {
++          "yawRad": 0.43,
++          "widthM": 2.2999999999999994,
++          "depthM": 0.19,
++          "height": 1.7,
++          "baseY": 3,
++          "origin": [
++            8,
++            2
++          ],
++          "construction": "precast"
++        }
++      },
++      "generation": 3,
++      "version": 3
++    },
++    {
++      "id": "probe/p3",
++      "sourceId": "probe/p3",
++      "part": {
++        "id": "probe/p3",
++        "role": "metal",
++        "color": 10066329,
++        "poly": [
++          [
++            -1.15,
++            3
++          ],
++          [
++            1.133459862463892,
++            3.2753380767645144
++          ],
++          [
++            0.9299491100727292,
++            4.963112757716087
++          ],
++          [
++            -1.353510752391163,
++            4.687774680951573
++          ]
++        ],
++        "z": [
++          -0.095,
++          0.095
++        ],
++        "origin": [
++          12,
++          2
++        ],
++        "yaw": 0.43,
++        "lod": "detail",
++        "seedVal": 0.1,
++        "meta": {
++          "yawRad": 0.43,
++          "widthM": 2.2999999999999994,
++          "depthM": 0.19,
++          "height": 1.7,
++          "baseY": 3,
++          "origin": [
++            12,
++            2
++          ],
++          "construction": "openFrame"
++        }
++      },
++      "generation": 4,
++      "version": 4
++    },
++    {
++      "id": "probe/p4",
++      "sourceId": "probe/p4",
++      "part": {
++        "id": "probe/p4",
++        "role": "glass",
++        "color": 10066329,
++        "poly": [
++          [
++            -1.15,
++            3
++          ],
++          [
++            1.133459862463892,
++            3.2753380767645144
++          ],
++          [
++            0.9299491100727292,
++            4.963112757716087
++          ],
++          [
++            -1.353510752391163,
++            4.687774680951573
++          ]
++        ],
++        "z": [
++          -0.095,
++          0.095
++        ],
++        "origin": [
++          16,
++          2
++        ],
++        "yaw": 0.43,
++        "lod": "detail",
++        "seedVal": 0.1,
++        "meta": {
++          "yawRad": 0.43,
++          "widthM": 2.2999999999999994,
++          "depthM": 0.19,
++          "height": 1.7,
++          "baseY": 3,
++          "origin": [
++            16,
++            2
++          ],
++          "construction": "glazedFrame"
++        }
++      },
++      "generation": 5,
++      "version": 5
++    }
++  ]
++}
+diff --git a/tools/creative_corner_b33/scene_persistence_v3.mjs b/tools/creative_corner_b33/scene_persistence_v3.mjs
+new file mode 100644
+index 0000000..ee94e5b
+--- /dev/null
++++ b/tools/creative_corner_b33/scene_persistence_v3.mjs
+@@ -0,0 +1,264 @@
++// H14/H15 P0 (eee0a2b REVISE): Aligned verbatim to real 6362b1f actual-record-fixture.json:
++// part.id allowed, canonical 5 roles (wood/tile/concrete/metal/glass), 24-bit integer color,
++// z: [z0, z1] range, origin: [x, y], lod string ('detail'|'mid'|'low'|'far'),
++// non-degenerate polygon area check, recursive derived-field rejection, host-graph cycle check.
++
++export const CANONICAL_ROLES = new Set(['wood', 'tile', 'concrete', 'metal', 'glass']);
++export const CANONICAL_LODS = new Set(['detail', 'mid', 'low', 'far']);
++
++const FORBIDDEN_DEEP_KEYS = new Set([
++  'meshBuffers',
++  'buffers',
++  'derivedTris',
++  'geometry',
++  'positions',
++  'normals',
++  'uvs',
++  'indices',
++  'matrixWorld',
++  '__proto__',
++  'constructor',
++  'prototype',
++]);
++
++const ALLOWED_RECORD_KEYS = new Set([
++  'id',
++  'sourceId',
++  'part',
++  'generation',
++  'version',
++  'hostId',
++  'freePlaced',
++  'meta',
++]);
++
++const ALLOWED_PART_KEYS = new Set([
++  'id',
++  'role',
++  'color',
++  'poly',
++  'z',
++  'origin',
++  'yaw',
++  'lod',
++  'seedVal',
++  'meta',
++]);
++
++const MAX_RECORDS = 10_000;
++const MAX_NEST_DEPTH = 16;
++
++function isPlainObject(v) {
++  return v !== null && typeof v === 'object' && !Array.isArray(v);
++}
++
++function isFiniteNum(v) {
++  return typeof v === 'number' && Number.isFinite(v);
++}
++
++function isNonEmptyStr(v) {
++  return typeof v === 'string' && v.trim().length > 0;
++}
++
++function deepClone(v) {
++  if (Array.isArray(v)) return v.map(deepClone);
++  if (isPlainObject(v)) {
++    const out = {};
++    for (const k of Object.keys(v)) out[k] = deepClone(v[k]);
++    return out;
++  }
++  return v;
++}
++
++function scanDeep(node, path = '$', depth = 0) {
++  if (depth > MAX_NEST_DEPTH) return { error: `MAX_DEPTH_EXCEEDED:${path}` };
++  if (Array.isArray(node)) {
++    for (let i = 0; i < node.length; i += 1) {
++      const hit = scanDeep(node[i], `${path}[${i}]`, depth + 1);
++      if (hit) return hit;
++    }
++    return null;
++  }
++  if (isPlainObject(node)) {
++    for (const k of Object.getOwnPropertyNames(node)) {
++      if (FORBIDDEN_DEEP_KEYS.has(k)) {
++        return { error: `FORBIDDEN_NESTED_FIELD:${path}.${k}` };
++      }
++      const hit = scanDeep(node[k], `${path}.${k}`, depth + 1);
++      if (hit) return hit;
++    }
++  }
++  return null;
++}
++
++function polygonSignedArea(poly) {
++  let sum = 0;
++  for (let i = 0; i < poly.length; i += 1) {
++    const a = poly[i];
++    const b = poly[(i + 1) % poly.length];
++    sum += a[0] * b[1] - b[0] * a[1];
++  }
++  return sum * 0.5;
++}
++
++export function validateSceneRecord(record, index = 0) {
++  const errors = [];
++  if (!isPlainObject(record)) return [`RECORD_NOT_OBJECT@${index}`];
++
++  for (const k of Object.getOwnPropertyNames(record)) {
++    if (FORBIDDEN_DEEP_KEYS.has(k)) errors.push(`FORBIDDEN_FIELD:${k}@${index}`);
++    else if (!ALLOWED_RECORD_KEYS.has(k)) errors.push(`UNKNOWN_FIELD:${k}@${index}`);
++  }
++
++  const deepHit = scanDeep(record, `records[${index}]`);
++  if (deepHit) errors.push(deepHit.error);
++
++  if (!isNonEmptyStr(record.id)) errors.push(`MISSING_ID@${index}`);
++  if (!isNonEmptyStr(record.sourceId)) errors.push(`MISSING_SOURCE_ID@${index}`);
++  if (!Number.isInteger(record.generation) || record.generation < 0) errors.push(`INVALID_GENERATION@${index}`);
++  if (!Number.isInteger(record.version) || record.version < 1) errors.push(`INVALID_VERSION@${index}`);
++
++  if (record.freePlaced === true && isNonEmptyStr(record.hostId)) {
++    errors.push(`FREE_PLACED_WITH_HOST:${record.id}`);
++  }
++  if (record.hostId !== undefined && record.hostId !== null && !isNonEmptyStr(record.hostId)) {
++    errors.push(`INVALID_HOST_ID@${index}`);
++  }
++  if (isNonEmptyStr(record.hostId) && record.hostId === record.id) {
++    errors.push(`SELF_HOST_REFERENCE:${record.id}`);
++  }
++
++  if (!isPlainObject(record.part)) {
++    errors.push(`MISSING_PART@${index}`);
++    return errors;
++  }
++
++  const p = record.part;
++  for (const k of Object.getOwnPropertyNames(p)) {
++    if (FORBIDDEN_DEEP_KEYS.has(k)) errors.push(`FORBIDDEN_PART_FIELD:${k}@${index}`);
++    else if (!ALLOWED_PART_KEYS.has(k)) errors.push(`UNKNOWN_PART_FIELD:${k}@${index}`);
++  }
++
++  if (p.id !== undefined) {
++    if (!isNonEmptyStr(p.id)) errors.push(`INVALID_PART_ID@${index}`);
++    else if (isNonEmptyStr(record.id) && p.id !== record.id) {
++      errors.push(`PART_ID_MISMATCH:${p.id}!=${record.id}`);
++    }
++  }
++
++  if (!isNonEmptyStr(p.role) || !CANONICAL_ROLES.has(p.role)) {
++    errors.push(`INVALID_ROLE:${String(p.role)}@${index}`);
++  }
++
++  // Real 6362b1f color is 24-bit integer (e.g. 10066329)
++  if (!Number.isInteger(p.color) || p.color < 0 || p.color > 0xffffff) {
++    errors.push(`INVALID_COLOR@${index}`);
++  }
++
++  // Real poly must have >=3 unique finite 2D points with non-zero area
++  if (!Array.isArray(p.poly) || p.poly.length < 3) {
++    errors.push(`INVALID_PART_POLY@${index}`);
++  } else {
++    const seenPts = new Set();
++    let badPt = false;
++    for (let i = 0; i < p.poly.length; i += 1) {
++      const pt = p.poly[i];
++      if (!Array.isArray(pt) || pt.length !== 2 || !isFiniteNum(pt[0]) || !isFiniteNum(pt[1])) {
++        errors.push(`INVALID_POLY_POINT@${index}[${i}]`);
++        badPt = true;
++        break;
++      }
++      const key = `${pt[0]}:${pt[1]}`;
++      if (seenPts.has(key)) {
++        errors.push(`DEGENERATE_DUPLICATE_POLY_POINT@${index}[${i}]`);
++        badPt = true;
++        break;
++      }
++      seenPts.add(key);
++    }
++    if (!badPt && Math.abs(polygonSignedArea(p.poly)) < 1e-8) {
++      errors.push(`DEGENERATE_ZERO_AREA_POLY@${index}`);
++    }
++  }
++
++  // Real z is [z0, z1] with z0 < z1
++  if (!Array.isArray(p.z) || p.z.length !== 2 || !isFiniteNum(p.z[0]) || !isFiniteNum(p.z[1]) || p.z[0] >= p.z[1]) {
++    errors.push(`INVALID_PART_Z_RANGE@${index}`);
++  }
++
++  // Real origin is [x, y]
++  if (!Array.isArray(p.origin) || p.origin.length !== 2 || !isFiniteNum(p.origin[0]) || !isFiniteNum(p.origin[1])) {
++    errors.push(`INVALID_PART_ORIGIN@${index}`);
++  }
++
++  if (!isFiniteNum(p.yaw)) errors.push(`INVALID_PART_YAW@${index}`);
++  if (!isNonEmptyStr(p.lod) || !CANONICAL_LODS.has(p.lod)) {
++    errors.push(`INVALID_PART_LOD:${String(p.lod)}@${index}`);
++  }
++  if (!isFiniteNum(p.seedVal)) errors.push(`INVALID_PART_SEED@${index}`);
++  if (p.meta !== undefined && !isPlainObject(p.meta)) errors.push(`INVALID_PART_META@${index}`);
++
++  return errors;
++}
++
++export function validateScenePacket(packet) {
++  const errors = [];
++  if (!isPlainObject(packet)) return { ok: false, errors: ['PACKET_NOT_OBJECT'] };
++  if (packet.schemaVersion !== 2) errors.push('UNSUPPORTED_SCHEMA_VERSION');
++  if (!Array.isArray(packet.records)) return { ok: false, errors: [...errors, 'MISSING_RECORDS_ARRAY'] };
++  if (packet.records.length > MAX_RECORDS) errors.push('MAX_RECORDS_EXCEEDED');
++
++  const deepHit = scanDeep(packet, 'packet');
++  if (deepHit) errors.push(deepHit.error);
++
++  const byId = new Map();
++  for (let i = 0; i < packet.records.length; i += 1) {
++    const rec = packet.records[i];
++    errors.push(...validateSceneRecord(rec, i));
++    if (isPlainObject(rec) && isNonEmptyStr(rec.id)) {
++      if (byId.has(rec.id)) errors.push(`DUPLICATE_RECORD_ID:${rec.id}`);
++      else byId.set(rec.id, rec);
++    }
++  }
++
++  for (const [id, rec] of byId.entries()) {
++    if (isNonEmptyStr(rec.hostId)) {
++      if (rec.hostId === id) errors.push(`SELF_HOST_REFERENCE:${id}`);
++      else if (!byId.has(rec.hostId)) errors.push(`MISSING_HOST_REFERENCE:${id}->${rec.hostId}`);
++    }
++  }
++
++  const visitState = new Map();
++  function dfs(id) {
++    const st = visitState.get(id) || 0;
++    if (st === 2) return;
++    if (st === 1) { errors.push(`HOST_CYCLE_DETECTED:${id}`); return; }
++    visitState.set(id, 1);
++    const rec = byId.get(id);
++    if (rec && isNonEmptyStr(rec.hostId) && byId.has(rec.hostId)) dfs(rec.hostId);
++    visitState.set(id, 2);
++  }
++  for (const id of byId.keys()) dfs(id);
++
++  const deduped = [...new Set(errors)];
++  return { ok: deduped.length === 0, errors: deduped };
++}
++
++export function exportScenePacket(records) {
++  const packet = { schemaVersion: 2, records: records.map(deepClone) };
++  const check = validateScenePacket(packet);
++  if (!check.ok) return { ok: false, errors: check.errors, json: null };
++  return { ok: true, errors: [], json: JSON.stringify(packet) };
++}
++
++export function importScenePacket(rawJson, currentRecords = []) {
++  let parsed;
++  try {
++    parsed = typeof rawJson === 'string' ? JSON.parse(rawJson) : rawJson;
++  } catch {
++    return { ok: false, errors: ['INVALID_JSON'], records: currentRecords.map(deepClone) };
++  }
++  const check = validateScenePacket(parsed);
++  if (!check.ok) return { ok: false, errors: check.errors, records: currentRecords.map(deepClone) };
++  return { ok: true, errors: [], records: parsed.records.map(deepClone) };
++}
+diff --git a/tools/creative_corner_b33/scene_persistence_v3.test.mjs b/tools/creative_corner_b33/scene_persistence_v3.test.mjs
+new file mode 100644
+index 0000000..60446f0
+--- /dev/null
++++ b/tools/creative_corner_b33/scene_persistence_v3.test.mjs
+@@ -0,0 +1,150 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import fs from 'node:fs';
++import {
++  validateSceneRecord,
++  validateScenePacket,
++  exportScenePacket,
++  importScenePacket,
++} from './scene_persistence_v3.mjs';
++
++const FIXTURE_URL = new URL('./actual-record-fixture.json', import.meta.url);
++const REAL_FIXTURE = JSON.parse(fs.readFileSync(FIXTURE_URL, 'utf8'));
++
++function cloneRec(idx = 0) {
++  return JSON.parse(JSON.stringify(REAL_FIXTURE.records[idx]));
++}
++
++// 8 Positive tests
++test('P1: accepts ENTIRE real 6362b1f actual-record-fixture.json verbatim (0 errors)', () => {
++  const res = validateScenePacket(REAL_FIXTURE);
++  assert.equal(res.ok, true, `Unexpected errors: ${res.errors.join(', ')}`);
++});
++
++test('P2: accepts all 5 canonical roles (wood, tile, concrete, metal, glass)', () => {
++  const roles = REAL_FIXTURE.records.map((r) => r.part.role);
++  assert.deepEqual(roles, ['wood', 'tile', 'concrete', 'metal', 'glass']);
++  for (let i = 0; i < 5; i += 1) {
++    assert.deepEqual(validateSceneRecord(cloneRec(i), i), []);
++  }
++});
++
++test('P3: lossless export -> import roundtrip on real 5-record fixture', () => {
++  const exp = exportScenePacket(REAL_FIXTURE.records);
++  assert.equal(exp.ok, true);
++  const imp = importScenePacket(exp.json, []);
++  assert.equal(imp.ok, true);
++  assert.deepEqual(imp.records, REAL_FIXTURE.records);
++});
++
++test('P4: preserves 24-bit integer color 10066329 and z range [-0.095, 0.095]', () => {
++  const imp = importScenePacket(exportScenePacket(REAL_FIXTURE.records).json, []);
++  assert.equal(imp.records[0].part.color, 10066329);
++  assert.deepEqual(imp.records[0].part.z, [-0.095, 0.095]);
++  assert.deepEqual(imp.records[0].part.origin, [0, 2]);
++  assert.equal(imp.records[0].part.lod, 'detail');
++});
++
++test('P5: accepts valid child->parent host chain on real records', () => {
++  const a = cloneRec(0);
++  const b = cloneRec(1);
++  b.hostId = a.id;
++  b.freePlaced = false;
++  assert.equal(validateScenePacket({ schemaVersion: 2, records: [a, b] }).ok, true);
++});
++
++test('P6: accepts intentional freePlaced=true without hostId', () => {
++  const a = cloneRec(0);
++  a.freePlaced = true;
++  assert.equal(validateScenePacket({ schemaVersion: 2, records: [a] }).ok, true);
++});
++
++test('P7: accepts empty records array', () => {
++  assert.equal(validateScenePacket({ schemaVersion: 2, records: [] }).ok, true);
++});
++
++test('P8: accepts color=0x000000 and color=0xffffff boundaries', () => {
++  const a = cloneRec(0);
++  a.part.color = 0;
++  const b = cloneRec(1);
++  b.part.color = 0xffffff;
++  assert.equal(validateScenePacket({ schemaVersion: 2, records: [a, b] }).ok, true);
++});
++
++// 12 Negative tests
++test('N1: rejects fake role', () => {
++  const r = cloneRec(0);
++  r.part.role = 'fake_obsidian';
++  assert.ok(validateSceneRecord(r).some((e) => e.startsWith('INVALID_ROLE')));
++});
++
++test('N2: rejects string/empty color instead of 24-bit int', () => {
++  const r = cloneRec(0);
++  r.part.color = '';
++  assert.ok(validateSceneRecord(r).some((e) => e.startsWith('INVALID_COLOR')));
++});
++
++test('N3: rejects degenerate duplicate poly points', () => {
++  const r = cloneRec(0);
++  r.part.poly = [[0, 0], [0, 0], [1, 1]];
++  assert.ok(validateSceneRecord(r).some((e) => e.startsWith('DEGENERATE_DUPLICATE_POLY_POINT')));
++});
++
++test('N4: rejects collinear zero-area polygon', () => {
++  const r = cloneRec(0);
++  r.part.poly = [[0, 0], [1, 0], [2, 0]];
++  assert.ok(validateSceneRecord(r).some((e) => e.startsWith('DEGENERATE_ZERO_AREA_POLY')));
++});
++
++test('N5: rejects inverted z range [0.1, -0.1]', () => {
++  const r = cloneRec(0);
++  r.part.z = [0.1, -0.1];
++  assert.ok(validateSceneRecord(r).some((e) => e.startsWith('INVALID_PART_Z_RANGE')));
++});
++
++test('N6: rejects scalar z instead of [z0, z1]', () => {
++  const r = cloneRec(0);
++  r.part.z = 0.18;
++  assert.ok(validateSceneRecord(r).some((e) => e.startsWith('INVALID_PART_Z_RANGE')));
++});
++
++test('N7: rejects 3-element origin instead of [x, y]', () => {
++  const r = cloneRec(0);
++  r.part.origin = [0, 2, 0];
++  assert.ok(validateSceneRecord(r).some((e) => e.startsWith('INVALID_PART_ORIGIN')));
++});
++
++test('N8: rejects part.id mismatch with record.id', () => {
++  const r = cloneRec(0);
++  r.part.id = 'wrong-id';
++  assert.ok(validateSceneRecord(r).some((e) => e.startsWith('PART_ID_MISMATCH')));
++});
++
++test('N9: rejects nested meshBuffers at any depth', () => {
++  const r = cloneRec(0);
++  r.part.meta = { deep: { meshBuffers: [] } };
++  assert.equal(validateScenePacket({ schemaVersion: 2, records: [r] }).ok, false);
++});
++
++test('N10: rejects host cycle A->B->A', () => {
++  const a = cloneRec(0);
++  const b = cloneRec(1);
++  a.hostId = b.id;
++  b.hostId = a.id;
++  const res = validateScenePacket({ schemaVersion: 2, records: [a, b] });
++  assert.equal(res.ok, false);
++  assert.ok(res.errors.some((e) => e.startsWith('HOST_CYCLE_DETECTED')));
++});
++
++test('N11: rejects self-host hostId === id', () => {
++  const a = cloneRec(0);
++  a.hostId = a.id;
++  assert.ok(validateScenePacket({ schemaVersion: 2, records: [a] }).errors.some((e) => e.startsWith('SELF_HOST_REFERENCE')));
++});
++
++test('N12: bad import leaves existing records untouched', () => {
++  const imp = importScenePacket('{bad', REAL_FIXTURE.records);
++  assert.equal(imp.ok, false);
++  assert.equal(imp.records.length, 5);
++  assert.equal(imp.records[0].id, 'probe/p0');
++});
+-- 
+2.39.5
+

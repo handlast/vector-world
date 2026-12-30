@@ -1,0 +1,301 @@
+From d328a2855b5fcfbdb50fed8560d2bdb4da1fbe99 Mon Sep 17 00:00:00 2001
+From: Vector World Bot <bot@vector-world.local>
+Date: Wed, 30 Dec 2026 03:34:38 +0000
+Subject: [PATCH 3/6] B25P-21/23: require matching hostId and real Y-interval
+ overlap for joins
+
+---
+ .../same_floor_join_guard_v3.mjs              | 123 ++++++++++++++
+ .../same_floor_join_guard_v3.test.mjs         | 150 ++++++++++++++++++
+ 2 files changed, 273 insertions(+)
+ create mode 100644 tools/creative_corner_b33/same_floor_join_guard_v3.mjs
+ create mode 100644 tools/creative_corner_b33/same_floor_join_guard_v3.test.mjs
+
+diff --git a/tools/creative_corner_b33/same_floor_join_guard_v3.mjs b/tools/creative_corner_b33/same_floor_join_guard_v3.mjs
+new file mode 100644
+index 0000000..4f554a8
+--- /dev/null
++++ b/tools/creative_corner_b33/same_floor_join_guard_v3.mjs
+@@ -0,0 +1,123 @@
++// B25P-21/23 P0 (eee0a2b REVISE): Require matching hostId (unless explicit cross-host opt-in),
++// REAL Y-interval overlap between wall A and wall B (rejecting 0..1 vs 3..5 disjoint walls),
++// joinBaseY inside the overlap interval, and explicit heightPolicy for uneven tops.
++
++const VALID_POLICIES = new Set(['clamp_to_min_wall_top', 'allow_stepped_wall', 'preview']);
++
++function isFiniteNum(v) { return typeof v === 'number' && Number.isFinite(v); }
++function isNonEmptyStr(v) { return typeof v === 'string' && v.trim().length > 0; }
++
++function validateWall(w, label) {
++  const errs = [];
++  if (!w || typeof w !== 'object') return [`INVALID_WALL:${label}`];
++  if (!isNonEmptyStr(w.id)) errs.push(`MISSING_WALL_ID:${label}`);
++  if (!isNonEmptyStr(w.floorId)) errs.push(`MISSING_FLOOR_ID:${label}`);
++  if (!isNonEmptyStr(w.hostId)) errs.push(`MISSING_HOST_ID:${label}`);
++  if (!isNonEmptyStr(w.materialSource)) errs.push(`MISSING_MATERIAL_SOURCE:${label}`);
++  if (!isFiniteNum(w.baseY)) errs.push(`INVALID_BASE_Y:${label}`);
++  if (!isFiniteNum(w.height) || w.height <= 0) errs.push(`INVALID_HEIGHT:${label}`);
++  return errs;
++}
++
++export function evaluateSameFloorJoin(wallA, wallB, joinSpec = {}) {
++  const errors = [...validateWall(wallA, 'A'), ...validateWall(wallB, 'B')];
++  if (!joinSpec || typeof joinSpec !== 'object') {
++    return { ok: false, status: 'REJECTED', errors: ['INVALID_JOIN_SPEC'] };
++  }
++  const heightPolicy = joinSpec.heightPolicy ?? 'clamp_to_min_wall_top';
++  if (!VALID_POLICIES.has(heightPolicy)) errors.push(`INVALID_HEIGHT_POLICY:${String(heightPolicy)}`);
++  if (!isFiniteNum(joinSpec.joinBaseY)) errors.push('INVALID_JOIN_BASE_Y');
++  if (!isFiniteNum(joinSpec.joinHeight) || joinSpec.joinHeight <= 0) errors.push('INVALID_JOIN_HEIGHT');
++  if (errors.length > 0) return { ok: false, status: 'REJECTED', errors };
++
++  if (wallA.id === wallB.id) return { ok: false, status: 'REJECTED', errors: ['SELF_JOIN_NOT_ALLOWED'] };
++  if (wallA.floorId !== wallB.floorId) return { ok: false, status: 'REJECTED', errors: ['CROSS_FLOOR_JOIN_FORBIDDEN'] };
++  if (joinSpec.allowCrossHost !== true && wallA.hostId !== wallB.hostId) {
++    return { ok: false, status: 'REJECTED', errors: ['CROSS_HOST_JOIN_FORBIDDEN'] };
++  }
++  if (joinSpec.requireSameMaterial !== false && wallA.materialSource !== wallB.materialSource) {
++    return { ok: false, status: 'REJECTED', errors: ['MATERIAL_SOURCE_MISMATCH'] };
++  }
++
++  const topA = wallA.baseY + wallA.height;
++  const topB = wallB.baseY + wallB.height;
++  const overlapMin = Math.max(wallA.baseY, wallB.baseY);
++  const overlapMax = Math.min(topA, topB);
++  const eps = 1e-6;
++
++  // Real Y-interval overlap check (fixes disjoint 0..1 vs 3..5 bug)
++  if (overlapMax <= overlapMin + eps) {
++    return {
++      ok: false,
++      status: 'REJECTED',
++      errors: ['DISJOINT_Y_INTERVAL'],
++      overlapMin,
++      overlapMax,
++    };
++  }
++
++  const joinTopY = joinSpec.joinBaseY + joinSpec.joinHeight;
++  if (joinSpec.joinBaseY > overlapMax + eps || joinSpec.joinBaseY < overlapMin - eps) {
++    return {
++      ok: false,
++      status: 'REJECTED',
++      errors: ['JOIN_BASE_OUTSIDE_OVERLAP_INTERVAL'],
++      overlapMin,
++      overlapMax,
++    };
++  }
++
++  const maxWallTop = Math.max(topA, topB);
++  const exposedHeightM = Number(Math.max(0, joinTopY - overlapMax).toFixed(6));
++
++  if (heightPolicy === 'preview') {
++    return {
++      ok: true,
++      status: 'PREVIEW_ONLY',
++      committed: false,
++      overlapMin,
++      overlapMax,
++      exposedHeightM,
++      errors: [],
++    };
++  }
++
++  if (heightPolicy === 'clamp_to_min_wall_top') {
++    if (joinTopY > overlapMax + eps) {
++      return {
++        ok: false,
++        status: 'REJECTED',
++        errors: ['JOIN_EXCEEDS_MIN_WALL_TOP'],
++        allowedTopM: overlapMax,
++        exposedHeightM,
++      };
++    }
++    return {
++      ok: true,
++      status: 'ALLOWED_ATTACHED',
++      committed: true,
++      overlapMin,
++      overlapMax,
++      clampedTopY: joinTopY,
++      exposedHeightM: 0,
++      errors: [],
++    };
++  }
++
++  if (joinSpec.deliberateStepped !== true) {
++    return { ok: false, status: 'REJECTED', errors: ['STEPPED_WALL_OPT_IN_REQUIRED'] };
++  }
++  if (joinTopY > maxWallTop + eps) {
++    return { ok: false, status: 'REJECTED', errors: ['JOIN_EXCEEDS_MAX_WALL_TOP'], allowedTopM: maxWallTop };
++  }
++  return {
++    ok: true,
++    status: 'ALLOWED_STEPPED',
++    committed: true,
++    overlapMin,
++    overlapMax,
++    clampedTopY: joinTopY,
++    exposedHeightM,
++    errors: [],
++  };
++}
+diff --git a/tools/creative_corner_b33/same_floor_join_guard_v3.test.mjs b/tools/creative_corner_b33/same_floor_join_guard_v3.test.mjs
+new file mode 100644
+index 0000000..8c18761
+--- /dev/null
++++ b/tools/creative_corner_b33/same_floor_join_guard_v3.test.mjs
+@@ -0,0 +1,150 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import { evaluateSameFloorJoin } from './same_floor_join_guard_v3.mjs';
++
++function makeWall(id, baseY, height, overrides = {}) {
++  return {
++    id,
++    floorId: 'F1',
++    hostId: 'slab-1',
++    materialSource: 'stone-ashlar',
++    baseY,
++    height,
++    ...overrides,
++  };
++}
++
++// 8 Positive tests
++test('P1: allows equal-height same-host overlapping join', () => {
++  const res = evaluateSameFloorJoin(makeWall('A', 0, 2.4), makeWall('B', 0, 2.4), { joinBaseY: 0, joinHeight: 2.4 });
++  assert.equal(res.ok, true);
++  assert.equal(res.status, 'ALLOWED_ATTACHED');
++});
++
++test('P2: allows clamped 1.0m join on 1.0m/2.4m pair', () => {
++  const res = evaluateSameFloorJoin(makeWall('A', 0, 1.0), makeWall('B', 0, 2.4), { joinBaseY: 0, joinHeight: 1.0 });
++  assert.equal(res.ok, true);
++  assert.equal(res.clampedTopY, 1.0);
++});
++
++test('P3: allows stepped join with explicit opt-in', () => {
++  const res = evaluateSameFloorJoin(makeWall('A', 0, 1.0), makeWall('B', 0, 2.4), {
++    joinBaseY: 0, joinHeight: 2.4, heightPolicy: 'allow_stepped_wall', deliberateStepped: true,
++  });
++  assert.equal(res.ok, true);
++  assert.equal(res.status, 'ALLOWED_STEPPED');
++  assert.equal(res.exposedHeightM, 1.4);
++});
++
++test('P4: allows partial overlap [1.0, 2.4] join inside overlap', () => {
++  const res = evaluateSameFloorJoin(makeWall('A', 0, 2.4), makeWall('B', 1.0, 2.0), { joinBaseY: 1.0, joinHeight: 1.2 });
++  assert.equal(res.ok, true);
++  assert.equal(res.overlapMin, 1.0);
++  assert.equal(res.overlapMax, 2.4);
++});
++
++test('P5: preview mode does not commit', () => {
++  const res = evaluateSameFloorJoin(makeWall('A', 0, 1.0), makeWall('B', 0, 2.4), { joinBaseY: 0, joinHeight: 2.4, heightPolicy: 'preview' });
++  assert.equal(res.ok, true);
++  assert.equal(res.committed, false);
++});
++
++test('P6: allows cross-host only when allowCrossHost=true', () => {
++  const res = evaluateSameFloorJoin(
++    makeWall('A', 0, 2.4, { hostId: 'h1' }),
++    makeWall('B', 0, 2.4, { hostId: 'h2' }),
++    { joinBaseY: 0, joinHeight: 2.0, allowCrossHost: true },
++  );
++  assert.equal(res.ok, true);
++});
++
++test('P7: allows mismatched material only when requireSameMaterial=false', () => {
++  const res = evaluateSameFloorJoin(
++    makeWall('A', 0, 2.4, { materialSource: 'wood' }),
++    makeWall('B', 0, 2.4, { materialSource: 'tile' }),
++    { joinBaseY: 0, joinHeight: 2.0, requireSameMaterial: false },
++  );
++  assert.equal(res.ok, true);
++});
++
++test('P8: accepts elevated matching host wall pair', () => {
++  const res = evaluateSameFloorJoin(makeWall('A', 0.18, 2.4), makeWall('B', 0.18, 2.4), { joinBaseY: 0.18, joinHeight: 2.4 });
++  assert.equal(res.ok, true);
++});
++
++// 12 Negative tests
++test('N1: rejects different hostId on same floorId', () => {
++  const res = evaluateSameFloorJoin(
++    makeWall('A', 0, 2.4, { hostId: 'host-1' }),
++    makeWall('B', 0, 2.4, { hostId: 'host-2' }),
++    { joinBaseY: 0, joinHeight: 2.0 },
++  );
++  assert.equal(res.ok, false);
++  assert.ok(res.errors.includes('CROSS_HOST_JOIN_FORBIDDEN'));
++});
++
++test('N2: rejects disjoint Y-interval walls (0..1 and 3..5) on same floor', () => {
++  const res = evaluateSameFloorJoin(makeWall('A', 0, 1.0), makeWall('B', 3.0, 2.0), { joinBaseY: 3.0, joinHeight: 1.0 });
++  assert.equal(res.ok, false);
++  assert.ok(res.errors.includes('DISJOINT_Y_INTERVAL'));
++});
++
++test('N3: rejects joinBaseY above overlapMax (joinBaseY=3 > wallTop=1)', () => {
++  const res = evaluateSameFloorJoin(makeWall('A', 0, 1.0), makeWall('B', 0, 5.0), { joinBaseY: 3.0, joinHeight: 1.0 });
++  assert.equal(res.ok, false);
++  assert.ok(res.errors.includes('JOIN_BASE_OUTSIDE_OVERLAP_INTERVAL'));
++});
++
++test('N4: rejects joinBaseY below overlapMin', () => {
++  const res = evaluateSameFloorJoin(makeWall('A', 0, 3.0), makeWall('B', 1.0, 3.0), { joinBaseY: 0.2, joinHeight: 1.0 });
++  assert.equal(res.ok, false);
++  assert.ok(res.errors.includes('JOIN_BASE_OUTSIDE_OVERLAP_INTERVAL'));
++});
++
++test('N5: rejects 2.4m join exposed above 1.0m/2.4m pair in default clamp mode', () => {
++  const res = evaluateSameFloorJoin(makeWall('A', 0, 1.0), makeWall('B', 0, 2.4), { joinBaseY: 0, joinHeight: 2.4 });
++  assert.equal(res.ok, false);
++  assert.ok(res.errors.includes('JOIN_EXCEEDS_MIN_WALL_TOP'));
++});
++
++test('N6: rejects touching-only Y interval (0..1 and 1..2)', () => {
++  const res = evaluateSameFloorJoin(makeWall('A', 0, 1.0), makeWall('B', 1.0, 1.0), { joinBaseY: 1.0, joinHeight: 0.5 });
++  assert.equal(res.ok, false);
++  assert.ok(res.errors.includes('DISJOINT_Y_INTERVAL'));
++});
++
++test('N7: rejects allow_stepped_wall without deliberateStepped=true', () => {
++  const res = evaluateSameFloorJoin(makeWall('A', 0, 1.0), makeWall('B', 0, 2.4), { joinBaseY: 0, joinHeight: 2.4, heightPolicy: 'allow_stepped_wall' });
++  assert.equal(res.ok, false);
++  assert.ok(res.errors.includes('STEPPED_WALL_OPT_IN_REQUIRED'));
++});
++
++test('N8: rejects cross-floor join', () => {
++  const res = evaluateSameFloorJoin(makeWall('A', 0, 2.4, { floorId: 'F1' }), makeWall('B', 0, 2.4, { floorId: 'F2' }), { joinBaseY: 0, joinHeight: 1.0 });
++  assert.equal(res.ok, false);
++  assert.ok(res.errors.includes('CROSS_FLOOR_JOIN_FORBIDDEN'));
++});
++
++test('N9: rejects self join', () => {
++  const res = evaluateSameFloorJoin(makeWall('A', 0, 2.4), makeWall('A', 0, 2.4), { joinBaseY: 0, joinHeight: 1.0 });
++  assert.equal(res.ok, false);
++  assert.ok(res.errors.includes('SELF_JOIN_NOT_ALLOWED'));
++});
++
++test('N10: rejects material mismatch by default', () => {
++  const res = evaluateSameFloorJoin(makeWall('A', 0, 2.4, { materialSource: 'wood' }), makeWall('B', 0, 2.4, { materialSource: 'concrete' }), { joinBaseY: 0, joinHeight: 1.0 });
++  assert.equal(res.ok, false);
++  assert.ok(res.errors.includes('MATERIAL_SOURCE_MISMATCH'));
++});
++
++test('N11: rejects NaN joinBaseY', () => {
++  const res = evaluateSameFloorJoin(makeWall('A', 0, 2.4), makeWall('B', 0, 2.4), { joinBaseY: NaN, joinHeight: 1.0 });
++  assert.equal(res.ok, false);
++  assert.ok(res.errors.includes('INVALID_JOIN_BASE_Y'));
++});
++
++test('N12: rejects non-positive wall height', () => {
++  const res = evaluateSameFloorJoin(makeWall('A', 0, 0), makeWall('B', 0, 2.4), { joinBaseY: 0, joinHeight: 1.0 });
++  assert.equal(res.ok, false);
++  assert.ok(res.errors.includes('INVALID_HEIGHT:A'));
++});
+-- 
+2.39.5
+

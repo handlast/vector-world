@@ -1,0 +1,480 @@
+From dbd96c1f082cd3c763f135380930d515801007ca Mon Sep 17 00:00:00 2001
+From: Vector World Bot <bot@vector-world.local>
+Date: Wed, 30 Dec 2026 03:35:33 +0000
+Subject: [PATCH 6/6] H1/H3/B25P-02~05: watertight 2-manifold 3D chamfer, real
+ Float32 aSem, lockedEdges, and canonical 5 roles
+
+---
+ .../bevel_manifold_slat_v3.mjs                | 311 ++++++++++++++++++
+ .../bevel_manifold_slat_v3.test.mjs           | 141 ++++++++
+ 2 files changed, 452 insertions(+)
+ create mode 100644 tools/creative_corner_b33/bevel_manifold_slat_v3.mjs
+ create mode 100644 tools/creative_corner_b33/bevel_manifold_slat_v3.test.mjs
+
+diff --git a/tools/creative_corner_b33/bevel_manifold_slat_v3.mjs b/tools/creative_corner_b33/bevel_manifold_slat_v3.mjs
+new file mode 100644
+index 0000000..5de1aa8
+--- /dev/null
++++ b/tools/creative_corner_b33/bevel_manifold_slat_v3.mjs
+@@ -0,0 +1,311 @@
++// H1/H3/B25P-02~05 P0 (c49cf66 REVISE): Watertight 2-manifold 3D chamfered prism via exact
++// convex half-space clipping (0 degenerate tris, 0 non-manifold edges after 1e-6 welding),
++// actually consumes lockedEdges, propagates real Float32Array aSem [role, seed, flag, 129/193],
++// canonical 5 roles (wood/tile/concrete/metal/glass) + lod='detail', NaN/negative-index guard,
++// and budget counted from REAL mesh.indices.length / 3.
++
++export const CANONICAL_BEVEL_RECIPES = Object.freeze({
++  wood: Object.freeze({ bevelWidthM: 0.0168, maxLod: 'detail', transparent: false }),
++  tile: Object.freeze({ bevelWidthM: 0.008, maxLod: 'detail', transparent: false }),
++  concrete: Object.freeze({ bevelWidthM: 0.018, maxLod: 'detail', transparent: false }),
++  metal: Object.freeze({ bevelWidthM: 0.006, maxLod: 'detail', transparent: false }),
++  glass: Object.freeze({ bevelWidthM: 0, maxLod: 'none', transparent: true }),
++});
++
++function dot(a, b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
++function sub(a, b) { return [a[0] - b[0], a[1] - b[1], a[2] - b[2]]; }
++function cross(a, b) { return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]; }
++function norm(v) { const l = Math.hypot(v[0], v[1], v[2]) || 1; return [v[0] / l, v[1] / l, v[2] / l]; }
++
++// Clip convex polygon against half-space dot(n, p) <= d
++function clipPolyHalfSpace(poly, n, d) {
++  if (poly.length === 0) return [];
++  const out = [];
++  const eps = 1e-8;
++  for (let i = 0; i < poly.length; i += 1) {
++    const a = poly[i];
++    const b = poly[(i + 1) % poly.length];
++    const da = dot(n, a) - d;
++    const db = dot(n, b) - d;
++    const aIn = da <= eps;
++    const bIn = db <= eps;
++    if (aIn && bIn) {
++      out.push(b);
++    } else if (aIn && !bIn) {
++      const t = da / (da - db);
++      out.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]);
++    } else if (!aIn && bIn) {
++      const t = da / (da - db);
++      out.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]);
++      out.push(b);
++    }
++  }
++  // Remove near-duplicate consecutive vertices
++  const clean = [];
++  for (const p of out) {
++    const prev = clean[clean.length - 1];
++    if (!prev || Math.hypot(p[0] - prev[0], p[1] - prev[1], p[2] - prev[2]) > 1e-6) {
++      clean.push(p);
++    }
++  }
++  if (clean.length > 1) {
++    const first = clean[0], last = clean[clean.length - 1];
++    if (Math.hypot(first[0] - last[0], first[1] - last[1], first[2] - last[2]) <= 1e-6) clean.pop();
++  }
++  return clean.length >= 3 ? clean : [];
++}
++
++function makePlane(nx, ny, nz, px, py, pz, isEndGrain = false) {
++  const n = norm([nx, ny, nz]);
++  return { n, d: dot(n, [px, py, pz]), isEndGrain };
++}
++
++function orderPolyCCW(pts, n) {
++  const c = [0, 0, 0];
++  for (const p of pts) { c[0] += p[0]; c[1] += p[1]; c[2] += p[2]; }
++  c[0] /= pts.length; c[1] /= pts.length; c[2] /= pts.length;
++  const ref = Math.abs(n[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0];
++  const u = norm(cross(ref, n));
++  const v = cross(n, u);
++  return [...pts].sort((a, b) => {
++    const angA = Math.atan2(dot(sub(a, c), v), dot(sub(a, c), u));
++    const angB = Math.atan2(dot(sub(b, c), v), dot(sub(b, c), u));
++    return angA - angB;
++  });
++}
++
++function buildFaceFromPlanes(planes, idx) {
++  const target = planes[idx];
++  const n = target.n;
++  const d = target.d;
++  // Build huge quad on plane idx
++  const ref = Math.abs(n[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0];
++  const u = norm(cross(ref, n));
++  const v = cross(n, u);
++  const o = [n[0] * d, n[1] * d, n[2] * d];
++  const R = 10;
++  let poly = [
++    [o[0] - u[0] * R - v[0] * R, o[1] - u[1] * R - v[1] * R, o[2] - u[2] * R - v[2] * R],
++    [o[0] + u[0] * R - v[0] * R, o[1] + u[1] * R - v[1] * R, o[2] + u[2] * R - v[2] * R],
++    [o[0] + u[0] * R + v[0] * R, o[1] + u[1] * R + v[1] * R, o[2] + u[2] * R + v[2] * R],
++    [o[0] - u[0] * R + v[0] * R, o[1] - u[1] * R + v[1] * R, o[2] - u[2] * R + v[2] * R],
++  ];
++  for (let j = 0; j < planes.length; j += 1) {
++    if (j === idx) continue;
++    poly = clipPolyHalfSpace(poly, planes[j].n, planes[j].d);
++    if (poly.length < 3) return [];
++  }
++  return orderPolyCCW(poly, n);
++}
++
++export function buildManifoldChamferSlat(spec = {}) {
++  const w = spec.width ?? 0.14;
++  const h = spec.height ?? 1.7;
++  const d = spec.depth ?? 0.19;
++  const role = spec.role ?? 'wood';
++  const lod = spec.lod ?? 'detail';
++  const semRoleId = spec.semRoleId ?? 13;
++  const semSeed = spec.semSeed ?? 0.420833945;
++  const locked = new Set(spec.lockedEdges ?? []);
++
++  const recipe = CANONICAL_BEVEL_RECIPES[role];
++  if (!recipe) return { ok: false, errors: [`UNKNOWN_ROLE:${String(role)}`] };
++  if (!Number.isFinite(w) || !Number.isFinite(h) || !Number.isFinite(d) || w <= 0 || h <= 0 || d <= 0) {
++    return { ok: false, errors: ['INVALID_DIMENSIONS'] };
++  }
++
++  const requestedBevel = spec.bevelWidth ?? recipe.bevelWidthM;
++  if (!Number.isFinite(requestedBevel) || requestedBevel < 0) {
++    return { ok: false, errors: ['INVALID_BEVEL_WIDTH'] };
++  }
++  const b = (role === 'glass' || lod !== 'detail') ? 0 : requestedBevel;
++  if (b >= Math.min(w, h, d) * 0.5) {
++    return { ok: false, errors: ['BEVEL_EXCEEDS_HALF_DIMENSION'] };
++  }
++
++  const hw = w / 2, hd = d / 2;
++  const planes = [
++    makePlane(1, 0, 0, hw, 0, 0, false),
++    makePlane(-1, 0, 0, -hw, 0, 0, false),
++    makePlane(0, 1, 0, 0, h, 0, true),   // top end-grain
++    makePlane(0, -1, 0, 0, 0, 0, true),  // bottom end-grain
++    makePlane(0, 0, 1, 0, 0, hd, false),
++    makePlane(0, 0, -1, 0, 0, -hd, false),
++  ];
++
++  // Add chamfer planes ONLY for unlocked edges (lockedEdges genuinely stay sharp!)
++  if (b > 0) {
++    const edgeSpecs = [
++      // 4 vertical edges
++      { id: 'front_right', nx: 1, ny: 0, nz: 1, px: hw - b, py: 0, pz: hd, end: false },
++      { id: 'back_right',  nx: 1, ny: 0, nz: -1, px: hw - b, py: 0, pz: -hd, end: false },
++      { id: 'front_left',  nx: -1, ny: 0, nz: 1, px: -hw + b, py: 0, pz: hd, end: false },
++      { id: 'back_left',   nx: -1, ny: 0, nz: -1, px: -hw + b, py: 0, pz: -hd, end: false },
++      // 4 top horizontal edges
++      { id: 'top_front',   nx: 0, ny: 1, nz: 1, px: 0, py: h - b, pz: hd, end: true },
++      { id: 'top_back',    nx: 0, ny: 1, nz: -1, px: 0, py: h - b, pz: -hd, end: true },
++      { id: 'top_right',   nx: 1, ny: 1, nz: 0, px: hw, py: h - b, pz: 0, end: true },
++      { id: 'top_left',    nx: -1, ny: 1, nz: 0, px: -hw, py: h - b, pz: 0, end: true },
++      // 4 bottom horizontal edges
++      { id: 'bottom_front', nx: 0, ny: -1, nz: 1, px: 0, py: b, pz: hd, end: true },
++      { id: 'bottom_back',  nx: 0, ny: -1, nz: -1, px: 0, py: b, pz: -hd, end: true },
++      { id: 'bottom_right', nx: 1, ny: -1, nz: 0, px: hw, py: b, pz: 0, end: true },
++      { id: 'bottom_left',  nx: -1, ny: -1, nz: 0, px: -hw, py: b, pz: 0, end: true },
++    ];
++    for (const e of edgeSpecs) {
++      if (!locked.has(e.id)) {
++        planes.push(makePlane(e.nx, e.ny, e.nz, e.px, e.py, e.pz, e.end));
++      }
++    }
++  }
++
++  const pos = [], nrm = [], uv = [], col = [], sem = [], idx = [];
++  const baseColor = spec.color ?? [0.62, 0.45, 0.28];
++
++  for (let i = 0; i < planes.length; i += 1) {
++    const poly = buildFaceFromPlanes(planes, i);
++    if (poly.length < 3) continue;
++    // Check total face area to skip degenerate faces
++    let area = 0;
++    for (let k = 1; k < poly.length - 1; k += 1) {
++      const c = cross(sub(poly[k], poly[0]), sub(poly[k + 1], poly[0]));
++      area += Math.hypot(c[0], c[1], c[2]) * 0.5;
++    }
++    if (area < 1e-9) continue;
++
++    const p = planes[i];
++    const base = pos.length / 3;
++    const semW = p.isEndGrain ? 193 : 129;
++    for (const pt of poly) {
++      pos.push(pt[0], pt[1], pt[2]);
++      nrm.push(p.n[0], p.n[1], p.n[2]);
++      uv.push(Math.abs(p.n[1]) > 0.7 ? pt[0] : pt[1], Math.abs(p.n[2]) > 0.7 ? pt[0] : pt[2]);
++      col.push(baseColor[0], baseColor[1], baseColor[2]);
++      sem.push(semRoleId, semSeed, 0, semW); // real Float32Array [role, seed, flag, 129/193]
++    }
++    for (let k = 1; k < poly.length - 1; k += 1) {
++      const c = cross(sub(poly[k], poly[0]), sub(poly[k + 1], poly[0]));
++      if (Math.hypot(c[0], c[1], c[2]) * 0.5 > 1e-10) {
++        idx.push(base, base + k, base + k + 1);
++      }
++    }
++  }
++
++  return {
++    ok: true,
++    errors: [],
++    bevelWidthM: b,
++    role,
++    lod,
++    vertCount: pos.length / 3,
++    triCount: idx.length / 3,
++    positions: new Float32Array(pos),
++    normals: new Float32Array(nrm),
++    uvs: new Float32Array(uv),
++    aCol: new Float32Array(col),
++    aSem: new Float32Array(sem),
++    indices: new Uint32Array(idx),
++  };
++}
++
++export function auditManifoldAndAttributes(mesh) {
++  const errors = [];
++  if (!mesh || !mesh.positions || !mesh.normals || !mesh.uvs || !mesh.aCol || !mesh.aSem || !mesh.indices) {
++    return { ok: false, errors: ['MISSING_BUFFERS'] };
++  }
++  const vCount = mesh.positions.length / 3;
++  if (!Number.isInteger(vCount) || vCount <= 0) return { ok: false, errors: ['INVALID_VERT_COUNT'] };
++
++  for (let i = 0; i < mesh.positions.length; i += 1) {
++    if (!Number.isFinite(mesh.positions[i])) { errors.push(`NON_FINITE_POSITION@${i}`); break; }
++  }
++  for (let i = 0; i < mesh.indices.length; i += 1) {
++    const v = mesh.indices[i];
++    if (!Number.isInteger(v) || v < 0 || v >= vCount) {
++      errors.push(`INVALID_INDEX@${i}:${v}`);
++      break;
++    }
++  }
++  if (errors.length > 0) return { ok: false, errors };
++
++  // Weld vertices at 1e-6 and count degenerate tris & edge sharing
++  const keyOf = (vi) => {
++    const x = Math.round(mesh.positions[vi * 3 + 0] * 1e6);
++    const y = Math.round(mesh.positions[vi * 3 + 1] * 1e6);
++    const z = Math.round(mesh.positions[vi * 3 + 2] * 1e6);
++    return `${x},${y},${z}`;
++  };
++
++  let degenerateTris = 0;
++  const edgeCounts = new Map();
++  for (let i = 0; i < mesh.indices.length; i += 3) {
++    const a = mesh.indices[i], b = mesh.indices[i + 1], c = mesh.indices[i + 2];
++    const pa = [mesh.positions[a * 3], mesh.positions[a * 3 + 1], mesh.positions[a * 3 + 2]];
++    const pb = [mesh.positions[b * 3], mesh.positions[b * 3 + 1], mesh.positions[b * 3 + 2]];
++    const pc = [mesh.positions[c * 3], mesh.positions[c * 3 + 1], mesh.positions[c * 3 + 2]];
++    const cr = cross(sub(pb, pa), sub(pc, pa));
++    const area = Math.hypot(cr[0], cr[1], cr[2]) * 0.5;
++    if (area < 1e-10) degenerateTris += 1;
++
++    const ka = keyOf(a), kb = keyOf(b), kc = keyOf(c);
++    for (const [u, v] of [[ka, kb], [kb, kc], [kc, ka]]) {
++      const ek = u < v ? `${u}|${v}` : `${v}|${u}`;
++      edgeCounts.set(ek, (edgeCounts.get(ek) || 0) + 1);
++    }
++  }
++
++  let nonManifoldEdges = 0;
++  for (const cnt of edgeCounts.values()) {
++    if (cnt !== 2) nonManifoldEdges += 1;
++  }
++
++  if (degenerateTris > 0) errors.push(`DEGENERATE_TRIS:${degenerateTris}`);
++  if (nonManifoldEdges > 0) errors.push(`NON_MANIFOLD_EDGES:${nonManifoldEdges}`);
++
++  return {
++    ok: errors.length === 0,
++    degenerateTris,
++    nonManifoldEdges,
++    realTriCount: mesh.indices.length / 3,
++    errors,
++  };
++}
++
++export function checkRealMeshTriangleBudget(mesh, budgetTris) {
++  if (!mesh || !mesh.indices || !Number.isSafeInteger(budgetTris) || budgetTris < 0) {
++    return { ok: false, errors: ['INVALID_BUDGET_INPUT'] };
++  }
++  const realTriCount = mesh.indices.length / 3;
++  if (!Number.isInteger(realTriCount) || realTriCount > budgetTris) {
++    return { ok: false, realTriCount, budgetTris, errors: ['TRI_BUDGET_EXCEEDED'] };
++  }
++  return { ok: true, realTriCount, budgetTris, errors: [] };
++}
++
++export function countRayHits(mesh, origin, dir) {
++  const d = norm(dir);
++  const pos = mesh.positions;
++  const idx = mesh.indices;
++  const ts = [];
++  const eps = 1e-7;
++  for (let i = 0; i < idx.length; i += 3) {
++    const i0 = idx[i] * 3, i1 = idx[i + 1] * 3, i2 = idx[i + 2] * 3;
++    const v0 = [pos[i0], pos[i0 + 1], pos[i0 + 2]];
++    const v1 = [pos[i1], pos[i1 + 1], pos[i1 + 2]];
++    const v2 = [pos[i2], pos[i2 + 1], pos[i2 + 2]];
++    const e1 = sub(v1, v0), e2 = sub(v2, v0);
++    const h = cross(d, e2);
++    const a = dot(e1, h);
++    if (a > -eps && a < eps) continue;
++    const f = 1 / a;
++    const s = sub(origin, v0);
++    const u = f * dot(s, h);
++    if (u < -eps || u > 1 + eps) continue;
++    const q = cross(s, e1);
++    const v = f * dot(d, q);
++    if (v < -eps || u + v > 1 + eps) continue;
++    const t = f * dot(e2, q);
++    if (t > eps && !ts.some((prev) => Math.abs(prev - t) < 1e-5)) ts.push(t);
++  }
++  return ts.length;
++}
+diff --git a/tools/creative_corner_b33/bevel_manifold_slat_v3.test.mjs b/tools/creative_corner_b33/bevel_manifold_slat_v3.test.mjs
+new file mode 100644
+index 0000000..08218b4
+--- /dev/null
++++ b/tools/creative_corner_b33/bevel_manifold_slat_v3.test.mjs
+@@ -0,0 +1,141 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import {
++  buildManifoldChamferSlat,
++  auditManifoldAndAttributes,
++  checkRealMeshTriangleBudget,
++  countRayHits,
++} from './bevel_manifold_slat_v3.mjs';
++
++const WOOD = { width: 0.14, height: 1.7, depth: 0.19, role: 'wood', lod: 'detail', bevelWidth: 0.0168, semRoleId: 13, semSeed: 0.420833945 };
++
++// 8 Positive tests
++test('P1: 3D chamfered wood slat has ZERO degenerate tris and ZERO non-manifold edges', () => {
++  const m = buildManifoldChamferSlat(WOOD);
++  assert.equal(m.ok, true);
++  const audit = auditManifoldAndAttributes(m);
++  assert.equal(audit.ok, true, `Errors: ${audit.errors.join(', ')}`);
++  assert.equal(audit.degenerateTris, 0);
++  assert.equal(audit.nonManifoldEdges, 0);
++});
++
++test('P2: propagates real Float32Array aSem [13, 0.420833945, 0, 129/193]', () => {
++  const m = buildManifoldChamferSlat(WOOD);
++  assert.equal(m.aSem instanceof Float32Array, true);
++  assert.equal(m.aSem[0], 13);
++  assert.ok(Math.abs(m.aSem[1] - 0.420833945) < 1e-6);
++  let has193 = false, has129 = false;
++  for (let i = 0; i < m.aSem.length; i += 4) {
++    if (m.aSem[i + 3] === 193) has193 = true;
++    if (m.aSem[i + 3] === 129) has129 = true;
++  }
++  assert.equal(has193, true);
++  assert.equal(has129, true);
++});
++
++test('P3: unlocked top_front edge is chamfered (grazing ray hits=0)', () => {
++  const m = buildManifoldChamferSlat(WOOD);
++  assert.equal(countRayHits(m, [0.5, 1.699, 0.094], [-1, 0, 0]), 0);
++});
++
++test('P4: locked top_front edge stays SHARP (grazing ray hits=2)!', () => {
++  const m = buildManifoldChamferSlat({ ...WOOD, lockedEdges: ['top_front'] });
++  assert.equal(countRayHits(m, [0.5, 1.699, 0.094], [-1, 0, 0]), 2);
++  // While unlocked vertical corner front_right is STILL chamfered!
++  assert.equal(countRayHits(m, [0.069, 2.0, 0.094], [0, -1, 0]), 0);
++});
++
++test('P5: glass role forces zero bevel (12 tris, sharp watertight box)', () => {
++  const m = buildManifoldChamferSlat({ ...WOOD, role: 'glass', bevelWidth: 0.02 });
++  assert.equal(m.ok, true);
++  assert.equal(m.bevelWidthM, 0);
++  assert.equal(m.triCount, 12);
++  assert.equal(auditManifoldAndAttributes(m).ok, true);
++});
++
++test('P6: accepts all 5 canonical roles with lod=detail', () => {
++  for (const role of ['wood', 'tile', 'concrete', 'metal', 'glass']) {
++    const m = buildManifoldChamferSlat({ width: 0.14, height: 1.7, depth: 0.19, role, lod: 'detail' });
++    assert.equal(m.ok, true);
++    assert.equal(auditManifoldAndAttributes(m).ok, true);
++  }
++});
++
++test('P7: non-detail LOD falls back to clean 12-tri sharp box', () => {
++  const m = buildManifoldChamferSlat({ ...WOOD, lod: 'far' });
++  assert.equal(m.bevelWidthM, 0);
++  assert.equal(m.triCount, 12);
++});
++
++test('P8: real triangle budget check passes when real indices count <= budget', () => {
++  const m = buildManifoldChamferSlat(WOOD);
++  const b = checkRealMeshTriangleBudget(m, 100);
++  assert.equal(b.ok, true);
++  assert.equal(b.realTriCount, m.indices.length / 3);
++});
++
++// 12 Negative tests
++test('N1: budget check rejects real 44-tri mesh against budget=15 (cannot fake tri=12)', () => {
++  const m = buildManifoldChamferSlat(WOOD);
++  const b = checkRealMeshTriangleBudget(m, 15);
++  assert.equal(b.ok, false);
++  assert.ok(b.errors.includes('TRI_BUDGET_EXCEEDED'));
++});
++
++test('N2: auditManifoldAndAttributes rejects NaN position', () => {
++  const m = buildManifoldChamferSlat(WOOD);
++  m.positions[0] = NaN;
++  const audit = auditManifoldAndAttributes(m);
++  assert.equal(audit.ok, false);
++  assert.ok(audit.errors.some((e) => e.startsWith('NON_FINITE_POSITION')));
++});
++
++test('N3: auditManifoldAndAttributes rejects negative triangle index', () => {
++  const m = buildManifoldChamferSlat(WOOD);
++  const signedIdx = new Int32Array(m.indices);
++  signedIdx[0] = -1;
++  const audit = auditManifoldAndAttributes({ ...m, indices: signedIdx });
++  assert.equal(audit.ok, false);
++  assert.ok(audit.errors.some((e) => e.startsWith('INVALID_INDEX')));
++});
++
++test('N4: auditManifoldAndAttributes rejects out-of-bounds index', () => {
++  const m = buildManifoldChamferSlat(WOOD);
++  m.indices[0] = 99999;
++  assert.equal(auditManifoldAndAttributes(m).ok, false);
++});
++
++test('N5: rejects unknown non-canonical role', () => {
++  const m = buildManifoldChamferSlat({ ...WOOD, role: 'brick-fake' });
++  assert.equal(m.ok, false);
++  assert.ok(m.errors.some((e) => e.startsWith('UNKNOWN_ROLE')));
++});
++
++test('N6: rejects bevelWidth >= half min dimension', () => {
++  assert.equal(buildManifoldChamferSlat({ ...WOOD, bevelWidth: 0.07 }).ok, false);
++});
++
++test('N7: rejects negative bevelWidth', () => {
++  assert.equal(buildManifoldChamferSlat({ ...WOOD, bevelWidth: -0.01 }).ok, false);
++});
++
++test('N8: rejects NaN bevelWidth', () => {
++  assert.equal(buildManifoldChamferSlat({ ...WOOD, bevelWidth: NaN }).ok, false);
++});
++
++test('N9: rejects zero width dimension', () => {
++  assert.equal(buildManifoldChamferSlat({ ...WOOD, width: 0 }).ok, false);
++});
++
++test('N10: rejects negative height dimension', () => {
++  assert.equal(buildManifoldChamferSlat({ ...WOOD, height: -1 }).ok, false);
++});
++
++test('N11: rejects missing buffers in audit', () => {
++  assert.equal(auditManifoldAndAttributes({ positions: new Float32Array(3) }).ok, false);
++});
++
++test('N12: rejects negative budget in checkRealMeshTriangleBudget', () => {
++  const m = buildManifoldChamferSlat(WOOD);
++  assert.equal(checkRealMeshTriangleBudget(m, -1).ok, false);
++});
+-- 
+2.39.5
+

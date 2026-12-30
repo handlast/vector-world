@@ -1,0 +1,72 @@
+VECTOR WORLD - BATCH 33 VERIFICATION REPORT (P0/P1/P2 REVISE)
+Generated: 2026-12-29T19:36-08:00 (PT)
+
+1. SCOPE & SOURCE ANCHORS
+- handlast/agent-briefs main: c49cf66d31327d4a8f67b0c49c3c678cb5f2ef4c
+  - eee0a2b: Batch 31 real-fixture revision tasks (H14/H15, H4, B25P-21/23, B25P-24/H9, B25P-28/16)
+  - c49cf66: Batch 32 watertight 2-manifold 3D chamfer revision task (H1-H3, B25P-02/05)
+- handlast/vector-world main (untouched): c24d267347167d932f0bc8b84139ff7ddfd53852
+- handlast/vector-world archive/verified-tools: b9fd125fc4a39f949ca88abc2ae95be01e99ce29
+- B31 fixture URL: https://github.com/handlast/vector-world/blob/e186b6acab91fa554944fbc7c4e47fd52ea2ccd3/reviewed-receipts/helium-20261230-1053-b31/actual-record-fixture.json
+- B31 review URL: https://github.com/handlast/vector-world/blob/e186b6acab91fa554944fbc7c4e47fd52ea2ccd3/reviewed-receipts/helium-20261230-1053-b31/INDEPENDENT.md
+- B32 review URL: https://github.com/handlast/vector-world/blob/b9fd125fc4a39f949ca88abc2ae95be01e99ce29/reviewed-receipts/helium-20261230-1117-b32/INDEPENDENT.md
+- Excluded/paused tasks untouched: VW-088, VW-100-103, VW-039, VW-017/031/032/037/053/059
+- Zero git push, zero edits to main / app.mjs / index.html.
+- Additive standalone modules only under tools/creative_corner_b33/.
+
+2. GIT BASE, TARGET & REPLAY ROUNDTRIP
+- BASE_COMMIT: c24d267347167d932f0bc8b84139ff7ddfd53852
+- BASE_TREE:   031f1e56c44b5c59385326641c1f3e8a7841e388
+- TARGET_COMMIT: dbd96c1f082cd3c763f135380930d515801007ca
+- TARGET_TREE:   42fcf9df2b665f5e62375619f5d0f2d43924568c
+- REPLAY_TREE:   42fcf9df2b665f5e62375619f5d0f2d43924568c (TREE_MATCH=OK)
+- REVERSE_TREE:  031f1e56c44b5c59385326641c1f3e8a7841e388 (ROUNDTRIP_INDEX_MATCH=OK)
+
+3. TEST VERIFICATION GATE (TIMINGS IN MS)
+- Runner: Node v18.20.4 (node --no-warnings --test)
+- Result: 120/120 PASS (0 fail, 0 skipped, 0 cancelled)
+- Per-patch coverage: 6 modules x (8 positive + 12 negative tests) = 120 tests
+- Suite duration_ms: 1445.852894 ms
+- Wall ELAPSED_MS:   1614.194 ms
+
+4. STANDALONE PATCH MANIFEST (6 PATCHES, 86093 BYTES TOTAL)
+1. 0001-H14-H15-align-persistence-schema-to-real-6362b1f-act.patch
+   Size:   21223 bytes
+   SHA256: a8bc3f37b188e0a7b5d381544cb39824e41660f388dd30989c58bdf20109a21c
+   Scope:  tools/creative_corner_b33/actual-record-fixture.json, scene_persistence_v3.mjs, scene_persistence_v3.test.mjs
+   Tests:  8 pos + 12 neg (20/20 PASS)
+
+2. 0002-H4-reject-unused-shadow-decls-and-require-real-pixel.patch
+   Size:   12498 bytes
+   SHA256: 0615ebb269d79213e2df681aeb530495a1b8a61f03fe9df78385a0c5cf43e288
+   Scope:  tools/creative_corner_b33/shadow_receiver_audit_v3.mjs, shadow_receiver_audit_v3.test.mjs
+   Tests:  8 pos + 12 neg (20/20 PASS)
+
+3. 0003-B25P-21-23-require-matching-hostId-and-real-Y-interv.patch
+   Size:   12125 bytes
+   SHA256: 4513526e04e0b70f9c67959b02a144903bc943dbcd0f1587ed47f74d639e6c72
+   Scope:  tools/creative_corner_b33/same_floor_join_guard_v3.mjs, same_floor_join_guard_v3.test.mjs
+   Tests:  8 pos + 12 neg (20/20 PASS)
+
+4. 0004-B25P-24-H9-deep-freeze-snapshots-guard-preValidate-m.patch
+   Size:   12454 bytes
+   SHA256: dd2c3ca53d1b7718487ab94c19c9a1fbced475ee6f8b773d3aea7ea2aa9bbf9a
+   Scope:  tools/creative_corner_b33/atomic_join_transaction_v3.mjs, atomic_join_transaction_v3.test.mjs
+   Tests:  8 pos + 12 neg (20/20 PASS)
+
+5. 0005-B25P-28-16-reject-empty-self-pairs-and-enforce-hard-.patch
+   Size:   8433 bytes
+   SHA256: a7e7d23974ad8bf93efd5d28140ac420d66b6fa37d3efdf170fe95cfc5427619
+   Scope:  tools/creative_corner_b33/budget_and_safe_grid_v3.mjs, budget_and_safe_grid_v3.test.mjs
+   Tests:  8 pos + 12 neg (20/20 PASS)
+
+6. 0006-H1-H3-B25P-02-05-watertight-2-manifold-3D-chamfer-re.patch
+   Size:   19360 bytes
+   SHA256: b10c6ee87b6a01f0d45fc2426bfebd862e3c67476cb36ce5ec629e1d197114a0
+   Scope:  tools/creative_corner_b33/bevel_manifold_slat_v3.mjs, bevel_manifold_slat_v3.test.mjs
+   Notes:  Replaces octRing with exact Sutherland-Hodgman convex half-space clipping (0 degenerate tris, 0 non-manifold edges, real Float32Array aSem, genuinely consumes lockedEdges, canonical 5 roles + lod='detail', NaN/neg-index guard, real indices.length / 3 budget)
+   Tests:  8 pos + 12 neg (20/20 PASS)
+
+5. HONEST WAIT_INPUT & OUT-OF-SCOPE BOUNDARIES
+- All 6 modules live under tools/creative_corner_b33/ and are NOT yet wired into live app.mjs / bakeCreativeParts / ManualPartTransactionPort UI on candidate 6362b1f.
+- Live WebGL2/GPU rendering frames, dynamic shadow captures, hardware GPU checks, and human visual playtesting remain WAIT_INPUT.

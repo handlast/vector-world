@@ -1,0 +1,307 @@
+From 501d2de864cd4df4634d53cdaae08c5fe9f79896 Mon Sep 17 00:00:00 2001
+From: Vector World Bot <bot@vector-world.local>
+Date: Wed, 30 Dec 2026 03:34:38 +0000
+Subject: [PATCH 2/6] H4: reject unused shadow decls and require real pixel
+ buffers for VERIFIED
+
+---
+ .../shadow_receiver_audit_v3.mjs              | 111 ++++++++++++
+ .../shadow_receiver_audit_v3.test.mjs         | 168 ++++++++++++++++++
+ 2 files changed, 279 insertions(+)
+ create mode 100644 tools/creative_corner_b33/shadow_receiver_audit_v3.mjs
+ create mode 100644 tools/creative_corner_b33/shadow_receiver_audit_v3.test.mjs
+
+diff --git a/tools/creative_corner_b33/shadow_receiver_audit_v3.mjs b/tools/creative_corner_b33/shadow_receiver_audit_v3.mjs
+new file mode 100644
+index 0000000..2530c33
+--- /dev/null
++++ b/tools/creative_corner_b33/shadow_receiver_audit_v3.mjs
+@@ -0,0 +1,111 @@
++// H4 P0 (eee0a2b REVISE): Never accept frozen fake 64-hex digest strings + manual flags.
++// Strips comments & nested #if 0 blocks; rejects declarations unused inside main();
++// VERIFIED requires actual Uint8Array pixel buffers (A1/B/A2) + occlusionMask from which
++// SHA-256 digests and non-occluded delta are recomputed directly.
++
++import { createHash } from 'node:crypto';
++
++export function stripDeadShaderCode(source) {
++  if (typeof source !== 'string') return '';
++  let out = source.replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/\/\/[^\r\n]*/g, '');
++  const lines = out.split(/\r?\n/);
++  const result = [];
++  const stack = [];
++  for (const line of lines) {
++    const t = line.trim();
++    const active = stack.every((s) => s.active);
++    if (/^#\s*if\s+0\b/.test(t)) { stack.push({ active: false, seenElse: false, wasIf0: true }); continue; }
++    if (/^#\s*if(def|ndef)?\b/.test(t)) { stack.push({ active, seenElse: false, wasIf0: false }); result.push(active ? line : ''); continue; }
++    if (/^#\s*else\b/.test(t)) {
++      if (stack.length > 0) {
++        const top = stack[stack.length - 1];
++        if (!top.seenElse) {
++          top.seenElse = true;
++          top.active = stack.slice(0, -1).every((s) => s.active) && top.wasIf0;
++        }
++      }
++      continue;
++    }
++    if (/^#\s*endif\b/.test(t)) { if (stack.length > 0) stack.pop(); continue; }
++    if (active) result.push(line);
++  }
++  return result.join('\n');
++}
++
++function sha256Bytes(u8) {
++  return createHash('sha256').update(u8).digest('hex');
++}
++
++function extractMainBody(src) {
++  const m = src.match(/void\s+main\s*\(\s*\)\s*\{([\s\S]*)\}/);
++  return m ? m[1] : '';
++}
++
++export function auditShadowReceiver(shaderSource, captureBundle = null) {
++  const cleaned = stripDeadShaderCode(shaderSource);
++  const mainBody = extractMainBody(cleaned);
++  const hasDecl = /\b(uShadowMap|shadowMap|receiveShadow|sampleShadow)\b/.test(cleaned);
++  const usedInMain = /\b(texture2D|texture|sampleShadow)\s*\([^)]*(uShadowMap|shadowMap)/.test(mainBody)
++    || /\breceiveShadow\b/.test(mainBody);
++
++  if (!hasDecl) {
++    return { status: 'NOT_CANDIDATE', errors: ['NO_SHADOW_TOKEN'] };
++  }
++  if (!usedInMain) {
++    return { status: 'NOT_CANDIDATE', errors: ['SHADOW_DECLARED_BUT_UNUSED_IN_MAIN'] };
++  }
++
++  // Without actual pixel buffers, NEVER return VERIFIED — even if fake digest strings are passed.
++  if (!captureBundle || typeof captureBundle !== 'object') {
++    return { status: 'CANDIDATE', errors: ['WAIT_RENDER_EVIDENCE'] };
++  }
++
++  const { pixelsA1, pixelsB, pixelsA2, occlusionMask, blockerMovedPx, nearFarChecked, negativeControlPassed } = captureBundle;
++  if (!(pixelsA1 instanceof Uint8Array) || !(pixelsB instanceof Uint8Array) || !(pixelsA2 instanceof Uint8Array)) {
++    return { status: 'WAIT_RENDER_EVIDENCE', errors: ['MISSING_REAL_FRAME_PIXEL_BUFFERS'] };
++  }
++  if (pixelsA1.length === 0 || pixelsA1.length !== pixelsB.length || pixelsA1.length !== pixelsA2.length) {
++    return { status: 'WAIT_RENDER_EVIDENCE', errors: ['INVALID_FRAME_BUFFER_LENGTH'] };
++  }
++  if (!(occlusionMask instanceof Uint8Array) || occlusionMask.length !== pixelsA1.length) {
++    return { status: 'WAIT_RENDER_EVIDENCE', errors: ['MISSING_OCCLUSION_MASK'] };
++  }
++
++  // Recompute digests directly from raw pixel buffers
++  const digestA1 = sha256Bytes(pixelsA1);
++  const digestB = sha256Bytes(pixelsB);
++  const digestA2 = sha256Bytes(pixelsA2);
++
++  const errors = [];
++  if (digestA1 !== digestA2) errors.push('ABA_MISMATCH_A1_NE_A2');
++  if (digestA1 === digestB) errors.push('NO_VISIBLE_SHADOW_CHANGE_A1_EQ_B');
++
++  let nonOccludedDiffCount = 0;
++  let occludedDiffCount = 0;
++  for (let i = 0; i < pixelsA1.length; i += 1) {
++    const diff = pixelsA1[i] !== pixelsB[i];
++    if (occlusionMask[i] === 0 && diff) nonOccludedDiffCount += 1;
++    if (occlusionMask[i] !== 0 && diff) occludedDiffCount += 1;
++  }
++  if (nonOccludedDiffCount > 0) errors.push('NON_OCCLUDED_DELTA_NONZERO');
++  if (occludedDiffCount === 0) errors.push('NO_OCCLUDED_SHADOW_DELTA');
++  if (typeof blockerMovedPx !== 'number' || !Number.isFinite(blockerMovedPx) || blockerMovedPx <= 0) {
++    errors.push('BLOCKER_NOT_MOVED');
++  }
++  if (nearFarChecked !== true) errors.push('NEAR_FAR_UNCHECKED');
++  if (negativeControlPassed !== true) errors.push('NEGATIVE_CONTROL_FAILED');
++
++  if (errors.length > 0) {
++    return { status: 'WAIT_RENDER_EVIDENCE', errors, digestA1, digestB, digestA2 };
++  }
++
++  return {
++    status: 'VERIFIED',
++    errors: [],
++    digestA1,
++    digestB,
++    digestA2,
++    occludedDiffCount,
++    nonOccludedDiffCount,
++  };
++}
+diff --git a/tools/creative_corner_b33/shadow_receiver_audit_v3.test.mjs b/tools/creative_corner_b33/shadow_receiver_audit_v3.test.mjs
+new file mode 100644
+index 0000000..5176c84
+--- /dev/null
++++ b/tools/creative_corner_b33/shadow_receiver_audit_v3.test.mjs
+@@ -0,0 +1,168 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import { stripDeadShaderCode, auditShadowReceiver } from './shadow_receiver_audit_v3.mjs';
++
++const REAL_SHADER = `
++uniform sampler2D uShadowMap;
++varying vec2 vUv;
++void main() {
++  float sh = texture2D(uShadowMap, vUv).r;
++  gl_FragColor = vec4(vec3(sh), 1.0);
++}
++`;
++
++function makeRealBundle(overrides = {}) {
++  const pixelsA1 = new Uint8Array([100, 100, 100, 255, 200, 200, 200, 255]);
++  const pixelsB  = new Uint8Array([100, 100, 100, 255,  80,  80,  80, 255]);
++  const pixelsA2 = new Uint8Array([100, 100, 100, 255, 200, 200, 200, 255]);
++  const occlusionMask = new Uint8Array([0, 0, 0, 0, 1, 1, 1, 1]);
++  return {
++    pixelsA1,
++    pixelsB,
++    pixelsA2,
++    occlusionMask,
++    blockerMovedPx: 16,
++    nearFarChecked: true,
++    negativeControlPassed: true,
++    ...overrides,
++  };
++}
++
++// 8 Positive tests
++test('P1: real shader without capture returns CANDIDATE', () => {
++  const res = auditShadowReceiver(REAL_SHADER);
++  assert.equal(res.status, 'CANDIDATE');
++});
++
++test('P2: real shader with recomputed pixel buffers A1/B/A2 + mask returns VERIFIED', () => {
++  const res = auditShadowReceiver(REAL_SHADER, makeRealBundle());
++  assert.equal(res.status, 'VERIFIED');
++  assert.equal(res.digestA1, res.digestA2);
++  assert.notEqual(res.digestA1, res.digestB);
++  assert.equal(res.nonOccludedDiffCount, 0);
++  assert.equal(res.occludedDiffCount, 3);
++});
++
++test('P3: strips line and block comments cleanly', () => {
++  const out = stripDeadShaderCode('// uShadowMap\n/* receiveShadow */ float a = 1.0;');
++  assert.ok(!out.includes('uShadowMap'));
++  assert.ok(!out.includes('receiveShadow'));
++});
++
++test('P4: strips nested #if 0 block cleanly', () => {
++  const out = stripDeadShaderCode('#if 0\n#ifdef X\nuniform sampler2D uShadowMap;\n#endif\n#endif\nvoid main(){}');
++  assert.ok(!out.includes('uShadowMap'));
++});
++
++test('P5: keeps #else branch after #if 0', () => {
++  const src = '#if 0\nfloat d=0.0;\n#else\n' + REAL_SHADER + '\n#endif';
++  assert.equal(auditShadowReceiver(src).status, 'CANDIDATE');
++});
++
++test('P6: accepts WebGL2 texture() sampling uShadowMap in main', () => {
++  const src = 'uniform sampler2D uShadowMap; void main(){ vec4 s = texture(uShadowMap, vec2(0.5)); }';
++  assert.equal(auditShadowReceiver(src).status, 'CANDIDATE');
++});
++
++test('P7: recomputes real SHA-256 hex digest of length 64', () => {
++  const res = auditShadowReceiver(REAL_SHADER, makeRealBundle());
++  assert.equal(res.digestA1.length, 64);
++});
++
++test('P8: accepts larger frame buffer with isolated masked shadow delta', () => {
++  const a1 = new Uint8Array(64).fill(200);
++  const b = new Uint8Array(64).fill(200);
++  const mask = new Uint8Array(64).fill(0);
++  for (let i = 16; i < 24; i += 1) { b[i] = 90; mask[i] = 1; }
++  const res = auditShadowReceiver(REAL_SHADER, makeRealBundle({ pixelsA1: a1, pixelsB: b, pixelsA2: new Uint8Array(a1), occlusionMask: mask }));
++  assert.equal(res.status, 'VERIFIED');
++});
++
++// 12 Negative tests
++test('N1: rejects flat shader declaring uShadowMap without sampling in main()', () => {
++  const flat = 'uniform sampler2D uShadowMap; void main() { gl_FragColor = vec4(1.0); }';
++  const res = auditShadowReceiver(flat, makeRealBundle());
++  assert.equal(res.status, 'NOT_CANDIDATE');
++  assert.ok(res.errors.includes('SHADOW_DECLARED_BUT_UNUSED_IN_MAIN'));
++});
++
++test('N2: rejects frozen fake 64-hex digest strings without real pixel buffers', () => {
++  const fake = Object.freeze({
++    frameDigestA1: 'a'.repeat(64),
++    frameDigestB: 'b'.repeat(64),
++    frameDigestA2: 'a'.repeat(64),
++    blockerMovedPx: 12,
++    nonOccludedDeltaZero: true,
++    nearFarChecked: true,
++    negativeControlPassed: true,
++  });
++  const res = auditShadowReceiver(REAL_SHADER, fake);
++  assert.equal(res.status, 'WAIT_RENDER_EVIDENCE');
++  assert.ok(res.errors.includes('MISSING_REAL_FRAME_PIXEL_BUFFERS'));
++});
++
++test('N3: rejects A1 !== A2 pixel mismatch', () => {
++  const b = makeRealBundle();
++  b.pixelsA2[0] = 99;
++  const res = auditShadowReceiver(REAL_SHADER, b);
++  assert.equal(res.status, 'WAIT_RENDER_EVIDENCE');
++  assert.ok(res.errors.includes('ABA_MISMATCH_A1_NE_A2'));
++});
++
++test('N4: rejects A1 === B (no visible shadow delta)', () => {
++  const b = makeRealBundle();
++  b.pixelsB = new Uint8Array(b.pixelsA1);
++  const res = auditShadowReceiver(REAL_SHADER, b);
++  assert.equal(res.status, 'WAIT_RENDER_EVIDENCE');
++  assert.ok(res.errors.includes('NO_VISIBLE_SHADOW_CHANGE_A1_EQ_B'));
++});
++
++test('N5: rejects non-occluded pixel leaking delta', () => {
++  const b = makeRealBundle();
++  b.pixelsB[0] = 55; // mask[0] === 0
++  const res = auditShadowReceiver(REAL_SHADER, b);
++  assert.equal(res.status, 'WAIT_RENDER_EVIDENCE');
++  assert.ok(res.errors.includes('NON_OCCLUDED_DELTA_NONZERO'));
++});
++
++test('N6: rejects zero delta inside occlusionMask', () => {
++  const b = makeRealBundle({ occlusionMask: new Uint8Array([1, 1, 1, 1, 0, 0, 0, 0]) });
++  const res = auditShadowReceiver(REAL_SHADER, b);
++  assert.equal(res.status, 'WAIT_RENDER_EVIDENCE');
++  assert.ok(res.errors.includes('NON_OCCLUDED_DELTA_NONZERO'));
++});
++
++test('N7: rejects missing occlusionMask', () => {
++  const res = auditShadowReceiver(REAL_SHADER, makeRealBundle({ occlusionMask: null }));
++  assert.equal(res.status, 'WAIT_RENDER_EVIDENCE');
++  assert.ok(res.errors.includes('MISSING_OCCLUSION_MASK'));
++});
++
++test('N8: rejects mismatched buffer length', () => {
++  const res = auditShadowReceiver(REAL_SHADER, makeRealBundle({ pixelsB: new Uint8Array([1, 2]) }));
++  assert.equal(res.status, 'WAIT_RENDER_EVIDENCE');
++  assert.ok(res.errors.includes('INVALID_FRAME_BUFFER_LENGTH'));
++});
++
++test('N9: rejects blockerMovedPx <= 0', () => {
++  const res = auditShadowReceiver(REAL_SHADER, makeRealBundle({ blockerMovedPx: 0 }));
++  assert.equal(res.status, 'WAIT_RENDER_EVIDENCE');
++  assert.ok(res.errors.includes('BLOCKER_NOT_MOVED'));
++});
++
++test('N10: rejects nearFarChecked=false', () => {
++  const res = auditShadowReceiver(REAL_SHADER, makeRealBundle({ nearFarChecked: false }));
++  assert.equal(res.status, 'WAIT_RENDER_EVIDENCE');
++  assert.ok(res.errors.includes('NEAR_FAR_UNCHECKED'));
++});
++
++test('N11: rejects negativeControlPassed=false', () => {
++  const res = auditShadowReceiver(REAL_SHADER, makeRealBundle({ negativeControlPassed: false }));
++  assert.equal(res.status, 'WAIT_RENDER_EVIDENCE');
++  assert.ok(res.errors.includes('NEGATIVE_CONTROL_FAILED'));
++});
++
++test('N12: ignores #if 0 shadow token', () => {
++  const res = auditShadowReceiver('#if 0\n' + REAL_SHADER + '\n#endif');
++  assert.equal(res.status, 'NOT_CANDIDATE');
++});
+-- 
+2.39.5
+
