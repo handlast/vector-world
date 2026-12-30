@@ -1,0 +1,59 @@
+VW-613 / VW-680 / H13-CP-R2 (Stable Edge IDs, Density-Independent Arcs & Schema Alignment)
+Generated: 2026-12-30 (isolated local workspace; zero git push, zero main/branch changes)
+Closes every REVISE item in: helium-20261230-2223-h13-cp-proto/INDEPENDENT.md
+Aligned P0 Prerequisite: 22:54 Helium 10-slice order row 1 (I01/02 H13/FPSP06)
+
+Remote Anchors (Read-Only Scan):
+- handlast/agent-briefs main: 5238d37eb4a76ad5996f018549904eb8f0e4dedf
+- handlast/vector-world main (untouched): c24d267347167d932f0bc8b84139ff7ddfd53852
+- handlast/vector-world archive/verified-tools: 7ad2d45a49b756d2f9fcb66790c9c81917137ccb
+- Latest playable control-point A/B trial (untouched): dbf3d3521d802af47274b6c674efe3551aa4482f
+
+Replay Base & Tree Verification (Exact Match to H13-CP-PROTO Receipt):
+- Base commit: 6c2376ce794c165a6546ab48cc5dee38f0f0a861
+- BASE_TREE: 3b3ef80be0b509f79c951701e071d871f2218d87 (matches helium-20261230-2223-h13-cp-proto/INDEPENDENT.md)
+- HEAD_TREE: adf7c1ef86e58dd39720ee748856deb5de70b6a1
+- REPLAY_TREE (git am): adf7c1ef86e58dd39720ee748856deb5de70b6a1 -> TREE_MATCH=OK
+- REV_TREE (git apply -R --index): 3b3ef80be0b509f79c951701e071d871f2218d87 -> ROUNDTRIP_INDEX_MATCH=OK
+
+Patches (4 standalone .patch files):
+1. 0001-feat-control_point_wall-stable-edge-IDs-real-schema-.patch (15812 B)
+   SHA256: 9b0c0658f766569c4e3ef032cde7ad6d80b3b50458340363f47c04f8b54187d0
+2. 0002-test-control_point_wall-align-CP-suite-with-real-rol.patch (3185 B)
+   SHA256: 782a112f6582033a6f30baffd1894e91b244c354ea298a136d1914a170777bbf
+3. 0003-test-control_point_wall-add-R2-suite-stable-edge-IDs.patch (9337 B)
+   SHA256: 6e233fd588f6051df9c57a2bab6e9ca25fa5e81d95e44064b91dc0aa69036c24
+4. 0004-fix-control_point_wall-tighten-backtrack-cosine-thre.patch (1010 B)
+   SHA256: 272fcb168b12ff3cc6911f91b9fc9a8192870931e36cd462df5544d12831cc2d
+
+What Was Fixed:
+1. Stable edge & point identities:
+   - Monotonic pointIds & edgeIds inside control_point_wall state.
+   - insertControlPoint splits ONLY the target edge; unaffected edges keep exact original IDs.
+   - setWallClosed(true) appends one fresh edgeId without shifting existing IDs.
+2. Real spec schema alignment (zero UNKNOWN_FIELD:index):
+   - wallToSegments() emits strictly { id, start, end, role, construction, height, depthM, baseY, seed }.
+   - Rejects whitespace-only IDs, unsupported roles (e.g. 'brick'), unknown constructions,
+     height > 12m (e.g. 21), depthM > 2m (e.g. 6), collapsed backtracks ([0,0],[2,0],[1,0]),
+     and zero-area closed polylines ([0,0],[2,0],[4,0]).
+   - Backtrack cosine threshold tightened to -0.999999 so valid 0.04..0.08m thin parallel
+     returns (cos = -0.99980 at z=0.04m) stay valid.
+3. Density-independent adaptive arc subdivision:
+   - subdivideArcAdaptive() computes exact sagitta steps clamped to >= 0.05m chord length.
+   - Same 180deg arc at r=0.5/1/2/4m produces IDENTICAL segment counts across 9/25/81/161
+     non-uniform pointer samples.
+   - confirmClosedCircleSuggestion() explicitly converts 360/361deg suggest_close results into
+     a closed valid control wall (never silent auto-write).
+
+Direct Verification Evidence (Node.js v18.20.4, ms timings):
+- control_point_r2.test.mjs + control_point_wall.test.mjs + stroke_r7.test.mjs +
+  stroke_fit.test.mjs + stroke_r5.test.mjs + stroke_r6.test.mjs:
+  92/92 PASS, 0 FAIL, duration_ms=2163.736499
+
+Honest WAIT_INPUT / Out-of-Scope Boundaries:
+- Full live consumer tests (buildManualPartFromSpec, planGesture, ManualPartTransactionPort on
+  private dbf3d352/b80bae644/27e92b3a) require Sol independent replay; Node tests above ran
+  pure CPU logic with minimal stubs.
+- Direct mouse-shaping UI, fancy-rat avatar (VW-681), A2/A3 lighting/materials, and real
+  hardware GPU/WebGL2 screenshots are separate owners / WAIT_INPUT.
+- Excluded/paused tasks untouched: VW-088, VW-100..103, VW-039, VW-017/031/032/037/053/059.

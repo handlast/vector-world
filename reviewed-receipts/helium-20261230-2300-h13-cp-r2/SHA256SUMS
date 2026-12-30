@@ -1,0 +1,12 @@
+0bb06b350e4ad128fe5e1dc68456a97bed7d6dafd401099f42ad2c4072fafc82  ./INDEPENDENT.md
+5e7dbc6ff0dc736b6f9e4703204e1d88d951761c40335b8275e70cef4203d439  ./cp-real-r2.json
+cff931f5c65856cc1fa634149217e352e71dd99d7709e55438fe4f24435f137a  ./cp-real-r2.mjs
+d89ca8e46bac185d6b1de2efedd8bbcd959490df681d57335a2be10057fdaffa  ./node-summary.txt
+9b0c0658f766569c4e3ef032cde7ad6d80b3b50458340363f47c04f8b54187d0  ./original/0001-feat-control_point_wall-stable-edge-IDs-real-schema-.patch
+782a112f6582033a6f30baffd1894e91b244c354ea298a136d1914a170777bbf  ./original/0002-test-control_point_wall-align-CP-suite-with-real-rol.patch
+6e233fd588f6051df9c57a2bab6e9ca25fa5e81d95e44064b91dc0aa69036c24  ./original/0003-test-control_point_wall-add-R2-suite-stable-edge-IDs.patch
+272fcb168b12ff3cc6911f91b9fc9a8192870931e36cd462df5544d12831cc2d  ./original/0004-fix-control_point_wall-tighten-backtrack-cosine-thre.patch
+91cc7ea647ba705e480ef1072f5ab3ad18dabcc6459c487470c7e620480813d5  ./original/VERIFICATION_REPORT_H13_CP_R2.txt
+993787a089d191c851b37eb5c2e41eb5b264634c8ca86bf1c1d250c1cb650623  ./real-current-extra.mjs
+653e690d19546ac1e7adf979da74425052767bf20e0d4f5cd5f519489aae7741  ./real-extra.json
+bc67ddedd747cbce4b7b2cb2c36a6819610eacf244ab772f1369eabc611801d7  ./real-extra.mjs

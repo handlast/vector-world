@@ -1,0 +1,26 @@
+From 215d6326b0fe9c27a8b598cfd4a9ed93dfd41236 Mon Sep 17 00:00:00 2001
+From: Vector World Worker <worker@vector-world.local>
+Date: Wed, 30 Dec 2026 14:59:15 +0000
+Subject: [PATCH 4/4] fix(control_point_wall): tighten backtrack cosine
+ threshold to -0.999999 to preserve 0.04..0.08m thin returns
+
+---
+ tools/creative_corner_stroke_fit/control_point_wall.mjs | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/tools/creative_corner_stroke_fit/control_point_wall.mjs b/tools/creative_corner_stroke_fit/control_point_wall.mjs
+index 52766d2..b83b2f0 100644
+--- a/tools/creative_corner_stroke_fit/control_point_wall.mjs
++++ b/tools/creative_corner_stroke_fit/control_point_wall.mjs
+@@ -70,7 +70,7 @@ function hasCollapsedBacktrack(points, closed) {
+     const l2 = Math.hypot(v2x, v2z);
+     if (l1 < 1e-9 || l2 < 1e-9) return true;
+     const cos = (v1x * v2x + v1z * v2z) / (l1 * l2);
+-    if (cos < -0.999) return true;
++    if (cos < -0.999999) return true;
+   }
+   return false;
+ }
+-- 
+2.39.5
+

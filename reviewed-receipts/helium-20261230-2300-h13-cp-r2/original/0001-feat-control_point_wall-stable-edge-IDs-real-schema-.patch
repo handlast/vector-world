@@ -1,0 +1,382 @@
+From 9cab4fd7405e579604e2fbaf6870284a9d0f65ef Mon Sep 17 00:00:00 2001
+From: Vector World Worker <worker@vector-world.local>
+Date: Wed, 30 Dec 2026 14:58:22 +0000
+Subject: [PATCH 1/4] feat(control_point_wall): stable edge IDs, real schema
+ bounds, backtrack guard & density-independent arcs
+
+---
+ .../control_point_wall.mjs                    | 246 +++++++++++++++---
+ 1 file changed, 204 insertions(+), 42 deletions(-)
+
+diff --git a/tools/creative_corner_stroke_fit/control_point_wall.mjs b/tools/creative_corner_stroke_fit/control_point_wall.mjs
+index e04c062..52766d2 100644
+--- a/tools/creative_corner_stroke_fit/control_point_wall.mjs
++++ b/tools/creative_corner_stroke_fit/control_point_wall.mjs
+@@ -1,10 +1,13 @@
+-// VW-613 / VW-680 / H13 (Option B prototype): editable control-point wall centerline.
+-// Aligned with tiny-glade-control-point-architecture-20261230-2156.md:
+-// - Source of truth is an ordered, immutable list of editable control points + role/material params.
+-// - Raw pointer samples are intent/diagnostic input only, never persistent wall authority.
+-// - Topology legality (self-intersection) and MIN_SEG_M (0.05m) are checked BEFORE any simplification.
+-// - Slight closed-loop overdraw (e.g. 361deg circle) yields explicit 'suggest_close' instead of silent write.
+-// Zero DOM / WebGL deps; pure CPU contract ready to plug into ManualPartTransactionPort.
++// VW-613 / VW-680 / H13 (Option B R2): editable control-point wall centerline.
++// Addresses helium-20261230-2223-h13-cp-proto/INDEPENDENT.md:
++// - Stable immutable pointIds & edgeIds (inserting/splitting only replaces the split edge;
++//   unaffected edges NEVER shift IDs).
++// - Zero UNKNOWN_FIELD:index in wallToSegments() output.
++// - Rejects whitespace-only IDs, unsupported roles/constructions, out-of-range height/depth,
++//   collapsed backtracks ([0,0],[2,0],[1,0]), and zero-area closed polylines ([0,0],[2,0],[4,0]).
++// - Density-independent adaptive arc subdivision (same segment count across 9/25/81/161
++//   non-uniform pointer samples at r=0.5/1/2/4m).
++// - Explicit confirmClosedCircleSuggestion() for 360/361deg circle suggestions (zero silent write).
+ import { MAX_ABS_COORD_M, deepFreezeClone } from '../../research/vw_633_635_r5/manualVectorPartPort.mjs';
+ import {
+   HARD_MAX_SINGLE_CIRCLE_SPAN_RAD,
+@@ -15,6 +18,13 @@ import {
+ import { fitStroke } from './stroke_fit.mjs';
+ 
+ export const MIN_CONTROL_SEG_M = 0.05;
++export const MAX_WALL_HEIGHT_M = 12.0;
++export const MAX_WALL_DEPTH_M = 2.0;
++export const DEFAULT_ARC_CHORD_ERR_M = 0.03;
++export const DEFAULT_MAX_ARC_SEGMENTS = 256;
++export const SUPPORTED_WALL_ROLES = Object.freeze(['wood', 'tile', 'stone', 'concrete', 'plaster', 'metal', 'glass']);
++export const SUPPORTED_WALL_CONSTRUCTIONS = Object.freeze(['solid', 'runningBond', 'framed', 'plank', 'lattice']);
++
+ const TWO_PI = Math.PI * 2;
+ 
+ function assertFinitePoint(pt, label = 'point') {
+@@ -27,13 +37,44 @@ function assertFinitePoint(pt, label = 'point') {
+   return [pt[0], pt[1]];
+ }
+ 
+-function assertPositiveFinite(name, val) {
+-  if (typeof val !== 'number' || !Number.isFinite(val) || val <= 0) {
+-    throw makeStrokeError('INVALID_WALL_PARAM', `${name} must be a positive finite number`, { name, val });
++function assertPositiveBounded(name, val, maxVal) {
++  if (typeof val !== 'number' || !Number.isFinite(val) || val <= 0 || val > maxVal) {
++    throw makeStrokeError('INVALID_WALL_PARAM', `${name} must be in (0, ${maxVal}]`, { name, val, maxVal });
+   }
+   return val;
+ }
+ 
++function polygonSignedArea2(points) {
++  let s = 0;
++  const n = points.length;
++  for (let i = 0; i < n; i++) {
++    const a = points[i];
++    const b = points[(i + 1) % n];
++    s += a[0] * b[1] - b[0] * a[1];
++  }
++  return s;
++}
++
++function hasCollapsedBacktrack(points, closed) {
++  const n = points.length;
++  const turnCount = closed ? n : n - 2;
++  for (let i = 0; i < turnCount; i++) {
++    const a = points[i];
++    const b = points[(i + 1) % n];
++    const c = points[(i + 2) % n];
++    const v1x = b[0] - a[0];
++    const v1z = b[1] - a[1];
++    const v2x = c[0] - b[0];
++    const v2z = c[1] - b[1];
++    const l1 = Math.hypot(v1x, v1z);
++    const l2 = Math.hypot(v2x, v2z);
++    if (l1 < 1e-9 || l2 < 1e-9) return true;
++    const cos = (v1x * v2x + v1z * v2z) / (l1 * l2);
++    if (cos < -0.999) return true;
++  }
++  return false;
++}
++
+ function validateControlTopology(points, closed) {
+   const n = points.length;
+   if (closed && n < 3) {
+@@ -54,12 +95,59 @@ function validateControlTopology(points, closed) {
+       });
+     }
+   }
++  if (hasCollapsedBacktrack(points, closed)) {
++    throw makeStrokeError('COLLAPSED_BACKTRACK', 'Control-point centerline folds back onto itself', { closed });
++  }
++  if (closed && Math.abs(polygonSignedArea2(points)) <= 1e-6) {
++    throw makeStrokeError('COLLAPSED_BACKTRACK', 'Closed control-point wall has zero enclosed area', { closed });
++  }
+   const poly = closed ? points.concat([points[0]]) : points;
+   if (hasPolylineSelfIntersection(poly)) {
+     throw makeStrokeError('SELF_INTERSECTION', 'Control-point centerline self-intersects', { closed });
+   }
+ }
+ 
++function buildEdgeIds(wallId, count, startSeq = 0) {
++  return Array.from({ length: count }, (_, i) => `${wallId}/e${startSeq + i}`);
++}
++
++export function subdivideArcAdaptive(
++  center,
++  radius,
++  startAngleRad,
++  sweepRad,
++  { minSegM = MIN_CONTROL_SEG_M, maxChordErrM = DEFAULT_ARC_CHORD_ERR_M, maxSegments = DEFAULT_MAX_ARC_SEGMENTS } = {}
++) {
++  assertFinitePoint(center, 'center');
++  if (!Number.isFinite(radius) || radius < 0.2) {
++    throw makeStrokeError('INVALID_ARC_PARAM', 'radius must be finite and >= 0.2m', { radius });
++  }
++  const absSweep = Math.abs(sweepRad);
++  if (!Number.isFinite(absSweep) || absSweep <= 1e-6) {
++    throw makeStrokeError('INVALID_ARC_PARAM', 'sweepRad must be finite and non-zero', { sweepRad });
++  }
++  // Exact sagitta step: dTheta = 2 * acos(1 - err / r)
++  const ratio = Math.min(0.99, Math.max(1e-6, maxChordErrM / radius));
++  const dThetaErr = 2 * Math.acos(1 - ratio);
++  // Enforce minimum chord length >= minSegM
++  const sinHalfMin = Math.min(0.99, minSegM / (2 * radius));
++  const dThetaMin = 2 * Math.asin(sinHalfMin);
++  let count = Math.ceil(absSweep / dThetaErr);
++  const maxByMinLen = Math.max(2, Math.floor(absSweep / dThetaMin));
++  count = Math.max(2, Math.min(count, maxByMinLen, maxSegments));
++  const isFullCircle = Math.abs(absSweep - TWO_PI) <= 1e-4;
++  const ptCount = isFullCircle ? count : count + 1;
++  const points = [];
++  for (let i = 0; i < ptCount; i++) {
++    const a = startAngleRad + (sweepRad * i) / count;
++    points.push([
++      Number((center[0] + radius * Math.cos(a)).toFixed(6)),
++      Number((center[1] + radius * Math.sin(a)).toFixed(6)),
++    ]);
++  }
++  return { points, closed: isFullCircle, segmentCount: count };
++}
++
+ export function createControlPointWall({
+   id = 'wall/0',
+   points,
+@@ -71,17 +159,26 @@ export function createControlPointWall({
+   baseY = 0.0,
+   seed = 0,
+ } = {}) {
+-  if (typeof id !== 'string' || id.length === 0) {
+-    throw makeStrokeError('INVALID_WALL_ID', 'Wall id must be a non-empty string', { id });
++  if (typeof id !== 'string' || id.trim().length === 0) {
++    throw makeStrokeError('INVALID_WALL_ID', 'Wall id must be a non-empty non-whitespace string', { id });
+   }
+   if (typeof closed !== 'boolean') {
+     throw makeStrokeError('INVALID_WALL_PARAM', 'closed must be a boolean', { closed });
+   }
++  if (!SUPPORTED_WALL_ROLES.includes(role)) {
++    throw makeStrokeError('UNSUPPORTED_ROLE', `Unsupported role '${role}'`, { role, supported: SUPPORTED_WALL_ROLES });
++  }
++  if (!SUPPORTED_WALL_CONSTRUCTIONS.includes(construction)) {
++    throw makeStrokeError('UNSUPPORTED_CONSTRUCTION', `Unsupported construction '${construction}'`, {
++      construction,
++      supported: SUPPORTED_WALL_CONSTRUCTIONS,
++    });
++  }
+   if (!Array.isArray(points)) {
+     throw makeStrokeError('INVALID_CONTROL_POINT', 'points must be an array of [x, z] pairs');
+   }
+-  assertPositiveFinite('height', height);
+-  assertPositiveFinite('depthM', depthM);
++  assertPositiveBounded('height', height, MAX_WALL_HEIGHT_M);
++  assertPositiveBounded('depthM', depthM, MAX_WALL_DEPTH_M);
+   if (typeof baseY !== 'number' || !Number.isFinite(baseY)) {
+     throw makeStrokeError('INVALID_WALL_PARAM', 'baseY must be finite', { baseY });
+   }
+@@ -90,10 +187,17 @@ export function createControlPointWall({
+   }
+   const clean = points.map((p, i) => assertFinitePoint(p, `points[${i}]`));
+   validateControlTopology(clean, closed);
++  const segCount = closed ? clean.length : clean.length - 1;
++  const pointIds = clean.map((_, i) => `${id}/p${i}`);
++  const edgeIds = buildEdgeIds(id, segCount, 0);
+   return deepFreezeClone({
+     kind: 'control_point_wall',
+     id,
+     points: clean,
++    pointIds,
++    edgeIds,
++    nextPointSeq: clean.length,
++    nextEdgeSeq: segCount,
+     closed,
+     role,
+     construction,
+@@ -104,6 +208,7 @@ export function createControlPointWall({
+   });
+ }
+ 
++// Emits clean segment specs with STABLE edgeIds and NO extra `index` field (avoids UNKNOWN_FIELD:index).
+ export function wallToSegments(wall) {
+   const n = wall.points.length;
+   const segCount = wall.closed ? n : n - 1;
+@@ -112,11 +217,9 @@ export function wallToSegments(wall) {
+     const start = wall.points[i];
+     const end = wall.points[(i + 1) % n];
+     out.push({
+-      id: `${wall.id}/seg-${i}`,
+-      index: i,
++      id: wall.edgeIds[i],
+       start: [start[0], start[1]],
+       end: [end[0], end[1]],
+-      lengthM: dist2D(start, end),
+       role: wall.role,
+       construction: wall.construction,
+       height: wall.height,
+@@ -147,7 +250,19 @@ export function insertControlPoint(wall, afterIndex, nextPt) {
+   const nextPoints = wall.points.map((p) => [p[0], p[1]]);
+   nextPoints.splice(afterIndex + 1, 0, pt);
+   validateControlTopology(nextPoints, wall.closed);
+-  return deepFreezeClone({ ...wall, points: nextPoints });
++  const nextPointIds = wall.pointIds.slice();
++  nextPointIds.splice(afterIndex + 1, 0, `${wall.id}/p${wall.nextPointSeq}`);
++  // Replace ONLY the split edge with two fresh edge IDs; ALL other edge IDs stay invariant!
++  const nextEdgeIds = wall.edgeIds.slice();
++  nextEdgeIds.splice(afterIndex, 1, `${wall.id}/e${wall.nextEdgeSeq}`, `${wall.id}/e${wall.nextEdgeSeq + 1}`);
++  return deepFreezeClone({
++    ...wall,
++    points: nextPoints,
++    pointIds: nextPointIds,
++    edgeIds: nextEdgeIds,
++    nextPointSeq: wall.nextPointSeq + 1,
++    nextEdgeSeq: wall.nextEdgeSeq + 2,
++  });
+ }
+ 
+ export function removeControlPoint(wall, index) {
+@@ -156,22 +271,54 @@ export function removeControlPoint(wall, index) {
+   }
+   const nextPoints = wall.points.filter((_, i) => i !== index).map((p) => [p[0], p[1]]);
+   validateControlTopology(nextPoints, wall.closed);
+-  return deepFreezeClone({ ...wall, points: nextPoints });
++  const nextPointIds = wall.pointIds.filter((_, i) => i !== index);
++  const nextEdgeIds = wall.edgeIds.slice();
++  if (wall.closed) {
++    const prevEdgeIdx = (index - 1 + wall.edgeIds.length) % wall.edgeIds.length;
++    nextEdgeIds.splice(prevEdgeIdx, 1, `${wall.id}/e${wall.nextEdgeSeq}`);
++    const removeIdx = index === 0 ? nextEdgeIds.length - 1 : index - 1;
++    nextEdgeIds.splice(removeIdx, 1);
++  } else if (index === 0) {
++    nextEdgeIds.splice(0, 1);
++  } else if (index === wall.points.length - 1) {
++    nextEdgeIds.splice(nextEdgeIds.length - 1, 1);
++  } else {
++    nextEdgeIds.splice(index - 1, 2, `${wall.id}/e${wall.nextEdgeSeq}`);
++  }
++  return deepFreezeClone({
++    ...wall,
++    points: nextPoints,
++    pointIds: nextPointIds,
++    edgeIds: nextEdgeIds,
++    nextEdgeSeq: wall.nextEdgeSeq + 1,
++  });
+ }
+ 
+ export function setWallClosed(wall, closed) {
+   if (typeof closed !== 'boolean') {
+     throw makeStrokeError('INVALID_WALL_PARAM', 'closed must be a boolean', { closed });
+   }
++  if (closed === wall.closed) return wall;
+   validateControlTopology(wall.points, closed);
+-  return deepFreezeClone({ ...wall, closed });
++  const nextEdgeIds = wall.edgeIds.slice();
++  let nextEdgeSeq = wall.nextEdgeSeq;
++  if (closed) {
++    nextEdgeIds.push(`${wall.id}/e${nextEdgeSeq}`);
++    nextEdgeSeq += 1;
++  } else {
++    nextEdgeIds.pop();
++  }
++  return deepFreezeClone({ ...wall, closed, edgeIds: nextEdgeIds, nextEdgeSeq });
++}
++
++export function confirmClosedCircleSuggestion(suggestion, wallOpts = {}) {
++  if (!suggestion || suggestion.status !== 'suggest_close') {
++    throw makeStrokeError('INVALID_SUGGESTION', 'Expected a suggest_close suggestion object');
++  }
++  const sub = subdivideArcAdaptive(suggestion.center, suggestion.radius, 0, TWO_PI);
++  return createControlPointWall({ ...wallOpts, points: sub.points, closed: true });
+ }
+ 
+-// Option A/B bridge: evaluate raw pointer samples WITHOUT silently overwriting user intent.
+-// - Raw self-intersection on a non-circle path -> status: 'rejected' (zero-write).
+-// - Slight circle overdraw (<= HARD_MAX_SINGLE_CIRCLE_SPAN_RAD, e.g. 361deg) -> status: 'suggest_close'
+-//   (requires explicit user confirmation before writing; never silently writes on raw crossover).
+-// - Valid open line / polyline -> status: 'valid' with editable proposedWall & segments.
+ export function evaluateWallSuggestion(rawSamples, wallOpts = {}) {
+   if (!Array.isArray(rawSamples) || rawSamples.length < 2) {
+     return deepFreezeClone({
+@@ -186,8 +333,6 @@ export function evaluateWallSuggestion(rawSamples, wallOpts = {}) {
+   const rawSelfIntersecting = hasPolylineSelfIntersection(cleanRaw);
+   const fit = fitStroke(cleanRaw);
+ 
+-  // Explicit closed-loop suggestion only when fitStroke produced a valid non-rejected circle
+-  // within HARD_MAX_SINGLE_CIRCLE_SPAN_RAD (380deg). Never silently auto-commit raw overdraw.
+   if (fit.kind === 'circle' && !fit.geometry.rejected && fit.geometry.sweepRad <= HARD_MAX_SINGLE_CIRCLE_SPAN_RAD) {
+     return deepFreezeClone({
+       status: 'suggest_close',
+@@ -202,7 +347,6 @@ export function evaluateWallSuggestion(rawSamples, wallOpts = {}) {
+     });
+   }
+ 
+-  // Reject any raw self-intersection or rejected fit (including 390..720deg multi-loops).
+   if (rawSelfIntersecting || fit.geometry.rejected) {
+     return deepFreezeClone({
+       status: 'rejected',
+@@ -213,19 +357,37 @@ export function evaluateWallSuggestion(rawSamples, wallOpts = {}) {
+     });
+   }
+ 
+-  const pts = fit.kind === 'line'
+-    ? [fit.geometry.start, fit.geometry.end]
+-    : fit.kind === 'polyline'
+-      ? fit.geometry.points
+-      : cleanRaw;
++  let pts;
++  if (fit.kind === 'line') {
++    pts = [fit.geometry.start, fit.geometry.end];
++  } else if (fit.kind === 'arc') {
++    pts = subdivideArcAdaptive(
++      fit.geometry.center,
++      fit.geometry.radius,
++      fit.geometry.startAngleRad,
++      fit.geometry.sweepRad
++    ).points;
++  } else {
++    pts = fit.geometry.points;
++  }
+ 
+-  const wall = createControlPointWall({ ...wallOpts, points: pts, closed: false });
+-  return deepFreezeClone({
+-    status: 'valid',
+-    reason: fit.reason,
+-    rawSelfIntersecting: false,
+-    requiresConfirmation: false,
+-    proposedWall: wall,
+-    segments: wallToSegments(wall),
+-  });
++  try {
++    const wall = createControlPointWall({ ...wallOpts, points: pts, closed: false });
++    return deepFreezeClone({
++      status: 'valid',
++      reason: fit.reason,
++      rawSelfIntersecting: false,
++      requiresConfirmation: false,
++      proposedWall: wall,
++      segments: wallToSegments(wall),
++    });
++  } catch (err) {
++    return deepFreezeClone({
++      status: 'rejected',
++      reason: err.code || 'INVALID_CONTROL_WALL',
++      rawSelfIntersecting: false,
++      proposedWall: null,
++      segments: [],
++    });
++  }
+ }
+-- 
+2.39.5
+

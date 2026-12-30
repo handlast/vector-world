@@ -1,0 +1,2096 @@
+{
+  "schema": [
+    {
+      "role": "wood",
+      "construction": "solid",
+      "direct": "UNKNOWN_FIELD:start",
+      "bridge": {
+        "ok": true,
+        "pieces": 1,
+        "children": 1,
+        "tri": 12,
+        "rev": 1,
+        "ids": [
+          "test/w/1"
+        ],
+        "six": [
+          "7b1d28ef6b5f11a58f2fd122c84cdfe89222f9de7e17ad0617b9996d262dec8b",
+          "55f3a7ed3a5b12b6ff1e08a0485558d2b3e54924cd847718e52159d5f91a7a23",
+          "c41a7431eb062b7643eaa4759ad0c4bdef85d9b60fe03f434543260bf38858a3",
+          "d75a4b3ef900d4c27f19e62daa8d24e9b02ecfb5bfc6f1064441898498d056f3",
+          "566bd28633a48ea2ce125d61e2f8f2622b89eab873014f4fc5a26f4694ca5d05",
+          "15e4544087ac886e83ea2c6f84406b56b09370208d305b0ed3c2a2cae4bdf76b"
+        ]
+      }
+    },
+    {
+      "role": "tile",
+      "construction": "runningBond",
+      "direct": "UNKNOWN_FIELD:start",
+      "bridge": {
+        "ok": true,
+        "pieces": 1,
+        "children": 90,
+        "tri": 1080,
+        "rev": 1,
+        "ids": [
+          "test/w/1"
+        ],
+        "six": [
+          "7c1dbfc9c0823479043ba53978a7d1e6c8c6707fbf5e64c2f628cb18779beef3",
+          "b9b3673b861823e44e9ab523ad02488addfc45941d58862ea8c642712ea8a655",
+          "b7b6f5d95db4b0c816a41143cd9471f83c67a21fcde814854fcc8cc752b83428",
+          "09c42576232d13cb7e60495078b0d0d214f61ddf142a5d49ddf0a4d4ae670245",
+          "175f9b9ae279e2b1a764f5803630075b52f106cffa9db9de91f731ba4853cde8",
+          "eefea7a188fbb5723c6e7e7255004b0bc7b6386e2a9c381116338fa12217e864"
+        ]
+      }
+    },
+    {
+      "role": "glass",
+      "construction": "glazedFrame",
+      "error": "UNSUPPORTED_CONSTRUCTION"
+    }
+  ],
+  "roleRecipe": [
+    {
+      "role": "wood",
+      "construction": "solid",
+      "cp": "OK",
+      "actual": "OK"
+    },
+    {
+      "role": "wood",
+      "construction": "slats",
+      "cp": "UNSUPPORTED_CONSTRUCTION",
+      "actual": "OK"
+    },
+    {
+      "role": "wood",
+      "construction": "runningBond",
+      "cp": "OK",
+      "actual": "OK"
+    },
+    {
+      "role": "wood",
+      "construction": "precast",
+      "cp": "UNSUPPORTED_CONSTRUCTION",
+      "actual": "OK"
+    },
+    {
+      "role": "wood",
+      "construction": "thinRibs",
+      "cp": "UNSUPPORTED_CONSTRUCTION",
+      "actual": "OK"
+    },
+    {
+      "role": "wood",
+      "construction": "openFrame",
+      "cp": "UNSUPPORTED_CONSTRUCTION",
+      "actual": "OK"
+    },
+    {
+      "role": "wood",
+      "construction": "glazedFrame",
+      "cp": "UNSUPPORTED_CONSTRUCTION",
+      "actual": "OK"
+    },
+    {
+      "role": "wood",
+      "construction": "framed",
+      "cp": "OK",
+      "actual": "UNKNOWN_CONSTRUCTION"
+    },
+    {
+      "role": "wood",
+      "construction": "plank",
+      "cp": "OK",
+      "actual": "UNKNOWN_CONSTRUCTION"
+    },
+    {
+      "role": "wood",
+      "construction": "lattice",
+      "cp": "OK",
+      "actual": "UNKNOWN_CONSTRUCTION"
+    },
+    {
+      "role": "tile",
+      "construction": "solid",
+      "cp": "OK",
+      "actual": "OK"
+    },
+    {
+      "role": "tile",
+      "construction": "slats",
+      "cp": "UNSUPPORTED_CONSTRUCTION",
+      "actual": "OK"
+    },
+    {
+      "role": "tile",
+      "construction": "runningBond",
+      "cp": "OK",
+      "actual": "OK"
+    },
+    {
+      "role": "tile",
+      "construction": "precast",
+      "cp": "UNSUPPORTED_CONSTRUCTION",
+      "actual": "OK"
+    },
+    {
+      "role": "tile",
+      "construction": "thinRibs",
+      "cp": "UNSUPPORTED_CONSTRUCTION",
+      "actual": "OK"
+    },
+    {
+      "role": "tile",
+      "construction": "openFrame",
+      "cp": "UNSUPPORTED_CONSTRUCTION",
+      "actual": "OK"
+    },
+    {
+      "role": "tile",
+      "construction": "glazedFrame",
+      "cp": "UNSUPPORTED_CONSTRUCTION",
+      "actual": "OK"
+    },
+    {
+      "role": "tile",
+      "construction": "framed",
+      "cp": "OK",
+      "actual": "UNKNOWN_CONSTRUCTION"
+    },
+    {
+      "role": "tile",
+      "construction": "plank",
+      "cp": "OK",
+      "actual": "UNKNOWN_CONSTRUCTION"
+    },
+    {
+      "role": "tile",
+      "construction": "lattice",
+      "cp": "OK",
+      "actual": "UNKNOWN_CONSTRUCTION"
+    },
+    {
+      "role": "concrete",
+      "construction": "solid",
+      "cp": "OK",
+      "actual": "OK"
+    },
+    {
+      "role": "concrete",
+      "construction": "slats",
+      "cp": "UNSUPPORTED_CONSTRUCTION",
+      "actual": "OK"
+    },
+    {
+      "role": "concrete",
+      "construction": "runningBond",
+      "cp": "OK",
+      "actual": "OK"
+    },
+    {
+      "role": "concrete",
+      "construction": "precast",
+      "cp": "UNSUPPORTED_CONSTRUCTION",
+      "actual": "OK"
+    },
+    {
+      "role": "concrete",
+      "construction": "thinRibs",
+      "cp": "UNSUPPORTED_CONSTRUCTION",
+      "actual": "OK"
+    },
+    {
+      "role": "concrete",
+      "construction": "openFrame",
+      "cp": "UNSUPPORTED_CONSTRUCTION",
+      "actual": "OK"
+    },
+    {
+      "role": "concrete",
+      "construction": "glazedFrame",
+      "cp": "UNSUPPORTED_CONSTRUCTION",
+      "actual": "OK"
+    },
+    {
+      "role": "concrete",
+      "construction": "framed",
+      "cp": "OK",
+      "actual": "UNKNOWN_CONSTRUCTION"
+    },
+    {
+      "role": "concrete",
+      "construction": "plank",
+      "cp": "OK",
+      "actual": "UNKNOWN_CONSTRUCTION"
+    },
+    {
+      "role": "concrete",
+      "construction": "lattice",
+      "cp": "OK",
+      "actual": "UNKNOWN_CONSTRUCTION"
+    },
+    {
+      "role": "metal",
+      "construction": "solid",
+      "cp": "OK",
+      "actual": "OK"
+    },
+    {
+      "role": "metal",
+      "construction": "slats",
+      "cp": "UNSUPPORTED_CONSTRUCTION",
+      "actual": "OK"
+    },
+    {
+      "role": "metal",
+      "construction": "runningBond",
+      "cp": "OK",
+      "actual": "OK"
+    },
+    {
+      "role": "metal",
+      "construction": "precast",
+      "cp": "UNSUPPORTED_CONSTRUCTION",
+      "actual": "OK"
+    },
+    {
+      "role": "metal",
+      "construction": "thinRibs",
+      "cp": "UNSUPPORTED_CONSTRUCTION",
+      "actual": "OK"
+    },
+    {
+      "role": "metal",
+      "construction": "openFrame",
+      "cp": "UNSUPPORTED_CONSTRUCTION",
+      "actual": "OK"
+    },
+    {
+      "role": "metal",
+      "construction": "glazedFrame",
+      "cp": "UNSUPPORTED_CONSTRUCTION",
+      "actual": "OK"
+    },
+    {
+      "role": "metal",
+      "construction": "framed",
+      "cp": "OK",
+      "actual": "UNKNOWN_CONSTRUCTION"
+    },
+    {
+      "role": "metal",
+      "construction": "plank",
+      "cp": "OK",
+      "actual": "UNKNOWN_CONSTRUCTION"
+    },
+    {
+      "role": "metal",
+      "construction": "lattice",
+      "cp": "OK",
+      "actual": "UNKNOWN_CONSTRUCTION"
+    },
+    {
+      "role": "glass",
+      "construction": "solid",
+      "cp": "OK",
+      "actual": "OK"
+    },
+    {
+      "role": "glass",
+      "construction": "slats",
+      "cp": "UNSUPPORTED_CONSTRUCTION",
+      "actual": "OK"
+    },
+    {
+      "role": "glass",
+      "construction": "runningBond",
+      "cp": "OK",
+      "actual": "OK"
+    },
+    {
+      "role": "glass",
+      "construction": "precast",
+      "cp": "UNSUPPORTED_CONSTRUCTION",
+      "actual": "OK"
+    },
+    {
+      "role": "glass",
+      "construction": "thinRibs",
+      "cp": "UNSUPPORTED_CONSTRUCTION",
+      "actual": "OK"
+    },
+    {
+      "role": "glass",
+      "construction": "openFrame",
+      "cp": "UNSUPPORTED_CONSTRUCTION",
+      "actual": "OK"
+    },
+    {
+      "role": "glass",
+      "construction": "glazedFrame",
+      "cp": "UNSUPPORTED_CONSTRUCTION",
+      "actual": "OK"
+    },
+    {
+      "role": "glass",
+      "construction": "framed",
+      "cp": "OK",
+      "actual": "UNKNOWN_CONSTRUCTION"
+    },
+    {
+      "role": "glass",
+      "construction": "plank",
+      "cp": "OK",
+      "actual": "UNKNOWN_CONSTRUCTION"
+    },
+    {
+      "role": "glass",
+      "construction": "lattice",
+      "cp": "OK",
+      "actual": "UNKNOWN_CONSTRUCTION"
+    },
+    {
+      "role": "stone",
+      "construction": "solid",
+      "cp": "OK",
+      "actual": "UNSUPPORTED_CREATIVE_ROLE:stone"
+    },
+    {
+      "role": "stone",
+      "construction": "slats",
+      "cp": "UNSUPPORTED_CONSTRUCTION",
+      "actual": "UNSUPPORTED_CREATIVE_ROLE:stone"
+    },
+    {
+      "role": "stone",
+      "construction": "runningBond",
+      "cp": "OK",
+      "actual": "UNSUPPORTED_CREATIVE_ROLE:stone"
+    },
+    {
+      "role": "stone",
+      "construction": "precast",
+      "cp": "UNSUPPORTED_CONSTRUCTION",
+      "actual": "UNSUPPORTED_CREATIVE_ROLE:stone"
+    },
+    {
+      "role": "stone",
+      "construction": "thinRibs",
+      "cp": "UNSUPPORTED_CONSTRUCTION",
+      "actual": "UNSUPPORTED_CREATIVE_ROLE:stone"
+    },
+    {
+      "role": "stone",
+      "construction": "openFrame",
+      "cp": "UNSUPPORTED_CONSTRUCTION",
+      "actual": "UNSUPPORTED_CREATIVE_ROLE:stone"
+    },
+    {
+      "role": "stone",
+      "construction": "glazedFrame",
+      "cp": "UNSUPPORTED_CONSTRUCTION",
+      "actual": "UNSUPPORTED_CREATIVE_ROLE:stone"
+    },
+    {
+      "role": "stone",
+      "construction": "framed",
+      "cp": "OK",
+      "actual": "UNSUPPORTED_CREATIVE_ROLE:stone"
+    },
+    {
+      "role": "stone",
+      "construction": "plank",
+      "cp": "OK",
+      "actual": "UNSUPPORTED_CREATIVE_ROLE:stone"
+    },
+    {
+      "role": "stone",
+      "construction": "lattice",
+      "cp": "OK",
+      "actual": "UNSUPPORTED_CREATIVE_ROLE:stone"
+    },
+    {
+      "role": "plaster",
+      "construction": "solid",
+      "cp": "OK",
+      "actual": "UNSUPPORTED_CREATIVE_ROLE:plaster"
+    },
+    {
+      "role": "plaster",
+      "construction": "slats",
+      "cp": "UNSUPPORTED_CONSTRUCTION",
+      "actual": "UNSUPPORTED_CREATIVE_ROLE:plaster"
+    },
+    {
+      "role": "plaster",
+      "construction": "runningBond",
+      "cp": "OK",
+      "actual": "UNSUPPORTED_CREATIVE_ROLE:plaster"
+    },
+    {
+      "role": "plaster",
+      "construction": "precast",
+      "cp": "UNSUPPORTED_CONSTRUCTION",
+      "actual": "UNSUPPORTED_CREATIVE_ROLE:plaster"
+    },
+    {
+      "role": "plaster",
+      "construction": "thinRibs",
+      "cp": "UNSUPPORTED_CONSTRUCTION",
+      "actual": "UNSUPPORTED_CREATIVE_ROLE:plaster"
+    },
+    {
+      "role": "plaster",
+      "construction": "openFrame",
+      "cp": "UNSUPPORTED_CONSTRUCTION",
+      "actual": "UNSUPPORTED_CREATIVE_ROLE:plaster"
+    },
+    {
+      "role": "plaster",
+      "construction": "glazedFrame",
+      "cp": "UNSUPPORTED_CONSTRUCTION",
+      "actual": "UNSUPPORTED_CREATIVE_ROLE:plaster"
+    },
+    {
+      "role": "plaster",
+      "construction": "framed",
+      "cp": "OK",
+      "actual": "UNSUPPORTED_CREATIVE_ROLE:plaster"
+    },
+    {
+      "role": "plaster",
+      "construction": "plank",
+      "cp": "OK",
+      "actual": "UNSUPPORTED_CREATIVE_ROLE:plaster"
+    },
+    {
+      "role": "plaster",
+      "construction": "lattice",
+      "cp": "OK",
+      "actual": "UNSUPPORTED_CREATIVE_ROLE:plaster"
+    }
+  ],
+  "bounds": [
+    {
+      "params": {
+        "height": 13
+      },
+      "cp": "INVALID_WALL_PARAM",
+      "actual": "OK"
+    },
+    {
+      "params": {
+        "height": 20
+      },
+      "cp": "INVALID_WALL_PARAM",
+      "actual": "OK"
+    },
+    {
+      "params": {
+        "depthM": 2.1
+      },
+      "cp": "INVALID_WALL_PARAM",
+      "actual": "OK"
+    },
+    {
+      "params": {
+        "depthM": 5
+      },
+      "cp": "INVALID_WALL_PARAM",
+      "actual": "OK"
+    },
+    {
+      "params": {
+        "height": 0.01
+      },
+      "cp": "OK",
+      "actual": "OK"
+    },
+    {
+      "params": {
+        "depthM": 0.001
+      },
+      "cp": "OK",
+      "actual": "OK"
+    },
+    {
+      "params": {
+        "baseY": 100000000000000000000
+      },
+      "cp": "OK",
+      "actual": "BASE_Y_OUT_OF_RANGE:100000000000000000000"
+    }
+  ],
+  "closedRemove": [
+    {
+      "i": 0,
+      "expectedUnchanged": [
+        {
+          "edge": "test/closed/e0",
+          "expected": "test/closed/e1",
+          "ok": false
+        },
+        {
+          "edge": "test/closed/e1",
+          "expected": "test/closed/e2",
+          "ok": false
+        }
+      ],
+      "merged": [
+        {
+          "edge": "test/closed/e2",
+          "fresh": false
+        }
+      ]
+    },
+    {
+      "i": 1,
+      "expectedUnchanged": [
+        {
+          "edge": "test/closed/e2",
+          "expected": "test/closed/e2",
+          "ok": true
+        },
+        {
+          "edge": "test/closed/e3",
+          "expected": "test/closed/e3",
+          "ok": true
+        }
+      ],
+      "merged": [
+        {
+          "edge": "test/closed/e1",
+          "fresh": false
+        }
+      ]
+    },
+    {
+      "i": 2,
+      "expectedUnchanged": [
+        {
+          "edge": "test/closed/e0",
+          "expected": "test/closed/e0",
+          "ok": true
+        },
+        {
+          "edge": "test/closed/e3",
+          "expected": "test/closed/e3",
+          "ok": true
+        }
+      ],
+      "merged": [
+        {
+          "edge": "test/closed/e2",
+          "fresh": false
+        }
+      ]
+    },
+    {
+      "i": 3,
+      "expectedUnchanged": [
+        {
+          "edge": "test/closed/e0",
+          "expected": "test/closed/e0",
+          "ok": true
+        },
+        {
+          "edge": "test/closed/e1",
+          "expected": "test/closed/e1",
+          "ok": true
+        }
+      ],
+      "merged": [
+        {
+          "edge": "test/closed/e3",
+          "fresh": false
+        }
+      ]
+    }
+  ],
+  "arcs": [
+    {
+      "r": 0.5,
+      "n": 9,
+      "status": "valid",
+      "segments": 5,
+      "points": [
+        [
+          0.5,
+          0
+        ],
+        [
+          0.404508,
+          0.293893
+        ],
+        [
+          0.154508,
+          0.475528
+        ],
+        [
+          -0.154508,
+          0.475528
+        ],
+        [
+          -0.404508,
+          0.293893
+        ],
+        [
+          -0.5,
+          0
+        ]
+      ],
+      "actual": {
+        "ok": true,
+        "pieces": 5,
+        "children": 5,
+        "tri": 60,
+        "rev": 1,
+        "ids": [
+          "test/arc/1",
+          "test/arc/2",
+          "test/arc/3",
+          "test/arc/4",
+          "test/arc/5"
+        ],
+        "six": [
+          "5df6c91e436e7fbf20e51ede39f6f42df43588b57b0527a0689982a698ea5cd2",
+          "416b047e070a0c27d103f9148707fbc16a205f1ea95b871ba9920d5729ccda34",
+          "448061b277973aa85acaff98dde8f0e5d2bc3b75caf9b7c2bcb495877023bea6",
+          "4bf1541619fe7c96451edc174d956769898a3e04694b04d29791ebff8d0f34de",
+          "b89230abc30db592820f39f40d39c120fd17a6c9030d4f7414ade95c0b3e6ea3",
+          "be6a0c90b03bf0ca531c7179c2cd6af51d40960622ed35c21d67bc37af75d824"
+        ]
+      }
+    },
+    {
+      "r": 0.5,
+      "n": 25,
+      "status": "valid",
+      "segments": 5,
+      "points": [
+        [
+          0.500086,
+          0
+        ],
+        [
+          0.404278,
+          0.293197
+        ],
+        [
+          0.154583,
+          0.474292
+        ],
+        [
+          -0.153871,
+          0.474292
+        ],
+        [
+          -0.403566,
+          0.293196
+        ],
+        [
+          -0.499373,
+          -0.000001
+        ]
+      ],
+      "actual": {
+        "ok": true,
+        "pieces": 5,
+        "children": 5,
+        "tri": 60,
+        "rev": 1,
+        "ids": [
+          "test/arc/1",
+          "test/arc/2",
+          "test/arc/3",
+          "test/arc/4",
+          "test/arc/5"
+        ],
+        "six": [
+          "56e3bd847e3851ce3613e4de3ec59597ca8a92619c2fd5ffc4a181368f45dc17",
+          "fbb6464af0fc7e4c1919095f30cddfc7c46d0cd74d46daafbe13e9d849230725",
+          "a5e06711a39e15d36081c294d8542acd7fc981b9108b11262a718dd57bd8acba",
+          "4bf1541619fe7c96451edc174d956769898a3e04694b04d29791ebff8d0f34de",
+          "b89230abc30db592820f39f40d39c120fd17a6c9030d4f7414ade95c0b3e6ea3",
+          "be6a0c90b03bf0ca531c7179c2cd6af51d40960622ed35c21d67bc37af75d824"
+        ]
+      }
+    },
+    {
+      "r": 0.5,
+      "n": 81,
+      "status": "valid",
+      "segments": 5,
+      "points": [
+        [
+          0.499998,
+          0
+        ],
+        [
+          0.404474,
+          0.29384
+        ],
+        [
+          0.154492,
+          0.475433
+        ],
+        [
+          -0.154485,
+          0.475433
+        ],
+        [
+          -0.404466,
+          0.29384
+        ],
+        [
+          -0.49999,
+          0
+        ]
+      ],
+      "actual": {
+        "ok": true,
+        "pieces": 5,
+        "children": 5,
+        "tri": 60,
+        "rev": 1,
+        "ids": [
+          "test/arc/1",
+          "test/arc/2",
+          "test/arc/3",
+          "test/arc/4",
+          "test/arc/5"
+        ],
+        "six": [
+          "b0ff25b56df6e36deddddba3dd50a01499a0627221d95b92bca5feadfaf33c8e",
+          "33b4d8c536d25845bd46928fb8c08dbe35712fdecc9f7d656bbec18066c95f02",
+          "fa4947d459f7799bdecd736b7d33cceaced08b5824414b52b75339d095bb66d7",
+          "4bf1541619fe7c96451edc174d956769898a3e04694b04d29791ebff8d0f34de",
+          "b89230abc30db592820f39f40d39c120fd17a6c9030d4f7414ade95c0b3e6ea3",
+          "be6a0c90b03bf0ca531c7179c2cd6af51d40960622ed35c21d67bc37af75d824"
+        ]
+      }
+    },
+    {
+      "r": 0.5,
+      "n": 161,
+      "status": "valid",
+      "segments": 5,
+      "points": [
+        [
+          0.500002,
+          0
+        ],
+        [
+          0.404502,
+          0.293879
+        ],
+        [
+          0.154506,
+          0.475503
+        ],
+        [
+          -0.154501,
+          0.475503
+        ],
+        [
+          -0.404496,
+          0.293879
+        ],
+        [
+          -0.499997,
+          0
+        ]
+      ],
+      "actual": {
+        "ok": true,
+        "pieces": 5,
+        "children": 5,
+        "tri": 60,
+        "rev": 1,
+        "ids": [
+          "test/arc/1",
+          "test/arc/2",
+          "test/arc/3",
+          "test/arc/4",
+          "test/arc/5"
+        ],
+        "six": [
+          "408b69f5fdd6ae0143012316655d42bc5550fb7c606a690e8d952fa52a92dc3f",
+          "c16a8859f339d5a7ca9083e5ad096be70a68acf30d1c4b827dfab1b7e611b8d2",
+          "d90bf3f604faef3077b2a5e1d9858b8b8f911b7abfb1ee5c0c55bbb2c4e1b273",
+          "4bf1541619fe7c96451edc174d956769898a3e04694b04d29791ebff8d0f34de",
+          "b89230abc30db592820f39f40d39c120fd17a6c9030d4f7414ade95c0b3e6ea3",
+          "be6a0c90b03bf0ca531c7179c2cd6af51d40960622ed35c21d67bc37af75d824"
+        ]
+      }
+    },
+    {
+      "r": 1,
+      "n": 9,
+      "status": "valid",
+      "segments": 7,
+      "points": [
+        [
+          1,
+          0
+        ],
+        [
+          0.900969,
+          0.433884
+        ],
+        [
+          0.62349,
+          0.781831
+        ],
+        [
+          0.222521,
+          0.974928
+        ],
+        [
+          -0.222521,
+          0.974928
+        ],
+        [
+          -0.62349,
+          0.781831
+        ],
+        [
+          -0.900969,
+          0.433884
+        ],
+        [
+          -1,
+          0
+        ]
+      ],
+      "actual": {
+        "ok": true,
+        "pieces": 7,
+        "children": 7,
+        "tri": 84,
+        "rev": 1,
+        "ids": [
+          "test/arc/1",
+          "test/arc/2",
+          "test/arc/3",
+          "test/arc/4",
+          "test/arc/5",
+          "test/arc/6",
+          "test/arc/7"
+        ],
+        "six": [
+          "9e2928fd6e403e2548eed0ade47a362a02fd5eb67188e1c90999b042de330402",
+          "3f5dd1f2ce4275ef5f37c5d22270d10155f283bec142e2f72195ec92a5cbb8d4",
+          "30b6ea31bb1f0d058a3b06035b763f399fc825f6e9c0b00a09cfa7d0e40270d6",
+          "9996bd3dc5ca2e25c8ef6ee51fc7de815f06993c7a0b48d93e7581032289496f",
+          "c6b0050dcc1ca00ead4cd71fa4f390116c51fb74a692d50556b784d35b57b251",
+          "3766ca9934fce31d7ea39cc580f8e50e513c4f0a03acea5f3075bda694c567da"
+        ]
+      }
+    },
+    {
+      "r": 1,
+      "n": 25,
+      "status": "valid",
+      "segments": 7,
+      "points": [
+        [
+          0.99968,
+          0
+        ],
+        [
+          0.900482,
+          0.433053
+        ],
+        [
+          0.623304,
+          0.780253
+        ],
+        [
+          0.222981,
+          0.97291
+        ],
+        [
+          -0.221289,
+          0.97291
+        ],
+        [
+          -0.621612,
+          0.780252
+        ],
+        [
+          -0.89879,
+          0.433052
+        ],
+        [
+          -0.997986,
+          -0.000002
+        ]
+      ],
+      "actual": {
+        "ok": true,
+        "pieces": 7,
+        "children": 7,
+        "tri": 84,
+        "rev": 1,
+        "ids": [
+          "test/arc/1",
+          "test/arc/2",
+          "test/arc/3",
+          "test/arc/4",
+          "test/arc/5",
+          "test/arc/6",
+          "test/arc/7"
+        ],
+        "six": [
+          "62c233a0c85873f15c13f9cb4485fa5939afb63efd91a0dc4d1a51e0492f66f4",
+          "e306f3f3628d5575a0f584d80d0151325c99a8008f374bf2ffc75a1807bc79f3",
+          "1538770771b4878e4eb22b75409372a3ac5831541891b4e62aa30de836f21766",
+          "9996bd3dc5ca2e25c8ef6ee51fc7de815f06993c7a0b48d93e7581032289496f",
+          "c6b0050dcc1ca00ead4cd71fa4f390116c51fb74a692d50556b784d35b57b251",
+          "3766ca9934fce31d7ea39cc580f8e50e513c4f0a03acea5f3075bda694c567da"
+        ]
+      }
+    },
+    {
+      "r": 1,
+      "n": 81,
+      "status": "valid",
+      "segments": 7,
+      "points": [
+        [
+          0.999985,
+          0
+        ],
+        [
+          0.900929,
+          0.433804
+        ],
+        [
+          0.623473,
+          0.781679
+        ],
+        [
+          0.222563,
+          0.974731
+        ],
+        [
+          -0.222407,
+          0.974731
+        ],
+        [
+          -0.623317,
+          0.781679
+        ],
+        [
+          -0.900773,
+          0.433804
+        ],
+        [
+          -0.999829,
+          0
+        ]
+      ],
+      "actual": {
+        "ok": true,
+        "pieces": 7,
+        "children": 7,
+        "tri": 84,
+        "rev": 1,
+        "ids": [
+          "test/arc/1",
+          "test/arc/2",
+          "test/arc/3",
+          "test/arc/4",
+          "test/arc/5",
+          "test/arc/6",
+          "test/arc/7"
+        ],
+        "six": [
+          "c0ccfb305b4ddfe60882da625937c5cf8314bc0aac977e5689d9ecb528a11465",
+          "72f18e793c9dd4e38cacbb035f5496aedb0a5cebbc75b8fb4597dd23483afdfb",
+          "17c13d943d20df69449c97c3e03d0dc6caa1cac5c07579c7b9d6a09b153f89be",
+          "9996bd3dc5ca2e25c8ef6ee51fc7de815f06993c7a0b48d93e7581032289496f",
+          "c6b0050dcc1ca00ead4cd71fa4f390116c51fb74a692d50556b784d35b57b251",
+          "3766ca9934fce31d7ea39cc580f8e50e513c4f0a03acea5f3075bda694c567da"
+        ]
+      }
+    },
+    {
+      "r": 1,
+      "n": 161,
+      "status": "valid",
+      "segments": 7,
+      "points": [
+        [
+          0.999998,
+          0
+        ],
+        [
+          0.900962,
+          0.433865
+        ],
+        [
+          0.623489,
+          0.781795
+        ],
+        [
+          0.222534,
+          0.974881
+        ],
+        [
+          -0.22249,
+          0.974881
+        ],
+        [
+          -0.623445,
+          0.781795
+        ],
+        [
+          -0.900918,
+          0.433865
+        ],
+        [
+          -0.999954,
+          0
+        ]
+      ],
+      "actual": {
+        "ok": true,
+        "pieces": 7,
+        "children": 7,
+        "tri": 84,
+        "rev": 1,
+        "ids": [
+          "test/arc/1",
+          "test/arc/2",
+          "test/arc/3",
+          "test/arc/4",
+          "test/arc/5",
+          "test/arc/6",
+          "test/arc/7"
+        ],
+        "six": [
+          "b981b254fb8d54f5d02dff779efbd8337d8d83fd50ca858a0e97ba2d2d2e4c2d",
+          "f375d4dbd489aca421ae2163047259a2d28a09ae598d0a37e2ba1f3d4a8040f7",
+          "c978e82a09b59589ca7c2acfaffa6f381cc629ec45677c2d9b25c72e29b44948",
+          "9996bd3dc5ca2e25c8ef6ee51fc7de815f06993c7a0b48d93e7581032289496f",
+          "c6b0050dcc1ca00ead4cd71fa4f390116c51fb74a692d50556b784d35b57b251",
+          "3766ca9934fce31d7ea39cc580f8e50e513c4f0a03acea5f3075bda694c567da"
+        ]
+      }
+    },
+    {
+      "r": 2,
+      "n": 9,
+      "status": "valid",
+      "segments": 10,
+      "points": [
+        [
+          2,
+          0
+        ],
+        [
+          1.902113,
+          0.618034
+        ],
+        [
+          1.618034,
+          1.175571
+        ],
+        [
+          1.175571,
+          1.618034
+        ],
+        [
+          0.618034,
+          1.902113
+        ],
+        [
+          0,
+          2
+        ],
+        [
+          -0.618034,
+          1.902113
+        ],
+        [
+          -1.175571,
+          1.618034
+        ],
+        [
+          -1.618034,
+          1.175571
+        ],
+        [
+          -1.902113,
+          0.618034
+        ],
+        [
+          -2,
+          0
+        ]
+      ],
+      "actual": {
+        "ok": true,
+        "pieces": 10,
+        "children": 10,
+        "tri": 120,
+        "rev": 1,
+        "ids": [
+          "test/arc/1",
+          "test/arc/2",
+          "test/arc/3",
+          "test/arc/4",
+          "test/arc/5",
+          "test/arc/6",
+          "test/arc/7",
+          "test/arc/8",
+          "test/arc/9",
+          "test/arc/10"
+        ],
+        "six": [
+          "0b062ae52b0f5162ffff73b800118296e57a7205f30549e6e93885c20beee802",
+          "877f70e668ef0feae055925767c5e6c74f2fc34d582eb49d7bc1641af116430f",
+          "8be64f854807b08829d9eeea9d19641eb07ecdc5dfaea2bcec585b8b5f901b15",
+          "751b870dbf04d35ec5c98115b556144d6c1dd82b2df8c27c1fceb33199edc9fb",
+          "bfecb5a17cc132178f05ad95fc53d440e71d24ec466c69251d2d79b00ff95fd8",
+          "175d0d64ffbb19ae42b2602fdd2699af5a78545163bf3bb608dd4aebbe2f6585"
+        ]
+      }
+    },
+    {
+      "r": 2,
+      "n": 25,
+      "status": "valid",
+      "segments": 10,
+      "points": [
+        [
+          1.999083,
+          -0.000001
+        ],
+        [
+          1.900954,
+          0.616899
+        ],
+        [
+          1.617078,
+          1.173323
+        ],
+        [
+          1.175216,
+          1.614857
+        ],
+        [
+          0.618582,
+          1.898321
+        ],
+        [
+          0.00161,
+          1.995992
+        ],
+        [
+          -0.615362,
+          1.89832
+        ],
+        [
+          -1.171996,
+          1.614856
+        ],
+        [
+          -1.613857,
+          1.173321
+        ],
+        [
+          -1.897733,
+          0.616896
+        ],
+        [
+          -1.995861,
+          -0.000003
+        ]
+      ],
+      "actual": {
+        "ok": true,
+        "pieces": 10,
+        "children": 10,
+        "tri": 120,
+        "rev": 1,
+        "ids": [
+          "test/arc/1",
+          "test/arc/2",
+          "test/arc/3",
+          "test/arc/4",
+          "test/arc/5",
+          "test/arc/6",
+          "test/arc/7",
+          "test/arc/8",
+          "test/arc/9",
+          "test/arc/10"
+        ],
+        "six": [
+          "d7ea76df7a4e661ea442a69795805d83035ba655481e19a89bce3e38f1950f05",
+          "7aaef0f9f5a50d28e380b2a409e1fc1f8d3dfb731a98217bb2e4379fc37f4c31",
+          "c7172425db25602d897c5e13e568fa57df062dc3ef29c14b648d8495d910a585",
+          "751b870dbf04d35ec5c98115b556144d6c1dd82b2df8c27c1fceb33199edc9fb",
+          "bfecb5a17cc132178f05ad95fc53d440e71d24ec466c69251d2d79b00ff95fd8",
+          "175d0d64ffbb19ae42b2602fdd2699af5a78545163bf3bb608dd4aebbe2f6585"
+        ]
+      }
+    },
+    {
+      "r": 2,
+      "n": 81,
+      "status": "valid",
+      "segments": 10,
+      "points": [
+        [
+          1.999904,
+          0
+        ],
+        [
+          1.901995,
+          0.617929
+        ],
+        [
+          1.617934,
+          1.175362
+        ],
+        [
+          1.175526,
+          1.617739
+        ],
+        [
+          0.618073,
+          1.901761
+        ],
+        [
+          0.000138,
+          1.999628
+        ],
+        [
+          -0.617798,
+          1.901761
+        ],
+        [
+          -1.175251,
+          1.617739
+        ],
+        [
+          -1.617659,
+          1.175362
+        ],
+        [
+          -1.901719,
+          0.617929
+        ],
+        [
+          -1.999629,
+          0
+        ]
+      ],
+      "actual": {
+        "ok": true,
+        "pieces": 10,
+        "children": 10,
+        "tri": 120,
+        "rev": 1,
+        "ids": [
+          "test/arc/1",
+          "test/arc/2",
+          "test/arc/3",
+          "test/arc/4",
+          "test/arc/5",
+          "test/arc/6",
+          "test/arc/7",
+          "test/arc/8",
+          "test/arc/9",
+          "test/arc/10"
+        ],
+        "six": [
+          "2a9ba7a0d0625c575c8945e227d41b17b4d82daa67f4ca19df16b421d59bfef6",
+          "f5906d5eb4030107270d68a6e4dedf06ec47067dd3a89e4d38501c998d115041",
+          "e869be72bf9dd149e43ce048e547921406a4f9b961e3ae6783118cfccdc6603d",
+          "751b870dbf04d35ec5c98115b556144d6c1dd82b2df8c27c1fceb33199edc9fb",
+          "bfecb5a17cc132178f05ad95fc53d440e71d24ec466c69251d2d79b00ff95fd8",
+          "175d0d64ffbb19ae42b2602fdd2699af5a78545163bf3bb608dd4aebbe2f6585"
+        ]
+      }
+    },
+    {
+      "r": 2,
+      "n": 161,
+      "status": "valid",
+      "segments": 10,
+      "points": [
+        [
+          1.999986,
+          0
+        ],
+        [
+          1.902095,
+          0.618008
+        ],
+        [
+          1.618021,
+          1.17552
+        ],
+        [
+          1.175572,
+          1.617963
+        ],
+        [
+          0.618056,
+          1.902028
+        ],
+        [
+          0.000046,
+          1.99991
+        ],
+        [
+          -0.617963,
+          1.902028
+        ],
+        [
+          -1.175479,
+          1.617963
+        ],
+        [
+          -1.617929,
+          1.17552
+        ],
+        [
+          -1.902002,
+          0.618008
+        ],
+        [
+          -1.999894,
+          0
+        ]
+      ],
+      "actual": {
+        "ok": true,
+        "pieces": 10,
+        "children": 10,
+        "tri": 120,
+        "rev": 1,
+        "ids": [
+          "test/arc/1",
+          "test/arc/2",
+          "test/arc/3",
+          "test/arc/4",
+          "test/arc/5",
+          "test/arc/6",
+          "test/arc/7",
+          "test/arc/8",
+          "test/arc/9",
+          "test/arc/10"
+        ],
+        "six": [
+          "dd8305f73ea528d8d57f1e01125452a82dd8e2a49c77b4a115f823b84267d547",
+          "c6e6dcd0a4e9562e0b746c13ce342972b23441541aaacdb9dd80fb21f96f6091",
+          "75f5524efaf26b78e9e9b6a4856602752d1517e4d0dbbd1f748fcddb56051e4d",
+          "751b870dbf04d35ec5c98115b556144d6c1dd82b2df8c27c1fceb33199edc9fb",
+          "bfecb5a17cc132178f05ad95fc53d440e71d24ec466c69251d2d79b00ff95fd8",
+          "175d0d64ffbb19ae42b2602fdd2699af5a78545163bf3bb608dd4aebbe2f6585"
+        ]
+      }
+    },
+    {
+      "r": 4,
+      "n": 9,
+      "status": "valid",
+      "segments": 13,
+      "points": [
+        [
+          4,
+          0
+        ],
+        [
+          3.883767,
+          0.957263
+        ],
+        [
+          3.541824,
+          1.858893
+        ],
+        [
+          2.994043,
+          2.652491
+        ],
+        [
+          2.272259,
+          3.291935
+        ],
+        [
+          1.41842,
+          3.740065
+        ],
+        [
+          0.482147,
+          3.970835
+        ],
+        [
+          -0.482147,
+          3.970835
+        ],
+        [
+          -1.41842,
+          3.740065
+        ],
+        [
+          -2.272259,
+          3.291935
+        ],
+        [
+          -2.994043,
+          2.652491
+        ],
+        [
+          -3.541824,
+          1.858893
+        ],
+        [
+          -3.883767,
+          0.957263
+        ],
+        [
+          -4,
+          0
+        ]
+      ],
+      "actual": {
+        "ok": true,
+        "pieces": 13,
+        "children": 13,
+        "tri": 156,
+        "rev": 1,
+        "ids": [
+          "test/arc/1",
+          "test/arc/2",
+          "test/arc/3",
+          "test/arc/4",
+          "test/arc/5",
+          "test/arc/6",
+          "test/arc/7",
+          "test/arc/8",
+          "test/arc/9",
+          "test/arc/10",
+          "test/arc/11",
+          "test/arc/12",
+          "test/arc/13"
+        ],
+        "six": [
+          "4222e50c25c24231fa65df6dbe585122d3a800900f4ad456a3fdb3f0d2e247cc",
+          "813d81de8303bfeb24da8f17f9eeebe427b7d2843a72cd5b653e3a0014a1a163",
+          "a2395df468a1534f98a4bc9235f7bd9c81e1f3208effed4c1916286c53a38305",
+          "b7dd8a65b12757884728f8890b3cd58af15625e5fa5fb394aad0afc4e2018c23",
+          "192bc51703693cca9650e1d839d022018af64af9463fd0f5976d4e7f00b59e7e",
+          "5eaddee09ce8544ee7d0fcfc309b74a7f35664867783edccfd557cce2a35ebc0"
+        ]
+      }
+    },
+    {
+      "r": 4,
+      "n": 25,
+      "status": "valid",
+      "segments": 13,
+      "points": [
+        [
+          3.997976,
+          -0.000001
+        ],
+        [
+          3.881478,
+          0.955592
+        ],
+        [
+          3.539748,
+          1.855565
+        ],
+        [
+          2.992635,
+          2.647648
+        ],
+        [
+          2.271913,
+          3.285841
+        ],
+        [
+          1.419441,
+          3.733078
+        ],
+        [
+          0.484728,
+          3.963384
+        ],
+        [
+          -0.477941,
+          3.963383
+        ],
+        [
+          -1.412654,
+          3.733076
+        ],
+        [
+          -2.265126,
+          3.285839
+        ],
+        [
+          -2.985847,
+          2.647646
+        ],
+        [
+          -3.532959,
+          1.855561
+        ],
+        [
+          -3.874688,
+          0.955588
+        ],
+        [
+          -3.991186,
+          -0.000005
+        ]
+      ],
+      "actual": {
+        "ok": true,
+        "pieces": 13,
+        "children": 13,
+        "tri": 156,
+        "rev": 1,
+        "ids": [
+          "test/arc/1",
+          "test/arc/2",
+          "test/arc/3",
+          "test/arc/4",
+          "test/arc/5",
+          "test/arc/6",
+          "test/arc/7",
+          "test/arc/8",
+          "test/arc/9",
+          "test/arc/10",
+          "test/arc/11",
+          "test/arc/12",
+          "test/arc/13"
+        ],
+        "six": [
+          "12308938cc7420a4d92ad9b96db4e99786df768d598df18294e179961f71877e",
+          "be3b359fc8d5c993e41001f30c89bf0b7a2d6d6f872221a6fbce027ec18fce96",
+          "723798aefcb6361d028dd25e13d8dc4486dd7b5b3d8e8a2a7d292e3227b1f51d",
+          "b7dd8a65b12757884728f8890b3cd58af15625e5fa5fb394aad0afc4e2018c23",
+          "192bc51703693cca9650e1d839d022018af64af9463fd0f5976d4e7f00b59e7e",
+          "5eaddee09ce8544ee7d0fcfc309b74a7f35664867783edccfd557cce2a35ebc0"
+        ]
+      }
+    },
+    {
+      "r": 4,
+      "n": 81,
+      "status": "valid",
+      "segments": 13,
+      "points": [
+        [
+          3.99977,
+          0
+        ],
+        [
+          3.883507,
+          0.957104
+        ],
+        [
+          3.541581,
+          1.858576
+        ],
+        [
+          2.99386,
+          2.652029
+        ],
+        [
+          2.272175,
+          3.291354
+        ],
+        [
+          1.418464,
+          3.739397
+        ],
+        [
+          0.482338,
+          3.970123
+        ],
+        [
+          -0.481802,
+          3.970123
+        ],
+        [
+          -1.417927,
+          3.739397
+        ],
+        [
+          -2.271638,
+          3.291354
+        ],
+        [
+          -2.993323,
+          2.652029
+        ],
+        [
+          -3.541044,
+          1.858576
+        ],
+        [
+          -3.882971,
+          0.957104
+        ],
+        [
+          -3.999234,
+          0
+        ]
+      ],
+      "actual": {
+        "ok": true,
+        "pieces": 13,
+        "children": 13,
+        "tri": 156,
+        "rev": 1,
+        "ids": [
+          "test/arc/1",
+          "test/arc/2",
+          "test/arc/3",
+          "test/arc/4",
+          "test/arc/5",
+          "test/arc/6",
+          "test/arc/7",
+          "test/arc/8",
+          "test/arc/9",
+          "test/arc/10",
+          "test/arc/11",
+          "test/arc/12",
+          "test/arc/13"
+        ],
+        "six": [
+          "79f9588b5f041e63a7b3ed9b877b2d3a1a3c05868c336c6894d114f1749e0870",
+          "c03546225c7ff52b674306cfb03ceb0beb497ae8cfdf8e200911d9ec4bd8ebf1",
+          "974d1a396cade20e9779b22d790b19da5c4d464934e7ac7ba8652a4de3afdee6",
+          "b7dd8a65b12757884728f8890b3cd58af15625e5fa5fb394aad0afc4e2018c23",
+          "192bc51703693cca9650e1d839d022018af64af9463fd0f5976d4e7f00b59e7e",
+          "5eaddee09ce8544ee7d0fcfc309b74a7f35664867783edccfd557cce2a35ebc0"
+        ]
+      }
+    },
+    {
+      "r": 4,
+      "n": 161,
+      "status": "valid",
+      "segments": 13,
+      "points": [
+        [
+          3.999956,
+          0
+        ],
+        [
+          3.883718,
+          0.957225
+        ],
+        [
+          3.54178,
+          1.858817
+        ],
+        [
+          2.994014,
+          2.652381
+        ],
+        [
+          2.272255,
+          3.291797
+        ],
+        [
+          1.418447,
+          3.739906
+        ],
+        [
+          0.48221,
+          3.970666
+        ],
+        [
+          -0.482047,
+          3.970666
+        ],
+        [
+          -1.418284,
+          3.739906
+        ],
+        [
+          -2.272092,
+          3.291797
+        ],
+        [
+          -2.993851,
+          2.652381
+        ],
+        [
+          -3.541617,
+          1.858817
+        ],
+        [
+          -3.883555,
+          0.957225
+        ],
+        [
+          -3.999793,
+          0
+        ]
+      ],
+      "actual": {
+        "ok": true,
+        "pieces": 13,
+        "children": 13,
+        "tri": 156,
+        "rev": 1,
+        "ids": [
+          "test/arc/1",
+          "test/arc/2",
+          "test/arc/3",
+          "test/arc/4",
+          "test/arc/5",
+          "test/arc/6",
+          "test/arc/7",
+          "test/arc/8",
+          "test/arc/9",
+          "test/arc/10",
+          "test/arc/11",
+          "test/arc/12",
+          "test/arc/13"
+        ],
+        "six": [
+          "3452c6d3b11c7634e7921b8c84125417d03ad922ba81d415df3f34b9c9bfe85a",
+          "7509fab600da318a0bd2c7cd359193d2f408a76e9810bd3648b0b80305d76081",
+          "2b80771aeb8b7bcf257316ff7eac616f58859cd7c372c7a0a298ad4f401334b1",
+          "b7dd8a65b12757884728f8890b3cd58af15625e5fa5fb394aad0afc4e2018c23",
+          "192bc51703693cca9650e1d839d022018af64af9463fd0f5976d4e7f00b59e7e",
+          "5eaddee09ce8544ee7d0fcfc309b74a7f35664867783edccfd557cce2a35ebc0"
+        ]
+      }
+    }
+  ],
+  "close": [
+    {
+      "deg": 360,
+      "status": "suggest_close",
+      "requiresConfirmation": true,
+      "segments": 0,
+      "explicit": {
+        "ok": true,
+        "pieces": 19,
+        "children": 19,
+        "tri": 228,
+        "rev": 1,
+        "ids": [
+          "test/close/1",
+          "test/close/2",
+          "test/close/3",
+          "test/close/4",
+          "test/close/5",
+          "test/close/6",
+          "test/close/7",
+          "test/close/8",
+          "test/close/9",
+          "test/close/10",
+          "test/close/11",
+          "test/close/12",
+          "test/close/13",
+          "test/close/14",
+          "test/close/15",
+          "test/close/16",
+          "test/close/17",
+          "test/close/18",
+          "test/close/19"
+        ],
+        "six": [
+          "80e6d7e59ccaab5b2b54ce1f677ae305275004b934ad21f90d6c127541428aff",
+          "7d12111642de8428fe9627164858ceaa82591c30f29bc3cce40d42bd9ed712e4",
+          "0796b38c1f30d69ee65b08cc46ced6f185d8a58755b186f9da7eb76fc720d2bd",
+          "8ba07b18d346cffe9c4470c16b5d52aa470b5eb56a8446798503900eb1264861",
+          "66e3df4c6d06575734312066d227f3d6e5427c5e76f3d65c43173bf16e3431f1",
+          "12e689078e30a9e53b78e9c70f12bfd87e8c58f745871ae5f8710640a7648a78"
+        ]
+      },
+      "brickPreview": {
+        "error": "PREVIEW_BUDGET_EXCEEDED",
+        "rev": 0
+      },
+      "brickCommit": {
+        "ok": true,
+        "pieces": 19,
+        "children": 494,
+        "tri": 5928,
+        "rev": 1,
+        "ids": [
+          "test/brick/1",
+          "test/brick/2",
+          "test/brick/3",
+          "test/brick/4",
+          "test/brick/5",
+          "test/brick/6",
+          "test/brick/7",
+          "test/brick/8",
+          "test/brick/9",
+          "test/brick/10",
+          "test/brick/11",
+          "test/brick/12",
+          "test/brick/13",
+          "test/brick/14",
+          "test/brick/15",
+          "test/brick/16",
+          "test/brick/17",
+          "test/brick/18",
+          "test/brick/19"
+        ],
+        "six": [
+          "343f7c245ef397e3961602276bbd4eab9b8f4acc6eaee41024fa34fe41fec1a3",
+          "88a43e810018733c7c8995b1c1542059a38b4a5523aef6e15a74f64d7fcdb5fb",
+          "0fb301d3fb57311b0e97b69cbb40adc4c8231cfbc9256b49ea94ee51d97e64ca",
+          "5c4ed042e3adfe330541912ce517376886969b3d28a31a4ab5f5a47d3daebc14",
+          "195cfd9b66eccb187f3b0dc9e49fd185458f210c20494164b7245ff37699936f",
+          "1681ca996db8f8553b5a840a782ffd9f792aeafe1521efe770b218381dcf8a54"
+        ]
+      }
+    },
+    {
+      "deg": 361,
+      "status": "suggest_close",
+      "requiresConfirmation": true,
+      "segments": 0,
+      "explicit": {
+        "ok": true,
+        "pieces": 19,
+        "children": 19,
+        "tri": 228,
+        "rev": 1,
+        "ids": [
+          "test/close/1",
+          "test/close/2",
+          "test/close/3",
+          "test/close/4",
+          "test/close/5",
+          "test/close/6",
+          "test/close/7",
+          "test/close/8",
+          "test/close/9",
+          "test/close/10",
+          "test/close/11",
+          "test/close/12",
+          "test/close/13",
+          "test/close/14",
+          "test/close/15",
+          "test/close/16",
+          "test/close/17",
+          "test/close/18",
+          "test/close/19"
+        ],
+        "six": [
+          "655a56bac70d3c350f5734c7f3f226bd4c6f92838b98be57d015ca17b88b5c7e",
+          "a5736084470a93985ecc1bdb6144a28dc340a0d033fe1373e29025f32a409aa7",
+          "eecfa25464958f89a61a4b12db3221bf377289246d2dfcca2d2bf04e2de7a9b3",
+          "8ba07b18d346cffe9c4470c16b5d52aa470b5eb56a8446798503900eb1264861",
+          "66e3df4c6d06575734312066d227f3d6e5427c5e76f3d65c43173bf16e3431f1",
+          "12e689078e30a9e53b78e9c70f12bfd87e8c58f745871ae5f8710640a7648a78"
+        ]
+      },
+      "brickPreview": {
+        "error": "PREVIEW_BUDGET_EXCEEDED",
+        "rev": 0
+      },
+      "brickCommit": {
+        "ok": true,
+        "pieces": 19,
+        "children": 494,
+        "tri": 5928,
+        "rev": 1,
+        "ids": [
+          "test/brick/1",
+          "test/brick/2",
+          "test/brick/3",
+          "test/brick/4",
+          "test/brick/5",
+          "test/brick/6",
+          "test/brick/7",
+          "test/brick/8",
+          "test/brick/9",
+          "test/brick/10",
+          "test/brick/11",
+          "test/brick/12",
+          "test/brick/13",
+          "test/brick/14",
+          "test/brick/15",
+          "test/brick/16",
+          "test/brick/17",
+          "test/brick/18",
+          "test/brick/19"
+        ],
+        "six": [
+          "5eb14dccaafe6ab2d97a8312491e88f38cc4bb3dc275bc1a5cd858644ae40fd7",
+          "4bcbbba76a0762f788a49f66053cbbd09c49439ed38d9f93f50ba41b0d4f1c55",
+          "18455e5ba4c79e0213cecf1bb24bd2bb3f1923cf68682a1aad27bfc4f707dcba",
+          "5c4ed042e3adfe330541912ce517376886969b3d28a31a4ab5f5a47d3daebc14",
+          "195cfd9b66eccb187f3b0dc9e49fd185458f210c20494164b7245ff37699936f",
+          "1681ca996db8f8553b5a840a782ffd9f792aeafe1521efe770b218381dcf8a54"
+        ]
+      }
+    },
+    {
+      "deg": 365,
+      "status": "rejected",
+      "segments": 0
+    },
+    {
+      "deg": 370,
+      "status": "rejected",
+      "segments": 0
+    },
+    {
+      "deg": 380,
+      "status": "rejected",
+      "segments": 0
+    },
+    {
+      "deg": 390,
+      "status": "rejected",
+      "segments": 0
+    },
+    {
+      "deg": 400,
+      "status": "rejected",
+      "segments": 0
+    }
+  ],
+  "adaptive": [
+    {
+      "label": "short",
+      "count": 2,
+      "min": 0.0025000071999896323,
+      "points": [
+        [
+          0.5,
+          0
+        ],
+        [
+          0.499994,
+          0.0025
+        ],
+        [
+          0.499975,
+          0.005
+        ]
+      ]
+    },
+    {
+      "label": "oneSegment",
+      "count": 2,
+      "min": 0.7071067811865476,
+      "points": [
+        [
+          0.5,
+          0
+        ],
+        [
+          0,
+          0.5
+        ],
+        [
+          -0.5,
+          0
+        ]
+      ]
+    },
+    {
+      "label": "coarseError",
+      "count": 2,
+      "min": 0.7071067811865476,
+      "points": [
+        [
+          0.5,
+          0
+        ],
+        [
+          0,
+          0.5
+        ],
+        [
+          -0.5,
+          0
+        ]
+      ]
+    },
+    {
+      "label": "badMin",
+      "count": 2,
+      "min": 0.7071067811865476,
+      "points": [
+        [
+          0.5,
+          0
+        ],
+        [
+          0,
+          0.5
+        ],
+        [
+          -0.5,
+          0
+        ]
+      ]
+    },
+    {
+      "label": "badError",
+      "count": null,
+      "min": null,
+      "points": []
+    }
+  ],
+  "forged": {
+    "accepted": true,
+    "closed": true,
+    "count": 19,
+    "actual": {
+      "ok": true,
+      "pieces": 19,
+      "children": 19,
+      "tri": 228,
+      "rev": 1,
+      "ids": [
+        "test/forged-intent/1",
+        "test/forged-intent/2",
+        "test/forged-intent/3",
+        "test/forged-intent/4",
+        "test/forged-intent/5",
+        "test/forged-intent/6",
+        "test/forged-intent/7",
+        "test/forged-intent/8",
+        "test/forged-intent/9",
+        "test/forged-intent/10",
+        "test/forged-intent/11",
+        "test/forged-intent/12",
+        "test/forged-intent/13",
+        "test/forged-intent/14",
+        "test/forged-intent/15",
+        "test/forged-intent/16",
+        "test/forged-intent/17",
+        "test/forged-intent/18",
+        "test/forged-intent/19"
+      ],
+      "six": [
+        "e65eac39c32e974dadfd1675a6dfefea983c0b09e1a447655e13c74b9c77d3ad",
+        "6fca29c75208a910826dcd22bb1df266bca7787f13a4dbd522d01e99ad2ce510",
+        "82500cb48e93030fff2276e9e66980ef19f8f88f5c87d49f03d1321fe65f3247",
+        "8ba07b18d346cffe9c4470c16b5d52aa470b5eb56a8446798503900eb1264861",
+        "66e3df4c6d06575734312066d227f3d6e5427c5e76f3d65c43173bf16e3431f1",
+        "12e689078e30a9e53b78e9c70f12bfd87e8c58f745871ae5f8710640a7648a78"
+      ]
+    }
+  }
+}

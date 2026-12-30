@@ -1,0 +1,1 @@
+import {registerHooks} from 'node:module';import {pathToFileURL} from 'node:url';import path from 'node:path';registerHooks({resolve(s,c,n){if(s==='three')return {url:pathToFileURL(path.resolve(process.cwd(),'web/vendor/three/build/three.module.min.js')).href,shortCircuit:true};return n(s,c)}})

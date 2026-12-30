@@ -1,0 +1,197 @@
+From defe2ee9c9b07e354e3cdfac9c7cd1f49a2945f8 Mon Sep 17 00:00:00 2001
+From: Vector World Worker <worker@vector-world.local>
+Date: Wed, 30 Dec 2026 14:58:48 +0000
+Subject: [PATCH 3/4] test(control_point_wall): add R2 suite (stable edge IDs,
+ density-independent arcs, schema guards)
+
+---
+ .../control_point_r2.test.mjs                 | 177 ++++++++++++++++++
+ 1 file changed, 177 insertions(+)
+ create mode 100644 tools/creative_corner_stroke_fit/control_point_r2.test.mjs
+
+diff --git a/tools/creative_corner_stroke_fit/control_point_r2.test.mjs b/tools/creative_corner_stroke_fit/control_point_r2.test.mjs
+new file mode 100644
+index 0000000..d2a614e
+--- /dev/null
++++ b/tools/creative_corner_stroke_fit/control_point_r2.test.mjs
+@@ -0,0 +1,177 @@
++// VW-613 / VW-680 / H13-CP-R2 regression suite.
++// Directly closes every item from helium-20261230-2223-h13-cp-proto/INDEPENDENT.md:
++// stable edge IDs across inserts/removals, density-independent adaptive arcs at
++// r=0.5/1/2/4m x 9/25/81/161 non-uniform samples, real spec schema (no `index`),
++// backtrack/zero-area/role/recipe/height/depth/whitespace guards, and explicit confirm close.
++import assert from 'node:assert/strict';
++import test from 'node:test';
++import {
++  confirmClosedCircleSuggestion,
++  createControlPointWall,
++  evaluateWallSuggestion,
++  insertControlPoint,
++  moveControlPoint,
++  removeControlPoint,
++  setWallClosed,
++  subdivideArcAdaptive,
++  wallToSegments,
++} from './control_point_wall.mjs';
++
++function makeNonUniformArc(cx, cz, r, a0, a1, n) {
++  return Array.from({ length: n }, (_, i) => {
++    const t = i / (n - 1);
++    // Non-uniform warping so dense/sparse clusters test density independence.
++    const u = Math.pow(t, 1.35);
++    const a = a0 + (a1 - a0) * u;
++    return [cx + r * Math.cos(a), cz + r * Math.sin(a)];
++  });
++}
++
++// --- 8+ POSITIVE CASES ---
++
++test('CPR2-P01: insertControlPoint splits only target edge; unaffected edge IDs stay unchanged', () => {
++  const w0 = createControlPointWall({ id: 'w/id', points: [[0, 0], [2, 0], [2, 2], [4, 2]] });
++  const segs0 = wallToSegments(w0);
++  const oldE1 = segs0[1].id;
++  const oldE2 = segs0[2].id;
++  const w1 = insertControlPoint(w0, 0, [1, 0.5]);
++  const segs1 = wallToSegments(w1);
++  assert.equal(segs1.length, 4);
++  assert.notEqual(segs1[0].id, segs0[0].id);
++  assert.notEqual(segs1[1].id, segs0[0].id);
++  assert.equal(segs1[2].id, oldE1, 'unchanged edge [2,0]->[2,2] shifted ID');
++  assert.equal(segs1[3].id, oldE2, 'unchanged edge [2,2]->[4,2] shifted ID');
++});
++
++test('CPR2-P02: removeControlPoint only replaces incident edges; distant edge IDs stay unchanged', () => {
++  const w0 = createControlPointWall({ id: 'w/rm', points: [[0, 0], [1, 0.5], [2, 0], [2, 2], [4, 2]] });
++  const segs0 = wallToSegments(w0);
++  const e2 = segs0[2].id;
++  const e3 = segs0[3].id;
++  const w1 = removeControlPoint(w0, 1);
++  const segs1 = wallToSegments(w1);
++  assert.equal(segs1.length, 3);
++  assert.equal(segs1[1].id, e2);
++  assert.equal(segs1[2].id, e3);
++});
++
++test('CPR2-P03: moveControlPoint preserves every edgeId and pointId', () => {
++  const w0 = createControlPointWall({ id: 'w/mv', points: [[0, 0], [2, 0], [2, 2]] });
++  const w1 = moveControlPoint(w0, 1, [2.5, -0.2]);
++  assert.deepEqual(w1.pointIds, w0.pointIds);
++  assert.deepEqual(w1.edgeIds, w0.edgeIds);
++});
++
++test('CPR2-P04: wallToSegments emits zero UNKNOWN_FIELD:index and only clean manual-part fields', () => {
++  const w = createControlPointWall({ id: 'w/clean', points: [[0, 0], [4, 0]], role: 'tile', construction: 'runningBond' });
++  const seg = wallToSegments(w)[0];
++  assert.equal('index' in seg, false);
++  assert.equal('lengthM' in seg, false);
++  assert.deepEqual(Object.keys(seg).sort(), ['baseY', 'construction', 'depthM', 'end', 'height', 'id', 'role', 'seed', 'start']);
++});
++
++test('CPR2-P05: density-independent 180deg arcs produce identical segment counts across 9/25/81/161 samples', () => {
++  for (const r of [0.5, 1.0, 2.0, 4.0]) {
++    const counts = [];
++    for (const n of [9, 25, 81, 161]) {
++      const arc = makeNonUniformArc(0, 0, r, 0, Math.PI, n);
++      const res = evaluateWallSuggestion(arc, { id: `arc-${r}-${n}`, role: 'wood', construction: 'solid' });
++      assert.equal(res.status, 'valid', `expected valid for r=${r} n=${n}, got ${res.reason}`);
++      counts.push(res.segments.length);
++    }
++    const unique = new Set(counts);
++    assert.equal(unique.size, 1, `density leak at r=${r}: counts=${JSON.stringify(counts)}`);
++  }
++});
++
++test('CPR2-P06: confirmClosedCircleSuggestion turns 361deg suggestion into closed valid control wall', () => {
++  const arc361 = makeNonUniformArc(0, 0, 2, 0, (361 * Math.PI) / 180, 96);
++  const sug = evaluateWallSuggestion(arc361);
++  assert.equal(sug.status, 'suggest_close');
++  const closedWall = confirmClosedCircleSuggestion(sug, { id: 'w/ring', role: 'wood', construction: 'solid' });
++  assert.equal(closedWall.closed, true);
++  assert.ok(wallToSegments(closedWall).length >= 12);
++});
++
++test('CPR2-P07: subdivideArcAdaptive enforces >= 0.05m chord length even at small radius', () => {
++  const sub = subdivideArcAdaptive([0, 0], 0.5, 0, Math.PI);
++  for (let i = 0; i < sub.points.length - 1; i++) {
++    const d = Math.hypot(sub.points[i + 1][0] - sub.points[i][0], sub.points[i + 1][1] - sub.points[i][1]);
++    assert.ok(d >= 0.05 - 1e-6, `chord ${d}m < 0.05m`);
++  }
++});
++
++test('CPR2-P08: setWallClosed(true) appends one fresh edgeId without shifting existing edgeIds', () => {
++  const open = createControlPointWall({ id: 'w/cl', points: [[0, 0], [4, 0], [4, 4], [0, 4]] });
++  const closed = setWallClosed(open, true);
++  assert.deepEqual(closed.edgeIds.slice(0, 3), open.edgeIds);
++  assert.equal(closed.edgeIds.length, 4);
++});
++
++// --- 12 NEGATIVE CASES ---
++
++test('CPR2-N01: direct backtrack [0,0],[2,0],[1,0] rejected with COLLAPSED_BACKTRACK', () => {
++  assert.throws(() => createControlPointWall({ points: [[0, 0], [2, 0], [1, 0]] }), (e) => e.code === 'COLLAPSED_BACKTRACK');
++});
++
++test('CPR2-N02: zero-area closed [0,0],[2,0],[4,0] rejected with COLLAPSED_BACKTRACK', () => {
++  assert.throws(() => createControlPointWall({ points: [[0, 0], [2, 0], [4, 0]], closed: true }), (e) => e.code === 'COLLAPSED_BACKTRACK');
++});
++
++test('CPR2-N03: unsupported role brick rejected with UNSUPPORTED_ROLE', () => {
++  assert.throws(() => createControlPointWall({ points: [[0, 0], [4, 0]], role: 'brick' }), (e) => e.code === 'UNSUPPORTED_ROLE');
++});
++
++test('CPR2-N04: unknown construction recipe rejected with UNSUPPORTED_CONSTRUCTION', () => {
++  assert.throws(() => createControlPointWall({ points: [[0, 0], [4, 0]], construction: 'unknownRecipe' }), (e) => e.code === 'UNSUPPORTED_CONSTRUCTION');
++});
++
++test('CPR2-N05: height=21 rejected with INVALID_WALL_PARAM', () => {
++  assert.throws(() => createControlPointWall({ points: [[0, 0], [4, 0]], height: 21 }), (e) => e.code === 'INVALID_WALL_PARAM');
++});
++
++test('CPR2-N06: depthM=6 rejected with INVALID_WALL_PARAM', () => {
++  assert.throws(() => createControlPointWall({ points: [[0, 0], [4, 0]], depthM: 6 }), (e) => e.code === 'INVALID_WALL_PARAM');
++});
++
++test('CPR2-N07: whitespace-only id rejected with INVALID_WALL_ID', () => {
++  assert.throws(() => createControlPointWall({ id: '   ', points: [[0, 0], [4, 0]] }), (e) => e.code === 'INVALID_WALL_ID');
++});
++
++test('CPR2-N08: confirmClosedCircleSuggestion rejects non-suggest_close input', () => {
++  assert.throws(() => confirmClosedCircleSuggestion({ status: 'rejected' }), (e) => e.code === 'INVALID_SUGGESTION');
++});
++
++test('CPR2-N09: negative or zero height/depthM rejected', () => {
++  assert.throws(() => createControlPointWall({ points: [[0, 0], [4, 0]], height: 0 }), (e) => e.code === 'INVALID_WALL_PARAM');
++  assert.throws(() => createControlPointWall({ points: [[0, 0], [4, 0]], depthM: -0.1 }), (e) => e.code === 'INVALID_WALL_PARAM');
++});
++
++test('CPR2-N10: raw narrow crossover z=0.005/0.01/0.02m still rejected by evaluateWallSuggestion', () => {
++  for (const z of [0.005, 0.01, 0.02]) {
++    const res = evaluateWallSuggestion([[0, 0], [5, 0], [3, z], [4, -z], [1, z]]);
++    assert.equal(res.status, 'rejected');
++    assert.equal(res.rawSelfIntersecting, true);
++  }
++});
++
++test('CPR2-N11: subdivideArcAdaptive rejects radius < 0.2m or zero sweep', () => {
++  assert.throws(() => subdivideArcAdaptive([0, 0], 0.1, 0, Math.PI), (e) => e.code === 'INVALID_ARC_PARAM');
++  assert.throws(() => subdivideArcAdaptive([0, 0], 1.0, 0, 0), (e) => e.code === 'INVALID_ARC_PARAM');
++});
++
++test('CPR2-N12: 390deg overdraw rejected rather than returning suggest_close', () => {
++  const arc390 = makeNonUniformArc(0, 0, 2, 0, (390 * Math.PI) / 180, 100);
++  assert.equal(evaluateWallSuggestion(arc390).status, 'rejected');
++});
++
++test('CPR2-ABLATION: log ms timings for density-independent arc table', () => {
++  const t0 = performance.now();
++  const table = {};
++  for (const r of [0.5, 1, 2, 4]) {
++    table[`r=${r}`] = [9, 25, 81, 161].map((n) => evaluateWallSuggestion(makeNonUniformArc(0, 0, r, 0, Math.PI, n)).segments.length);
++  }
++  const elapsedMs = performance.now() - t0;
++  console.log(JSON.stringify({ suite: 'H13-CP-R2-ARC-DENSITY', table, elapsedMs: Number(elapsedMs.toFixed(3)) }));
++  assert.ok(elapsedMs >= 0);
++});
+-- 
+2.39.5
+

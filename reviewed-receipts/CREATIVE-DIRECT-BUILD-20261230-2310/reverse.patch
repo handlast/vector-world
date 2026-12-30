@@ -1,0 +1,660 @@
+diff --git a/tools/creative_corner/app.mjs b/tools/creative_corner/app.mjs
+index 26919510774995bcf286a8e954cd8a02b8125851..042188868c212c0d7b342ac01f92970b10e44be6 100644
+--- a/tools/creative_corner/app.mjs
++++ b/tools/creative_corner/app.mjs
+@@ -232,25 +232,12 @@ const partRotation=(part,kind)=>deg(kind==='tilt'?manualTiltFrame(part).angleRad
+ const resetRotation=kind=>kind==='tilt'?tiltReset:directReset;
+ function setResetRotation(kind,value){if(kind==='tilt')tiltReset=value;else directReset=value;}
+ const rotationName=kind=>kind==='tilt'?'倾斜':'水平旋转';
+-function mouseDrawTool(){
+-  if(!placing||pathMode||cameraMode||touchPlacement||$('legacy-point-place').checked)return null;
+-  if(blueprint.id==='wall')return 'wall';
+-  if(blueprint.id==='slab')return 'floor';
+-  return null;
+-}
+-function directToolUi(){
+-  const mode=mouseDrawTool();
+-  $('tools').dataset.mouseDraw=String(!!mode);
+-  $('direct-build').hidden=!mode;
+-  $('direct-build-hint').textContent=mode==='floor'?'拖矩形铺地 · 滚轮改厚':'拖动起墙 · 滚轮改厚';
+-}
+ function rotationUi(){
+-  const drawTool=mouseDrawTool();
+   $('rotate').setAttribute('aria-pressed',String(rotationOpen&&rotationKind==='yaw'));$('tilt').setAttribute('aria-pressed',String(rotationOpen&&rotationKind==='tilt'));$('rotation-panel').hidden=!rotationOpen||!!selectedGesture;
+   $('draw-path').setAttribute('aria-pressed',String(pathMode));
+   $('cp-options').hidden=!pathMode;
+   $('path-size').hidden=!pathMode;
+-  $('rotate').hidden=$('tilt').hidden=pathMode||!!drawTool;
++  $('rotate').hidden=$('tilt').hidden=pathMode;
+   $('camera-tool').hidden=!placing||pathMode||document.body.dataset.view?.startsWith('first');$('camera-tool').setAttribute('aria-pressed',String(cameraMode));
+   $('camera-tool').querySelector('small').textContent=cameraMode?'回建造':'转视角';
+   if(rotationOpen){const angle=placing?blueprintRotation(rotationKind):rotationDraft?partRotation(rotationDraft.part,rotationKind):rotationOriginal;
+@@ -261,8 +248,7 @@ function rotationUi(){
+   }
+   $('touch-actions').hidden=!(placing&&(touchPlacement||adoptedSuggestion));$('confirm-placement').disabled=cameraMode||!placement?.valid||!!directRotation||!!directSize||!!sizePanelState;
+   $('preview-size-panel').hidden=!sizePanelState;
+-  directToolUi();
+-  $('suggest-mode').hidden=!placing||pathMode||!!drawTool;$('suggest-mode').setAttribute('aria-pressed',String(suggestionEnabled));$('suggest-mode').querySelector('small').textContent=!suggestionEnabled?'建议关':Math.abs(blueprintTilt)>1e-9?'建议暂停':'建议开';
++  $('suggest-mode').hidden=!placing||pathMode;$('suggest-mode').setAttribute('aria-pressed',String(suggestionEnabled));$('suggest-mode').querySelector('small').textContent=!suggestionEnabled?'建议关':Math.abs(blueprintTilt)>1e-9?'建议暂停':'建议开';
+ }
+ function closeRotation(commit=false){
+   if(selectedGesture)releaseSelectedGesture();
+@@ -330,10 +316,7 @@ const handleEls=[...document.querySelectorAll('.handle')];
+ scene.add(manual,glassGroup,outline,marker,markerOutline,ghost,ghostOutline);
+ const ray = new T.Raycaster();
+ const subscription = new AbortController();
+-function on(el,type,fn,capture=false) {
+-  const options=typeof capture==='boolean'?{capture}:capture;
+-  el.addEventListener(type,fn,{...options,signal:subscription.signal});
+-}
++function on(el,type,fn,capture=false) { el.addEventListener(type,fn,{signal:subscription.signal,capture}); }
+ function draw() {
+   if (closed || !city) return;
+   camera.updateMatrixWorld();
+@@ -343,7 +326,7 @@ function draw() {
+     const p=projection(new T.Vector3(point[0],y+.025,point[1]));
+     if(!p||p.z>1||p.x<22||p.y<22||p.x>innerWidth-22||p.y>innerHeight-22)return null;
+     return p;
+-  },()=>['tools','menu','advanced','direct-build','cp-draft','fps-ui'].map(visibleRect).filter(Boolean));
++  });
+   renderer.render(scene,camera);
+ }
+ function size() {
+@@ -799,9 +782,7 @@ function updateToolUi(){
+   const n=placing?blueprintDims:(p?.meta??null);
+   const role=placing?blueprintRole:(p?.role??blueprintRole);
+   const cons=placing?blueprintConstruction:(p?constructionOf(p):blueprintConstruction);
+-  if(mouseDrawTool()){
+-    $('selection').textContent=(mouseDrawTool()==='wall'?'画墙':'铺地')+' · '+finishes.get(role)[0];
+-  }else if(pathMode){
++  if(pathMode){
+     $('selection').textContent='连绘 · '+finishes.get(role)[0]+' · '+CONSTRUCTION_LABELS[cons];
+   }else if(placing&&n){
+     $('selection').textContent=blueprint.label+'预览 · '+finishes.get(role)[0]+' · '+[n.widthM,n.height,n.depthM].map(v=>+v.toFixed(2)).join(' × ')+' m';
+@@ -1123,7 +1104,6 @@ on($('street'),'click',()=>{if(firstPerson.state().active)firstPerson.toggle();c
+ on($('home'),'click',()=>{if(firstPerson.state().active)firstPerson.toggle();cancel(); view(); tell('');});
+ on($('select-mode'),'click',()=>{cancel();tell('');draw();});
+ function chooseBlueprint(item){
+-  if(stroke.read().active)stroke.cancel('工具已改变 · 已取消这笔');
+   firstPerson.enterEdit();
+   if(pathMode)cancel();
+   move.cancel();
+@@ -1140,8 +1120,7 @@ function chooseBlueprint(item){
+   updateToolUi();
+   refreshPlacement();
+   draw();
+-  if(mouseDrawTool())tell('在水平顶面按住左键拖动 · 滚轮改厚 · 松手建造');
+-  else tell(touchPlacement?'触摸地面或构件顶面预览'+item.label+'，再点「建造」确认':'移动鼠标预览'+item.label+' · 点击放置 · Esc 退出');
++  tell(touchPlacement?'触摸地面或构件顶面预览'+item.label+'，再点「建造」确认':'移动鼠标预览'+item.label+' · 点击放置 · Esc 退出');
+ }
+ mountCatalog($('catalog'),chooseBlueprint,on);
+ function mouseOnCanvas(e){
+@@ -1307,7 +1286,7 @@ function restorePlacementAnchor(){
+   return renderPlacement({spec,...verified,revision:board.revision});
+ }
+ function refreshPlacement(){
+-  if(pathMode||!placing||mouseDrawTool())return null;
++  if(pathMode||!placing)return null;
+   if(cameraMode||adoptedSuggestion||directRotation||directSize||sizePanelState)return placement;
+   if(!hover||(!touchPlacement&&hover.buttons)||!mouseOnCanvas(hover)){if(rotationOpen||touchPlacement&&lastPlacement)return restorePlacementAnchor();clearPlacement();return null;}
+   return showPlacement(hover);
+@@ -1401,68 +1380,29 @@ on(cpAdjust,'click',()=>{
+   stroke.cancel();
+   cpAdjust.setAttribute('aria-pressed',String(cpAdjust.getAttribute('aria-pressed')!=='true'));
+ });
+-const directAdjust=$('direct-adjust');
+-on(directAdjust,'click',()=>{
+-  stroke.cancel();
+-  directAdjust.setAttribute('aria-pressed',String(directAdjust.getAttribute('aria-pressed')!=='true'));
+-});
+-on($('legacy-point-place'),'change',()=>{
+-  stroke.cancel();
+-  updateToolUi();
+-  draw();
+-});
+-function floorSupport(spec,host){
+-  const [x,z]=spec.origin,w=spec.widthM/2,d=spec.depthM/2;
+-  if(Math.abs(x)+w>5.00001||Math.abs(z)+d>5.00001)return false;
+-  if(host.kind==='platform')return true;
+-  const down=new T.Vector3(0,-1,0);
+-  const supportRay=new T.Raycaster(new T.Vector3(),down,0,.005);
+-  // Keep an elevated rectangle on the same actual horizontal baked face
+-  // owner. Tiny insets avoid testing precisely on an adjacent triangle edge.
+-  const sx=w-.00001,sz=d-.00001;
+-  for(const [dx,dz] of [[-sx,-sz],[sx,-sz],[-sx,sz],[sx,sz],[0,0]]){
+-    supportRay.ray.origin.set(x+dx,host.topY+.002,z+dz);
+-    if(!sameSurface(surfaceFromHit(supportRay.intersectObject(manual,false)[0]),host))return false;
+-  }
+-  return true;
+-}
+ const stroke=bindStrokeInput({
+-  on,canvas,camera,controls,board,marker,markerOutline,previewGood,previewBad,hit,surfaceFromHit,
++  on,canvas,camera,controls,board,marker,previewGood,previewBad,hit,surfaceFromHit,
+   mouseOnCanvas,rayAt,ray,clearPlacement,draw,tell,sound,legacyUV:()=>legacyManualUv,
+-  controlSettings:()=>{
+-    const direct=mouseDrawTool();
+-    return {direct,experimental:!!direct||experimentalPath,adjust:(direct?directAdjust:cpAdjust).getAttribute('aria-pressed')==='true'};
+-  },
+-  readBake:()=>baked,floorSupport,
++  controlSettings:()=>({experimental:experimentalPath,adjust:cpAdjust.getAttribute('aria-pressed')==='true'}),
+   controlUI:{handles:[...$('cp-handles').children],actions:$('cp-draft'),
+-    commit:$('cp-commit'),cancel:$('cp-cancel'),straighten:$('cp-straighten'),
+-    height:$('direct-height'),readout:$('direct-measure')},
+-  enabled:event=>pathMode||!!mouseDrawTool()&&(!event||event.pointerType==='mouse'),
++    commit:$('cp-commit'),cancel:$('cp-cancel'),straighten:$('cp-straighten')},
++  enabled:()=>pathMode,
+   ready:()=>firstPerson.canEdit()&&!closed&&placing&&!rotationOpen&&!resizing&&!move.enabled&&
+-    (!mouseDrawTool()||!$('menu').open&&!$('advanced').open)&&
+     board.revision===revision&&board.historyHead===head&&manual.geometry===baked.geometry,
+-  options:()=>{
+-    const mode=mouseDrawTool();
+-    const prefix=mode==='wall'?'墙':mode==='floor'?'地板':'连绘';
+-    return {idPrefix:board.hostScope+'/'+prefix+' '+(board.revision+1),role:blueprintRole,construction:blueprintConstruction,
+-      height:mode?blueprintDims.height:$('path-height').valueAsNumber,
+-      depthM:mode?blueprintDims.depthM:$('path-depth').valueAsNumber,
+-      grainAxis:blueprintRole==='wood'?grainForTool(mode==='floor'?'slab':'wall',blueprintConstruction):undefined,
+-      color:blueprintColor??finishes.get(blueprintRole)[1],surfaceFinish:blueprintSurfaceFinish??undefined};
+-  },
+-  publish(records,next,direct,sizes){
+-    if(direct){
+-      blueprintDims={...blueprintDims,height:sizes.height,depthM:sizes.depthM};
+-      directAdjust.setAttribute('aria-pressed','false');
+-    }
++  options:()=>({
++    idPrefix:board.hostScope+'/连绘 '+(board.revision+1),role:blueprintRole,construction:blueprintConstruction,
++    height:$('path-height').valueAsNumber,depthM:$('path-depth').valueAsNumber,
++    grainAxis:blueprintRole==='wood'?grainForTool('wall',blueprintConstruction):undefined,
++    color:blueprintColor??finishes.get(blueprintRole)[1],surfaceFinish:blueprintSurfaceFinish??undefined,
++  }),
++  publish(records,next){
+     const last=records.at(-1);
+     // Release already ended the captured stroke; keep the draw tool armed
+     // so the next press can begin an independent stroke without another click.
+     selected=last.id;
+     refresh(null,next);
+     sound.afterPlacement(last,materialSound);
+-    if(direct)tell((direct==='wall'?'墙已建好':'地板已铺好')+' · 可继续拖画 · 一次撤销');
+-    else tell('已建造 '+records.length+' 段 · 可继续连绘 · 一次撤销整笔');
++    tell('已建造 '+records.length+' 段 · 可继续连绘 · 一次撤销整笔');
+   }
+ });
+ const cpConfigInputs='#construction-select,#path-height,#path-depth,#surface-finish-select,#surface-color-input';
+@@ -1540,7 +1480,7 @@ on(canvas,'pointermove',e=>{
+   refreshPlacement();draw();
+ },true);
+ // A mouse may enter the confirm button after a touch preview. Keep its anchor.
+-on(canvas,'pointerleave',e=>{if(!placing||pathMode||mouseDrawTool()||cameraMode||rotationOpen||directRotation||directSize||sizePanelState||adoptedSuggestion||e.relatedTarget?.closest?.('#ghost-tools,#suggest-mode,#touch-actions'))return;if(placing&&touchPlacement&&e.pointerType==='touch')return;hover=null;clearPlacement();draw();});
++on(canvas,'pointerleave',e=>{if(!placing||pathMode||cameraMode||rotationOpen||directRotation||directSize||sizePanelState||adoptedSuggestion||e.relatedTarget?.closest?.('#ghost-tools,#suggest-mode,#touch-actions'))return;if(placing&&touchPlacement&&e.pointerType==='touch')return;hover=null;clearPlacement();draw();});
+ on(canvas,'pointercancel',e=>{if(cameraMode)return;if(placing&&touchPlacement&&e.pointerType==='touch'){touchId=null;controls.enabled=true;}hover=null;pointer=null;clearPlacement();draw();});
+ on(canvas,'contextmenu',e=>e.preventDefault());
+ function commitPlacement(next){
+diff --git a/tools/creative_corner/direct_build.mjs b/tools/creative_corner/direct_build.mjs
+deleted file mode 100644
+index 668123a0172a8b37d124ba97772c77465a7fe946..0000000000000000000000000000000000000000
+--- a/tools/creative_corner/direct_build.mjs
++++ /dev/null
+@@ -1,31 +0,0 @@
+-import {buildManualPartFromSpec} from '../../research/vw_636/manualPartTransaction.mjs';
+-import {bakeCreativeParts,MAX_BOARD_CHILDREN,validateCreativeCandidate} from './creative_material_consumer.mjs';
+-
+-const MIN_SPAN=.05;
+-
+-// Lay out the selected slab on the two world axes through its true host.
+-// The ordinary constructor, material consumer and budget remain authoritative.
+-export function planFloorDrag(points,settings,boardBake,hasSupport) {
+-  const [a,b]=points;
+-  if(!a||!b)throw Error('NEED_MIN_TWO_POINTS');
+-  const x=Math.min(a[0],b[0]),z=Math.min(a[1],b[1]);
+-  const w=Math.abs(b[0]-a[0]),d=Math.abs(b[1]-a[1]);
+-  if(w<MIN_SPAN-1e-9||d<MIN_SPAN-1e-9)throw Error('SEGMENT_TOO_SHORT');
+-  const {idPrefix,role,construction,height,baseY,color,surfaceFinish,grainAxis}=settings;
+-  const spec={id:idPrefix+'/1',role,construction,widthM:w,depthM:d,height,baseY,
+-    origin:[x+w/2,z+d/2],yawRad:0};
+-  if(color!==undefined)spec.color=color;
+-  if(surfaceFinish!==undefined)spec.surfaceFinish=surfaceFinish;
+-  if(grainAxis!==undefined)spec.grainAxis=grainAxis;
+-  if(!hasSupport(spec))throw Error('FLOOR_SUPPORT');
+-  if(boardBake.counts.has(spec.id))throw Error('INVALID_OR_DUPLICATE_ID');
+-  const part=buildManualPartFromSpec(spec);
+-  validateCreativeCandidate(part,boardBake);
+-  const baked=bakeCreativeParts([part],{owner:'floor_drag_cost'});
+-  try{
+-    const newChildren=baked.totalChildren;
+-    const totalChildren=newChildren+boardBake.totalChildren;
+-    if(totalChildren>MAX_BOARD_CHILDREN)throw Error('BOARD_BUDGET_EXCEEDED');
+-    return {points,specs:[spec],newParts:[part],segmentCount:1,newChildren,totalChildren,triangles:baked.geometry.index.count/3};
+-  }finally{baked.geometry.dispose();}
+-}
+diff --git a/tools/creative_corner/direct_build.test.mjs b/tools/creative_corner/direct_build.test.mjs
+deleted file mode 100644
+index cdd7a23dbb010ac2a0b44dad459f94292f9c3fb6..0000000000000000000000000000000000000000
+--- a/tools/creative_corner/direct_build.test.mjs
++++ /dev/null
+@@ -1,56 +0,0 @@
+-import assert from 'node:assert/strict';
+-import { test } from 'node:test';
+-import { ManualPartTransactionPort, buildManualPartFromSpec } from '../../research/vw_636/manualPartTransaction.mjs';
+-import { bakeCreativeParts } from './creative_material_consumer.mjs';
+-import { planFloorDrag } from './direct_build.mjs';
+-
+-const q=[[2,1],[.4,2.2]];
+-const config={idPrefix:'corner/floor',role:'concrete',construction:'solid',baseY:.18,height:.14};
+-const base={counts:new Map(),totalChildren:0};
+-const testPlan=(points=q,changes={},bake=base,support=()=>true)=>
+-  planFloorDrag(points,{...config,...changes},bake,support);
+-
+-test('floor drag uses true width, depth, height and midpoint independent of drag direction',()=>{
+-  const r=testPlan(),p=r.specs[0];
+-  assert.deepEqual(testPlan(q.toReversed()).specs,r.specs);
+-  assert.ok(Math.abs(p.widthM-1.6)<1e-10 && Math.abs(p.depthM-1.2)<1e-10);
+-  assert.deepEqual(p.origin,[1.2000000000000002,1.6]);
+-  assert.equal(p.height,.14);
+-  assert.equal(p.baseY,.18);
+-  assert.equal(r.newChildren,1);
+-  assert.equal(r.triangles,12);
+-});
+-test('floor uses actual material consumer and one batch with ordinary undo',()=>{
+-  const board=new ManualPartTransactionPort('corner');
+-  const plan=testPlan(q,{role:'wood',construction:'solid',height:.09});
+-  const tx=board.previewCreateBatch(plan.specs,{expectedRevision:0,expectedHead:null});
+-  tx.commit();
+-  assert.equal(board.historyDepth,1);
+-  const part=board.list()[0].part;
+-  assert.equal(part.role,'wood');
+-  assert.ok(Math.abs(part.meta.height-.09)<1e-12);
+-  const baked=bakeCreativeParts([part]);
+-  try{assert.equal(baked.geometry.index.count,36);}finally{baked.geometry.dispose();}
+-  board.undo({expectedRevision:board.revision,expectedHead:board.historyHead});
+-  assert.deepEqual(board.list(),[]);
+-});
+-test('floor host callback receives the actual proposed slab footprint',()=>{
+-  let received=null;
+-  testPlan(q,{},base,p=>{received=p;return true;});
+-  assert.equal(received.baseY,.18);
+-  assert.equal(received.widthM,1.6);
+-});
+-test('minimum 5cm on both axes is a real legal floor',()=>{
+-  assert.equal(testPlan([[0,0],[.05,.05]]).newParts.length,1);
+-});
+-for(const [name,points,changes,bake,support,error] of [
+-  ['missing diagonal',[[0,0]],{},base,()=>true,/NEED_MIN_TWO_POINTS/],
+-  ['zero width',[[1,1],[1,2]],{},base,()=>true,/SEGMENT_TOO_SHORT/],
+-  ['short depth',[[1,1],[2,1.04]],{},base,()=>true,/SEGMENT_TOO_SHORT/],
+-  ['unsupported footprint',q,{},base,()=>false,/FLOOR_SUPPORT/],
+-  ['thickness outside real constructor',q,{height:0},base,()=>true,/HEIGHT|DIM|SPAN/],
+-  ['duplicate authoritative ID',q,{}, {counts:new Map([['corner/floor/1',1]]),totalChildren:1},()=>true,/DUPLICATE/],
+-  ['over actual board budget',q,{}, {counts:new Map(),totalChildren:1024},()=>true,/BUDGET/]
+-]){
+-  test('floor rejects '+name,()=>assert.throws(()=>testPlan(points,changes,bake,support),error));
+-}
+diff --git a/tools/creative_corner/index.html b/tools/creative_corner/index.html
+index c11b120473ddcb0778bf22a1139b4d6eeb601c81..d18de6e6e7e9b25e4b1b6c5080b184d4414b298a 100644
+--- a/tools/creative_corner/index.html
++++ b/tools/creative_corner/index.html
+@@ -207,20 +207,6 @@ body:has(details[open]) :is(#cp-options,#cp-draft,#cp-handles){visibility:hidden
+   border-radius:50%;padding:0;width:44px;height:44px;min-height:44px;touch-action:none;
+   color:#513510;background:#ffeab5cc;font-weight:bold}
+ #cp-handles button[data-editable=true]{pointer-events:auto;cursor:move;background:#ffe2a1}
+-
+-#direct-build{position:fixed;z-index:2;left:16px;top:126px;display:flex;align-items:center;gap:7px;color:#413a29}
+-#direct-build[hidden],#direct-height[hidden],#direct-measure[hidden]{display:none}
+-#direct-build-hint{background:#f9f4e8;padding:6px 8px;border-radius:10px;font-size:13px;pointer-events:none}
+-#direct-adjust,#direct-height{min-width:44px;min-height:44px}
+-#direct-adjust[aria-pressed=true]{background:#537340;color:white}
+-#direct-height{position:fixed;z-index:2;transform:translate(-50%,-50%);padding:0 8px;border-color:#99602a;background:#ffeab5;color:#543112;cursor:ns-resize;touch-action:none}
+-#direct-measure{position:fixed;z-index:2;transform:translateX(-50%);padding:5px 9px;pointer-events:none;background:#f9f5e8;color:#413a29;font-size:13px;border-radius:8px;white-space:nowrap;font-variant-numeric:tabular-nums}
+-#tools[data-mouse-draw=true] :is(#draw-path,.construction-label,#construction-select,#move-selected,#remove-selected){display:none}
+-#tools[data-mouse-draw=true] .utility-row:not(:has(button:not([hidden],#move-selected,#remove-selected),#path-size:not([hidden]))){display:none}
+-#advanced #legacy-point-place{width:auto;min-width:20px;min-height:20px;vertical-align:middle}
+-body:has(#direct-build:not([hidden])) #cp-draft{top:180px}
+-body:has(details[open]) :is(#direct-build,#direct-height,#direct-measure){visibility:hidden}
+-@media(max-width:560px){#direct-build{top:110px;left:8px}}
+ </style>
+ <script type="importmap">{"imports":{"three":"../../web/vendor/three/build/three.module.min.js"}}</script>
+ </head>
+@@ -255,7 +241,6 @@ body:has(details[open]) :is(#direct-build,#direct-height,#direct-measure){visibi
+ <label for="parts">选中构件 <span id="count"></span></label><select id="parts" aria-label="选中构件"></select>
+ <label for="surface-finish-select">表面工艺</label><select id="surface-finish-select" aria-label="表面工艺"></select>
+ <label for="surface-color-input">基色／漆色 <input id="surface-color-input" type="color" aria-label="基础颜色" value="#d28a49" style="width:48px;height:30px;padding:2px;vertical-align:middle"></label>
+-<label><input id="legacy-point-place" type="checkbox"> 墙和地板使用点放</label>
+ <div id="sizes"></div></div></details>
+ <div id="handles" aria-label="直接建造尺寸工具"><svg id="selected-leaders" aria-hidden="true"><g id="leader-x"><line/><circle r="3"/></g><g id="leader-y"><line/><circle r="3"/></g><g id="leader-z"><line/><circle r="3"/></g><g id="leader-rotation"><line/><circle r="3"/></g></svg><div id="selected-rotation-tools" hidden aria-label="选中构件直接操作"><button id="selected-move" aria-label="移动已放置构件" title="点击进入水平移动，保持高度"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v20M2 12h20M8 6l4-4 4 4M8 18l4 4 4-4"/></svg><span>移动</span></button><button id="selected-rotate" aria-label="左右拖转已放置构件" title="左右拖动，松手应用 · 轻点精确角度"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 11a7 7 0 1 1 2 6M3 6v5h5"/></svg><span>水平拖转</span><output>0°</output></button><button id="selected-tilt" aria-label="上下倾斜已放置构件" title="上下拖动倾斜，松手应用 · 轻点精确角度"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20 20 8M6 16 3 19 6 22M18 12l3-3-3-3M12 3v6"/></svg><span>倾斜</span><output>0°</output></button><button id="selected-remove" aria-label="拆除已放置构件" title="拆除当前构件（Delete），可撤销"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6"/></svg><span>拆除</span></button></div>
+ <button class="handle" id="handle-x" data-axis="x" title="拖动改变宽度" aria-label="拖动改变宽度"><svg viewBox="0 0 24 24"><path d="M3 12h18m-18 0 4-4m-4 4 4 4m14-4-4-4m4 4-4 4"/></svg><small>宽</small></button>
+@@ -263,12 +248,6 @@ body:has(details[open]) :is(#direct-build,#direct-height,#direct-measure){visibi
+ <button class="handle" id="handle-z" data-axis="z" title="拖动改变厚度" aria-label="拖动改变厚度"><svg viewBox="0 0 24 24"><path d="M5 19 19 5m-14 8v6h6m8-8V5h-6"/></svg><small>厚</small></button>
+ <div id="measure" hidden></div><div id="ghost-tools" hidden aria-label="虚影直接操作"><button id="preview-rotate" aria-label="左右拖动旋转虚影，轻点精确角度" title="左右拖动旋转虚影，轻点精确角度"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 11a7 7 0 1 1 2 6M3 6v5h5"/></svg><span>水平</span><output>0°</output></button><button id="preview-tilt" aria-label="上下拖动局部倾斜虚影，轻点精确角度" title="上下拖动倾斜（局部纵面），另一旋转轴暂不支持"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20 20 8M6 16 3 19 6 22M18 12l3-3-3-3M12 3v6"/></svg><span>倾斜</span><output>0°</output></button><button id="preview-angle-reset" hidden aria-label="复原此次预览旋转">复原水平</button><button id="preview-tilt-reset" hidden aria-label="复原此次预览倾斜">复原倾斜</button><div id="preview-size-controls" aria-label="虚影尺寸拖动"><button id="preview-size-x" class="preview-size" data-axis="x" aria-label="左右拖动虚影宽度，轻点精确尺寸"><strong>宽 ↔</strong><output>1.8m</output></button><button id="preview-size-y" class="preview-size" data-axis="y" aria-label="上下拖动虚影高度，轻点精确尺寸"><strong>高 ↕</strong><output>1.8m</output></button><button id="preview-size-z" class="preview-size" data-axis="z" aria-label="左右拖动虚影厚度，轻点精确尺寸"><strong>厚 ↔</strong><output>0.18m</output></button></div><button id="preview-size-reset" hidden>复原尺寸</button><button id="preview-suggestion" hidden>采纳建议</button><div id="suggest-reason" hidden></div></div>
+ </div>
+-<div id="direct-build" hidden>
+-  <span id="direct-build-hint"></span>
+-  <button id="direct-adjust" aria-pressed="false" title="先拖出轮廓，松手后直接拖手柄，再点建造">微调这一笔</button>
+-</div>
+-<button id="direct-height" hidden aria-label="拖动调整墙高">↕ 高</button>
+-<output id="direct-measure" hidden></output>
+ <div id="cp-options" hidden>
+   <button id="cp-toggle" aria-pressed="false" title="切换原连绘和控制点实验">A · 原连绘</button>
+   <button id="cp-adjust" aria-pressed="false" hidden>先调整</button>
+diff --git a/tools/creative_corner/stroke_input.mjs b/tools/creative_corner/stroke_input.mjs
+index c8fc5af0a27db648cf09ecfa4784c76cabd0a740..c162976ae2dcfcf22191b1cc1e07b9d06a34b674 100644
+--- a/tools/creative_corner/stroke_input.mjs
++++ b/tools/creative_corner/stroke_input.mjs
+@@ -2,16 +2,15 @@
+ // Candidate display never swaps the authoritative mesh.
+ import {Plane,Vector3} from 'three';
+ import {planGesture} from './gesture.mjs';
+-import {planFloorDrag} from './direct_build.mjs';
+ import {
+   editControlWall, planControlWall, proposeControlWall, straightenControlWall,
+ } from './control_point_preview.mjs';
+ import {bakeCreativeParts,MAX_BOARD_CHILDREN} from './creative_material_consumer.mjs';
+ import {buildManualPartFromSpec} from '../../research/vw_636/manualPartTransaction.mjs';
+ 
+-export function bindStrokeInput({on,canvas,camera,controls,board,marker,markerOutline,previewGood,previewBad,
++export function bindStrokeInput({on,canvas,camera,controls,board,marker,previewGood,previewBad,
+   enabled,ready,options,hit,surfaceFromHit,mouseOnCanvas,rayAt,ray,clearPlacement,draw,tell,
+-  sound,legacyUV,publish,controlSettings,controlUI,readBake,floorSupport}){
++  sound,legacyUV,publish,controlSettings,controlUI}){
+   let stroke=null, frame=0;
+   function signature(){
+     const r=canvas.getBoundingClientRect();
+@@ -22,7 +21,7 @@ export function bindStrokeInput({on,canvas,camera,controls,board,marker,markerOu
+     if(!enabled()||!ready()||g.revision!==board.revision||g.head!==board.historyHead||g.view!==signature())return false;
+     if(g.host.kind!=='platform'&&board.get(g.host.id)!==g.hostRecord)return false;
+     // Everything the visible B geometry depends on belongs to this draft.
+-    return !g.experimental||Object.entries(options()).every(([key,value])=>g.initialOptions[key]===value);
++    return !g.experimental||Object.entries(options()).every(([key,value])=>g.options[key]===value);
+   }
+   function release(){
+     const g=stroke;
+@@ -45,7 +44,6 @@ export function bindStrokeInput({on,canvas,camera,controls,board,marker,markerOu
+     draw();
+   }
+   function rejectReason(err){
+-    if(err.message==='FLOOR_SUPPORT')return '地板四角必须在同一块水平支撑上';
+     if(err.message==='CONTROL_SUGGEST_CLOSE')return '接近闭合 · 可改画直线或单折墙，本实验暂不建造闭环';
+     if(err.message==='CONTROL_ONE_CORNER')return '可试画直线或只留一个折角';
+     if(err.message==='CONTROL_USE_STRAIGHTEN')return '折角与端点共线 · 可点「拉直」';
+@@ -57,9 +55,6 @@ export function bindStrokeInput({on,canvas,camera,controls,board,marker,markerOu
+     return '无法建造，请检查路径、尺寸和构法';
+   }
+   function controlPlan(g,mode){
+-    if(g.direct==='floor'){
+-      return planFloorDrag(g.corners??[g.samples[0],g.samples.at(-1)],g.options,g.boardBake,spec=>floorSupport(spec,g.host));
+-    }
+     const wall=g.wall??proposeControlWall(g.samples,g.options);
+     const plan=planControlWall(wall,g.options,mode);
+     g.lastWall=wall;
+@@ -80,11 +75,6 @@ export function bindStrokeInput({on,canvas,camera,controls,board,marker,markerOu
+     marker.geometry=next.geometry;
+     marker.material=blocked?previewBad:previewGood;
+     marker.visible=true;
+-    if(g.direct==='floor'){
+-      markerOutline.box.setFromBufferAttribute(next.geometry.attributes.position);
+-      markerOutline.material.color.setHex(0x407d5c);
+-      markerOutline.visible=true;
+-    }
+     g.plan=plan;
+     g.previewStale=false;
+     g.previewReason=null;
+@@ -102,29 +92,27 @@ export function bindStrokeInput({on,canvas,camera,controls,board,marker,markerOu
+       const {plan,coarse,blocked}=bakePreview(g,!g.experimental);
+       const count=(plan.complete===false?'至少 ':'')+plan.newChildren;
+       const next=g.experimental&&g.adjust?'松手后拖点调整':'松开建造';
+-      if(g.direct)tell(g.adjust?'松手后拖动尺寸手柄':'松手建造 · 滚轮改厚 · Esc 取消');
+-      else tell(blocked?rejectReason(plan):(coarse?'简化虚影 · ':'')+plan.specs.length+' 段 · '+count+' 子件 · '+next,blocked);
++      tell(blocked?rejectReason(plan):(coarse?'简化虚影 · ':'')+plan.specs.length+' 段 · '+count+' 子件 · '+next,blocked);
+     }catch(err){
+       g.previewReason=err.code??err.message;
+       g.previewStale=marker.visible;
+       if(marker.visible)marker.material=previewBad;
+-      if(g.direct==='floor'&&markerOutline.visible)markerOutline.material.color.setHex(0xd4544d);
+       tell(rejectReason(err)+(g.previewStale?' · 红色为上次有效虚影，当前不能建造':''),true);
+     }
+     draw();
+   }
+   function begin(e){
+-    if(!enabled(e))return;
++    if(!enabled())return;
+     e.preventDefault();e.stopImmediatePropagation();
+     if(!e.isTrusted||!e.isPrimary||e.button!==0||e.buttons!==1||!ready()||!mouseOnCanvas(e))return;
+     const first=hit(e),host=surfaceFromHit(first);
+     if(!host)return tell('请从平台或构件的水平顶面起笔',true);
+     const config=options();
+-    const {experimental,adjust,direct}=controlSettings(e);
++    const {experimental,adjust}=controlSettings();
+     if(!(config.height>0&&config.depthM>0))return tell('请输入有效高度和厚度',true);
+     const {x,z}=first.point;
+     stroke={id:e.pointerId,type:e.pointerType,host,hostRecord:host.kind==='member'?board.get(host.id):null,
+-      experimental,adjust,direct,initialOptions:config,boardBake:readBake(),phase:'drawing',
++      experimental,adjust,phase:'drawing',
+       plane:new Plane(new Vector3(0,1,0),-host.topY),samples:[[x,z]],view:signature(),
+       head:board.historyHead,revision:board.revision,controlsEnabled:controls.enabled,
+       cursor:{clientX:e.clientX,clientY:e.clientY},
+@@ -133,8 +121,7 @@ export function bindStrokeInput({on,canvas,camera,controls,board,marker,markerOu
+     try{canvas.setPointerCapture(e.pointerId);if(!canvas.hasPointerCapture(e.pointerId))return cancel();}
+     catch{return cancel();}
+     sound.activate(e);
+-    if(direct)tell('拖出轮廓 · 滚轮改厚 · '+(adjust?'松手后可拖手柄':'松手建造'));
+-    else tell(experimental&&adjust?'沿顶面拖绘 · 松手后拖点调整 · Esc 取消':'沿顶面拖绘 · 松开建造 · Esc 取消');
++    tell(experimental&&adjust?'沿顶面拖绘 · 松手后拖点调整 · Esc 取消':'沿顶面拖绘 · 松开建造 · Esc 取消');
+   }
+   function pointAt(g,e){
+     const r=canvas.getBoundingClientRect();
+@@ -147,9 +134,7 @@ export function bindStrokeInput({on,canvas,camera,controls,board,marker,markerOu
+   function append(g,e){
+     const [x,z]=pointAt(g,e);
+     const last=g.samples.at(-1);
+-    if(Math.hypot(last[0]-x,last[1]-z)<=1e-5)return;
+-    if(g.direct==='floor')g.samples[1]=[x,z];
+-    else g.samples.push([x,z]);
++    if(Math.hypot(last[0]-x,last[1]-z)>1e-5)g.samples.push([x,z]);
+     if(g.samples.length>4096)throw Error('GESTURE_SAMPLE_LIMIT');
+   }
+   function finish(g){
+@@ -169,14 +154,13 @@ export function bindStrokeInput({on,canvas,camera,controls,board,marker,markerOu
+       draw();
+       return;
+     }
+-    publish(records,next,g.direct,g.options);
++    publish(records,next);
+   }
+   function stage(g){
+     try{
+       // Show the actual final projection before enabling editing. The draft
+       // keeps the same source, host and options, then drops its raw samples.
+-      if(g.direct==='floor')g.corners=[g.samples[0],g.samples.at(-1)];
+-      else g.wall=proposeControlWall(g.samples,g.options);
++      g.wall=proposeControlWall(g.samples,g.options);
+       bakePreview(g,false);
+       if(!live(g))throw Error('STALE_CANDIDATE');
+     }catch(err){return cancel(rejectReason(err)+' · 未提交');}
+@@ -186,112 +170,51 @@ export function bindStrokeInput({on,canvas,camera,controls,board,marker,markerOu
+     frame=0;
+     controls.enabled=g.controlsEnabled;
+     if(canvas.hasPointerCapture(g.id))canvas.releasePointerCapture(g.id);
+-    tell(g.direct?'拖动手柄改尺寸 · 点「建造」提交整笔':'拖动控制点调整 · 点「建造」提交一次');
++    tell('拖动控制点调整 · 点「建造」提交一次');
+     draw();
+   }
+-  function changeDraft(g,change){
+-    const prior={wall:g.wall,corners:g.corners,options:g.options};
+-    Object.assign(g,change);
++  function changeWall(g,wall){
++    const prior=g.wall;
++    g.wall=wall;
+     try{
+       bakePreview(g,false);
+-      tell('尺寸已更新 · 点「建造」提交一次');
++      tell('控制点已更新 · 点「建造」提交一次');
+       draw();
+     }catch(err){
+-      Object.assign(g,prior);
++      g.wall=prior;
+       tell(rejectReason(err)+' · 保留上次有效虚影',true);
+     }
+   }
+-  function changeWall(g,wall){changeDraft(g,{wall});}
+-  function readable(plan,isFloor){
+-    const size=plan.specs[0];
+-    const n=v=>v.toFixed(2);
+-    if(isFloor)return n(size.widthM)+' × '+n(size.depthM)+' m · 厚 '+n(size.height)+' m';
+-    const length=plan.specs.reduce((sum,spec)=>sum+spec.widthM,0);
+-    return '长 '+n(length)+' m · 高 '+n(size.height)+' m · 厚 '+n(size.depthM)+' m';
+-  }
+-  function renderControls(project,screenBounds){
++  function renderControls(project){
+     const g=stroke;
+     const draft=g?.phase==='draft';
+     const wall=g?.experimental&&!g.previewStale?g.wall??g.lastWall:null;
+-    const points=g?.direct==='floor'?(g.corners??g.plan?.points):wall?.points;
+-    const active=!!g?.direct&&!!g.plan;
+     controlUI.actions.hidden=!draft;
+     controlUI.straighten.hidden=g?.wall?.points.length!==3;
+-    const taken=[];
+-    const bounds=screenBounds();
+-    function position(element,screen,allowShift){
+-      element.hidden=true;
+-      if(!screen)return;
+-      const offsets=allowShift?[[0,0],[0,-52],[52,0],[-52,0],[0,52],[52,-52],[-52,-52]]:[[0,0]];
+-      for(const [dx,dy] of offsets){
+-        const x=screen.x+dx,y=screen.y+dy;
+-        if(x<24||y<24||x>innerWidth-24||y>innerHeight-24)continue;
+-        if(taken.some(p=>Math.abs(p.x-x)<47&&Math.abs(p.y-y)<47))continue;
+-        if(bounds.some(r=>x+22>r.left&&x-22<r.right&&y+22>r.top&&y-22<r.bottom))continue;
+-        taken.push({x,y});
+-        element.style.left=x+'px';element.style.top=y+'px';element.hidden=false;
+-        return;
+-      }
+-    }
+-    if(g?.direct==='wall'&&draft&&points?.[0]){
+-      const top=project(points[0],g.host.topY+g.options.height);
+-      const foot=project(points[0],g.host.topY+.2);
+-      const unit=project(points[0],g.host.topY+1.2);
+-      g.heightScale=foot&&unit?Math.max(14,Math.hypot(foot.x-unit.x,foot.y-unit.y)):40;
+-      position(controlUI.height,top??foot,true);
+-    }else controlUI.height.hidden=true;
+     for(const [index,element] of controlUI.handles.entries()){
+-      const point=points?.[index];
++      const point=wall?.points[index];
++      const screen=point&&project(point,g.host.topY);
++      element.hidden=!screen;
++      if(!screen)continue;
+       element.dataset.editable=String(draft);
+-      position(element,point&&project(point,g.host.topY+.025),draft);
+-    }
+-    const readout=controlUI.readout;
+-    readout.hidden=!active;
+-    if(active){
+-      readout.textContent=readable(g.plan,g.direct==='floor');
+-      const pin=project(points?.at(-1)??g.samples.at(-1),g.host.topY+.08);
+-      if(pin){
+-        const w=readout.offsetWidth/2,h=readout.offsetHeight/2;
+-        const obstacles=[...bounds,...taken.map(({x,y})=>({left:x-25,right:x+25,top:y-25,bottom:y+25}))];
+-        const offsets=[[w+35,-34],[-w-35,-34],[0,-96],[w+35,34],[-w-35,34],[0,45],[0,-145]];
+-        const safe=offsets.map(([dx,dy])=>[pin.x+dx,pin.y+dy]).find(([x,y])=>
+-          x-w>5&&x+w<innerWidth-5&&y-h>5&&y+h<innerHeight-5&&
+-          obstacles.every(r=>x+w+5<r.left||x-w-5>r.right||y+h+5<r.top||y-h-5>r.bottom));
+-        if(safe){
+-          readout.style.left=safe[0]+'px';
+-          readout.style.top=safe[1]+'px';
+-        }else readout.hidden=true;
+-      }else readout.hidden=true;
++      element.style.left=screen.x+'px';
++      element.style.top=screen.y+'px';
+     }
+   }
+-  for(const [index,element] of [...controlUI.handles,controlUI.height].entries()){
+-    const heightHandle=element===controlUI.height;
++  for(const [index,element] of controlUI.handles.entries()){
+     on(element,'pointerdown',event=>{
+       const g=stroke;
+       if(g?.phase!=='draft'||!live(g)||g.handle||!event.isTrusted||!event.isPrimary||event.button!==0)return;
+       event.preventDefault();
+-      try{
+-        const point=heightHandle?null:pointAt(g,event);
+-        g.handle={element,id:event.pointerId,point,clientY:event.clientY,scale:g.heightScale,
+-          original:{wall:g.wall,corners:g.corners,options:g.options}};
+-        element.setPointerCapture(event.pointerId);
+-      }catch{g.handle=null;}
++      g.handle={element,id:event.pointerId,original:g.wall};
++      try{element.setPointerCapture(event.pointerId);}
++      catch{g.handle=null;}
+     });
+     function move(event){
+-      const g=stroke,h=g?.handle;
+-      if(h?.id!==event.pointerId||h.element!==element||!event.isTrusted||!live(g))return;
+-      try{
+-        if(heightHandle){
+-          const height=Math.round(Math.max(.05,Math.min(20,h.original.options.height+(h.clientY-event.clientY)/h.scale))*100)/100;
+-          changeDraft(g,{options:{...g.options,height}});
+-        }else{
+-          const raw=pointAt(g,event);
+-          const from=(h.original.corners??h.original.wall.points)[index];
+-          const point=from.map((v,axis)=>v+raw[axis]-h.point[axis]);
+-          if(g.direct==='floor')changeDraft(g,{corners:g.corners.map((p,i)=>i===index?point:p)});
+-          else changeWall(g,editControlWall(g.wall,index,point));
+-        }
+-      }catch(err){tell(rejectReason(err)+' · 保留上次有效虚影',true);}
++      const g=stroke;
++      if(g?.handle?.id!==event.pointerId || !event.isTrusted || !live(g))return;
++      try{changeWall(g,editControlWall(g.wall,index,pointAt(g,event)));}
++      catch(err){tell(rejectReason(err)+' · 保留上次有效虚影',true);}
+     }
+     on(element,'pointermove',move);
+     on(element,'pointerup',event=>{
+@@ -305,23 +228,10 @@ export function bindStrokeInput({on,canvas,camera,controls,board,marker,markerOu
+         if(g?.handle?.id!==event.pointerId)return;
+         const original=g.handle.original;
+         g.handle=null;
+-        if(live(g))changeDraft(g,original);
++        if(live(g))changeWall(g,original);
+       });
+     }
+   }
+-  // Capture the wheel only for the owning, live mouse draw. Orbit keeps its
+-  // original zoom for the rest of the page and before/after the gesture.
+-  on(window,'wheel',event=>{
+-    const g=stroke;
+-    if(!g?.direct||g.phase!=='drawing'||g.type!=='mouse'||g.observing||!event.isTrusted||
+-       !event.deltaY||event.target!==canvas||!canvas.hasPointerCapture(g.id)||!live(g))return;
+-    event.preventDefault();
+-    event.stopImmediatePropagation();
+-    const floor=g.direct==='floor',key=floor?'height':'depthM';
+-    const value=g.options[key]+(event.deltaY<0?.02:-.02);
+-    g.options={...g.options,[key]:Math.round(Math.max(.03,Math.min(floor?.8:1.2,value))*100)/100};
+-    if(!frame)frame=requestAnimationFrame(preview);
+-  },{capture:true,passive:false});
+   on(controlUI.commit,'click',event=>{
+     if(!event.isTrusted||stroke?.phase!=='draft'||stroke.handle)return;
+     if(!live(stroke))return cancel();
+@@ -333,7 +243,7 @@ export function bindStrokeInput({on,canvas,camera,controls,board,marker,markerOu
+     changeWall(stroke,straightenControlWall(stroke.wall));
+   });
+   function sample(e){
+-    if(!enabled(e))return;
++    if(!enabled())return;
+     e.stopImmediatePropagation();
+     const g=stroke,up=e.type==='pointerup';
+     if(!g||g.phase!=='drawing'||e.pointerId!==g.id)return;
+@@ -349,11 +259,7 @@ export function bindStrokeInput({on,canvas,camera,controls,board,marker,markerOu
+       append(g,e);
+       g.cursor={clientX:e.clientX,clientY:e.clientY};
+     }catch{return cancel('已离开工作区或路径过长，拖绘取消');}
+-    if(up){
+-      if(g.direct&&!mouseOnCanvas(e))return cancel('已松手在工具区 · 未建造');
+-      if(g.experimental&&g.adjust)stage(g);
+-      else finish(g);
+-    }
++    if(up){if(g.experimental&&g.adjust)stage(g);else finish(g);}
+     else if(!frame)frame=requestAnimationFrame(preview);
+   }
+   on(window,'pointerdown',e=>{
+@@ -424,8 +330,7 @@ export function bindStrokeInput({on,canvas,camera,controls,board,marker,markerOu
+   },read(){
+     const g=stroke,p=g?.plan;
+     return {active:!!g,phase:g?.phase??null,experimental:!!g?.experimental,
+-      direct:g?.direct??null,dimensions:g?.direct&&p?readable(p,g.direct==='floor'):null,
+-      controlPoints:g?.experimental?(g.corners??g.wall?.points??g.lastWall?.points??p?.points??[]):[],visible:!!g&&marker.visible,samples:g?.samples.length??0,
++      controlPoints:g?.experimental?(g.wall??g.lastWall)?.points??[]:[],visible:!!g&&marker.visible,samples:g?.samples.length??0,
+       points:p?.points??[],segmentCount:p?.specs.length??0,newChildren:p?.newChildren??0,
+       totalChildren:p?.totalChildren??0,triangles:p?.triangles??0,host:g?{...g.host}:null,
+       code:p?.code??g?.previewReason??null,previewStale:!!g?.previewStale,captured:!!g&&canvas.hasPointerCapture(g.id)};

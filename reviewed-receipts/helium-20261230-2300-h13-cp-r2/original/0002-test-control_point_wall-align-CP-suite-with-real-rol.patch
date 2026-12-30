@@ -1,0 +1,63 @@
+From 4dfcd628b2326860c3e1f60fd5870b814cf0952a Mon Sep 17 00:00:00 2001
+From: Vector World Worker <worker@vector-world.local>
+Date: Wed, 30 Dec 2026 14:58:32 +0000
+Subject: [PATCH 2/4] test(control_point_wall): align CP suite with real role
+ 'tile' and clean spec schema
+
+---
+ .../control_point_wall.test.mjs                  | 16 +++++++++-------
+ 1 file changed, 9 insertions(+), 7 deletions(-)
+
+diff --git a/tools/creative_corner_stroke_fit/control_point_wall.test.mjs b/tools/creative_corner_stroke_fit/control_point_wall.test.mjs
+index 6a77531..243075f 100644
+--- a/tools/creative_corner_stroke_fit/control_point_wall.test.mjs
++++ b/tools/creative_corner_stroke_fit/control_point_wall.test.mjs
+@@ -24,12 +24,13 @@ function makeArc(cx, cz, r, a0, a1, n = 96) {
+ // --- 10 POSITIVE CASES ---
+ 
+ test('CP-P01: create straight control-point wall with stable id and exact length', () => {
+-  const w = createControlPointWall({ id: 'w/1', points: [[0, 0], [8, 0]], role: 'brick', height: 2.4, depthM: 0.12, baseY: 0.18, seed: 42 });
++  const w = createControlPointWall({ id: 'w/1', points: [[0, 0], [8, 0]], role: 'tile', construction: 'runningBond', height: 2.4, depthM: 0.12, baseY: 0.18, seed: 42 });
+   const segs = wallToSegments(w);
+   assert.equal(segs.length, 1);
+-  assert.equal(segs[0].id, 'w/1/seg-0');
+-  assert.ok(Math.abs(segs[0].lengthM - 8) < 1e-9);
+-  assert.equal(segs[0].role, 'brick');
++  assert.equal(segs[0].id, 'w/1/e0');
++  assert.equal('index' in segs[0], false);
++  assert.ok(Math.abs(Math.hypot(segs[0].end[0] - segs[0].start[0], segs[0].end[1] - segs[0].start[1]) - 8) < 1e-9);
++  assert.equal(segs[0].role, 'tile');
+   assert.equal(segs[0].seed, 42);
+ });
+ 
+@@ -56,7 +57,8 @@ test('CP-P04: moveControlPoint updates segment geometry while keeping id/role/se
+   assert.equal(moved.role, 'wood');
+   assert.equal(moved.baseY, 0.18);
+   assert.equal(moved.seed, 7);
+-  assert.ok(Math.abs(wallToSegments(moved)[0].lengthM - 5) < 1e-9);
++  const s0 = wallToSegments(moved)[0];
++  assert.ok(Math.abs(Math.hypot(s0.end[0] - s0.start[0], s0.end[1] - s0.start[1]) - 5) < 1e-9);
+ });
+ 
+ test('CP-P05: moveControlPoint leaves original wall completely immutable', () => {
+@@ -80,7 +82,7 @@ test('CP-P07: removeControlPoint merges 2 segments into 1 valid segment', () =>
+   const merged = removeControlPoint(w, 1);
+   const segs = wallToSegments(merged);
+   assert.equal(segs.length, 1);
+-  assert.ok(Math.abs(segs[0].lengthM - 6) < 1e-9);
++  assert.ok(Math.abs(Math.hypot(segs[0].end[0] - segs[0].start[0], segs[0].end[1] - segs[0].start[1]) - 6) < 1e-9);
+ });
+ 
+ test('CP-P08: thin parallel returns 0.04..0.08m remain valid 4-point control walls (3 segments)', () => {
+@@ -106,7 +108,7 @@ test('CP-P10: evaluateWallSuggestion accepts clean straight stroke with jitter a
+   const res = evaluateWallSuggestion(line, { id: 'w/line' });
+   assert.equal(res.status, 'valid');
+   assert.equal(res.segments.length, 1);
+-  assert.ok(Math.abs(res.segments[0].lengthM - 8) < 1e-2);
++  assert.ok(Math.abs(Math.hypot(res.segments[0].end[0] - res.segments[0].start[0], res.segments[0].end[1] - res.segments[0].start[1]) - 8) < 1e-2);
+ });
+ 
+ // --- 12 NEGATIVE CASES ---
+-- 
+2.39.5
+
