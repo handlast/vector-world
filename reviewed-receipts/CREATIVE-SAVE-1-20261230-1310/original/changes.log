@@ -1,0 +1,8 @@
+ research/vw_636/manualPartTransaction.mjs          |  87 +++++
+ tools/creative_corner/app.mjs                      | 115 ++++++-
+ .../creative_corner/b33_real_integration.test.mjs  | 210 ++++++++++++
+ .../fixtures/actual-record-fixture.json            | 265 +++++++++++++++
+ tools/creative_corner/index.html                   |   9 +-
+ tools/creative_corner/save_roundtrip.test.mjs      |  90 ++++++
+ .../creative_corner/scene_persistence_adapter.mjs  | 359 +++++++++++++++++++++
+ 7 files changed, 1126 insertions(+), 9 deletions(-)

@@ -1,0 +1,1228 @@
+diff --git a/research/vw_636/manualPartTransaction.mjs b/research/vw_636/manualPartTransaction.mjs
+index 0ed5aa8d02e85237ba6cc0854058284f27b5eb14..151187e161e9654b2cbd8b242d6e593b3aa287b6 100644
+--- a/research/vw_636/manualPartTransaction.mjs
++++ b/research/vw_636/manualPartTransaction.mjs
+@@ -355,6 +355,93 @@ export class ManualPartTransactionPort {
+     return this.undo(opts);
+   }
+ 
++  // B33-WIRE (H14/H15/H9): Atomic full-board snapshot replacement guarded by the
++  // same non-reentrant #prepare() gate and single authoritative ledger.
++  replaceSnapshot(records, opts = {}) {
++    const { nextInstances, nextGeneration, nextRevision } = this.#prepare(() => {
++      this.#check(opts);
++      if (!Array.isArray(records)) throw new Error('RECORDS_MUST_BE_ARRAY');
++      const seen = new Set();
++      const staged = new Map();
++      let maxGen = 0;
++      let maxVer = 0;
++      for (const raw of records) {
++        assertPlainObject(raw, 'INVALID_RECORD');
++        this.#ledger._assertScoped(raw.id, 'instanceId');
++        if (seen.has(raw.id)) throw new Error(`DUPLICATE_INSTANCE_ID:${raw.id}`);
++        seen.add(raw.id);
++        if (typeof raw.sourceId !== 'string' || !raw.sourceId.trim()) {
++          throw new Error(`INVALID_SOURCE_ID:${raw.id}`);
++        }
++        this.#ledger._assertScoped(raw.sourceId, 'sourceId');
++        if (!Number.isSafeInteger(raw.generation) || raw.generation < 1) {
++          throw new Error(`INVALID_GENERATION:${raw.id}`);
++        }
++        if (!Number.isSafeInteger(raw.version) || raw.version < 1) {
++          throw new Error(`INVALID_VERSION:${raw.id}`);
++        }
++        const validatedPart = validateManualPartState(deepFreezeClone(raw.part), { owner: 'vw636_replace_snapshot' });
++        if (validatedPart.id !== raw.id) {
++          throw new Error(`INSTANCE_ID_MUTATION:expected=${raw.id} got=${String(validatedPart.id)}`);
++        }
++        const frozenRec = deepFreezeClone({
++          id: raw.id,
++          sourceId: raw.sourceId,
++          part: validatedPart,
++          generation: raw.generation,
++          version: raw.version,
++        });
++        staged.set(raw.id, frozenRec);
++        if (raw.generation > maxGen) maxGen = raw.generation;
++        if (raw.version > maxVer) maxVer = raw.version;
++      }
++      if (opts.preValidate !== undefined) {
++        if (typeof opts.preValidate !== 'function') throw new Error('INVALID_PRE_VALIDATE');
++        const frozenSnapshot = deepFreezeClone({
++          hostScope: this.hostScope,
++          revision: this.revision,
++          records: [...staged.values()],
++        });
++        const ok = opts.preValidate(frozenSnapshot);
++        if (this.#reentered) throw new Error('REENTRANT_EDIT');
++        if (ok?.then) throw new Error('ASYNC_PRE_VALIDATE');
++        if (ok === false) throw new Error('PRE_VALIDATE_REJECTED');
++      }
++      return {
++        nextInstances: staged,
++        nextGeneration: maxGen,
++        nextRevision: Math.max(this.revision + 1, maxVer),
++      };
++    });
++    // Atomic swap only after synchronous validation and non-reentrant preValidate succeed.
++    const prevInstances = this.#ledger._instances;
++    const prevHistory = this.#ledger._history;
++    const prevRetired = this.#ledger._retiredInstanceIds;
++    const prevGeneration = this.#ledger._generation;
++    const prevRevision = this.#ledger.revision;
++    try {
++      this.#ledger._instances = nextInstances;
++      this.#ledger._history = [];
++      this.#ledger._retiredInstanceIds = new Set();
++      this.#ledger._generation = nextGeneration;
++      this.#ledger.revision = nextRevision;
++      // Publish synchronously under the same reentrancy guard. A failed
++      // display handoff restores the original ledger, including its history.
++      if (opts.publish !== undefined) this.#prepare(()=>{
++        const result=opts.publish();
++        if(result===false || result?.then) throw Error('INVALID_SNAPSHOT_PUBLICATION');
++      });
++    } catch (err) {
++      this.#ledger._instances = prevInstances;
++      this.#ledger._history = prevHistory;
++      this.#ledger._retiredInstanceIds = prevRetired;
++      this.#ledger._generation = prevGeneration;
++      this.#ledger.revision = prevRevision;
++      throw err;
++    }
++    return { revision: this.#ledger.revision, count: nextInstances.size };
++  }
++
+   bake({ keyColors = null } = {}) {
+     return bakeSector(this.list().map(rec => rec.part), { keyColors, owner: this.hostScope });
+   }
+diff --git a/tools/creative_corner/app.mjs b/tools/creative_corner/app.mjs
+index 5fe578548cee13c78b4b3a3dc16c46364052b283..ecc85cbc8725973f46f97cd0402ba049cb5271ae 100644
+--- a/tools/creative_corner/app.mjs
++++ b/tools/creative_corner/app.mjs
+@@ -1,4 +1,5 @@
+ import * as T from 'three';
++import {exportBoardState,importBoardState,MAX_PACKET_BYTES} from './scene_persistence_adapter.mjs';
+ import {bindCameraKeyboard} from './camera_keyboard.mjs';
+ import {bindStrokeInput} from './stroke_input.mjs';
+ import {bindSelectedMove} from './selected_move.mjs';
+@@ -99,8 +100,14 @@ function loadDistrict(value) {
+     return;
+   }
+   if (+value === seed) return tell('已是当前街区');
++  const next=prepareDistrict(+value,look),old=city;
++  displayDistrict(next,+value,look);
++  old?.dispose();
++  tell('已生成街区 '+seed+' · 手建构件已保留');
++}
++function prepareDistrict(value,lightingKey){
+   // Existing city pipeline owns planDistrict, generateBuilding, bakeSector and all its resources.
+-  const next = createPreviewCity({seed:+value,count:6,presetKey:cityKey(look),on:parseOff(''),shadowSize:512});
++  const next = createPreviewCity({seed:+value,count:6,presetKey:cityKey(lightingKey),on:parseOff(''),shadowSize:512});
+   next.setCelMode(city?.state.celMode??'cel_crisp');
+   // World-space baked manual geometry uses the same aCol/aUv/aSem contract as a city block.
+   // Borrow the exact static ShaderMaterial, including its current city-owned uniforms.
+@@ -109,13 +116,21 @@ function loadDistrict(value) {
+     next.dispose();
+     throw Error('City static surface unavailable');
+   }
++  return next;
++}
++function displayDistrict(next,value,key){
++  const surface=next.blockBatches[0].mesh.material;
+   creativeGlass.uniforms = next.uniforms;
+   manual.material = baked?.hasGlass?[surface,hiddenGlassSlot]:surface; // detach before old city disposal
+-  if (city) { scene.remove(city.group); city.dispose(); }
+-  city = next;
+-  scene.add(city.group);
+-  seed=+value;
+-  tell('已生成街区 '+seed+' · 手建构件已保留');
++  if(city!==next){
++    if(city)scene.remove(city.group);
++    city=next;
++    scene.add(city.group);
++  }
++  seed=value;
++  $('seed').value=String(seed);
++  if(key!==look){changeLighting(key);lighting.value=key;}
++
+ }
+ const finishes = new Map([
+   ['wood',['原木',0xd28a49]],['tile',['陶砖',0xdc6041]],
+@@ -138,7 +153,7 @@ add('顶棚',0,-.1,3.84,.16,2.42,2.45,'concrete',board.revision);
+ add('檐板',0,1.07,3.84,.27,.12,2.23,'tile',board.revision);
+ add('台面',0,.56,3.46,.12,.84,.93,'wood',board.revision);
+ add('柜台',0,.56,2.84,.93,.52,0,'wood',board.revision);
+-const initialHead=board.historyHead;
++let initialHead=board.historyHead;
+ let selected='corner/柜台', baked, revision, head, placing=false, pointer, closed=false;
+ let legacyManualUv=false, lastGlassStats={paneCount:0,triangleCount:0,intersections:{supported:true,status:'SUPPORTED_NON_INTERSECTING',intersectingPairs:[]}};
+ const manual = new T.Mesh(new T.BufferGeometry(),null); // bound by loadDistrict before first draw
+@@ -922,6 +937,92 @@ function removeSelected() {
+   tell(res.emptyBoard?'已拆除最后一件 · 可撤销或继续建造':'已拆除构件 · 可撤销');
+ }
+ on($('undo'),'click',undo);
++
++// The source ledger is the only save authority. Never serialize a transient
++// placement, the preview mesh, display derivatives or undo history.
++const fileInput=$('work-file'), fileNote=$('file-note');
++let readSerial=0;
++function fileStatus(message,error=false){
++  fileNote.textContent=message;
++  fileNote.style.color=error?'#923827':'';
++  tell(message,error);
++}
++on($('save-work'),'click',()=>{
++  try{
++    const result=exportBoardState(board,{district:{seed,type:city.group.name,lighting:look},selectedId:selected});
++    if(!result.ok)throw Error(result.errors[0]);
++    const url=URL.createObjectURL(new Blob([result.json],{type:'application/json'}));
++    const a=document.createElement('a');
++    a.href=url;a.download='街角工坊-'+seed+'-'+board.revision+'.json';
++    try{document.body.append(a);a.click();}
++    finally{a.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);}
++    fileStatus('已请求下载 · '+result.packet.records.length+' 件，含街区和光照');
++  }catch{fileStatus('无法保存，请检查作品。',true);}
++});
++on($('load-work'),'click',()=>{readSerial++;fileInput.value='';fileInput.click();});
++on(fileInput,'cancel',()=>{readSerial++;fileStatus('已取消，当前作品未变');});
++on(fileInput,'change',async()=>{
++  const file=fileInput.files?.[0],ticket=++readSerial;
++  fileInput.value='';
++  if(!file)return;
++  const expected=board.revision,oldSeed=seed,oldLook=look;
++  if(file.size>MAX_PACKET_BYTES)return fileStatus('文件超过 8 MiB，未打开',true);
++  let text;
++  try{
++    fileStatus('正在读取作品…');
++    text=new TextDecoder('utf-8',{fatal:true}).decode(await file.arrayBuffer());
++  }catch{
++    if(ticket===readSerial)fileStatus('无法读取此文件，当前作品未变',true);
++    return;
++  }
++  if(closed||ticket!==readSerial)return;
++  if(expected!==board.revision||seed!==oldSeed||look!==oldLook||revision!==expected||
++     stroke.read().active||resizing||selectedGesture||directSize||directRotation||move.preview)
++    return fileStatus('作品或操作已变化，请重新打开文件',true);
++  const previous={city,baked,selected,initialHead};
++  let staged=null,published=false,declined=false;
++  const result=importBoardState(board,text,{
++    expectedRevision:expected,legacyManualUv,
++    preValidate(snapshot,district){
++      if(district?.type!==undefined && district.type!==city.group.name)throw Error('UNSUPPORTED_DISTRICT_TYPE');
++      if(!window.confirm('打开作品（'+snapshot.records.length+' 件）？\n将替换当前作品并清空撤销历史。未保存的修改会丢失。')){
++        declined=true;return false;
++      }
++      const nextSeed=district?.seed??seed,key=district?.lighting??look;
++      if(nextSeed!==seed||key!==look)staged=prepareDistrict(nextSeed,key);
++      cancel();
++      return true;
++    },
++    publish(next,district,selection){
++      published=true;
++      if(staged)displayDistrict(staged,district.seed??seed,district.lighting??look);
++      initialHead=board.historyHead;
++      selected=selection??board.list().at(-1)?.id??null;
++      attachSnapshot(next);
++    }
++  });
++  if(!result.ok){
++    if(published){
++      initialHead=previous.initialHead;selected=previous.selected;
++      displayDistrict(previous.city,oldSeed,oldLook);
++      attachSnapshot(previous.baked);
++    }
++    staged?.dispose();
++    const reason=result.errors[0]??'';
++    const hint=reason.includes('BUDGET')?'构件超出预算':reason.includes('SCHEMA_VERSION')?'不支持此存档版本':
++      reason.includes('DISTRICT')?'街区信息不受支持':'存档内容无效';
++    fileStatus(declined?'已取消，当前作品未变':hint+'，当前作品未变',!declined);
++    return;
++  }
++  previous.baked.geometry.dispose();
++  if(staged)previous.city.dispose();
++  fileStatus('已打开 '+result.recordCount+' 件 · 新操作可撤销');
++});
++function attachSnapshot(next){
++  baked=next;manual.geometry=next.geometry;manual.material=materialFor(next);
++  syncDisplayGlass(next);
++  revision=board.revision;head=board.historyHead;sync();
++}
+ on($('parts'),'change',()=>{cancel(); selected=$('parts').value; sync(); tell('');});
+ // Player-facing style switcher removed; warm hand-painted cel_crisp is the single default.
+ // Developer diagnostic hook only (not exposed in player UI).
+diff --git a/tools/creative_corner/b33_real_integration.test.mjs b/tools/creative_corner/b33_real_integration.test.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..f5121a688f41a30fc64b6a0317ab174c57294351
+--- /dev/null
++++ b/tools/creative_corner/b33_real_integration.test.mjs
+@@ -0,0 +1,210 @@
++// Original B33-WIRE persistence cases only.
++import assert from 'node:assert/strict';
++import fs from 'node:fs';
++import { createHash } from 'node:crypto';
++import { performance } from 'node:perf_hooks';
++import { test } from 'node:test';
++
++import { ManualPartTransactionPort } from '../../research/vw_636/manualPartTransaction.mjs';
++import { bakeCreativeParts } from './creative_material_consumer.mjs';
++import {
++  exportBoardState,
++  importBoardState,
++  validateScenePacket,
++} from './scene_persistence_adapter.mjs';
++const FIXTURE_PATH = new URL('./fixtures/actual-record-fixture.json', import.meta.url);
++const FIXTURE_RAW = fs.readFileSync(FIXTURE_PATH, 'utf8');
++const FIXTURE = JSON.parse(FIXTURE_RAW);
++
++function bufSha(arr) {
++  return createHash('sha256')
++    .update(Buffer.from(arr.buffer, arr.byteOffset, arr.byteLength))
++    .digest('hex');
++}
++
++function sixHashes(g) {
++  return {
++    position: bufSha(g.attributes.position.array),
++    normal: bufSha(g.attributes.normal.array),
++    aUv: bufSha(g.attributes.aUv.array),
++    aCol: bufSha(g.attributes.aCol.array),
++    aSem: bufSha(g.attributes.aSem.array),
++    index: bufSha(g.index.array),
++  };
++}
++
++function makeBoardWithFixture() {
++  const board = new ManualPartTransactionPort('probe');
++  const res = importBoardState(board, FIXTURE_RAW);
++  assert.equal(res.ok, true, JSON.stringify(res));
++  assert.equal(res.committed, true);
++  return board;
++}
++
++test('POS-01 [H14/H15]: real B31 5-material tilted fixture validates & round-trips 1596 tri with exact 6-buffer SHA', () => {
++  const t0 = performance.now();
++  const check = validateScenePacket(FIXTURE, { expectedHostScope: 'probe' });
++  assert.equal(check.ok, true, JSON.stringify(check.errors));
++
++  const board = makeBoardWithFixture();
++  const before = bakeCreativeParts(board.list().map(r => r.part), { owner: 'probe' });
++  assert.equal(before.geometry.index.count / 3, 1596);
++  const beforeHashes = sixHashes(before.geometry);
++
++  const exported = exportBoardState(board, { district: { seed: 4201, type: 'forest_cottage' } });
++  assert.equal(exported.ok, true);
++  const parsed = JSON.parse(exported.json);
++  assert.deepEqual(parsed.district, { seed: 4201, type: 'forest_cottage' });
++
++  const reloaded = new ManualPartTransactionPort('probe');
++  const imported = importBoardState(reloaded, exported.json);
++  assert.equal(imported.ok, true);
++  assert.equal(imported.committed, true);
++  assert.equal(imported.preflightTriangles, 1596);
++  assert.deepEqual(imported.district, { seed: 4201, type: 'forest_cottage' });
++
++  const after = bakeCreativeParts(reloaded.list().map(r => r.part), { owner: 'probe' });
++  assert.equal(after.geometry.index.count / 3, 1596);
++  assert.deepEqual(sixHashes(after.geometry), beforeHashes);
++  assert.deepEqual(reloaded.list(), board.list());
++
++  before.geometry.dispose();
++  after.geometry.dispose();
++  const elapsedMs = performance.now() - t0;
++  assert.ok(elapsedMs >= 0);
++});
++
++test('POS-02 [H14/H15]: legacy packet without district metadata still imports cleanly', () => {
++  const board = new ManualPartTransactionPort('probe');
++  const res = importBoardState(board, FIXTURE_RAW);
++  assert.equal(res.ok, true);
++  assert.equal(res.district, null);
++  assert.equal(board.list().length, 5);
++});
++
++test('POS-03 [H14/H15]: atomic replaceSnapshot preserves single ledger & updates revision monotonically', () => {
++  const board = makeBoardWithFixture();
++  const revBefore = board.revision;
++  const exp = exportBoardState(board);
++  const res = importBoardState(board, exp.json, { expectedRevision: revBefore });
++  assert.equal(res.ok, true);
++  assert.ok(board.revision > revBefore);
++  assert.equal(board.historyDepth, 0);
++  assert.equal(board.list().length, 5);
++});
++
++test('NEG-01 [H14/H15]: unknown meta.construction rejected BEFORE commit; original board untouched', () => {
++  const board = makeBoardWithFixture();
++  const beforeJson = exportBoardState(board).json;
++  const beforeRev = board.revision;
++  const bad = structuredClone(FIXTURE);
++  bad.records[0].part.meta.construction = 'not-a-real-recipe';
++  const res = importBoardState(board, JSON.stringify(bad));
++  assert.equal(res.ok, false);
++  assert.equal(res.committed, false);
++  assert.ok(res.errors.some(e => e.includes('UNKNOWN_CONSTRUCTION')));
++  assert.equal(board.revision, beforeRev);
++  assert.equal(exportBoardState(board).json, beforeJson);
++});
++
++test('NEG-02 [H14/H15]: invalid self-intersecting tilt poly rejected BEFORE commit; original board untouched', () => {
++  const board = makeBoardWithFixture();
++  const beforeRev = board.revision;
++  const bad = structuredClone(FIXTURE);
++  bad.records[0].part.poly = [[0, 0], [2, 0], [0, 2], [3, 2], [0, 3]];
++  const res = importBoardState(board, JSON.stringify(bad));
++  assert.equal(res.ok, false);
++  assert.equal(res.committed, false);
++  assert.equal(board.revision, beforeRev);
++});
++
++test('NEG-03 [H14/H15]: duplicate record ID rejected atomically', () => {
++  const board = makeBoardWithFixture();
++  const bad = structuredClone(FIXTURE);
++  bad.records[1].id = bad.records[0].id;
++  bad.records[1].part.id = bad.records[0].id;
++  const res = importBoardState(board, JSON.stringify(bad));
++  assert.equal(res.ok, false);
++  assert.ok(res.errors.some(e => e.includes('DUPLICATE_RECORD_ID')));
++});
++
++test('NEG-04 [H14/H15]: cross-host scope ID rejected atomically', () => {
++  const board = makeBoardWithFixture();
++  const bad = structuredClone(FIXTURE);
++  bad.records[0].id = 'other_host/p0';
++  bad.records[0].part.id = 'other_host/p0';
++  const res = importBoardState(board, JSON.stringify(bad));
++  assert.equal(res.ok, false);
++  assert.ok(res.errors.some(e => e.includes('CROSS_SCOPE_ID')));
++});
++
++test('NEG-05 [H14/H15]: unsupported schemaVersion rejected', () => {
++  const bad = { ...FIXTURE, schemaVersion: 99 };
++  const check = validateScenePacket(bad);
++  assert.equal(check.ok, false);
++  assert.ok(check.errors.some(e => e.includes('UNSUPPORTED_SCHEMA_VERSION')));
++});
++
++test('NEG-06 [H14/H15]: prototype-pollution key rejected', () => {
++  const badText = '{"schemaVersion":2,"records":[],"__proto__":{"polluted":true}}';
++  const board = makeBoardWithFixture();
++  const res = importBoardState(board, badText);
++  assert.equal(res.ok, false);
++  assert.ok(res.errors.some(e => e.includes('FORBIDDEN_KEY')));
++});
++
++test('NEG-07 [H14/H15]: malformed JSON rejected without mutating board', () => {
++  const board = makeBoardWithFixture();
++  const beforeRev = board.revision;
++  const res = importBoardState(board, '{bad json');
++  assert.equal(res.ok, false);
++  assert.equal(board.revision, beforeRev);
++});
++
++test('NEG-08 [H14/H9]: preValidate snapshot mutation throws and aborts commit', () => {
++  const board = makeBoardWithFixture();
++  const beforeRev = board.revision;
++  const exp = exportBoardState(board);
++  const res = importBoardState(board, exp.json, {
++    preValidate(snap) {
++      snap.revision = -999;
++      return true;
++    },
++  });
++  assert.equal(res.ok, false);
++  assert.equal(res.committed, false);
++  assert.equal(board.revision, beforeRev);
++});
++
++test('NEG-09 [H14/H9]: reentrant board.create inside preValidate is blocked with ZERO side effects', () => {
++  const board = makeBoardWithFixture();
++  const beforeRev = board.revision;
++  const beforeCount = board.list().length;
++  const beforeHist = board.historyDepth;
++  const exp = exportBoardState(board);
++  const res = importBoardState(board, exp.json, {
++    preValidate() {
++      board.create({
++        id: 'probe/evil',
++        role: 'wood',
++        construction: 'solid',
++        color: 0xffffff,
++        origin: [0, 0],
++        widthM: 1,
++        height: 1,
++        depthM: 0.2,
++        baseY: 0,
++        yawRad: 0,
++        lod: 'detail',
++      });
++      return true;
++    },
++  });
++  assert.equal(res.ok, false);
++  assert.equal(res.committed, false);
++  assert.ok(res.errors.some(e => e.includes('REENTRANT_EDIT')));
++  assert.equal(board.revision, beforeRev);
++  assert.equal(board.list().length, beforeCount);
++  assert.equal(board.historyDepth, beforeHist);
++  assert.equal(board.has('probe/evil'), false);
++});
+diff --git a/tools/creative_corner/fixtures/actual-record-fixture.json b/tools/creative_corner/fixtures/actual-record-fixture.json
+new file mode 100644
+index 0000000000000000000000000000000000000000..2f97530b354e44276a4a12ceae13efb55c756703
+--- /dev/null
++++ b/tools/creative_corner/fixtures/actual-record-fixture.json
+@@ -0,0 +1,265 @@
++{
++  "schemaVersion": 2,
++  "records": [
++    {
++      "id": "probe/p0",
++      "sourceId": "probe/p0",
++      "part": {
++        "id": "probe/p0",
++        "role": "wood",
++        "color": 10066329,
++        "poly": [
++          [
++            -1.15,
++            3
++          ],
++          [
++            1.133459862463892,
++            3.2753380767645144
++          ],
++          [
++            0.9299491100727292,
++            4.963112757716087
++          ],
++          [
++            -1.353510752391163,
++            4.687774680951573
++          ]
++        ],
++        "z": [
++          -0.095,
++          0.095
++        ],
++        "origin": [
++          0,
++          2
++        ],
++        "yaw": 0.43,
++        "lod": "detail",
++        "seedVal": 0.1,
++        "meta": {
++          "yawRad": 0.43,
++          "widthM": 2.2999999999999994,
++          "depthM": 0.19,
++          "height": 1.7,
++          "baseY": 3,
++          "origin": [
++            0,
++            2
++          ],
++          "construction": "slats"
++        }
++      },
++      "generation": 1,
++      "version": 1
++    },
++    {
++      "id": "probe/p1",
++      "sourceId": "probe/p1",
++      "part": {
++        "id": "probe/p1",
++        "role": "tile",
++        "color": 10066329,
++        "poly": [
++          [
++            -1.15,
++            3
++          ],
++          [
++            1.133459862463892,
++            3.2753380767645144
++          ],
++          [
++            0.9299491100727292,
++            4.963112757716087
++          ],
++          [
++            -1.353510752391163,
++            4.687774680951573
++          ]
++        ],
++        "z": [
++          -0.095,
++          0.095
++        ],
++        "origin": [
++          4,
++          2
++        ],
++        "yaw": 0.43,
++        "lod": "detail",
++        "seedVal": 0.1,
++        "meta": {
++          "yawRad": 0.43,
++          "widthM": 2.2999999999999994,
++          "depthM": 0.19,
++          "height": 1.7,
++          "baseY": 3,
++          "origin": [
++            4,
++            2
++          ],
++          "construction": "runningBond"
++        }
++      },
++      "generation": 2,
++      "version": 2
++    },
++    {
++      "id": "probe/p2",
++      "sourceId": "probe/p2",
++      "part": {
++        "id": "probe/p2",
++        "role": "concrete",
++        "color": 10066329,
++        "poly": [
++          [
++            -1.15,
++            3
++          ],
++          [
++            1.133459862463892,
++            3.2753380767645144
++          ],
++          [
++            0.9299491100727292,
++            4.963112757716087
++          ],
++          [
++            -1.353510752391163,
++            4.687774680951573
++          ]
++        ],
++        "z": [
++          -0.095,
++          0.095
++        ],
++        "origin": [
++          8,
++          2
++        ],
++        "yaw": 0.43,
++        "lod": "detail",
++        "seedVal": 0.1,
++        "meta": {
++          "yawRad": 0.43,
++          "widthM": 2.2999999999999994,
++          "depthM": 0.19,
++          "height": 1.7,
++          "baseY": 3,
++          "origin": [
++            8,
++            2
++          ],
++          "construction": "precast"
++        }
++      },
++      "generation": 3,
++      "version": 3
++    },
++    {
++      "id": "probe/p3",
++      "sourceId": "probe/p3",
++      "part": {
++        "id": "probe/p3",
++        "role": "metal",
++        "color": 10066329,
++        "poly": [
++          [
++            -1.15,
++            3
++          ],
++          [
++            1.133459862463892,
++            3.2753380767645144
++          ],
++          [
++            0.9299491100727292,
++            4.963112757716087
++          ],
++          [
++            -1.353510752391163,
++            4.687774680951573
++          ]
++        ],
++        "z": [
++          -0.095,
++          0.095
++        ],
++        "origin": [
++          12,
++          2
++        ],
++        "yaw": 0.43,
++        "lod": "detail",
++        "seedVal": 0.1,
++        "meta": {
++          "yawRad": 0.43,
++          "widthM": 2.2999999999999994,
++          "depthM": 0.19,
++          "height": 1.7,
++          "baseY": 3,
++          "origin": [
++            12,
++            2
++          ],
++          "construction": "openFrame"
++        }
++      },
++      "generation": 4,
++      "version": 4
++    },
++    {
++      "id": "probe/p4",
++      "sourceId": "probe/p4",
++      "part": {
++        "id": "probe/p4",
++        "role": "glass",
++        "color": 10066329,
++        "poly": [
++          [
++            -1.15,
++            3
++          ],
++          [
++            1.133459862463892,
++            3.2753380767645144
++          ],
++          [
++            0.9299491100727292,
++            4.963112757716087
++          ],
++          [
++            -1.353510752391163,
++            4.687774680951573
++          ]
++        ],
++        "z": [
++          -0.095,
++          0.095
++        ],
++        "origin": [
++          16,
++          2
++        ],
++        "yaw": 0.43,
++        "lod": "detail",
++        "seedVal": 0.1,
++        "meta": {
++          "yawRad": 0.43,
++          "widthM": 2.2999999999999994,
++          "depthM": 0.19,
++          "height": 1.7,
++          "baseY": 3,
++          "origin": [
++            16,
++            2
++          ],
++          "construction": "glazedFrame"
++        }
++      },
++      "generation": 5,
++      "version": 5
++    }
++  ]
++}
+diff --git a/tools/creative_corner/index.html b/tools/creative_corner/index.html
+index eaa0a640f334bf6e38d7d2e289c5868e7b5d11a8..fcaa025e944750f3f14ae9f3794fa5188455fff7 100644
+--- a/tools/creative_corner/index.html
++++ b/tools/creative_corner/index.html
+@@ -33,7 +33,7 @@ svg{width:23px;height:23px;stroke:currentColor;stroke-width:1.7;fill:none;stroke
+ summary::-webkit-details-marker{display:none}
+ #menu .surface,#advanced .surface{margin-top:8px;background:var(--paper);padding:12px;border:1px solid var(--stroke);border-radius:14px;box-shadow:0 8px 24px #3332;display:grid;gap:9px}
+ #menu .lighting{display:flex;gap:8px;align-items:center}#lighting{flex:1}
+-#menu input{width:86px}#menu form{display:flex;gap:5px;align-items:center}
++#files button{flex:1}#save-work{background:#537340;color:white}#file-note{max-width:250px;font-size:12px;line-height:1.45;color:#465638}#menu input{width:86px}#menu form{display:flex;gap:5px;align-items:center}
+ #advanced{left:16px;top:77px;font-size:12px}
+ #advanced form{display:flex;align-items:center;gap:5px;margin-top:6px}
+ #advanced label{width:38px}#advanced input{width:82px}#advanced form button{padding:7px}
+@@ -130,7 +130,12 @@ body:has(#material-note:not([hidden])) #selection{bottom:181px}body:has(#materia
+ <body>
+ <canvas aria-label="街角建造区，拖动观察，点击构件选中"></canvas>
+ <div id="title">街角工坊<small>VECTOR WORLD</small></div>
+-<details id="menu"><summary title="街景与视角">⚙ 街区</summary><div class="surface">
++<details id="menu"><summary title="街景与视角">⚙ 街区与存档</summary><div class="surface">
++<div class="lighting" id="files">
++<button type="button" id="save-work">保存作品</button><button type="button" id="load-work">打开作品</button>
++<input id="work-file" type="file" accept=".json,application/json" hidden>
++</div>
++<small id="file-note" role="status">下载到本机 · 打开前会确认替换</small>
+ <label class="lighting" for="lighting">光照<select id="lighting" autocomplete="off"><option value="original">原版 · 默认</option></select></label>
+ <form id="district" novalidate><label for="seed">种子</label><input id="seed" aria-label="街区种子" inputmode="numeric" value="11"><button>生成</button></form>
+ <div class="lighting"><button id="sound" aria-pressed="false">声音：开启</button><button id="material-sound" aria-pressed="false">材质声音：关</button></div>
+diff --git a/tools/creative_corner/save_roundtrip.test.mjs b/tools/creative_corner/save_roundtrip.test.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..4ad75010004c8ac90d5fbaff9db933747e018f67
+--- /dev/null
++++ b/tools/creative_corner/save_roundtrip.test.mjs
+@@ -0,0 +1,90 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import {readFileSync} from 'node:fs';
++import {ManualPartTransactionPort as Board} from '../../research/vw_636/manualPartTransaction.mjs';
++import {exportBoardState as save,importBoardState as load} from './scene_persistence_adapter.mjs';
++import {bakeCreativeParts} from './creative_material_consumer.mjs';
++const fixture=JSON.parse(readFileSync(new URL('./fixtures/actual-record-fixture.json',import.meta.url),'utf8'));
++const fixtureText=JSON.stringify(fixture);
++const spec={id:'probe/手作',baseY:.18,widthM:1,height:1,depthM:.12,origin:[1,1],role:'wood',color:0xbb8822,yawRad:.37,tiltRad:.22,construction:'solid'};
++const district={type:'tokyo-city',seed:23,lighting:'dusk'};
++function fresh(){
++ const b=new Board('probe');b.create(spec,{expectedRevision:0});return b;
++}
++function state(b){return {r:b.revision,rows:b.list(),head:b.historyHead,depth:b.historyDepth}}
++function reject(b,text,opts={}){
++ const before=state(b),res=load(b,text,opts);
++ assert.equal(res.ok,false);assert.equal(res.committed,false);assert.deepEqual(state(b),before);
++ for(const rec of before.rows)assert.equal(b.get(rec.id),rec)
++}
++test('P1 Unicode and location round trip without Buffer',()=>{
++ const b=fresh(),s=save(b,{district,selectedId:spec.id});assert.equal(s.ok,true);
++ const old=globalThis.Buffer;
++ try{globalThis.Buffer=undefined;const r=load(b,s.json);assert.equal(r.ok,true);assert.deepEqual(r.district,district)}
++ finally{globalThis.Buffer=old}
++ assert.equal(save(b,{district,selectedId:spec.id}).json,s.json)
++});
++test('P2 Empty snapshot has zero triangles and no history',()=>{
++ const b=fresh(),r=load(b,save(new Board('probe')).json);assert.equal(r.ok,true);assert.equal(r.preflightTriangles,0);assert.deepEqual(b.list(),[]);assert.equal(b.historyHead,null)
++});
++test('P3 Legacy v2 no district and genuine tilt retained',()=>{
++ const b=new Board('probe');const q=load(b,fixtureText);assert.equal(q.ok,true);assert.equal(q.district,null);assert.deepEqual(b.list(),fixture.records)
++});
++test('P4 Saved copy retains independent id and source',()=>{
++ const b=fresh();b.copy(spec.id,'probe/副本',[.4,.3],{expectedRevision:b.revision});
++ const target=new Board('probe');assert.ok(load(target,save(b).json).ok);assert.deepEqual(target.list(),b.list())
++});
++test('P5 preflight publishes the real buffers exactly once',()=>{
++ const b=fresh();let seen=0,g;
++ const r=load(b,save(b).json,{publish(x){seen++;g=x.geometry;assert.equal(g.index.count,36);assert.equal(b.historyDepth,0)}});
++ assert.ok(r.ok);assert.equal(seen,1);g.dispose()
++});
++test('P6 repeated reads are stable',()=>{const b=fresh(),s=state(b);assert.equal(save(b).json,save(b).json);assert.deepEqual(state(b),s)});
++test('P7 district metadata optional for empty works',()=>{const b=new Board('probe');assert.deepEqual(load(b,save(b,{district}).json).district,district)});
++test('P8 loaded records are immutable',()=>{const b=fresh();assert.ok(load(b,save(b).json).ok);assert.ok(Object.isFrozen(b.list()[0].part.poly[1]))});
++for(const [label,change] of Object.entries({
++ scope:r=>r.sourceId='else/other',
++ id:r=>r.part.id='probe/other',
++ generation:r=>r.generation=0,
++ version:r=>r.version=Number.MAX_SAFE_INTEGER,
++ role:r=>r.part.role='lamp',
++ meta:r=>delete r.part.meta,
++ dimensions:r=>r.part.meta.widthM*=2,
++ origin:r=>r.part.meta.origin[0]+=2,
++ malformedTilt:r=>r.part.poly[2][0]+=1,
++ unknownRecipe:r=>r.part.meta.construction='bad',
++ unknownFinish:r=>r.part.meta.surfaceFinish='bad',
++ forgedRoom:r=>r.part.room=1,
++ nested:r=>r.part.meta.x=JSON.parse('['.repeat(2000)+'0'+']'.repeat(2000))
++}))test('N '+label+' rejected without changing ledger',()=>{
++ const b=fresh(),p=save(b).packet;change(p.records[0]);reject(b,JSON.stringify(p))
++});
++for(const [label,change] of Object.entries({
++ wrongSchema:p=>p.schemaVersion=1,
++ duplicate:p=>p.records.push(p.records[0]),
++ wrongSeed:p=>p.district={seed:0},
++ wrongLighting:p=>p.district={lighting:'bad'},
++ badSelection:p=>p.selectedId='probe/missing',
++ overBudget:p=>p.records=Array(1025).fill(p.records[0]),
++}))test('JN '+label,()=>{const b=fresh(),p=save(b).packet;change(p);reject(b,JSON.stringify(p))});
++test('JN UTF8 size counts actual bytes',()=>{const b=fresh();const r=load(b,'界'.repeat(2800000));assert.equal(r.errors[0],'PACKET_TOO_LARGE');assert.equal(b.revision,1)});
++test('JN nonfinite JSON numeric exponent rejected',()=>{const b=fresh();reject(b,save(b).json.replace('"yaw":0.37','"yaw":1e999'))});
++test('JN explicit cancellation, stale read, and failed display roll back',()=>{
++ const b=fresh(),text=save(b).json;
++ reject(b,text,{preValidate:()=>false});reject(b,text,{expectedRevision:0});
++ reject(b,text,{publish(){throw Error('display')}});reject(b,text,{publish(){b.undo()}});
++});
++test('JN actual derived child limit stops a complete packet',()=>{
++ const b=fresh(),d=new Board('probe');
++ for(let i=0;i<5;i++)d.create({...spec,id:'probe/w'+i,role:'tile',construction:'runningBond',widthM:8,height:3.2,tiltRad:0},{expectedRevision:d.revision});
++ const t=JSON.stringify({schemaVersion:2,records:d.list()});const res=load(b,t);assert.ok(res.errors.some(e=>e.includes('CREATIVE_BOARD_CHILD_BUDGET')));assert.equal(b.revision,1)
++});
++for(const [i,r] of fixture.records.entries())test('JP '+r.part.role+' real edit after reload and undo',()=>{
++ const b=new Board('probe');assert.ok(load(b,JSON.stringify({schemaVersion:2,records:[r]})).ok);
++ const old=b.get(r.id);b.move(r.id,{dxM:.4,dzM:.2},{expectedRevision:b.revision,expectedVersion:old.version});assert.equal(b.historyDepth,1);
++ b.undo({expectedRevision:b.revision,expectedHead:b.historyHead});assert.equal(b.get(r.id),old);assert.equal(b.historyDepth,0)
++});
++test('JP empty restore permits new creation, bake and undo',()=>{
++ const b=fresh();assert.ok(load(b,save(new Board('probe')).json).ok);
++ b.create(spec,{expectedRevision:b.revision});const m=bakeCreativeParts(b.list().map(r=>r.part));assert.equal(m.tris(),12);m.geometry.dispose();b.undo({expectedRevision:b.revision});assert.equal(b.list().length,0)
++});
+diff --git a/tools/creative_corner/scene_persistence_adapter.mjs b/tools/creative_corner/scene_persistence_adapter.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..73ad5d74ea11b1a8d30497950062fc00d49ec8e9
+--- /dev/null
++++ b/tools/creative_corner/scene_persistence_adapter.mjs
+@@ -0,0 +1,359 @@
++// B33-WIRE (H14/H15): Real scene persistence adapter wired directly to
++// ManualPartTransactionPort and bakeCreativeParts. No separate store or schema.
++import {
++  validateManualPartState,
++} from '../../research/vw_636/manualPartTransaction.mjs';
++import {
++  bakeCreativeParts,
++  constructionOf,
++  deriveCreativeParts,
++  MAX_BOARD_CHILDREN,
++  MAX_PARENT_CHILDREN,
++} from './creative_material_consumer.mjs';
++import { manualTiltFrame } from './manual_tilt.mjs';
++
++import {CREATIVE_ROLE_SET, surfaceFinishOf} from '../../web/tw-buildings/city/material_local.mjs';
++
++export const SCENE_SCHEMA_VERSION = 2;
++const ALLOWED_PACKET_KEYS = new Set(['schemaVersion', 'records', 'district', 'selectedId']);
++const ALLOWED_RECORD_KEYS = new Set(['id', 'sourceId', 'part', 'generation', 'version']);
++const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
++export const MAX_PACKET_BYTES = 8 * 1024 * 1024; // 8 MiB safety guard
++
++function hasForbiddenKey(value, seen = new WeakSet(), depth = 0) {
++  if (depth > 12) return true;
++  if (!value || typeof value !== 'object') return false;
++  if (seen.has(value)) return true;
++  seen.add(value);
++  const keys = Object.keys(value);
++  if (keys.length > (Array.isArray(value) ? MAX_BOARD_CHILDREN : 32)) return true;
++  for (const key of keys) {
++    if (FORBIDDEN_KEYS.has(key)) return true;
++    if (hasForbiddenKey(value[key], seen, depth + 1)) return true;
++  }
++  return false;
++}
++
++function assertAllFinite(value, path = 'root', seen = new WeakSet()) {
++  if (typeof value === 'number') {
++    if (!Number.isFinite(value)) throw new Error(`NON_FINITE_NUMBER:${path}`);
++    return;
++  }
++  if (!value || typeof value !== 'object') return;
++  if (seen.has(value)) throw new Error(`CIRCULAR_VALUE:${path}`);
++  seen.add(value);
++  if (Array.isArray(value)) {
++    for (let i = 0; i < value.length; i++) {
++      assertAllFinite(value[i], `${path}[${i}]`, seen);
++    }
++    return;
++  }
++  for (const key of Object.keys(value)) {
++    assertAllFinite(value[key], `${path}.${key}`, seen);
++  }
++}
++
++function isPlainObject(v) {
++  return Boolean(v && typeof v === 'object' && !Array.isArray(v));
++}
++
++function clonePlain(v) {
++  return JSON.parse(JSON.stringify(v));
++}
++
++function validateDistrictMeta(district) {
++  if (district === undefined) return null;
++  if (!isPlainObject(district)) throw new Error('INVALID_DISTRICT_META');
++  const keys = Object.keys(district);
++  for (const k of keys) {
++    if (k !== 'seed' && k !== 'type' && k !== 'lighting') throw new Error(`UNKNOWN_DISTRICT_KEY:${k}`);
++  }
++  if (district.seed !== undefined && (!Number.isSafeInteger(district.seed) || district.seed < 1)) {
++    throw new Error('INVALID_DISTRICT_SEED');
++  }
++  if (district.type !== undefined && (typeof district.type !== 'string' || !district.type.trim() || district.type.length > 64)) {
++    throw new Error('INVALID_DISTRICT_TYPE');
++  }
++  if (district.lighting !== undefined && !['original','day','dusk','night','neutral_clear_day','warm_oblique_dusk'].includes(district.lighting)) throw Error('INVALID_LIGHTING');
++  return {
++    ...(district.lighting !== undefined ? { lighting: district.lighting } : {}),
++    ...(district.seed !== undefined ? { seed: district.seed } : {}),
++    ...(district.type !== undefined ? { type: district.type } : {}),
++  };
++}
++
++/**
++ * Validate a schemaVersion=2 scene packet strictly against the real
++ * 6362b1f / creative_material_consumer contracts.
++ * Rejects unknown construction recipes, invalid/self-intersecting tilt polygons,
++ * duplicate IDs, cross-scope IDs, non-finite numbers, and child budget overflows.
++ */
++export function validateScenePacket(packet, { expectedHostScope = null, owner = 'persistence_preflight' } = {}) {
++  const errors = [];
++  if (!isPlainObject(packet)) {
++    return { ok: false, errors: ['INVALID_PACKET_OBJECT'], records: [], district: null };
++  }
++  if (Array.isArray(packet.records) && packet.records.length > MAX_BOARD_CHILDREN)
++    return {ok:false, errors:['CREATIVE_BOARD_CHILD_BUDGET'], records:[], district:null};
++  if (hasForbiddenKey(packet)) {
++    return { ok: false, errors: ['FORBIDDEN_KEY'], records: [], district: null };
++  }
++  for (const key of Object.keys(packet)) {
++    if (!ALLOWED_PACKET_KEYS.has(key)) {
++      errors.push(`UNKNOWN_PACKET_KEY:${key}`);
++    }
++  }
++  if (packet.schemaVersion !== SCENE_SCHEMA_VERSION) {
++    errors.push(`UNSUPPORTED_SCHEMA_VERSION:${String(packet.schemaVersion)}`);
++  }
++  if (!Array.isArray(packet.records)) {
++    errors.push('RECORDS_MUST_BE_ARRAY');
++    return { ok: false, errors, records: [], district: null };
++  }
++
++  let district = null;
++  try {
++    district = validateDistrictMeta(packet.district);
++  } catch (err) {
++    errors.push(err.message || String(err));
++  }
++
++  if (errors.length) return {ok:false, errors, records:[], district:null};
++  const seenIds = new Set();
++  const validatedRecords = [];
++  let totalChildren = 0;
++
++  for (let i = 0; i < packet.records.length; i++) {
++    if (errors.length) break;
++    const raw = packet.records[i];
++    if (!isPlainObject(raw)) {
++      errors.push(`RECORD_NOT_OBJECT@${i}`);
++      continue;
++    }
++    for (const key of Object.keys(raw)) {
++      if (!ALLOWED_RECORD_KEYS.has(key)) {
++        errors.push(`UNKNOWN_RECORD_KEY@${i}:${key}`);
++      }
++    }
++    try {
++      assertAllFinite(raw, `records[${i}]`);
++    } catch (err) {
++      errors.push(err.message || String(err));
++      continue;
++    }
++    if (typeof raw.id !== 'string' || !raw.id.trim()) {
++      errors.push(`INVALID_RECORD_ID@${i}`);
++      continue;
++    }
++    if (seenIds.has(raw.id)) {
++      errors.push(`DUPLICATE_RECORD_ID:${raw.id}`);
++      continue;
++    }
++    seenIds.add(raw.id);
++
++    if (expectedHostScope !== null) {
++      const prefix = `${expectedHostScope}/`;
++      if (!raw.id.startsWith(prefix) || raw.id.length <= prefix.length) {
++        errors.push(`CROSS_SCOPE_ID:${raw.id}`);
++        continue;
++      }
++    }
++    if (typeof raw.sourceId !== 'string' || !raw.sourceId.trim()) {
++      errors.push(`INVALID_SOURCE_ID@${i}`);
++      continue;
++    }
++    if (expectedHostScope !== null && (!raw.sourceId.startsWith(expectedHostScope+'/') || raw.sourceId.length<=expectedHostScope.length+1)) {
++      errors.push('CROSS_SCOPE_SOURCE');continue;
++    }
++    if ([raw.id,raw.sourceId].some(id=>id.length>256 || id.includes('/derived/') || /[\u0000-\u001f]/.test(id))) {
++      errors.push('INVALID_ID');continue;
++    }
++    if (!Number.isSafeInteger(raw.generation) || raw.generation < 1 || raw.generation > Number.MAX_SAFE_INTEGER - 65536) {
++      errors.push(`INVALID_GENERATION@${i}`);
++      continue;
++    }
++    if (!Number.isSafeInteger(raw.version) || raw.version < 1 || raw.version > Number.MAX_SAFE_INTEGER - 65536) {
++      errors.push(`INVALID_VERSION@${i}`);
++      continue;
++    }
++    if (!isPlainObject(raw.part)) {
++      errors.push(`INVALID_PART@${i}`);
++      continue;
++    }
++    if (raw.part.id !== raw.id) {
++      errors.push(`PART_ID_MISMATCH:${raw.id}`);
++      continue;
++    }
++
++    try {
++      const p=raw.part,m=p.meta;
++      if (!CREATIVE_ROLE_SET.has(p.role) || !isPlainObject(m) || !Number.isInteger(p.color) || p.color<0 || p.color>0xffffff)
++        throw Error('INVALID_CREATIVE_PART');
++      if (Object.keys(p).some(k=>!['id','role','color','poly','z','origin','yaw','lod','seedVal','meta'].includes(k)) ||
++          Object.keys(m).some(k=>!['widthM','height','baseY','depthM','yawRad','origin','construction','surfaceFinish','grainAxis','uvAnchorMode'].includes(k)))
++        throw Error('UNKNOWN_PART_FIELD');
++      if ('construction' in m && typeof m.construction!=='string') throw Error('UNKNOWN_CONSTRUCTION');
++      if ('surfaceFinish' in m && typeof m.surfaceFinish!=='string') throw Error('INVALID_FINISH');
++      surfaceFinishOf(p);
++      const validatedPart = validateManualPartState(clonePlain(raw.part), { owner });
++      constructionOf(validatedPart);
++      const {dimensions}=manualTiltFrame(validatedPart);
++      const same=(a,b)=>Number.isFinite(a)&&Math.abs(a-b)<=1e-7*Math.max(1,Math.abs(b));
++      if(!Object.keys(dimensions).every(k=>same(m[k],dimensions[k])) || !same(m.yawRad,p.yaw) ||
++         !same(m.baseY,p.poly[0][1]) || !Array.isArray(m.origin) || m.origin.length!==2 ||
++         !m.origin.every((a,j)=>same(a,p.origin[j]))) throw Error('INCONSISTENT_EDIT_DIMENSIONS');
++      const children = deriveCreativeParts(validatedPart);
++      if (children.length > MAX_PARENT_CHILDREN) {
++        throw new Error(`PARENT_CHILD_BUDGET_EXCEEDED:${raw.id}`);
++      }
++      totalChildren += children.length;
++      if (totalChildren > MAX_BOARD_CHILDREN) {
++        throw new Error('CREATIVE_BOARD_CHILD_BUDGET');
++      }
++      validatedRecords.push({
++        id: raw.id,
++        sourceId: raw.sourceId,
++        part: validatedPart,
++        generation: raw.generation,
++        version: raw.version,
++      });
++    } catch (err) {
++      errors.push(`${raw.id}:${err.message || String(err)}`);
++    }
++  }
++
++  if (packet.selectedId !== undefined && !seenIds.has(packet.selectedId)) errors.push('INVALID_SELECTION');
++  return {
++    ok: errors.length === 0,
++    errors,
++    records: errors.length === 0 ? validatedRecords : [],
++    district,
++    totalChildren,
++  };
++}
++
++/**
++ * Export the real authoritative ManualPartTransactionPort state as canonical
++ * schemaVersion=2 JSON without modifying the board.
++ */
++export function exportBoardState(board, { district = undefined, selectedId = undefined } = {}) {
++  if (!board || typeof board.list !== 'function') {
++    throw new Error('INVALID_BOARD_PORT');
++  }
++  const records = board.list().map(rec => ({
++    id: rec.id,
++    sourceId: rec.sourceId,
++    part: clonePlain(rec.part),
++    generation: rec.generation,
++    version: rec.version,
++  }));
++  const packet = {
++    schemaVersion: SCENE_SCHEMA_VERSION,
++    records,
++    ...(selectedId != null ? {selectedId} : {}),
++    ...(district !== undefined ? { district: validateDistrictMeta(district) } : {}),
++  };
++  const check = validateScenePacket(packet, { expectedHostScope: board.hostScope ?? null });
++  if (!check.ok) {
++    return { ok: false, errors: check.errors, json: null, packet: null };
++  }
++  const json=JSON.stringify(packet);
++  if(new TextEncoder().encode(json).byteLength>MAX_PACKET_BYTES)return {ok:false,errors:['PACKET_TOO_LARGE']};
++  return { ok: true, errors: [], json, packet };
++}
++
++/**
++ * Validate + preflight real bakeCreativeParts + atomically commit into the SAME
++ * real ManualPartTransactionPort instance. On ANY failure, the original board
++ * records, revision, history, and baked buffers remain completely untouched.
++ */
++export function importBoardState(board, jsonText, { expectedRevision, legacyManualUv = false, preValidate = null, publish = null } = {}) {
++  if (!board || typeof board.replaceSnapshot !== 'function') {
++    throw new Error('BOARD_MISSING_ATOMIC_REPLACE');
++  }
++  if (typeof jsonText !== 'string') {
++    return { ok: false, committed: false, errors: ['JSON_TEXT_REQUIRED'] };
++  }
++  if (jsonText.length > MAX_PACKET_BYTES || new TextEncoder().encode(jsonText).byteLength > MAX_PACKET_BYTES) {
++    return { ok: false, committed: false, errors: ['PACKET_TOO_LARGE'] };
++  }
++
++  let parsed;
++  try {
++    parsed = JSON.parse(jsonText);
++  } catch (err) {
++    return { ok: false, committed: false, errors: [`INVALID_JSON:${err.message || String(err)}`] };
++  }
++
++  const check = validateScenePacket(parsed, {
++    expectedHostScope: board.hostScope ?? null,
++    owner: board.hostScope ?? 'corner',
++  });
++  if (!check.ok) {
++    return { ok: false, committed: false, errors: check.errors };
++  }
++
++  // Real bakeCreativeParts preflight before mutating the authoritative board.
++  let preflight = null;
++  let preflightTriangles = 0;
++  try {
++    preflight = bakeCreativeParts(check.records.map(r => r.part), {
++      owner: board.hostScope ?? 'corner',
++      legacyManualUv,
++    });
++    const g = preflight.geometry;
++    const pos = g.attributes?.position?.array;
++    const nrm = g.attributes?.normal?.array;
++    const uv = g.attributes?.aUv?.array;
++    const col = g.attributes?.aCol?.array;
++    const sem = g.attributes?.aSem?.array;
++    const idx = g.index?.array;
++    if (!pos || !nrm || !uv || !col || !sem || !idx) {
++      throw new Error('PREFLIGHT_MISSING_BUFFERS');
++    }
++    for (const [name, arr] of [['position', pos], ['normal', nrm], ['aUv', uv], ['aCol', col], ['aSem', sem]]) {
++      for (let i = 0; i < arr.length; i++) {
++        if (!Number.isFinite(arr[i])) throw new Error(`PREFLIGHT_NON_FINITE:${name}@${i}`);
++      }
++    }
++    const vertexCount = pos.length / 3;
++    for (let i = 0; i < idx.length; i++) {
++      const vi = idx[i];
++      if (!Number.isInteger(vi) || vi < 0 || vi >= vertexCount) {
++        throw new Error(`PREFLIGHT_INVALID_INDEX@${i}`);
++      }
++    }
++    preflightTriangles = idx.length / 3;
++  } catch (err) {
++    preflight?.geometry?.dispose();
++    return { ok: false, committed: false, errors: [`PREFLIGHT_BAKE_FAILED:${err.message || String(err)}`] };
++  }
++
++  // Atomic commit onto the single authoritative ManualPartTransactionPort.
++  try {
++    const receipt = board.replaceSnapshot(check.records, {
++      expectedRevision,
++      preValidate: preValidate ? snap=>preValidate(snap,check.district) : undefined,
++      publish: publish ? ()=>publish(preflight,check.district,parsed.selectedId) : undefined,
++    });
++    if (publish) preflight=null; // the live mesh now owns this geometry
++    return {
++      ok: true,
++      committed: true,
++      errors: [],
++      recordCount: check.records.length,
++      totalChildren: check.totalChildren,
++      preflightTriangles,
++      district: check.district,
++      revision: receipt.revision,
++    };
++  } catch (err) {
++    return {
++      ok: false,
++      committed: false,
++      errors: [err.message || String(err)],
++    };
++  } finally {
++    preflight?.geometry?.dispose();
++  }
++}

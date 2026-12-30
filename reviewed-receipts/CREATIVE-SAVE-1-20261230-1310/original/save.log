@@ -1,0 +1,14 @@
+launch ['undefined', 7, 'tokyo-city']
+draw [8, 9]
+A1 8 9 9 23 dusk 下载到本机 · 打开前会确认替换 e3c98bc608
+saved {'lighting': 'dusk', 'seed': 23, 'type': 'tokyo-city'}
+launch ['undefined', 7, 'tokyo-city']
+B 7 7 7 11 day 下载到本机 · 打开前会确认替换 a8b6f501ac
+open 已取消，当前作品未变
+cancel 7 7 7 11 day 已取消，当前作品未变 a8b6f501ac
+open 存档内容无效，当前作品未变
+bad 7 7 7 11 day 存档内容无效，当前作品未变 a8b6f501ac
+open 已打开 8 件 · 新操作可撤销
+A2 8 9 0 23 dusk 已打开 8 件 · 新操作可撤销 e3c98bc608
+draw [9, 10]
+undo 8 11 0 23 dusk 已打开 8 件 · 新操作可撤销 e3c98bc608

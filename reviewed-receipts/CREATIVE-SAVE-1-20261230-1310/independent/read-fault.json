@@ -1,0 +1,22 @@
+{
+  "errors": [],
+  "external": [],
+  "dialogs": [
+    "打开作品（0 件）？\n将替换当前作品并清空撤销历史。未保存的修改会丢失。"
+  ],
+  "browser": "158.0.8127.0",
+  "fault": {
+    "note": "无法读取此文件，当前作品未变",
+    "same": true,
+    "rev": 7,
+    "gl": 0
+  },
+  "empty": {
+    "n": 0,
+    "history": 0,
+    "selected": null,
+    "count": 0,
+    "gl": 0
+  },
+  "complete": true
+}

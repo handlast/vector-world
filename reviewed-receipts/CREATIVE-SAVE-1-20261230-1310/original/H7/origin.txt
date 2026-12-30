@@ -1,0 +1,1 @@
+2578e11aa85c00ae2a99072428e6bb759bf29eeedd6e2b0ae3b8a125ea31cfa2  0001-H7-P1-a30265c-GLSL-ES-3.00-smoothstep-portability-sc.patch

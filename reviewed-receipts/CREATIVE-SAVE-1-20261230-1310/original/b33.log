@@ -1,0 +1,20 @@
+✔ POS-01 [H14/H15]: real B31 5-material tilted fixture validates & round-trips 1596 tri with exact 6-buffer SHA (2526.456987ms)
+✔ POS-02 [H14/H15]: legacy packet without district metadata still imports cleanly (333.862259ms)
+✔ POS-03 [H14/H15]: atomic replaceSnapshot preserves single ledger & updates revision monotonically (1110.33657ms)
+✔ NEG-01 [H14/H15]: unknown meta.construction rejected BEFORE commit; original board untouched (632.600363ms)
+✔ NEG-02 [H14/H15]: invalid self-intersecting tilt poly rejected BEFORE commit; original board untouched (310.148744ms)
+✔ NEG-03 [H14/H15]: duplicate record ID rejected atomically (237.356127ms)
+✔ NEG-04 [H14/H15]: cross-host scope ID rejected atomically (219.746096ms)
+✔ NEG-05 [H14/H15]: unsupported schemaVersion rejected (13.755379ms)
+✔ NEG-06 [H14/H15]: prototype-pollution key rejected (223.259819ms)
+✔ NEG-07 [H14/H15]: malformed JSON rejected without mutating board (353.504291ms)
+✔ NEG-08 [H14/H9]: preValidate snapshot mutation throws and aborts commit (562.077479ms)
+✔ NEG-09 [H14/H9]: reentrant board.create inside preValidate is blocked with ZERO side effects (1023.716316ms)
+ℹ tests 12
+ℹ suites 0
+ℹ pass 12
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 8843.50294

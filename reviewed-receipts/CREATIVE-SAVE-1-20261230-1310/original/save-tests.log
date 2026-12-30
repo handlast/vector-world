@@ -1,0 +1,45 @@
+✔ P1 Unicode and location round trip without Buffer (102.249099ms)
+✔ P2 Empty snapshot has zero triangles and no history (20.979348ms)
+✔ P3 Legacy v2 no district and genuine tilt retained (3791.563609ms)
+✔ P4 Saved copy retains independent id and source (207.360493ms)
+✔ P5 preflight publishes the real buffers exactly once (62.013817ms)
+✔ P6 repeated reads are stable (75.51159ms)
+✔ P7 district metadata optional for empty works (18.46379ms)
+✔ P8 loaded records are immutable (55.142116ms)
+✔ N scope rejected without changing ledger (24.917951ms)
+✔ N id rejected without changing ledger (1.611494ms)
+✔ N generation rejected without changing ledger (58.055083ms)
+✔ N version rejected without changing ledger (25.361821ms)
+✔ N role rejected without changing ledger (50.20363ms)
+✔ N meta rejected without changing ledger (5.663762ms)
+✔ N dimensions rejected without changing ledger (28.957607ms)
+✔ N origin rejected without changing ledger (31.830619ms)
+✔ N malformedTilt rejected without changing ledger (1.180668ms)
+✔ N unknownRecipe rejected without changing ledger (7.28282ms)
+✔ N unknownFinish rejected without changing ledger (38.460228ms)
+✔ N forgedRoom rejected without changing ledger (9.794076ms)
+✔ N nested rejected without changing ledger (88.743417ms)
+✔ JN wrongSchema (18.23862ms)
+✔ JN duplicate (58.860099ms)
+✔ JN wrongSeed (79.669335ms)
+✔ JN wrongLighting (27.341084ms)
+✔ JN badSelection (39.561739ms)
+✔ JN overBudget (528.134519ms)
+✔ JN UTF8 size counts actual bytes (1572.39234ms)
+✔ JN nonfinite JSON numeric exponent rejected (7.765204ms)
+✔ JN explicit cancellation, stale read, and failed display roll back (205.64257ms)
+✔ JN actual derived child limit stops a complete packet (3396.359947ms)
+✔ JP wood real edit after reload and undo (16.721257ms)
+✔ JP tile real edit after reload and undo (209.574473ms)
+✔ JP concrete real edit after reload and undo (175.192468ms)
+✔ JP metal real edit after reload and undo (159.003419ms)
+✔ JP glass real edit after reload and undo (60.221775ms)
+✔ JP empty restore permits new creation, bake and undo (4.92902ms)
+ℹ tests 37
+ℹ suites 0
+ℹ pass 37
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 15289.019987
