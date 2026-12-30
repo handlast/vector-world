@@ -1,0 +1,1835 @@
+diff --git a/tools/creative_corner/app.mjs b/tools/creative_corner/app.mjs
+index a0564d89663ff1a00954cd7e245e3abefdc0c409..042188868c212c0d7b342ac01f92970b10e44be6 100644
+--- a/tools/creative_corner/app.mjs
++++ b/tools/creative_corner/app.mjs
+@@ -235,6 +235,7 @@ const rotationName=kind=>kind==='tilt'?'倾斜':'水平旋转';
+ function rotationUi(){
+   $('rotate').setAttribute('aria-pressed',String(rotationOpen&&rotationKind==='yaw'));$('tilt').setAttribute('aria-pressed',String(rotationOpen&&rotationKind==='tilt'));$('rotation-panel').hidden=!rotationOpen||!!selectedGesture;
+   $('draw-path').setAttribute('aria-pressed',String(pathMode));
++  $('cp-options').hidden=!pathMode;
+   $('path-size').hidden=!pathMode;
+   $('rotate').hidden=$('tilt').hidden=pathMode;
+   $('camera-tool').hidden=!placing||pathMode||document.body.dataset.view?.startsWith('first');$('camera-tool').setAttribute('aria-pressed',String(cameraMode));
+@@ -321,6 +322,11 @@ function draw() {
+   camera.updateMatrixWorld();
+   city.update(camera,0);
+   updateHandles();updateGhostTools();
++  stroke.renderControls((point,y)=>{
++    const p=projection(new T.Vector3(point[0],y+.025,point[1]));
++    if(!p||p.z>1||p.x<22||p.y<22||p.x>innerWidth-22||p.y>innerHeight-22)return null;
++    return p;
++  });
+   renderer.render(scene,camera);
+ }
+ function size() {
+@@ -1359,9 +1365,27 @@ export function getMaterialRealismDiagnostics(){
+     totalChildren:baked?.totalChildren??0,
+   };
+ }
++const cpToggle=$('cp-toggle'),cpAdjust=$('cp-adjust');
++let experimentalPath=false;
++on(cpToggle,'click',()=>{
++  stroke.cancel();
++  experimentalPath=!experimentalPath;
++  cpToggle.setAttribute('aria-pressed',String(experimentalPath));
++  cpToggle.textContent=experimentalPath?'B · 控制点实验':'A · 原连绘';
++  cpAdjust.hidden=!experimentalPath;
++  tell(experimentalPath?'实验 · 画直线或单折墙，可先调整控制点':'已切回原连绘');
++  draw();
++});
++on(cpAdjust,'click',()=>{
++  stroke.cancel();
++  cpAdjust.setAttribute('aria-pressed',String(cpAdjust.getAttribute('aria-pressed')!=='true'));
++});
+ const stroke=bindStrokeInput({
+   on,canvas,camera,controls,board,marker,previewGood,previewBad,hit,surfaceFromHit,
+   mouseOnCanvas,rayAt,ray,clearPlacement,draw,tell,sound,legacyUV:()=>legacyManualUv,
++  controlSettings:()=>({experimental:experimentalPath,adjust:cpAdjust.getAttribute('aria-pressed')==='true'}),
++  controlUI:{handles:[...$('cp-handles').children],actions:$('cp-draft'),
++    commit:$('cp-commit'),cancel:$('cp-cancel'),straighten:$('cp-straighten')},
+   enabled:()=>pathMode,
+   ready:()=>firstPerson.canEdit()&&!closed&&placing&&!rotationOpen&&!resizing&&!move.enabled&&
+     board.revision===revision&&board.historyHead===head&&manual.geometry===baked.geometry,
+@@ -1381,6 +1405,17 @@ const stroke=bindStrokeInput({
+     tell('已建造 '+records.length+' 段 · 可继续连绘 · 一次撤销整笔');
+   }
+ });
++const cpConfigInputs='#construction-select,#path-height,#path-depth,#surface-finish-select,#surface-color-input';
++function cancelAdjustedDraft(){
++  if(stroke.read().phase==='draft')stroke.cancel('构法或尺寸已改变 · 已取消控制点草稿');
++}
++on(document,'input',event=>{
++  if(event.target.matches?.(cpConfigInputs))cancelAdjustedDraft();
++},true);
++on(document,'change',event=>{
++  if(event.target.matches?.(cpConfigInputs))cancelAdjustedDraft();
++},true);
++on($('finish'),'click',cancelAdjustedDraft,true);
+ export function getGesturePreview(){return stroke.read();}
+ on($('draw-path'),'click',()=>{
+   firstPerson.enterEdit();
+diff --git a/tools/creative_corner/control_point_preview.mjs b/tools/creative_corner/control_point_preview.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..1439ed068445047faa11f712c8a113a2d5fbb813
+--- /dev/null
++++ b/tools/creative_corner/control_point_preview.mjs
+@@ -0,0 +1,50 @@
++import {
++  createControlPointWall, evaluateWallSuggestion, moveControlPoint, removeControlPoint,
++} from '../creative_corner_stroke_fit/control_point_wall.mjs';
++import { gestureControlPoints, planGesture } from './gesture.mjs';
++
++export const CONTROL_PATH_LIMIT_M = 5.00001;
++
++function whenClosed(samples,error) {
++  if (samples.length < 4) throw error;
++  const [x,z]=samples[0], [lastX,lastZ]=samples.at(-1);
++  if (Math.hypot(lastX-x,lastZ-z) > .18) throw error;
++  try {
++    if (evaluateWallSuggestion(samples).status==='suggest_close') return Error('CONTROL_SUGGEST_CLOSE');
++  } catch {}
++  return error;
++}
++
++// The experimental shape owns only two endpoints and an optional corner.
++// The ordinary raw-path topology check always runs before taking a shortcut.
++export function proposeControlWall(samples,options) {
++  let points;
++  try { points=gestureControlPoints(samples); }
++  catch (error) { throw whenClosed(samples,error); }
++  const distance=Math.hypot(points.at(-1)[0]-points[0][0],points.at(-1)[1]-points[0][1]);
++  if (points.length>3 && distance<=.18) throw Error('CONTROL_SUGGEST_CLOSE');
++  if (points.length>3) throw Error('CONTROL_ONE_CORNER');
++  const {idPrefix,role,construction,height,depthM,baseY}=options;
++  return createControlPointWall({id:idPrefix,points,role,construction,height,depthM,baseY});
++}
++
++export function planControlWall(wall,options,mode) {
++  if (wall.closed || wall.points.length>3) throw Error('CONTROL_ONE_CORNER');
++  if (wall.points.some(point=>point.some(value=>Math.abs(value)>CONTROL_PATH_LIMIT_M))) {
++    throw Error('CONTROL_OUTSIDE_PLATFORM');
++  }
++  // Accept the original constructor and recipe, never Helium's segment DTO.
++  // A dragged corner can't silently delete a segment or renumber its ID.
++  const plan=planGesture(wall.points,{...options,mode,simplifyTolM:0});
++  if (plan.specs.length!==wall.points.length-1) throw Error('CONTROL_USE_STRAIGHTEN');
++  return plan;
++}
++
++export function editControlWall(wall,index,point) {
++  return moveControlPoint(wall,index,point);
++}
++
++export function straightenControlWall(wall) {
++  if (wall.points.length!==3) return wall;
++  return removeControlPoint(wall,1);
++}
+diff --git a/tools/creative_corner/control_point_preview.test.mjs b/tools/creative_corner/control_point_preview.test.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..3ab1cfddaf11820961914e3caaec99ed323feea5
+--- /dev/null
++++ b/tools/creative_corner/control_point_preview.test.mjs
+@@ -0,0 +1,105 @@
++import {test} from 'node:test';
++import assert from 'node:assert/strict';
++import {createHash} from 'node:crypto';
++import {ManualPartTransactionPort} from '../../research/vw_636/manualPartTransaction.mjs';
++import {bakeCreativeParts} from './creative_material_consumer.mjs';
++import {planGesture} from './gesture.mjs';
++import {proposeControlWall,planControlWall,editControlWall,straightenControlWall} from './control_point_preview.mjs';
++
++const straight=[[0,0],[2,0]];
++const corner=[[0,0],[2,0],[2,2]];
++const options=(extra={})=>({idPrefix:'corner/shape',parts:[],role:'wood',construction:'solid',height:2.4,depthM:.12,baseY:.18,...extra});
++function plan(points,extra={},mode='preview'){
++  const opts=options(extra);
++  return planControlWall(proposeControlWall(points,opts),opts,mode);
++}
++function densify(p,n){
++  return p.slice(1).flatMap((b,i)=>Array.from({length:n},(_,j)=>{
++    const a=p[i],t=j/n;
++    return [a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t];
++  })).concat([p.at(-1)]);
++}
++function geometry(parts){
++  const result=bakeCreativeParts(parts);
++  const g=result.geometry;
++  const hash=array=>createHash('sha256').update(new Uint8Array(array.buffer,array.byteOffset,array.byteLength)).digest('hex');
++  try{return [...['position','normal','aUv','aCol','aSem'].map(k=>hash(g.attributes[k].array)),hash(g.index.array)];}
++  finally{g.dispose();}
++}
++test('P1 sparse and dense straight use the same authoritative parts, IDs and six buffers',()=>{
++  const a=plan(straight),b=plan(densify(straight,100));
++  assert.deepEqual(a.specs,b.specs);
++  assert.deepEqual(geometry(a.newParts),geometry(b.newParts));
++});
++test('P2 sparse and dense L use the same two actual brick pieces',()=>{
++  const opts={role:'tile',construction:'runningBond'};
++  const a=plan(corner,opts),b=plan(densify(corner,90),opts);
++  assert.deepEqual(a.specs,b.specs);
++  assert.equal(a.specs.length,2);
++  assert.ok(a.newChildren>2);
++  assert.deepEqual(geometry(a.newParts),geometry(b.newParts));
++});
++test('P3 same straight input uses identical existing A and B material geometry',()=>{
++  const opts=options({role:'tile',construction:'runningBond'});
++  assert.deepEqual(geometry(planGesture(straight,opts).newParts),geometry(plan(straight,opts).newParts));
++});
++test('P4 editable corner changes real geometry and keeps both segment IDs',()=>{
++  const opts=options();
++  const wall=proposeControlWall(corner,opts);
++  const a=planControlWall(wall,opts,'preview');
++  const b=planControlWall(editControlWall(wall,1,[2.25,.25]),opts,'preview');
++  assert.deepEqual(a.specs.map(p=>p.id),b.specs.map(p=>p.id));
++  assert.notDeepEqual(geometry(a.newParts),geometry(b.newParts));
++  assert.deepEqual(wall.points,corner);
++});
++test('P5 explicit straighten gives single segment with original endpoints',()=>{
++  const opts=options();
++  const next=straightenControlWall(proposeControlWall(corner,opts));
++  assert.deepEqual(next.points,[[0,0],[2,2]]);
++  assert.equal(planControlWall(next,opts,'preview').specs.length,1);
++});
++test('P6 exact 5cm is a valid real segment',()=>assert.equal(plan([[0,0],[.05,0]]).specs.length,1));
++test('P7 one batch and ordinary undo restore authoritative board',()=>{
++  const b=new ManualPartTransactionPort('corner');
++  const c=plan(corner);
++  b.previewCreateBatch(c.specs,{expectedRevision:b.revision,expectedHead:b.historyHead}).commit();
++  assert.equal(b.revision,1);
++  assert.equal(b.historyDepth,1);
++  assert.deepEqual(geometry(b.list().map(r=>r.part)),geometry(c.newParts));
++  b.undo({expectedRevision:b.revision,expectedHead:b.historyHead});
++  assert.deepEqual(b.list(),[]);
++});
++test('P8 square bend keeps real material and yaw through shared consumer',()=>{
++  const p=plan(corner,{role:'tile',construction:'runningBond'});
++  assert.ok(p.newParts.every(part=>part.role==='tile'&&part.meta.construction==='runningBond'));
++  assert.equal(p.specs[1].yawRad,-Math.PI/2);
++});
++
++for(const [name,points,extra,reason] of [
++  ['under 5cm',[[0,0],[.049,0]],{},/SEGMENT_TOO_SHORT/],
++  ['duplicate only',[[0,0],[0,0]],{},/ZERO_LENGTH/],
++  ['finite coordinate',[[0,0],[NaN,0]],{},/INVALID_POINT/],
++  ['outside actual platform',[[0,0],[5.1,0]],{},/CONTROL_OUTSIDE_PLATFORM/],
++  ['raw narrow crossing',[[0,0],[4,0],[4,.004],[1,.004],[1,-.004]],{},/SELF_INTERSECTION/],
++  ['collinear backtrack',[[0,0],[4,0],[1,0]],{},/COLLAPSED_BACKTRACK/],
++  ['square closure',[[0,0],[2,0],[2,2],[0,2],[0,0]],{},/CONTROL_SUGGEST_CLOSE/],
++  ['more than one bend',[[0,0],[2,0],[2,2],[4,2]],{},/CONTROL_ONE_CORNER/],
++  ['invalid material role',straight,{role:'brick'},/ROLE/],
++  ['invalid construction',straight,{construction:'invalid'},/UNKNOWN_CONSTRUCTION/],
++  ['height outside real contract',straight,{height:21},/INVALID_HEIGHT/],
++  ['thickness outside real contract',straight,{depthM:6},/INVALID_DEPTH_M/],
++  ['preview budget cannot produce unshown geometry',[[0,0],[4,0],[4,4]],{role:'tile',construction:'runningBond',height:5},/PREVIEW_BUDGET_EXCEEDED/],
++  ['361 degree overdraw',Array.from({length:81},(_,i)=>[Math.cos(i/80*361*Math.PI/180),Math.sin(i/80*361*Math.PI/180)]),{},/SELF_INTERSECTION|CONTROL_SUGGEST_CLOSE/]
++]){
++  test('N rejects '+name,()=>{
++    const board=new ManualPartTransactionPort('corner');
++    assert.throws(()=>plan(points,extra),reason);
++    assert.equal(board.revision,0);
++    assert.equal(board.historyDepth,0);
++  });
++}
++test('N dragging corner straight cannot silently remove a segment',()=>{
++  const opts=options();
++  const wall=editControlWall(proposeControlWall(corner,opts),1,[1,1]);
++  assert.throws(()=>planControlWall(wall,opts,'preview'),/CONTROL_USE_STRAIGHTEN/);
++});
+diff --git a/tools/creative_corner/gesture.mjs b/tools/creative_corner/gesture.mjs
+index 08785646b25c24a362f3b52281d558884504b1a4..ea7b7c1499da7bece87ac5a47bee0a2a5201703f 100644
+--- a/tools/creative_corner/gesture.mjs
++++ b/tools/creative_corner/gesture.mjs
+@@ -193,3 +193,9 @@ export function planGesture(samples, options) {
+   if (code) throw Object.assign(Error(code),result,{code,complete:newParts.length===specs.length});
+   return result;
+ }
++
++// Expose the same validated metre-space path used by normal strokes. The
++// experimental editor uses these vertices before constructing any geometry.
++export function gestureControlPoints(samples) {
++  return pathPoints(samples,1e-6,0.035);
++}
+diff --git a/tools/creative_corner/index.html b/tools/creative_corner/index.html
+index 5faa8e4097dd30df6ee9a9c47b65b95e6d347d59..d18de6e6e7e9b25e4b1b6c5080b184d4414b298a 100644
+--- a/tools/creative_corner/index.html
++++ b/tools/creative_corner/index.html
+@@ -194,6 +194,19 @@ body:has(details[open]) #fps-ui{visibility:hidden}
+   #fps-ui{top:55px;left:auto;right:9px;justify-items:end;max-width:174px}
+   #fps-tools{justify-items:end}
+ }
++
++#cp-options,#cp-draft{position:fixed;z-index:2;left:16px;top:126px;display:flex;gap:4px;flex-wrap:wrap;max-width:calc(100vw - 28px)}
++#cp-draft{top:176px}
++@media(max-width:560px){#cp-options,#cp-draft{left:8px;top:106px}#cp-draft{top:156px;max-width:185px}}
++body:has(details[open]) :is(#cp-options,#cp-draft,#cp-handles){visibility:hidden}
++#cp-options[hidden],#cp-draft[hidden],#cp-options button[hidden],#cp-draft button[hidden],#cp-handles button[hidden]{display:none}
++#cp-options button,#cp-draft button{min-width:44px;min-height:44px;padding:4px 8px}
++#cp-toggle[aria-pressed=true],#cp-adjust[aria-pressed=true],#cp-commit{background:#537340;color:white}
++#cp-handles{position:fixed;z-index:1;inset:0;pointer-events:none}
++#cp-handles button{position:absolute;transform:translate(-50%,-50%);border:1px solid #956329;
++  border-radius:50%;padding:0;width:44px;height:44px;min-height:44px;touch-action:none;
++  color:#513510;background:#ffeab5cc;font-weight:bold}
++#cp-handles button[data-editable=true]{pointer-events:auto;cursor:move;background:#ffe2a1}
+ </style>
+ <script type="importmap">{"imports":{"three":"../../web/vendor/three/build/three.module.min.js"}}</script>
+ </head>
+@@ -235,6 +248,20 @@ body:has(details[open]) #fps-ui{visibility:hidden}
+ <button class="handle" id="handle-z" data-axis="z" title="拖动改变厚度" aria-label="拖动改变厚度"><svg viewBox="0 0 24 24"><path d="M5 19 19 5m-14 8v6h6m8-8V5h-6"/></svg><small>厚</small></button>
+ <div id="measure" hidden></div><div id="ghost-tools" hidden aria-label="虚影直接操作"><button id="preview-rotate" aria-label="左右拖动旋转虚影，轻点精确角度" title="左右拖动旋转虚影，轻点精确角度"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 11a7 7 0 1 1 2 6M3 6v5h5"/></svg><span>水平</span><output>0°</output></button><button id="preview-tilt" aria-label="上下拖动局部倾斜虚影，轻点精确角度" title="上下拖动倾斜（局部纵面），另一旋转轴暂不支持"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20 20 8M6 16 3 19 6 22M18 12l3-3-3-3M12 3v6"/></svg><span>倾斜</span><output>0°</output></button><button id="preview-angle-reset" hidden aria-label="复原此次预览旋转">复原水平</button><button id="preview-tilt-reset" hidden aria-label="复原此次预览倾斜">复原倾斜</button><div id="preview-size-controls" aria-label="虚影尺寸拖动"><button id="preview-size-x" class="preview-size" data-axis="x" aria-label="左右拖动虚影宽度，轻点精确尺寸"><strong>宽 ↔</strong><output>1.8m</output></button><button id="preview-size-y" class="preview-size" data-axis="y" aria-label="上下拖动虚影高度，轻点精确尺寸"><strong>高 ↕</strong><output>1.8m</output></button><button id="preview-size-z" class="preview-size" data-axis="z" aria-label="左右拖动虚影厚度，轻点精确尺寸"><strong>厚 ↔</strong><output>0.18m</output></button></div><button id="preview-size-reset" hidden>复原尺寸</button><button id="preview-suggestion" hidden>采纳建议</button><div id="suggest-reason" hidden></div></div>
+ </div>
++<div id="cp-options" hidden>
++  <button id="cp-toggle" aria-pressed="false" title="切换原连绘和控制点实验">A · 原连绘</button>
++  <button id="cp-adjust" aria-pressed="false" hidden>先调整</button>
++</div>
++<div id="cp-draft" hidden>
++  <button id="cp-straighten" hidden>拉直建议</button>
++  <button id="cp-cancel">取消草稿</button>
++  <button id="cp-commit">建造</button>
++</div>
++<div id="cp-handles" aria-label="实验控制点">
++  <button hidden aria-label="调整第一个控制点">1</button>
++  <button hidden aria-label="调整第二个控制点">2</button>
++  <button hidden aria-label="调整第三个控制点">3</button>
++</div>
+ <div id="selection"></div>
+ <div id="tools" role="toolbar" aria-label="建造工具">
+ <div class="tool-row" aria-label="构件类型">
+diff --git a/tools/creative_corner/stroke_input.mjs b/tools/creative_corner/stroke_input.mjs
+index 43a9680cb928f261ce7e95219e4e8cace24979a1..c162976ae2dcfcf22191b1cc1e07b9d06a34b674 100644
+--- a/tools/creative_corner/stroke_input.mjs
++++ b/tools/creative_corner/stroke_input.mjs
+@@ -2,12 +2,15 @@
+ // Candidate display never swaps the authoritative mesh.
+ import {Plane,Vector3} from 'three';
+ import {planGesture} from './gesture.mjs';
++import {
++  editControlWall, planControlWall, proposeControlWall, straightenControlWall,
++} from './control_point_preview.mjs';
+ import {bakeCreativeParts,MAX_BOARD_CHILDREN} from './creative_material_consumer.mjs';
+ import {buildManualPartFromSpec} from '../../research/vw_636/manualPartTransaction.mjs';
+ 
+ export function bindStrokeInput({on,canvas,camera,controls,board,marker,previewGood,previewBad,
+   enabled,ready,options,hit,surfaceFromHit,mouseOnCanvas,rayAt,ray,clearPlacement,draw,tell,
+-  sound,legacyUV,publish}){
++  sound,legacyUV,publish,controlSettings,controlUI}){
+   let stroke=null, frame=0;
+   function signature(){
+     const r=canvas.getBoundingClientRect();
+@@ -15,8 +18,10 @@ export function bindStrokeInput({on,canvas,camera,controls,board,marker,previewG
+     return [r.x,r.y,r.width,r.height,...camera.matrixWorld.elements,...camera.projectionMatrix.elements].join('/');
+   }
+   function live(g){
+-    return enabled() && ready() && g.revision===board.revision && g.head===board.historyHead &&
+-      g.view===signature() && (g.host.kind==='platform'||board.get(g.host.id)===g.hostRecord);
++    if(!enabled()||!ready()||g.revision!==board.revision||g.head!==board.historyHead||g.view!==signature())return false;
++    if(g.host.kind!=='platform'&&board.get(g.host.id)!==g.hostRecord)return false;
++    // Everything the visible B geometry depends on belongs to this draft.
++    return !g.experimental||Object.entries(options()).every(([key,value])=>g.options[key]===value);
+   }
+   function release(){
+     const g=stroke;
+@@ -26,6 +31,10 @@ export function bindStrokeInput({on,canvas,camera,controls,board,marker,previewG
+     if(!g)return;
+     controls.enabled=g.controlsEnabled;
+     try{if(canvas.hasPointerCapture(g.id))canvas.releasePointerCapture(g.id);}catch{}
++    if(g.handle){
++      const {element,id}=g.handle;
++      if(element.hasPointerCapture(id))element.releasePointerCapture(id);
++    }
+     clearPlacement();
+   }
+   function cancel(message='已取消拖绘，构件未变'){
+@@ -35,43 +44,55 @@ export function bindStrokeInput({on,canvas,camera,controls,board,marker,previewG
+     draw();
+   }
+   function rejectReason(err){
++    if(err.message==='CONTROL_SUGGEST_CLOSE')return '接近闭合 · 可改画直线或单折墙，本实验暂不建造闭环';
++    if(err.message==='CONTROL_ONE_CORNER')return '可试画直线或只留一个折角';
++    if(err.message==='CONTROL_USE_STRAIGHTEN')return '折角与端点共线 · 可点「拉直」';
++    if(err.message==='CONTROL_OUTSIDE_PLATFORM')return '控制点需留在建造平台范围内';
+     if(err.code==='BOARD_BUDGET_EXCEEDED')return '子件超过上限 '+MAX_BOARD_CHILDREN+'，无法建造';
+     if(err.message.includes('BUDGET'))return '构法超出子件上限，请缩短路径或降低高度';
+     if(/INTERSECTION|BACKTRACK|LOOP/.test(err.message))return '路径相交或折返，请重新拖绘';
+     if(/LENGTH|SHORT|TWO_POINTS/.test(err.message))return '继续拖动，最短一段 5 厘米';
+     return '无法建造，请检查路径、尺寸和构法';
+   }
++  function controlPlan(g,mode){
++    const wall=g.wall??proposeControlWall(g.samples,g.options);
++    const plan=planControlWall(wall,g.options,mode);
++    g.lastWall=wall;
++    return plan;
++  }
++  function bakePreview(g,allowCoarse){
++    let plan,coarse=false,blocked=false;
++    try{plan=g.experimental?controlPlan(g,'preview'):planGesture(g.samples,{...g.options,mode:'preview'});}
++    catch(err){
++      if(!allowCoarse||!err.specs||err.specs.length>256)throw err;
++      coarse=true;
++      blocked=err.code!=='PREVIEW_BUDGET_EXCEEDED';
++      plan=err;
++    }
++    const parts=coarse?plan.specs.map(spec=>buildManualPartFromSpec({...spec,construction:'solid'})):plan.newParts;
++    const next=bakeCreativeParts(parts,{owner:'corner_stroke_preview',legacyManualUv:legacyUV()});
++    marker.geometry.dispose();
++    marker.geometry=next.geometry;
++    marker.material=blocked?previewBad:previewGood;
++    marker.visible=true;
++    g.plan=plan;
++    g.previewStale=false;
++    g.previewReason=null;
++    return {plan,coarse,blocked};
++  }
+   function preview(){
+     frame=0;
+     const g=stroke;
+     if(!g)return;
+     if(!live(g))return cancel();
+-    // Keep the last rendered shape available as a red invalid preview when
+-    // current samples temporarily cannot form legal geometry. Release still
+-    // recomputes and validates the *current* samples rather than this shape.
+     g.plan=null;
+     g.previewStale=false;
+     g.previewReason=null;
+     try{
+-      let plan,coarse=false,blocked=false;
+-      try{plan=planGesture(g.samples,{...g.options,mode:'preview'});}
+-      catch(err){
+-        if(!err.specs||err.specs.length>256)throw err;
+-        coarse=true;
+-        blocked=err.code!=='PREVIEW_BUDGET_EXCEEDED';
+-        plan=err;
+-      }
+-      // The coarse preview uses one envelope per segment. Release always
+-      // preflights the actual recipe against the entire board.
+-      const parts=coarse ? plan.specs.map(s=>buildManualPartFromSpec({...s,construction:'solid'})) : plan.newParts;
+-      const next=bakeCreativeParts(parts,{owner:'corner_stroke_preview',legacyManualUv:legacyUV()});
+-      marker.geometry.dispose();
+-      marker.geometry=next.geometry;
+-      marker.material=blocked?previewBad:previewGood;
+-      marker.visible=true;
+-      g.plan=plan;
++      const {plan,coarse,blocked}=bakePreview(g,!g.experimental);
+       const count=(plan.complete===false?'至少 ':'')+plan.newChildren;
+-      tell(blocked?rejectReason(plan):(coarse?'简化虚影 · ':'')+plan.specs.length+' 段 · '+count+' 子件 · 松开建造',blocked);
++      const next=g.experimental&&g.adjust?'松手后拖点调整':'松开建造';
++      tell(blocked?rejectReason(plan):(coarse?'简化虚影 · ':'')+plan.specs.length+' 段 · '+count+' 子件 · '+next,blocked);
+     }catch(err){
+       g.previewReason=err.code??err.message;
+       g.previewStale=marker.visible;
+@@ -87,9 +108,11 @@ export function bindStrokeInput({on,canvas,camera,controls,board,marker,previewG
+     const first=hit(e),host=surfaceFromHit(first);
+     if(!host)return tell('请从平台或构件的水平顶面起笔',true);
+     const config=options();
++    const {experimental,adjust}=controlSettings();
+     if(!(config.height>0&&config.depthM>0))return tell('请输入有效高度和厚度',true);
+     const {x,z}=first.point;
+     stroke={id:e.pointerId,type:e.pointerType,host,hostRecord:host.kind==='member'?board.get(host.id):null,
++      experimental,adjust,phase:'drawing',
+       plane:new Plane(new Vector3(0,1,0),-host.topY),samples:[[x,z]],view:signature(),
+       head:board.historyHead,revision:board.revision,controlsEnabled:controls.enabled,
+       cursor:{clientX:e.clientX,clientY:e.clientY},
+@@ -98,22 +121,26 @@ export function bindStrokeInput({on,canvas,camera,controls,board,marker,previewG
+     try{canvas.setPointerCapture(e.pointerId);if(!canvas.hasPointerCapture(e.pointerId))return cancel();}
+     catch{return cancel();}
+     sound.activate(e);
+-    tell('沿顶面拖绘 · 松开建造 · Esc 取消');
++    tell(experimental&&adjust?'沿顶面拖绘 · 松手后拖点调整 · Esc 取消':'沿顶面拖绘 · 松开建造 · Esc 取消');
+   }
+-  function append(g,e){
++  function pointAt(g,e){
+     const r=canvas.getBoundingClientRect();
+     if(e.clientX<r.left||e.clientX>=r.right||e.clientY<r.top||e.clientY>=r.bottom)throw Error('OUTSIDE_CANVAS');
+     rayAt(e);
+     const p=ray.ray.intersectPlane(g.plane,new Vector3());
+     if(!p||Math.max(Math.abs(p.x),Math.abs(p.z))>5.00001)throw Error('OUTSIDE_PLATFORM');
++    return [p.x,p.z];
++  }
++  function append(g,e){
++    const [x,z]=pointAt(g,e);
+     const last=g.samples.at(-1);
+-    if(Math.hypot(last[0]-p.x,last[1]-p.z)>1e-5)g.samples.push([p.x,p.z]);
++    if(Math.hypot(last[0]-x,last[1]-z)>1e-5)g.samples.push([x,z]);
+     if(g.samples.length>4096)throw Error('GESTURE_SAMPLE_LIMIT');
+   }
+   function finish(g){
+     let draft,next,records;
+     try{
+-      const plan=planGesture(g.samples,{...g.options,mode:'commit'});
++      const plan=g.experimental?controlPlan(g,'preview'):planGesture(g.samples,{...g.options,mode:'commit'});
+       draft=board.previewCreateBatch(plan.specs,{expectedRevision:g.revision,expectedHead:g.head});
+       next=bakeCreativeParts([...g.options.parts,...draft.parts],{legacyManualUv:legacyUV()});
+       if(next.totalChildren!==plan.totalChildren||!live(g))throw Error('STALE_CANDIDATE');
+@@ -129,11 +156,97 @@ export function bindStrokeInput({on,canvas,camera,controls,board,marker,previewG
+     }
+     publish(records,next);
+   }
++  function stage(g){
++    try{
++      // Show the actual final projection before enabling editing. The draft
++      // keeps the same source, host and options, then drops its raw samples.
++      g.wall=proposeControlWall(g.samples,g.options);
++      bakePreview(g,false);
++      if(!live(g))throw Error('STALE_CANDIDATE');
++    }catch(err){return cancel(rejectReason(err)+' · 未提交');}
++    g.phase='draft';
++    g.samples=[];
++    if(frame)cancelAnimationFrame(frame);
++    frame=0;
++    controls.enabled=g.controlsEnabled;
++    if(canvas.hasPointerCapture(g.id))canvas.releasePointerCapture(g.id);
++    tell('拖动控制点调整 · 点「建造」提交一次');
++    draw();
++  }
++  function changeWall(g,wall){
++    const prior=g.wall;
++    g.wall=wall;
++    try{
++      bakePreview(g,false);
++      tell('控制点已更新 · 点「建造」提交一次');
++      draw();
++    }catch(err){
++      g.wall=prior;
++      tell(rejectReason(err)+' · 保留上次有效虚影',true);
++    }
++  }
++  function renderControls(project){
++    const g=stroke;
++    const draft=g?.phase==='draft';
++    const wall=g?.experimental&&!g.previewStale?g.wall??g.lastWall:null;
++    controlUI.actions.hidden=!draft;
++    controlUI.straighten.hidden=g?.wall?.points.length!==3;
++    for(const [index,element] of controlUI.handles.entries()){
++      const point=wall?.points[index];
++      const screen=point&&project(point,g.host.topY);
++      element.hidden=!screen;
++      if(!screen)continue;
++      element.dataset.editable=String(draft);
++      element.style.left=screen.x+'px';
++      element.style.top=screen.y+'px';
++    }
++  }
++  for(const [index,element] of controlUI.handles.entries()){
++    on(element,'pointerdown',event=>{
++      const g=stroke;
++      if(g?.phase!=='draft'||!live(g)||g.handle||!event.isTrusted||!event.isPrimary||event.button!==0)return;
++      event.preventDefault();
++      g.handle={element,id:event.pointerId,original:g.wall};
++      try{element.setPointerCapture(event.pointerId);}
++      catch{g.handle=null;}
++    });
++    function move(event){
++      const g=stroke;
++      if(g?.handle?.id!==event.pointerId || !event.isTrusted || !live(g))return;
++      try{changeWall(g,editControlWall(g.wall,index,pointAt(g,event)));}
++      catch(err){tell(rejectReason(err)+' · 保留上次有效虚影',true);}
++    }
++    on(element,'pointermove',move);
++    on(element,'pointerup',event=>{
++      if(stroke?.handle?.id!==event.pointerId)return;
++      move(event);
++      stroke.handle=null;
++    });
++    for(const name of ['pointercancel','lostpointercapture']){
++      on(element,name,event=>{
++        const g=stroke;
++        if(g?.handle?.id!==event.pointerId)return;
++        const original=g.handle.original;
++        g.handle=null;
++        if(live(g))changeWall(g,original);
++      });
++    }
++  }
++  on(controlUI.commit,'click',event=>{
++    if(!event.isTrusted||stroke?.phase!=='draft'||stroke.handle)return;
++    if(!live(stroke))return cancel();
++    finish(stroke);
++  });
++  on(controlUI.cancel,'click',()=>cancel());
++  on(controlUI.straighten,'click',event=>{
++    if(!event.isTrusted||stroke?.phase!=='draft'||stroke.handle||!live(stroke))return;
++    changeWall(stroke,straightenControlWall(stroke.wall));
++  });
+   function sample(e){
+     if(!enabled())return;
+     e.stopImmediatePropagation();
+     const g=stroke,up=e.type==='pointerup';
+-    if(!g||e.pointerId!==g.id)return;
++    if(!g||g.phase!=='drawing'||e.pointerId!==g.id)return;
+     if(g.observing){
+       if(up||!(e.buttons&1))cancel();
+       return;
+@@ -146,11 +259,11 @@ export function bindStrokeInput({on,canvas,camera,controls,board,marker,previewG
+       append(g,e);
+       g.cursor={clientX:e.clientX,clientY:e.clientY};
+     }catch{return cancel('已离开工作区或路径过长，拖绘取消');}
+-    if(up)finish(g);
++    if(up){if(g.experimental&&g.adjust)stage(g);else finish(g);}
+     else if(!frame)frame=requestAnimationFrame(preview);
+   }
+   on(window,'pointerdown',e=>{
+-    if(!stroke)return;
++    if(stroke?.phase!=='drawing')return;
+     e.preventDefault();e.stopImmediatePropagation();
+     cancel('多点操作，拖绘取消');
+   },true);
+@@ -159,7 +272,7 @@ export function bindStrokeInput({on,canvas,camera,controls,board,marker,previewG
+   on(canvas,'pointerup',sample,true);
+   for(const event of ['pointercancel','lostpointercapture']){
+     on(canvas,event,e=>{
+-      if(stroke?.id!==e.pointerId)return;
++      if(stroke?.phase!=='drawing'||stroke.id!==e.pointerId)return;
+       e.stopImmediatePropagation();
+       // Right-over-left observation can drop capture in Chromium. Resume may
+       // reacquire it only while the same trusted contact still holds left.
+@@ -179,14 +292,15 @@ export function bindStrokeInput({on,canvas,camera,controls,board,marker,previewG
+   on(window,'resize',()=>cancel(),true);
+   on(window,'pagehide',()=>cancel());
+   on(document,'visibilitychange',()=>{if(document.hidden)cancel();});
+-  return {cancel,observe(){
++  return {cancel,renderControls,observe(){
+     if(stroke){
+-      stroke.observing=true;
++      if(stroke.phase==='drawing')stroke.observing=true;
+       stroke.view=signature();
+     }
+   },pan(cursor, defer=false){
+     const g=stroke;
+     if(!g)return false;
++    if(g.phase==='draft'){g.view=signature();draw();return true;}
+     if(g.observing){
+       if(!cursor?.isTrusted || !(cursor.buttons&1))return cancel();
+       try{
+@@ -215,7 +329,8 @@ export function bindStrokeInput({on,canvas,camera,controls,board,marker,previewG
+     return true;
+   },read(){
+     const g=stroke,p=g?.plan;
+-    return {active:!!g,visible:!!g&&marker.visible,samples:g?.samples.length??0,
++    return {active:!!g,phase:g?.phase??null,experimental:!!g?.experimental,
++      controlPoints:g?.experimental?(g.wall??g.lastWall)?.points??[]:[],visible:!!g&&marker.visible,samples:g?.samples.length??0,
+       points:p?.points??[],segmentCount:p?.specs.length??0,newChildren:p?.newChildren??0,
+       totalChildren:p?.totalChildren??0,triangles:p?.triangles??0,host:g?{...g.host}:null,
+       code:p?.code??g?.previewReason??null,previewStale:!!g?.previewStale,captured:!!g&&canvas.hasPointerCapture(g.id)};
+diff --git a/tools/creative_corner_stroke_fit/control_point_wall.mjs b/tools/creative_corner_stroke_fit/control_point_wall.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..e04c062a53d92892c26746c344087f56302d62d9
+--- /dev/null
++++ b/tools/creative_corner_stroke_fit/control_point_wall.mjs
+@@ -0,0 +1,231 @@
++// VW-613 / VW-680 / H13 (Option B prototype): editable control-point wall centerline.
++// Aligned with tiny-glade-control-point-architecture-20261230-2156.md:
++// - Source of truth is an ordered, immutable list of editable control points + role/material params.
++// - Raw pointer samples are intent/diagnostic input only, never persistent wall authority.
++// - Topology legality (self-intersection) and MIN_SEG_M (0.05m) are checked BEFORE any simplification.
++// - Slight closed-loop overdraw (e.g. 361deg circle) yields explicit 'suggest_close' instead of silent write.
++// Zero DOM / WebGL deps; pure CPU contract ready to plug into ManualPartTransactionPort.
++import { MAX_ABS_COORD_M, deepFreezeClone } from '../../research/vw_633_635_r5/manualVectorPartPort.mjs';
++import {
++  HARD_MAX_SINGLE_CIRCLE_SPAN_RAD,
++  dist2D,
++  hasPolylineSelfIntersection,
++  makeStrokeError,
++} from './stroke_preprocess.mjs';
++import { fitStroke } from './stroke_fit.mjs';
++
++export const MIN_CONTROL_SEG_M = 0.05;
++const TWO_PI = Math.PI * 2;
++
++function assertFinitePoint(pt, label = 'point') {
++  if (!Array.isArray(pt) || pt.length !== 2 || !Number.isFinite(pt[0]) || !Number.isFinite(pt[1])) {
++    throw makeStrokeError('INVALID_CONTROL_POINT', `${label} must be a finite [x, z] pair`, { pt });
++  }
++  if (Math.abs(pt[0]) > MAX_ABS_COORD_M || Math.abs(pt[1]) > MAX_ABS_COORD_M) {
++    throw makeStrokeError('CONTROL_POINT_OUT_OF_BOUNDS', `${label} exceeds MAX_ABS_COORD_M (${MAX_ABS_COORD_M})`, { pt });
++  }
++  return [pt[0], pt[1]];
++}
++
++function assertPositiveFinite(name, val) {
++  if (typeof val !== 'number' || !Number.isFinite(val) || val <= 0) {
++    throw makeStrokeError('INVALID_WALL_PARAM', `${name} must be a positive finite number`, { name, val });
++  }
++  return val;
++}
++
++function validateControlTopology(points, closed) {
++  const n = points.length;
++  if (closed && n < 3) {
++    throw makeStrokeError('CLOSED_WALL_TOO_FEW_POINTS', 'Closed wall requires at least 3 control points', { count: n });
++  }
++  if (!closed && n < 2) {
++    throw makeStrokeError('WALL_TOO_FEW_POINTS', 'Wall requires at least 2 control points', { count: n });
++  }
++  const segCount = closed ? n : n - 1;
++  for (let i = 0; i < segCount; i++) {
++    const a = points[i];
++    const b = points[(i + 1) % n];
++    const len = dist2D(a, b);
++    if (len < MIN_CONTROL_SEG_M - 1e-9) {
++      throw makeStrokeError('SEGMENT_TOO_SHORT', `Segment ${i} length ${len.toFixed(4)}m < MIN_CONTROL_SEG_M (${MIN_CONTROL_SEG_M}m)`, {
++        segmentIndex: i,
++        lengthM: len,
++      });
++    }
++  }
++  const poly = closed ? points.concat([points[0]]) : points;
++  if (hasPolylineSelfIntersection(poly)) {
++    throw makeStrokeError('SELF_INTERSECTION', 'Control-point centerline self-intersects', { closed });
++  }
++}
++
++export function createControlPointWall({
++  id = 'wall/0',
++  points,
++  closed = false,
++  role = 'wood',
++  construction = 'solid',
++  height = 2.4,
++  depthM = 0.04,
++  baseY = 0.0,
++  seed = 0,
++} = {}) {
++  if (typeof id !== 'string' || id.length === 0) {
++    throw makeStrokeError('INVALID_WALL_ID', 'Wall id must be a non-empty string', { id });
++  }
++  if (typeof closed !== 'boolean') {
++    throw makeStrokeError('INVALID_WALL_PARAM', 'closed must be a boolean', { closed });
++  }
++  if (!Array.isArray(points)) {
++    throw makeStrokeError('INVALID_CONTROL_POINT', 'points must be an array of [x, z] pairs');
++  }
++  assertPositiveFinite('height', height);
++  assertPositiveFinite('depthM', depthM);
++  if (typeof baseY !== 'number' || !Number.isFinite(baseY)) {
++    throw makeStrokeError('INVALID_WALL_PARAM', 'baseY must be finite', { baseY });
++  }
++  if (typeof seed !== 'number' || !Number.isFinite(seed)) {
++    throw makeStrokeError('INVALID_WALL_PARAM', 'seed must be finite', { seed });
++  }
++  const clean = points.map((p, i) => assertFinitePoint(p, `points[${i}]`));
++  validateControlTopology(clean, closed);
++  return deepFreezeClone({
++    kind: 'control_point_wall',
++    id,
++    points: clean,
++    closed,
++    role,
++    construction,
++    height,
++    depthM,
++    baseY,
++    seed,
++  });
++}
++
++export function wallToSegments(wall) {
++  const n = wall.points.length;
++  const segCount = wall.closed ? n : n - 1;
++  const out = [];
++  for (let i = 0; i < segCount; i++) {
++    const start = wall.points[i];
++    const end = wall.points[(i + 1) % n];
++    out.push({
++      id: `${wall.id}/seg-${i}`,
++      index: i,
++      start: [start[0], start[1]],
++      end: [end[0], end[1]],
++      lengthM: dist2D(start, end),
++      role: wall.role,
++      construction: wall.construction,
++      height: wall.height,
++      depthM: wall.depthM,
++      baseY: wall.baseY,
++      seed: wall.seed,
++    });
++  }
++  return deepFreezeClone(out);
++}
++
++export function moveControlPoint(wall, index, nextPt) {
++  if (!Number.isInteger(index) || index < 0 || index >= wall.points.length) {
++    throw makeStrokeError('INVALID_CONTROL_INDEX', `Index ${index} out of bounds`, { index, count: wall.points.length });
++  }
++  const pt = assertFinitePoint(nextPt, 'nextPt');
++  const nextPoints = wall.points.map((p, i) => (i === index ? pt : [p[0], p[1]]));
++  validateControlTopology(nextPoints, wall.closed);
++  return deepFreezeClone({ ...wall, points: nextPoints });
++}
++
++export function insertControlPoint(wall, afterIndex, nextPt) {
++  const maxAfter = wall.closed ? wall.points.length - 1 : wall.points.length - 2;
++  if (!Number.isInteger(afterIndex) || afterIndex < 0 || afterIndex > maxAfter) {
++    throw makeStrokeError('INVALID_CONTROL_INDEX', `afterIndex ${afterIndex} out of bounds`, { afterIndex, maxAfter });
++  }
++  const pt = assertFinitePoint(nextPt, 'nextPt');
++  const nextPoints = wall.points.map((p) => [p[0], p[1]]);
++  nextPoints.splice(afterIndex + 1, 0, pt);
++  validateControlTopology(nextPoints, wall.closed);
++  return deepFreezeClone({ ...wall, points: nextPoints });
++}
++
++export function removeControlPoint(wall, index) {
++  if (!Number.isInteger(index) || index < 0 || index >= wall.points.length) {
++    throw makeStrokeError('INVALID_CONTROL_INDEX', `Index ${index} out of bounds`, { index, count: wall.points.length });
++  }
++  const nextPoints = wall.points.filter((_, i) => i !== index).map((p) => [p[0], p[1]]);
++  validateControlTopology(nextPoints, wall.closed);
++  return deepFreezeClone({ ...wall, points: nextPoints });
++}
++
++export function setWallClosed(wall, closed) {
++  if (typeof closed !== 'boolean') {
++    throw makeStrokeError('INVALID_WALL_PARAM', 'closed must be a boolean', { closed });
++  }
++  validateControlTopology(wall.points, closed);
++  return deepFreezeClone({ ...wall, closed });
++}
++
++// Option A/B bridge: evaluate raw pointer samples WITHOUT silently overwriting user intent.
++// - Raw self-intersection on a non-circle path -> status: 'rejected' (zero-write).
++// - Slight circle overdraw (<= HARD_MAX_SINGLE_CIRCLE_SPAN_RAD, e.g. 361deg) -> status: 'suggest_close'
++//   (requires explicit user confirmation before writing; never silently writes on raw crossover).
++// - Valid open line / polyline -> status: 'valid' with editable proposedWall & segments.
++export function evaluateWallSuggestion(rawSamples, wallOpts = {}) {
++  if (!Array.isArray(rawSamples) || rawSamples.length < 2) {
++    return deepFreezeClone({
++      status: 'rejected',
++      reason: 'TOO_FEW_POINTS',
++      rawSelfIntersecting: false,
++      proposedWall: null,
++      segments: [],
++    });
++  }
++  const cleanRaw = rawSamples.map((p, i) => assertFinitePoint(p, `rawSamples[${i}]`));
++  const rawSelfIntersecting = hasPolylineSelfIntersection(cleanRaw);
++  const fit = fitStroke(cleanRaw);
++
++  // Explicit closed-loop suggestion only when fitStroke produced a valid non-rejected circle
++  // within HARD_MAX_SINGLE_CIRCLE_SPAN_RAD (380deg). Never silently auto-commit raw overdraw.
++  if (fit.kind === 'circle' && !fit.geometry.rejected && fit.geometry.sweepRad <= HARD_MAX_SINGLE_CIRCLE_SPAN_RAD) {
++    return deepFreezeClone({
++      status: 'suggest_close',
++      reason: rawSelfIntersecting ? 'OVERDRAW_CIRCLE_SUGGESTION' : 'CLOSED_CIRCLE_SUGGESTION',
++      rawSelfIntersecting,
++      requiresConfirmation: true,
++      center: fit.geometry.center,
++      radius: fit.geometry.radius,
++      sweepRad: fit.geometry.sweepRad,
++      proposedWall: null,
++      segments: [],
++    });
++  }
++
++  // Reject any raw self-intersection or rejected fit (including 390..720deg multi-loops).
++  if (rawSelfIntersecting || fit.geometry.rejected) {
++    return deepFreezeClone({
++      status: 'rejected',
++      reason: rawSelfIntersecting && fit.reason !== 'MULTI_LOOP_DETECTED' ? 'SELF_INTERSECTION' : fit.reason,
++      rawSelfIntersecting,
++      proposedWall: null,
++      segments: [],
++    });
++  }
++
++  const pts = fit.kind === 'line'
++    ? [fit.geometry.start, fit.geometry.end]
++    : fit.kind === 'polyline'
++      ? fit.geometry.points
++      : cleanRaw;
++
++  const wall = createControlPointWall({ ...wallOpts, points: pts, closed: false });
++  return deepFreezeClone({
++    status: 'valid',
++    reason: fit.reason,
++    rawSelfIntersecting: false,
++    requiresConfirmation: false,
++    proposedWall: wall,
++    segments: wallToSegments(wall),
++  });
++}
+diff --git a/tools/creative_corner_stroke_fit/stroke_fit.mjs b/tools/creative_corner_stroke_fit/stroke_fit.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..666b338049c7311e2a3bded2410ab6ec76c38018
+--- /dev/null
++++ b/tools/creative_corner_stroke_fit/stroke_fit.mjs
+@@ -0,0 +1,624 @@
++// VW-613 / VW-680 / H13 prerequisite: pure CPU automatic stroke fitting contract.
++// Classifies & fits world-metre 2D pointer strokes [x, z] into one authoritative
++// geometric description: 'line' | 'arc' | 'circle' | 'polyline' (explicit fallback).
++// Uses centroid-shifted PCA orthogonal line fit and Taubin algebraic circle fit
++// (numerically stable for large offsets, avoids Kåsa small-arc bias and collinear blow-up).
++// Always retains lossless frozen rawPoints and resampledPoints. Zero DOM / WebGL deps.
++import { deepFreezeClone } from '../../research/vw_633_635_r5/manualVectorPartPort.mjs';
++import {
++  DEFAULT_CLOSE_GAP_MAX_M,
++  DEFAULT_CLOSE_GAP_RATIO,
++  DEFAULT_RESAMPLE_STEP_M,
++  HARD_CLOSE_GAP_MAX_M,
++  HARD_CLOSE_GAP_RATIO,
++  HARD_MAX_SINGLE_CIRCLE_SPAN_RAD,
++  hasPolylineSelfIntersection,
++  assertFiniteOption,
++  computeArcLength,
++  dedupeAndDejitter,
++  dist2D,
++  makeStrokeError,
++  measureClosure,
++  resampleByArcLength,
++  simplifyDP,
++  validatePreprocessOptions,
++  validateRawPoints,
++} from './stroke_preprocess.mjs';
++
++const MIN_SEG_M = 0.05;
++const TWO_PI = Math.PI * 2;
++
++export const DEFAULT_FIT_OPTIONS = Object.freeze({
++  resampleStepM: DEFAULT_RESAMPLE_STEP_M,
++  simplifyTolM: 0.03,
++  lineRmsMaxM: 0.08,
++  lineMaxErrM: 0.18,
++  lineRmsRatioMax: 0.035,
++  circleRmsMaxM: 0.10,
++  circleMaxErrM: 0.24,
++  circleRmsRatioMax: 0.055,
++  minArcSpanRad: (35 * Math.PI) / 180,
++  minCircleSpanRad: (340 * Math.PI) / 180,
++  maxSingleCircleSpanRad: HARD_MAX_SINGLE_CIRCLE_SPAN_RAD,
++  minRadiusM: 0.20,
++  maxRadiusM: 500.0,
++  minSagittaM: 0.08,
++  // Strict auto-close tolerance so intentional doorway openings (e.g. >=0.5m) are NEVER sealed.
++  closeGapMaxM: HARD_CLOSE_GAP_MAX_M,
++  closeGapRatio: HARD_CLOSE_GAP_RATIO,
++  suggestCloseGapMaxM: DEFAULT_CLOSE_GAP_MAX_M,
++  suggestCloseGapRatio: DEFAULT_CLOSE_GAP_RATIO,
++  allowAutoClose: true,
++  hysteresisMargin: 0.015,
++  forceFreeform: false,
++  prevKind: null,
++});
++
++function isFinitePair(p) {
++  return Array.isArray(p) && p.length === 2 && Number.isFinite(p[0]) && Number.isFinite(p[1]);
++}
++
++export function validateFitOptions(opts = {}) {
++  validatePreprocessOptions(opts);
++  const finiteFields = [
++    ['lineRmsMaxM', 0, 5.0],
++    ['lineMaxErrM', 0, 5.0],
++    ['lineRmsRatioMax', 0, 1.0],
++    ['circleRmsMaxM', 0, 5.0],
++    ['circleMaxErrM', 0, 5.0],
++    ['circleRmsRatioMax', 0, 1.0],
++    ['minArcSpanRad', 0, TWO_PI],
++    ['minCircleSpanRad', 0, TWO_PI],
++    ['maxSingleCircleSpanRad', Math.PI, HARD_MAX_SINGLE_CIRCLE_SPAN_RAD],
++    ['minSagittaM', 0, 5.0],
++    ['suggestCloseGapMaxM', 0, 5.0],
++    ['suggestCloseGapRatio', 0, 1.0],
++    ['hysteresisMargin', 0, 0.5],
++  ];
++  for (const [k, lo, hi] of finiteFields) {
++    if (opts[k] !== undefined) {
++      assertFiniteOption(k, opts[k], lo, hi);
++    }
++  }
++}
++
++function normalizeAngleDelta(d) {
++  let a = d;
++  while (a > Math.PI) a -= TWO_PI;
++  while (a < -Math.PI) a += TWO_PI;
++  return a;
++}
++
++function computeCentroid(points) {
++  let sx = 0;
++  let sz = 0;
++  for (let i = 0; i < points.length; i++) {
++    sx += points[i][0];
++    sz += points[i][1];
++  }
++  return [sx / points.length, sz / points.length];
++}
++
++// Exact 2x2 PCA orthogonal (total least squares) line fit.
++export function fitLinePCA(points) {
++  if (!Array.isArray(points) || points.length < 2) return null;
++  const [mx, mz] = computeCentroid(points);
++  let cxx = 0;
++  let czz = 0;
++  let cxz = 0;
++  for (let i = 0; i < points.length; i++) {
++    const dx = points[i][0] - mx;
++    const dz = points[i][1] - mz;
++    cxx += dx * dx;
++    czz += dz * dz;
++    cxz += dx * dz;
++  }
++  const trace = cxx + czz;
++  if (!Number.isFinite(trace) || trace <= 1e-18) return null;
++  const theta = 0.5 * Math.atan2(2 * cxz, cxx - czz);
++  const ux = Math.cos(theta);
++  const uz = Math.sin(theta);
++  const nx = -uz;
++  const nz = ux;
++
++  let tMin = Infinity;
++  let tMax = -Infinity;
++  let sumSq = 0;
++  let maxResidualM = 0;
++  for (let i = 0; i < points.length; i++) {
++    const dx = points[i][0] - mx;
++    const dz = points[i][1] - mz;
++    const t = dx * ux + dz * uz;
++    const r = Math.abs(dx * nx + dz * nz);
++    if (t < tMin) tMin = t;
++    if (t > tMax) tMax = t;
++    sumSq += r * r;
++    if (r > maxResidualM) maxResidualM = r;
++  }
++  const lengthM = tMax - tMin;
++  if (!Number.isFinite(lengthM) || lengthM < MIN_SEG_M) return null;
++
++  // Align direction with original stroke start -> end progression.
++  const firstProj = (points[0][0] - mx) * ux + (points[0][1] - mz) * uz;
++  const lastProj = (points[points.length - 1][0] - mx) * ux + (points[points.length - 1][1] - mz) * uz;
++  const t0 = firstProj <= lastProj ? tMin : tMax;
++  const t1 = firstProj <= lastProj ? tMax : tMin;
++  const start = [mx + t0 * ux, mz + t0 * uz];
++  const end = [mx + t1 * ux, mz + t1 * uz];
++  const rmsResidualM = Math.sqrt(sumSq / points.length);
++  const maxErrRatio = rmsResidualM / Math.max(lengthM, 1e-9);
++
++  if (!isFinitePair(start) || !isFinitePair(end) || !Number.isFinite(rmsResidualM)) return null;
++  return {
++    kind: 'line',
++    start,
++    end,
++    lengthM,
++    rmsResidualM,
++    maxResidualM,
++    residualRatio: maxErrRatio,
++  };
++}
++
++// Centroid-shifted Taubin algebraic circle fit with safeguarded Newton root-finding.
++export function fitCircleTaubin(points, opts = {}) {
++  const minRadiusM = opts.minRadiusM ?? DEFAULT_FIT_OPTIONS.minRadiusM;
++  const maxRadiusM = opts.maxRadiusM ?? DEFAULT_FIT_OPTIONS.maxRadiusM;
++  if (!Array.isArray(points) || points.length < 3) return null;
++
++  const [mx, mz] = computeCentroid(points);
++  let Mxx = 0;
++  let Mzz = 0;
++  let Mxz = 0;
++  let Mxr = 0;
++  let Mzr = 0;
++  let Mrr = 0;
++  const n = points.length;
++
++  for (let i = 0; i < n; i++) {
++    const x = points[i][0] - mx;
++    const z = points[i][1] - mz;
++    const r2 = x * x + z * z;
++    Mxx += x * x;
++    Mzz += z * z;
++    Mxz += x * z;
++    Mxr += x * r2;
++    Mzr += z * r2;
++    Mrr += r2 * r2;
++  }
++  Mxx /= n;
++  Mzz /= n;
++  Mxz /= n;
++  Mxr /= n;
++  Mzr /= n;
++  Mrr /= n;
++
++  const Mz = Mxx + Mzz;
++  if (!Number.isFinite(Mz) || Mz <= 1e-12) return null;
++  const Covxz = Mxx * Mzz - Mxz * Mxz;
++  if (!Number.isFinite(Covxz) || Covxz <= 1e-14 * Mz * Mz) {
++    // Degenerate or collinear point set.
++    return null;
++  }
++
++  const Varz = Mrr - Mz * Mz;
++  const A3 = 4 * Mz;
++  const A2 = -3 * Mz * Mz - Mrr;
++  const A1 = Varz * Mz + 4 * Covxz * Mz - Mxr * Mxr - Mzr * Mzr;
++  const A0 = Mxr * (Mxr * Mzz - Mzr * Mxz) + Mzr * (Mzr * Mxx - Mxr * Mxz) - Varz * Covxz;
++  const A22 = A2 + A2;
++  const A33 = A3 + A3 + A3;
++
++  let x = 0;
++  let y = A0;
++  for (let iter = 0; iter < 24; iter++) {
++    const dy = A1 + x * (A22 + A33 * x);
++    if (!Number.isFinite(dy) || Math.abs(dy) < 1e-18) break;
++    const xNext = x - y / dy;
++    if (!Number.isFinite(xNext)) break;
++    if (Math.abs(xNext - x) < 1e-12) {
++      x = xNext;
++      break;
++    }
++    const yNext = A0 + xNext * (A1 + xNext * (A2 + xNext * A3));
++    if (Math.abs(yNext) >= Math.abs(y)) break;
++    x = xNext;
++    y = yNext;
++  }
++
++  const det = x * x - x * Mz + Covxz;
++  if (!Number.isFinite(det) || Math.abs(det) < 1e-16) return null;
++  const cxLocal = (Mxr * (Mzz - x) - Mzr * Mxz) / det / 2;
++  const czLocal = (Mzr * (Mxx - x) - Mxr * Mxz) / det / 2;
++  const radius = Math.sqrt(cxLocal * cxLocal + czLocal * czLocal + Mz + 2 * x);
++  const center = [mx + cxLocal, mz + czLocal];
++
++  if (!isFinitePair(center) || !Number.isFinite(radius) || radius < minRadiusM || radius > maxRadiusM) {
++    return null;
++  }
++
++  // Compute radial residuals, monotonic unwrapped angular span, and direction.
++  let sumSq = 0;
++  let maxResidualM = 0;
++  let prevAngle = Math.atan2(points[0][1] - center[1], points[0][0] - center[0]);
++  let unwrapped = 0;
++  let minUnwrapped = 0;
++  let maxUnwrapped = 0;
++  let absTurn = 0;
++  let posTurn = 0;
++  let negTurn = 0;
++
++  for (let i = 0; i < n; i++) {
++    const dx = points[i][0] - center[0];
++    const dz = points[i][1] - center[1];
++    const rErr = Math.abs(Math.hypot(dx, dz) - radius);
++    sumSq += rErr * rErr;
++    if (rErr > maxResidualM) maxResidualM = rErr;
++    if (i > 0) {
++      const ang = Math.atan2(dz, dx);
++      const da = normalizeAngleDelta(ang - prevAngle);
++      unwrapped += da;
++      absTurn += Math.abs(da);
++      if (da > 0) posTurn += da;
++      else negTurn += -da;
++      if (unwrapped < minUnwrapped) minUnwrapped = unwrapped;
++      if (unwrapped > maxUnwrapped) maxUnwrapped = unwrapped;
++      prevAngle = ang;
++    }
++  }
++
++  const startAngleRad = Math.atan2(points[0][1] - center[1], points[0][0] - center[0]);
++  const endAngleRad = startAngleRad + unwrapped;
++  const spanRad = Math.abs(unwrapped);
++  const totalSpanRad = maxUnwrapped - minUnwrapped;
++  const directionConsistency = absTurn > 1e-9 ? Math.abs(posTurn - negTurn) / absTurn : 0;
++  const rmsResidualM = Math.sqrt(sumSq / n);
++  const residualRatio = rmsResidualM / radius;
++  const sagittaM = radius * (1 - Math.cos(Math.min(Math.PI, spanRad) / 2));
++  const endpointGapM = dist2D(points[0], points[n - 1]);
++
++  if (!Number.isFinite(rmsResidualM) || !Number.isFinite(spanRad)) return null;
++  return {
++    center,
++    radius,
++    startAngleRad,
++    endAngleRad,
++    sweepRad: unwrapped,
++    spanRad,
++    totalSpanRad,
++    absTurnRad: absTurn,
++    windingTurns: unwrapped / TWO_PI,
++    directionConsistency,
++    rmsResidualM,
++    maxResidualM,
++    residualRatio,
++    sagittaM,
++    endpointGapM,
++  };
++}
++
++// Compute macroscopic inflection count on a coarse DP-simplified curve so
++// hand-drawn radial jitter on a genuine circle/arc never triggers false S-curves.
++function countInflections(points, simplifyTolM = 0.12, minTurnRad = 0.25) {
++  const coarse = simplifyDP(points, simplifyTolM);
++  let lastSign = 0;
++  let flips = 0;
++  for (let i = 1; i < coarse.length - 1; i++) {
++    const v1x = coarse[i][0] - coarse[i - 1][0];
++    const v1z = coarse[i][1] - coarse[i - 1][1];
++    const v2x = coarse[i + 1][0] - coarse[i][0];
++    const v2z = coarse[i + 1][1] - coarse[i][1];
++    const l1 = Math.hypot(v1x, v1z);
++    const l2 = Math.hypot(v2x, v2z);
++    if (l1 < 1e-6 || l2 < 1e-6) continue;
++    const ang = Math.atan2(v1x * v2z - v1z * v2x, v1x * v2x + v1z * v2z);
++    if (Math.abs(ang) >= minTurnRad) {
++      const sign = ang > 0 ? 1 : -1;
++      if (lastSign !== 0 && sign !== lastSign) flips++;
++      lastSign = sign;
++    }
++  }
++  return flips;
++}
++
++// Detect sharp interior corner bends (e.g. L-corners / rectangles) so they fall back to polyline.
++function maxInteriorCornerRad(points, windowSteps = 2) {
++  let maxBend = 0;
++  for (let i = windowSteps; i < points.length - windowSteps; i++) {
++    const a = points[i - windowSteps];
++    const b = points[i];
++    const c = points[i + windowSteps];
++    const v1x = b[0] - a[0];
++    const v1z = b[1] - a[1];
++    const v2x = c[0] - b[0];
++    const v2z = c[1] - b[1];
++    const l1 = Math.hypot(v1x, v1z);
++    const l2 = Math.hypot(v2x, v2z);
++    if (l1 < 1e-6 || l2 < 1e-6) continue;
++    const bend = Math.abs(Math.atan2(v1x * v2z - v1z * v2x, v1x * v2x + v1z * v2z));
++    if (bend > maxBend) maxBend = bend;
++  }
++  return maxBend;
++}
++
++function buildPolylineFallback(cleanPoints, resampled, opts, reason) {
++  const simplified = simplifyDP(cleanPoints, opts.simplifyTolM);
++  const arcLengthM = computeArcLength(simplified);
++  return {
++    kind: 'polyline',
++    closed: false,
++    points: simplified,
++    arcLengthM,
++    rmsResidualM: 0,
++    maxResidualM: 0,
++    fallbackReason: reason,
++  };
++}
++
++export function fitStroke(rawPoints, userOpts = {}) {
++  const opts = { ...DEFAULT_FIT_OPTIONS, ...userOpts };
++  validateFitOptions(opts);
++  const validated = validateRawPoints(rawPoints, opts);
++  const cleanPoints = dedupeAndDejitter(validated, opts);
++  const resampled = resampleByArcLength(cleanPoints, opts.resampleStepM, opts);
++  const arcLengthM = computeArcLength(cleanPoints);
++  const closure = measureClosure(cleanPoints, opts);
++
++  if (opts.forceFreeform) {
++    return deepFreezeClone({
++      kind: 'polyline',
++      reason: 'FORCE_FREEFORM',
++      geometry: buildPolylineFallback(cleanPoints, resampled, opts, 'FORCE_FREEFORM'),
++      metrics: {
++        rawCount: validated.length,
++        cleanCount: cleanPoints.length,
++        resampledCount: resampled.length,
++        arcLengthM,
++        endpointGapM: closure.gapM,
++      },
++      rawPoints: validated,
++      resampledPoints: resampled,
++    });
++  }
++
++  const hBonus = (kind) => (opts.prevKind === kind ? opts.hysteresisMargin : 0);
++
++  // 1. Evaluate Line fit & macroscopic corners/inflections on resampled points (sample-density invariant).
++  const inflections = countInflections(resampled, Math.max(0.12, opts.circleRmsMaxM * 1.2));
++  const sharpCorner = maxInteriorCornerRad(resampled, 2);
++  const line = fitLinePCA(resampled);
++  const startEndDriftOk =
++    !!line &&
++    dist2D(cleanPoints[0], line.start) <= 0.25 &&
++    dist2D(cleanPoints[cleanPoints.length - 1], line.end) <= 0.25;
++  const lineArcRatioOk = !!line && arcLengthM <= line.lengthM * 1.12 + 0.05;
++  const linePass =
++    !!line &&
++    !closure.isClosedCandidate &&
++    startEndDriftOk &&
++    lineArcRatioOk &&
++    line.rmsResidualM <= opts.lineRmsMaxM + hBonus('line') &&
++    line.maxResidualM <= opts.lineMaxErrM + hBonus('line') * 2 &&
++    line.residualRatio <= opts.lineRmsRatioMax + hBonus('line') * 0.5;
++
++  // 2. Evaluate Circle / Arc fit on resampled points.
++  // Fit sparse strokes (e.g. 9-point octagon) on clean vertices to avoid chord shrinkage.
++  const circleInput = cleanPoints.length <= 24 ? cleanPoints : resampled;
++  const circle = circleInput.length >= 4 && inflections === 0 ? fitCircleTaubin(circleInput, opts) : null;
++
++  // Winding / multi-loop guard (R4): NEVER silently collapse double-turn or opposing-turn loops into one circle.
++  const maxSingleSpan = opts.maxSingleCircleSpanRad ?? DEFAULT_FIT_OPTIONS.maxSingleCircleSpanRad;
++  const isMultiLoop =
++    !!circle &&
++    (circle.spanRad > maxSingleSpan ||
++      circle.totalSpanRad > maxSingleSpan ||
++      circle.absTurnRad > TWO_PI * 1.35);
++
++  const isCircleSpan =
++    !!circle &&
++    !isMultiLoop &&
++    (circle.spanRad >= opts.minCircleSpanRad - (opts.prevKind === 'circle' ? 0.06 : 0) ||
++      circle.totalSpanRad >= opts.minCircleSpanRad - (opts.prevKind === 'circle' ? 0.06 : 0));
++  // Hard cap: never scale auto-close limit above HARD_CLOSE_GAP_MAX_M (prevents sealing doorways on large rings).
++  const hardCloseCapM = Math.min(opts.closeGapMaxM, HARD_CLOSE_GAP_MAX_M);
++  const hardCloseRatio = Math.min(opts.closeGapRatio, HARD_CLOSE_GAP_RATIO);
++  const circleCloseLimitM = circle
++    ? Math.min(hardCloseCapM, hardCloseRatio * circle.radius)
++    : 0;
++  const suggestCloseLimitM = circle
++    ? Math.min(opts.suggestCloseGapMaxM * Math.max(1, circle.radius / 2.5), opts.suggestCloseGapRatio * circle.radius)
++    : 0;
++  const nearClosedOpening =
++    !!circle &&
++    !isMultiLoop &&
++    circle.endpointGapM > circleCloseLimitM &&
++    circle.endpointGapM <= suggestCloseLimitM &&
++    circle.spanRad >= (290 * Math.PI) / 180;
++  const circlePass =
++    opts.allowAutoClose &&
++    !!circle &&
++    !isMultiLoop &&
++    isCircleSpan &&
++    circle.directionConsistency >= 0.85 &&
++    sharpCorner < 1.15 &&
++    circle.endpointGapM <= circleCloseLimitM &&
++    circle.rmsResidualM <= opts.circleRmsMaxM + hBonus('circle') &&
++    circle.maxResidualM <= opts.circleMaxErrM + hBonus('circle') * 2 &&
++    circle.residualRatio <= opts.circleRmsRatioMax + hBonus('circle') * 0.5;
++
++  const arcPass =
++    !!circle &&
++    !isMultiLoop &&
++    !circlePass &&
++    circle.spanRad >= opts.minArcSpanRad - (opts.prevKind === 'arc' ? 0.08 : 0) &&
++    circle.spanRad < TWO_PI &&
++    circle.directionConsistency >= 0.85 &&
++    sharpCorner < 1.15 &&
++    circle.sagittaM >= opts.minSagittaM &&
++    circle.rmsResidualM <= opts.circleRmsMaxM + hBonus('arc') &&
++    circle.maxResidualM <= opts.circleMaxErrM + hBonus('arc') * 2 &&
++    circle.residualRatio <= opts.circleRmsRatioMax + hBonus('arc') * 0.5;
++
++  let chosen;
++  let reason;
++  if (circlePass) {
++    chosen = {
++      kind: 'circle',
++      closed: true,
++      openingPreserved: false,
++      openingGapM: 0,
++      center: circle.center,
++      radius: circle.radius,
++      startAngleRad: circle.startAngleRad,
++      sweepRad: circle.sweepRad >= 0 ? TWO_PI : -TWO_PI,
++      arcLengthM: TWO_PI * circle.radius,
++      rmsResidualM: circle.rmsResidualM,
++      maxResidualM: circle.maxResidualM,
++      residualRatio: circle.residualRatio,
++    };
++    reason = 'CIRCLE_FIT';
++  } else if (linePass) {
++    chosen = {
++      kind: 'line',
++      closed: false,
++      openingPreserved: true,
++      openingGapM: line.lengthM,
++      start: line.start,
++      end: line.end,
++      lengthM: line.lengthM,
++      arcLengthM: line.lengthM,
++      rmsResidualM: line.rmsResidualM,
++      maxResidualM: line.maxResidualM,
++      residualRatio: line.residualRatio,
++    };
++    reason = 'LINE_FIT';
++  } else if (arcPass) {
++    const startPt = [cleanPoints[0][0], cleanPoints[0][1]];
++    const endPt = [cleanPoints[cleanPoints.length - 1][0], cleanPoints[cleanPoints.length - 1][1]];
++    const openingGapM = dist2D(startPt, endPt);
++    const openingPreserved = !circlePass && openingGapM > 1e-6;
++    chosen = {
++      kind: 'arc',
++      closed: false,
++      openingPreserved,
++      openingGapM,
++      start: startPt,
++      end: endPt,
++      closeSuggestion: nearClosedOpening || (!opts.allowAutoClose && isCircleSpan)
++        ? { suggested: true, gapM: openingGapM, reason: !opts.allowAutoClose ? 'AUTO_CLOSE_DISABLED' : 'NEAR_CLOSED_GAP_PRESERVED' }
++        : { suggested: false, gapM: openingGapM, reason: 'OPEN_ARC' },
++      center: circle.center,
++      radius: circle.radius,
++      startAngleRad: circle.startAngleRad,
++      endAngleRad: circle.endAngleRad,
++      sweepRad: circle.sweepRad,
++      arcLengthM: circle.radius * circle.spanRad,
++      rmsResidualM: circle.rmsResidualM,
++      maxResidualM: circle.maxResidualM,
++      residualRatio: circle.residualRatio,
++      sagittaM: circle.sagittaM,
++    };
++    reason = nearClosedOpening ? 'OPEN_ARC_GAP_PRESERVED' : (!opts.allowAutoClose && isCircleSpan ? 'OPEN_ARC_NO_AUTOCLOSE' : 'ARC_FIT');
++  } else {
++    const fbReason = isMultiLoop
++      ? 'MULTI_LOOP_DETECTED'
++      : inflections > 0
++        ? 'INFLECTION_DETECTED'
++        : sharpCorner >= 1.15
++          ? 'SHARP_CORNER_DETECTED'
++          : !startEndDriftOk || !lineArcRatioOk
++            ? 'PATH_REVERSAL_OR_CORNER'
++            : isCircleSpan && circle && circle.endpointGapM > circleCloseLimitM
++              ? 'OPEN_GAP_TOO_LARGE'
++              : 'RESIDUAL_EXCEEDED';
++    const rawSelfIntersecting = hasPolylineSelfIntersection(cleanPoints);
++    chosen = buildPolylineFallback(cleanPoints, resampled, opts, fbReason);
++    const simplifiedSelfIntersecting = hasPolylineSelfIntersection(chosen.points);
++    if (isMultiLoop) {
++      chosen.rejected = true;
++      chosen.windingTurns = Math.round(circle.windingTurns * 100) / 100;
++      chosen.absTurnRad = circle.absTurnRad;
++      if (rawSelfIntersecting || simplifiedSelfIntersecting) {
++        chosen.selfIntersecting = true;
++      }
++      reason = fbReason;
++    } else if (rawSelfIntersecting || simplifiedSelfIntersecting) {
++      chosen.rejected = true;
++      chosen.selfIntersecting = true;
++      chosen.rawSelfIntersecting = rawSelfIntersecting;
++      chosen.fallbackReason = 'SELF_INTERSECTION';
++      reason = 'SELF_INTERSECTION';
++    } else {
++      reason = fbReason;
++    }
++  }
++
++  // Final post-condition guard: zero NaN / Infinity in exported geometry.
++  if (!Number.isFinite(chosen.arcLengthM) || !Number.isFinite(chosen.rmsResidualM)) {
++    throw makeStrokeError('NON_FINITE_FIT_OUTPUT', 'Fitted geometry produced non-finite metrics');
++  }
++
++  return deepFreezeClone({
++    kind: chosen.kind,
++    reason,
++    geometry: chosen,
++    metrics: {
++      rawCount: validated.length,
++      cleanCount: cleanPoints.length,
++      resampledCount: resampled.length,
++      arcLengthM,
++      endpointGapM: closure.gapM,
++      inflections,
++      sharpCornerRad: sharpCorner,
++      lineRmsM: line ? line.rmsResidualM : null,
++      circleRmsM: circle ? circle.rmsResidualM : null,
++      circleRadiusM: circle ? circle.radius : null,
++      windingTurns: circle ? circle.windingTurns : 0,
++      absTurnRad: circle ? circle.absTurnRad : 0,
++      isMultiLoop,
++    },
++    rawPoints: validated,
++    resampledPoints: resampled,
++  });
++}
++
++// Deterministically sample an authoritative fitStroke result into [x, z] polyline points
++// respecting MIN_SEG_M (0.05 m) for downstream planGesture consumption.
++export function sampleFittedGeometry(fitResult, opts = {}) {
++  const g = fitResult?.geometry;
++  if (!g || typeof g.kind !== 'string') {
++    throw makeStrokeError('INVALID_FIT_RESULT', 'Expected a fitStroke result with geometry');
++  }
++  if (g.rejected === true) {
++    throw makeStrokeError('FIT_REJECTED', `Cannot sample rejected stroke fit (${fitResult.reason || 'REJECTED'})`, {
++      reason: fitResult.reason ?? 'REJECTED',
++      windingTurns: g.windingTurns ?? null,
++    });
++  }
++  const stepM = Math.max(MIN_SEG_M, opts.stepM ?? 0.25);
++
++  if (g.kind === 'line') {
++    return [[g.start[0], g.start[1]], [g.end[0], g.end[1]]];
++  }
++  if (g.kind === 'circle') {
++    const circ = TWO_PI * g.radius;
++    const segs = Math.max(12, Math.ceil(circ / stepM));
++    const pts = [];
++    for (let i = 0; i <= segs; i++) {
++      const a = g.startAngleRad + (g.sweepRad >= 0 ? 1 : -1) * (TWO_PI * (i % segs)) / segs;
++      pts.push([g.center[0] + g.radius * Math.cos(a), g.center[1] + g.radius * Math.sin(a)]);
++    }
++    return pts;
++  }
++  if (g.kind === 'arc') {
++    const len = g.radius * Math.abs(g.sweepRad);
++    const segs = Math.max(2, Math.ceil(len / stepM));
++    const pts = [];
++    for (let i = 0; i <= segs; i++) {
++      const a = g.startAngleRad + (g.sweepRad * i) / segs;
++      pts.push([g.center[0] + g.radius * Math.cos(a), g.center[1] + g.radius * Math.sin(a)]);
++    }
++    return pts;
++  }
++  return g.points.map((p) => [p[0], p[1]]);
++}
+diff --git a/tools/creative_corner_stroke_fit/stroke_preprocess.mjs b/tools/creative_corner_stroke_fit/stroke_preprocess.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..cee037a5a5458f3fb4010a5fa8f71d0ab3e90577
+--- /dev/null
++++ b/tools/creative_corner_stroke_fit/stroke_preprocess.mjs
+@@ -0,0 +1,351 @@
++// VW-613 / VW-680 / H13 prerequisite: pure CPU stroke preprocessing & arc-length resampling.
++// World-metre 2D points [x, z]. Reuses MAX_ABS_COORD_M from manualVectorPartPort.mjs.
++// Zero DOM / WebGL / UI dependencies; zero silent coordinate clamping or endpoint drift.
++import { MAX_ABS_COORD_M } from '../../research/vw_633_635_r5/manualVectorPartPort.mjs';
++
++export const DEFAULT_MAX_RAW_SAMPLES = 4096;
++export const DEFAULT_MIN_STEP_M = 0.005;
++export const DEFAULT_MIN_STROKE_LEN_M = 0.05;
++export const DEFAULT_RESAMPLE_STEP_M = 0.15;
++export const DEFAULT_CLOSE_GAP_MAX_M = 0.6;
++export const DEFAULT_CLOSE_GAP_RATIO = 0.28;
++
++// Non-overridable hard domain bounds (R4: prevents NaN/Infinity or config escalation).
++export const HARD_MAX_ABS_COORD_M = MAX_ABS_COORD_M;
++export const HARD_CLOSE_GAP_MAX_M = 0.35;
++export const HARD_CLOSE_GAP_RATIO = 0.08;
++export const HARD_MIN_RADIUS_M = 0.20;
++export const HARD_MAX_RADIUS_M = 500.0;
++export const HARD_MIN_STROKE_LEN_M = 0.01;
++export const HARD_MAX_RAW_SAMPLES = 16384;
++// Non-overridable single-circle span cap (R7): 380deg allows slightly over-drawn closed circles
++// while blocking 390deg+ self-overlapping multi-loops across both fit, sample, and budget.
++export const HARD_MAX_SINGLE_CIRCLE_SPAN_RAD = (380 * Math.PI) / 180;
++export const HARD_MIN_WALL_CLEARANCE_M = 0.04;
++
++export function makeStrokeError(code, message, detail = {}) {
++  const err = new Error(message || code);
++  err.code = code;
++  err.detail = detail;
++  return err;
++}
++
++export function assertFiniteOption(name, val, min, max, { integer = false, minInclusive = true, maxInclusive = true } = {}) {
++  if (typeof val !== 'number' || !Number.isFinite(val)) {
++    throw makeStrokeError('INVALID_CONFIG_OPTION', `Option ${name} must be a finite number`, { name, value: val });
++  }
++  if (integer && !Number.isInteger(val)) {
++    throw makeStrokeError('INVALID_CONFIG_OPTION', `Option ${name} must be an integer`, { name, value: val });
++  }
++  if (min !== undefined && (minInclusive ? val < min : val <= min)) {
++    throw makeStrokeError('INVALID_CONFIG_OPTION', `Option ${name} (${val}) violates hard lower bound ${min}`, { name, value: val, min });
++  }
++  if (max !== undefined && (maxInclusive ? val > max : val >= max)) {
++    throw makeStrokeError('INVALID_CONFIG_OPTION', `Option ${name} (${val}) violates hard upper bound ${max}`, { name, value: val, max });
++  }
++}
++
++export function validatePreprocessOptions(opts = {}) {
++  if (opts.maxSamples !== undefined) {
++    assertFiniteOption('maxSamples', opts.maxSamples, 2, HARD_MAX_RAW_SAMPLES, { integer: true });
++  }
++  if (opts.maxAbsCoordM !== undefined) {
++    assertFiniteOption('maxAbsCoordM', opts.maxAbsCoordM, 0, HARD_MAX_ABS_COORD_M, { minInclusive: false });
++  }
++  if (opts.minStepM !== undefined) {
++    assertFiniteOption('minStepM', opts.minStepM, 0, 1.0);
++  }
++  if (opts.minStrokeLenM !== undefined) {
++    assertFiniteOption('minStrokeLenM', opts.minStrokeLenM, HARD_MIN_STROKE_LEN_M, 10.0);
++  }
++  if (opts.resampleStepM !== undefined) {
++    assertFiniteOption('resampleStepM', opts.resampleStepM, 0.01, 5.0);
++  }
++  if (opts.simplifyTolM !== undefined) {
++    assertFiniteOption('simplifyTolM', opts.simplifyTolM, 0, 1.0);
++  }
++  if (opts.closeGapMaxM !== undefined) {
++    assertFiniteOption('closeGapMaxM', opts.closeGapMaxM, 0, HARD_CLOSE_GAP_MAX_M);
++  }
++  if (opts.closeGapRatio !== undefined) {
++    assertFiniteOption('closeGapRatio', opts.closeGapRatio, 0, HARD_CLOSE_GAP_RATIO);
++  }
++  if (opts.minRadiusM !== undefined) {
++    assertFiniteOption('minRadiusM', opts.minRadiusM, HARD_MIN_RADIUS_M, HARD_MAX_RADIUS_M);
++  }
++  if (opts.maxRadiusM !== undefined) {
++    assertFiniteOption('maxRadiusM', opts.maxRadiusM, HARD_MIN_RADIUS_M, HARD_MAX_RADIUS_M);
++  }
++  if (opts.minRadiusM !== undefined && opts.maxRadiusM !== undefined && opts.minRadiusM > opts.maxRadiusM) {
++    throw makeStrokeError('INVALID_CONFIG_OPTION', 'minRadiusM cannot exceed maxRadiusM', {
++      minRadiusM: opts.minRadiusM,
++      maxRadiusM: opts.maxRadiusM,
++    });
++  }
++  for (const bKey of ['allowAutoClose', 'forceFreeform']) {
++    if (opts[bKey] !== undefined && typeof opts[bKey] !== 'boolean') {
++      throw makeStrokeError('INVALID_CONFIG_OPTION', `Option ${bKey} must be a boolean`, {
++        name: bKey,
++        value: opts[bKey],
++      });
++    }
++  }
++}
++
++export function validateRawPoints(rawPoints, opts = {}) {
++  validatePreprocessOptions(opts);
++  const maxSamples = opts.maxSamples ?? DEFAULT_MAX_RAW_SAMPLES;
++  const maxAbsCoordM = opts.maxAbsCoordM ?? HARD_MAX_ABS_COORD_M;
++  if (!Array.isArray(rawPoints)) {
++    throw makeStrokeError('INVALID_STROKE_INPUT', 'rawPoints must be an array of [x, z] pairs');
++  }
++  if (rawPoints.length > maxSamples) {
++    throw makeStrokeError('STROKE_SAMPLE_LIMIT', `Sample count ${rawPoints.length} exceeds limit ${maxSamples}`, {
++      count: rawPoints.length,
++      maxSamples,
++    });
++  }
++  if (rawPoints.length < 2) {
++    throw makeStrokeError('INSUFFICIENT_POINTS', `Need at least 2 points, got ${rawPoints.length}`, {
++      count: rawPoints.length,
++    });
++  }
++  const out = new Array(rawPoints.length);
++  for (let i = 0; i < rawPoints.length; i++) {
++    const p = rawPoints[i];
++    if (!Array.isArray(p) || p.length !== 2) {
++      throw makeStrokeError('INVALID_POINT_2D', `Point at index ${i} must be a 2-element [x, z] array`, { index: i });
++    }
++    const x = p[0];
++    const z = p[1];
++    if (typeof x !== 'number' || typeof z !== 'number' || !Number.isFinite(x) || !Number.isFinite(z)) {
++      throw makeStrokeError('NON_FINITE_COORDINATE', `Point at index ${i} has non-finite coordinate`, { index: i, x, z });
++    }
++    if (Math.abs(x) > maxAbsCoordM || Math.abs(z) > maxAbsCoordM) {
++      throw makeStrokeError('COORD_OUT_OF_RANGE', `Point at index ${i} exceeds MAX_ABS_COORD_M (${maxAbsCoordM})`, {
++        index: i,
++        x,
++        z,
++        maxAbsCoordM,
++      });
++    }
++    out[i] = [x, z];
++  }
++  return out;
++}
++
++export function dist2D(a, b) {
++  return Math.hypot(b[0] - a[0], b[1] - a[1]);
++}
++
++export function perpDistToSegment(p, a, b) {
++  const dx = b[0] - a[0];
++  const dz = b[1] - a[1];
++  const lenSq = dx * dx + dz * dz;
++  if (lenSq <= 1e-18) return Math.hypot(p[0] - a[0], p[1] - a[1]);
++  const t = Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dz) / lenSq));
++  return Math.hypot(p[0] - (a[0] + t * dx), p[1] - (a[1] + t * dz));
++}
++
++export function computeArcLength(points) {
++  let total = 0;
++  for (let i = 1; i < points.length; i++) {
++    total += dist2D(points[i - 1], points[i]);
++  }
++  return total;
++}
++
++export function dedupeAndDejitter(points, opts = {}) {
++  const minStepM = opts.minStepM ?? DEFAULT_MIN_STEP_M;
++  const minStrokeLenM = opts.minStrokeLenM ?? DEFAULT_MIN_STROKE_LEN_M;
++  if (points.length < 2) {
++    throw makeStrokeError('INSUFFICIENT_POINTS', 'Need at least 2 points for deduplication');
++  }
++  const out = [[points[0][0], points[0][1]]];
++  for (let i = 1; i < points.length - 1; i++) {
++    if (dist2D(out[out.length - 1], points[i]) >= minStepM) {
++      out.push([points[i][0], points[i][1]]);
++    }
++  }
++  const last = points[points.length - 1];
++  const prev = out[out.length - 1];
++  if (out.length === 1) {
++    if (dist2D(prev, last) < minStrokeLenM) {
++      throw makeStrokeError('STROKE_TOO_SHORT', `Stroke length ${dist2D(prev, last).toFixed(4)}m < ${minStrokeLenM}m`, {
++        lengthM: dist2D(prev, last),
++        minStrokeLenM,
++      });
++    }
++    out.push([last[0], last[1]]);
++  } else if (dist2D(prev, last) < minStepM) {
++    // Preserve exact release endpoint without introducing a micro-stub.
++    out[out.length - 1] = [last[0], last[1]];
++  } else {
++    out.push([last[0], last[1]]);
++  }
++
++  const totalLen = computeArcLength(out);
++  if (!Number.isFinite(totalLen) || totalLen < minStrokeLenM) {
++    throw makeStrokeError('STROKE_TOO_SHORT', `Stroke arc length ${totalLen.toFixed(4)}m < ${minStrokeLenM}m`, {
++      lengthM: totalLen,
++      minStrokeLenM,
++    });
++  }
++  return out;
++}
++
++export function resampleByArcLength(points, stepM = DEFAULT_RESAMPLE_STEP_M, opts = {}) {
++  if (points.length < 2) return points.map((p) => [p[0], p[1]]);
++  const totalLen = computeArcLength(points);
++  if (!Number.isFinite(totalLen) || totalLen <= 1e-12) {
++    return [[points[0][0], points[0][1]]];
++  }
++  const maxOut = opts.maxResampledPoints ?? 512;
++  const effStep = Math.max(stepM, totalLen / Math.max(2, maxOut - 1));
++  const count = Math.max(2, Math.min(maxOut, Math.round(totalLen / effStep) + 1));
++  const exactStep = totalLen / (count - 1);
++
++  const out = [[points[0][0], points[0][1]]];
++  let segIdx = 0;
++  let segStartDist = 0;
++  let segLen = dist2D(points[0], points[1]);
++
++  for (let k = 1; k < count - 1; k++) {
++    const target = k * exactStep;
++    while (segIdx < points.length - 2 && segStartDist + segLen < target) {
++      segStartDist += segLen;
++      segIdx++;
++      segLen = dist2D(points[segIdx], points[segIdx + 1]);
++    }
++    const a = points[segIdx];
++    const b = points[segIdx + 1];
++    const t = segLen > 1e-12 ? Math.max(0, Math.min(1, (target - segStartDist) / segLen)) : 0;
++    out.push([a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])]);
++  }
++  const end = points[points.length - 1];
++  out.push([end[0], end[1]]);
++  return out;
++}
++
++function segOrient(a, b, c) {
++  return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
++}
++
++function onSeg(a, b, c, eps = 1e-9) {
++  return (
++    c[0] >= Math.min(a[0], b[0]) - eps &&
++    c[0] <= Math.max(a[0], b[0]) + eps &&
++    c[1] >= Math.min(a[1], b[1]) - eps &&
++    c[1] <= Math.max(a[1], b[1]) + eps
++  );
++}
++
++export function hasPolylineSelfIntersection(points, eps = 1e-9) {
++  const n = points.length;
++  if (n < 4) return false;
++  const closed = dist2D(points[0], points[n - 1]) <= 1e-6;
++  for (let i = 0; i < n - 1; i++) {
++    for (let j = i + 2; j < n - 1; j++) {
++      if (closed && i === 0 && j === n - 2) continue;
++      const a = points[i];
++      const b = points[i + 1];
++      const c = points[j];
++      const d = points[j + 1];
++      const o1 = segOrient(a, b, c);
++      const o2 = segOrient(a, b, d);
++      const o3 = segOrient(c, d, a);
++      const o4 = segOrient(c, d, b);
++      if (((o1 > eps && o2 < -eps) || (o1 < -eps && o2 > eps)) && ((o3 > eps && o4 < -eps) || (o3 < -eps && o4 > eps))) {
++        return true;
++      }
++      if (Math.abs(o1) <= eps && onSeg(a, b, c, eps)) return true;
++      if (Math.abs(o2) <= eps && onSeg(a, b, d, eps)) return true;
++      if (Math.abs(o3) <= eps && onSeg(c, d, a, eps)) return true;
++      if (Math.abs(o4) <= eps && onSeg(c, d, b, eps)) return true;
++    }
++  }
++  return false;
++}
++
++function minDistToNonAdjacentSegs(pt, allPoints, globalIdx) {
++  let best = Infinity;
++  for (let i = 0; i < allPoints.length - 1; i++) {
++    // Only skip the two segments directly incident to vertex globalIdx.
++    if (i === globalIdx - 1 || i === globalIdx) continue;
++    const d = perpDistToSegment(pt, allPoints[i], allPoints[i + 1]);
++    if (d < best) best = d;
++  }
++  return best;
++}
++
++function simplifyDPRec(points, tolM, allPoints, startIdx, endIdx, wallClearanceM) {
++  if (points.length <= 2) return points.map((p) => [p[0], p[1]]);
++  let maxD = -1;
++  let idx = -1;
++  let clearanceViolationIdx = -1;
++  let maxViolation = -1;
++  const first = points[0];
++  const last = points[points.length - 1];
++  const chordLen = dist2D(first, last);
++
++  for (let i = 1; i < points.length - 1; i++) {
++    const p = points[i];
++    const d = perpDistToSegment(p, first, last);
++    if (d > maxD) {
++      maxD = d;
++      idx = i;
++    }
++    // Topology-preserving thin-wall return guard (CGAL-inspired local clearance):
++    // If dropping vertex p would pull the simplified chord closer than wallClearanceM
++    // to any non-adjacent earlier/later leg while p itself preserves >= wallClearanceM,
++    // keep p so narrow parallel return knees (e.g. 0.04..0.06m) are never collapsed.
++    if (wallClearanceM > 0 && d > 1e-4 && chordLen > 1e-6 && allPoints.length >= 4) {
++      const origClear = minDistToNonAdjacentSegs(p, allPoints, startIdx + i);
++      if (origClear >= wallClearanceM - 1e-6 && Number.isFinite(origClear)) {
++        const dx = last[0] - first[0];
++        const dz = last[1] - first[1];
++        const t = Math.max(0, Math.min(1, ((p[0] - first[0]) * dx + (p[1] - first[1]) * dz) / (chordLen * chordLen)));
++        const proj = [first[0] + t * dx, first[1] + t * dz];
++        const newClear = minDistToNonAdjacentSegs(proj, allPoints, startIdx + i);
++        if (newClear < wallClearanceM - 1e-6 && newClear < origClear - 1e-4) {
++          const drop = origClear - newClear;
++          if (drop > maxViolation) {
++            maxViolation = drop;
++            clearanceViolationIdx = i;
++          }
++        }
++      }
++    }
++  }
++
++  const splitIdx = maxD > tolM && idx > 0 ? idx : clearanceViolationIdx;
++  if (splitIdx > 0) {
++    const midGlobal = startIdx + splitIdx;
++    const left = simplifyDPRec(points.slice(0, splitIdx + 1), tolM, allPoints, startIdx, midGlobal, wallClearanceM);
++    const right = simplifyDPRec(points.slice(splitIdx), tolM, allPoints, midGlobal, endIdx, wallClearanceM);
++    return left.slice(0, -1).concat(right);
++  }
++  return [[first[0], first[1]], [last[0], last[1]]];
++}
++
++export function simplifyDP(points, tolM = 0.03, { preserveWallClearanceM = HARD_MIN_WALL_CLEARANCE_M } = {}) {
++  if (points.length <= 2) return points.map((p) => [p[0], p[1]]);
++  return simplifyDPRec(points, tolM, points, 0, points.length - 1, preserveWallClearanceM);
++}
++
++export function measureClosure(points, opts = {}) {
++  if (points.length < 2) {
++    return { gapM: Infinity, arcLengthM: 0, ratio: Infinity, isClosedCandidate: false };
++  }
++  const gapM = dist2D(points[0], points[points.length - 1]);
++  const arcLengthM = computeArcLength(points);
++  const ratio = arcLengthM > 1e-12 ? gapM / arcLengthM : Infinity;
++  const maxGapM = Math.min(opts.closeGapMaxM ?? HARD_CLOSE_GAP_MAX_M, HARD_CLOSE_GAP_MAX_M);
++  const maxRatio = Math.min(opts.closeGapRatio ?? opts.closeRatio ?? HARD_CLOSE_GAP_RATIO, HARD_CLOSE_GAP_RATIO);
++  return {
++    gapM,
++    arcLengthM,
++    ratio,
++    isClosedCandidate: points.length >= 4 && gapM <= maxGapM && ratio <= maxRatio,
++  };
++}
