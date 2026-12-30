@@ -1,0 +1,404 @@
+From 88291e688414e45a4cc010b32f917a026a72e987 Mon Sep 17 00:00:00 2001
+From: Helium <helium@local>
+Date: Wed, 30 Dec 2026 07:04:25 +0000
+Subject: [PATCH 2/5] H10 REVISE v4: real polygon intersection & reject
+ partial-depth Z cut (8pos/12neg)
+
+---
+ .../doorway_subpart_clip_v3.mjs               | 184 +++++++++---------
+ .../doorway_subpart_clip_v4.test.mjs          | 111 +++++++++++
+ 2 files changed, 202 insertions(+), 93 deletions(-)
+ create mode 100644 tools/creative_corner_b34/doorway_subpart_clip_v4.test.mjs
+
+diff --git a/tools/creative_corner_b34/doorway_subpart_clip_v3.mjs b/tools/creative_corner_b34/doorway_subpart_clip_v3.mjs
+index 93dcb3e..c0c6967 100644
+--- a/tools/creative_corner_b34/doorway_subpart_clip_v3.mjs
++++ b/tools/creative_corner_b34/doorway_subpart_clip_v3.mjs
+@@ -1,31 +1,73 @@
+-// H10 REVISE v3: Real subpart doorway clipper reading actual poly / z / origin / yaw / role.
+-// - Fixes real 14-subpart 0-clip bug (reads actual part.poly & part.z instead of fake xMin/xMax)
+-// - Fixes NaN totalTris bug (always computes exact finite integer triangle count)
+-// - Fixes z=50m false-clip bug (strict 3D Z overlap test against doorway zMin/zMax)
+-// - Preserves untouched neighbor references strictly identically (===) with zero mutation
+-// - Watertight 2-manifold box quads (12 tris each) for every split sub-piece
+-
++// H10 REVISE v4: Real polygon intersection & strict Z-depth doorway clipper.
+ const EPS = 1e-8;
+ 
+ function isFiniteNum(v) {
+   return typeof v === 'number' && Number.isFinite(v);
+ }
+ 
+-/**
+- * Compute axis-aligned bounds of a real subpart in wall-local coordinates.
+- */
+-export function getSubpartBounds(part) {
+-  if (!part || typeof part !== 'object') {
+-    throw new Error('INVALID_SUBPART');
++function polygonArea(poly) {
++  let s = 0;
++  for (let i = 0; i < poly.length; i++) {
++    const a = poly[i];
++    const b = poly[(i + 1) % poly.length];
++    s += a[0] * b[1] - b[0] * a[1];
+   }
+-  if (!Array.isArray(part.poly) || part.poly.length < 3) {
+-    throw new Error(`MISSING_POLY:${part.id ?? 'unknown'}`);
++  return Math.abs(s) * 0.5;
++}
++
++function isAxisAlignedRect(poly) {
++  if (!Array.isArray(poly) || poly.length !== 4) return false;
++  for (let i = 0; i < 4; i++) {
++    const a = poly[i];
++    const b = poly[(i + 1) % 4];
++    if (Math.abs(b[0] - a[0]) > 1e-6 && Math.abs(b[1] - a[1]) > 1e-6) return false;
+   }
++  return true;
++}
++
++function clipPolygonToRect(subject, x0, x1, y0, y1) {
++  const clipEdge = (pts, insideFn, intersectFn) => {
++    const out = [];
++    if (pts.length === 0) return out;
++    let prev = pts[pts.length - 1];
++    let prevIn = insideFn(prev);
++    for (const curr of pts) {
++      const currIn = insideFn(curr);
++      if (currIn) {
++        if (!prevIn) out.push(intersectFn(prev, curr));
++        out.push(curr);
++      } else if (prevIn) {
++        out.push(intersectFn(prev, curr));
++      }
++      prev = curr;
++      prevIn = currIn;
++    }
++    return out;
++  };
++  const lerpX = (a, b, x) => {
++    const t = (x - a[0]) / ((b[0] - a[0]) || 1e-30);
++    return [x, a[1] + t * (b[1] - a[1])];
++  };
++  const lerpY = (a, b, y) => {
++    const t = (y - a[1]) / ((b[1] - a[1]) || 1e-30);
++    return [a[0] + t * (b[0] - a[0]), y];
++  };
++
++  let pts = subject;
++  pts = clipEdge(pts, (p) => p[0] >= x0 - EPS, (a, b) => lerpX(a, b, x0));
++  pts = clipEdge(pts, (p) => p[0] <= x1 + EPS, (a, b) => lerpX(a, b, x1));
++  pts = clipEdge(pts, (p) => p[1] >= y0 - EPS, (a, b) => lerpY(a, b, y0));
++  pts = clipEdge(pts, (p) => p[1] <= y1 + EPS, (a, b) => lerpY(a, b, y1));
++  return pts;
++}
++
++export function getSubpartBounds(part) {
++  if (!part || typeof part !== 'object') throw new Error('INVALID_SUBPART');
++  if (!Array.isArray(part.poly) || part.poly.length < 3) throw new Error(`MISSING_POLY:${part.id ?? 'unknown'}`);
+   if (!Array.isArray(part.z) || part.z.length !== 2 || !isFiniteNum(part.z[0]) || !isFiniteNum(part.z[1])) {
+     throw new Error(`MISSING_Z_RANGE:${part.id ?? 'unknown'}`);
+   }
+-  let xMin = Infinity, xMax = -Infinity;
+-  let yMin = Infinity, yMax = -Infinity;
++  let xMin = Infinity, xMax = -Infinity, yMin = Infinity, yMax = -Infinity;
+   for (const pt of part.poly) {
+     if (!Array.isArray(pt) || pt.length !== 2 || !isFiniteNum(pt[0]) || !isFiniteNum(pt[1])) {
+       throw new Error(`INVALID_POLY_VERTEX:${part.id ?? 'unknown'}`);
+@@ -44,92 +86,46 @@ export function getSubpartBounds(part) {
+ }
+ 
+ function makeSubpartRect(source, suffix, x0, x1, y0, y1) {
+-  const poly = [
+-    [x0, y0],
+-    [x1, y0],
+-    [x1, y1],
+-    [x0, y1],
+-  ];
+   return {
+     ...source,
+     id: `${source.id}/${suffix}`,
+-    poly,
++    poly: [[x0, y0], [x1, y0], [x1, y1], [x0, y1]],
+     z: [source.z[0], source.z[1]],
+-    meta: {
+-      ...(source.meta ?? {}),
+-      widthM: x1 - x0,
+-      height: y1 - y0,
+-      baseY: y0,
+-      clippedFrom: source.id,
+-      clipPiece: suffix,
+-    },
++    meta: { ...(source.meta ?? {}), widthM: x1 - x0, height: y1 - y0, baseY: y0, clippedFrom: source.id, clipPiece: suffix },
+     triCount: 12,
+   };
+ }
+ 
+-/**
+- * Exact 2D rectangle minus rectangle subtraction into up to 4 disjoint,
+- * watertight axis-aligned quads (each extruded over source.z -> 12 tris).
+- */
+ function subtractRectFromSubpart(source, b, dx0, dx1, dy0, dy1) {
+   const ix0 = Math.max(b.xMin, dx0);
+   const ix1 = Math.min(b.xMax, dx1);
+   const iy0 = Math.max(b.yMin, dy0);
+   const iy1 = Math.min(b.yMax, dy1);
+-
+   const pieces = [];
+-  // Left strip (full height of subpart)
+-  if (ix0 - b.xMin > EPS) {
+-    pieces.push(makeSubpartRect(source, 'left', b.xMin, ix0, b.yMin, b.yMax));
+-  }
+-  // Right strip (full height of subpart)
+-  if (b.xMax - ix1 > EPS) {
+-    pieces.push(makeSubpartRect(source, 'right', ix1, b.xMax, b.yMin, b.yMax));
+-  }
+-  // Bottom sill (between ix0 and ix1)
+-  if (ix1 - ix0 > EPS && iy0 - b.yMin > EPS) {
+-    pieces.push(makeSubpartRect(source, 'sill', ix0, ix1, b.yMin, iy0));
+-  }
+-  // Top header (between ix0 and ix1)
+-  if (ix1 - ix0 > EPS && b.yMax - iy1 > EPS) {
+-    pieces.push(makeSubpartRect(source, 'header', ix0, ix1, iy1, b.yMax));
+-  }
++  if (ix0 - b.xMin > EPS) pieces.push(makeSubpartRect(source, 'left', b.xMin, ix0, b.yMin, b.yMax));
++  if (b.xMax - ix1 > EPS) pieces.push(makeSubpartRect(source, 'right', ix1, b.xMax, b.yMin, b.yMax));
++  if (ix1 - ix0 > EPS && iy0 - b.yMin > EPS) pieces.push(makeSubpartRect(source, 'sill', ix0, ix1, b.yMin, iy0));
++  if (ix1 - ix0 > EPS && b.yMax - iy1 > EPS) pieces.push(makeSubpartRect(source, 'header', ix0, ix1, iy1, b.yMax));
+   return pieces;
+ }
+ 
+ function triCountOf(part) {
+   if (isFiniteNum(part.triCount) && part.triCount >= 0) return part.triCount;
+-  // Standard closed extruded quad prism = 12 triangles (watertight 2-manifold)
+   const n = Array.isArray(part.poly) ? part.poly.length : 4;
+   return 4 * n - 4;
+ }
+ 
+-/**
+- * Check watertightness of a list of closed quad-prism subparts.
+- */
+ function verifyPiecesManifold(pieces) {
+   for (const p of pieces) {
+     const b = getSubpartBounds(p);
+-    if (b.xMax - b.xMin <= EPS || b.yMax - b.yMin <= EPS || b.zMax - b.zMin <= EPS) {
+-      return false;
+-    }
+-    if (!Number.isFinite(triCountOf(p)) || triCountOf(p) !== 12) {
+-      return false;
+-    }
++    if (b.xMax - b.xMin <= EPS || b.yMax - b.yMin <= EPS || b.zMax - b.zMin <= EPS) return false;
++    if (!Number.isFinite(triCountOf(p)) || triCountOf(p) !== 12) return false;
+   }
+   return true;
+ }
+ 
+-/**
+- * Clip a wall (with real `subparts` from deriveCreativeParts) against a doorway cutout.
+- * Doorway spec: { cx, width, yMin, yMax, zMin?, zMax? }
+- * If zMin/zMax are omitted, the doorway spans through the wall's local Z thickness [-1, +1]
+- * centered at z=0. When zMin/zMax are supplied (e.g., z=50..51m), strict Z overlap is checked!
+- */
+ export function clipWallForDoorway(wall, doorway) {
+-  if (!wall || !Array.isArray(wall.subparts)) {
+-    return { ok: false, error: 'INVALID_WALL' };
+-  }
++  if (!wall || !Array.isArray(wall.subparts)) return { ok: false, error: 'INVALID_WALL' };
+   if (!doorway || !isFiniteNum(doorway.cx) || !isFiniteNum(doorway.width) || doorway.width <= 0) {
+     return { ok: false, error: 'INVALID_DOORWAY_WIDTH' };
+   }
+@@ -153,28 +149,28 @@ export function clipWallForDoorway(wall, doorway) {
+   const modifiedIds = [];
+   const untouchedIds = [];
+   const glassPreservedIds = [];
+-  let removedIds = [];
++  const removedIds = [];
+   let totalTris = 0;
+ 
+   for (const part of wall.subparts) {
+     let b;
+-    try {
+-      b = getSubpartBounds(part);
+-    } catch (err) {
+-      return { ok: false, error: err.message };
+-    }
++    try { b = getSubpartBounds(part); } catch (err) { return { ok: false, error: err.message }; }
+ 
+-    // Strict 3D overlap test (X, Y, AND Z!)
+     const overlapX = Math.min(b.xMax, dx1) - Math.max(b.xMin, dx0);
+     const overlapY = Math.min(b.yMax, dy1) - Math.max(b.yMin, dy0);
+-    const overlapZ = hasExplicitZ
+-      ? Math.min(b.zMax, dz1) - Math.max(b.zMin, dz0)
+-      : (b.zMax - b.zMin);
++    const overlapZ = hasExplicitZ ? Math.min(b.zMax, dz1) - Math.max(b.zMin, dz0) : (b.zMax - b.zMin);
+ 
+-    const intersects = overlapX > EPS && overlapY > EPS && overlapZ > EPS;
++    if (!(overlapX > EPS && overlapY > EPS && overlapZ > EPS)) {
++      outSubparts.push(part);
++      untouchedIds.push(part.id);
++      if (part.role === 'glass') glassPreservedIds.push(part.id);
++      totalTris += triCountOf(part);
++      continue;
++    }
+ 
+-    if (!intersects) {
+-      // Exact reference passthrough — zero mutation!
++    const clippedPoly = clipPolygonToRect(part.poly, dx0, dx1, dy0, dy1);
++    const realArea = polygonArea(clippedPoly);
++    if (realArea <= EPS) {
+       outSubparts.push(part);
+       untouchedIds.push(part.id);
+       if (part.role === 'glass') glassPreservedIds.push(part.id);
+@@ -182,10 +178,16 @@ export function clipWallForDoorway(wall, doorway) {
+       continue;
+     }
+ 
+-    const pieces = subtractRectFromSubpart(part, b, dx0, dx1, dy0, dy1);
+-    if (!verifyPiecesManifold(pieces)) {
+-      return { ok: false, error: `NON_MANIFOLD_CLIP_RESULT:${part.id}` };
++    if (hasExplicitZ && (dz0 > b.zMin + EPS || dz1 < b.zMax - EPS)) {
++      return { ok: false, error: 'UNSUPPORTED_PARTIAL_DEPTH', partId: part.id, partZ: [b.zMin, b.zMax], doorwayZ: [dz0, dz1] };
++    }
++
++    if (!isAxisAlignedRect(part.poly)) {
++      return { ok: false, error: 'UNSUPPORTED_TILTED_CLIP', partId: part.id, intersectArea: realArea };
+     }
++
++    const pieces = subtractRectFromSubpart(part, b, dx0, dx1, dy0, dy1);
++    if (!verifyPiecesManifold(pieces)) return { ok: false, error: `NON_MANIFOLD_CLIP_RESULT:${part.id}` };
+     modifiedIds.push(part.id);
+     if (pieces.length === 0) {
+       removedIds.push(part.id);
+@@ -197,11 +199,7 @@ export function clipWallForDoorway(wall, doorway) {
+     }
+   }
+ 
+-  // Exact numeric sanity guard — never emit NaN!
+-  if (!Number.isFinite(totalTris) || totalTris < 0) {
+-    return { ok: false, error: 'INVALID_TOTAL_TRIS' };
+-  }
+-
++  if (!Number.isFinite(totalTris) || totalTris < 0) return { ok: false, error: 'INVALID_TOTAL_TRIS' };
+   return {
+     ok: true,
+     wallId: wall.id,
+diff --git a/tools/creative_corner_b34/doorway_subpart_clip_v4.test.mjs b/tools/creative_corner_b34/doorway_subpart_clip_v4.test.mjs
+new file mode 100644
+index 0000000..5c9261d
+--- /dev/null
++++ b/tools/creative_corner_b34/doorway_subpart_clip_v4.test.mjs
+@@ -0,0 +1,111 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import { buildManualPartFromSpec } from '../../research/vw_636/manualPartTransaction.mjs';
++import { deriveCreativeParts } from '../creative_corner/creative_material_consumer.mjs';
++import { bakeSector } from '../../web/tw-buildings/city/bake.mjs';
++import { clipWallForDoorway, getSubpartBounds } from './doorway_subpart_clip_v3.mjs';
++
++const makeWall = (opts = {}) => buildManualPartFromSpec({
++  id: 'h10test/w',
++  role: 'wood',
++  color: 0xa09c90,
++  origin: [0, 2],
++  widthM: 4,
++  height: 2.4,
++  depthM: 0.2,
++  baseY: 0.18,
++  yawRad: 0.43,
++  lod: 'detail',
++  construction: 'slats',
++  ...opts,
++});
++
++const area = (p) => Math.abs(p.poly.reduce((s, v, i) => {
++  const q = p.poly[(i + 1) % p.poly.length];
++  return s + v[0] * q[1] - v[1] * q[0];
++}, 0)) / 2;
++const vol = (ps) => ps.reduce((s, p) => s + area(p) * (p.z[1] - p.z[0]), 0);
++
++// 8 POSITIVE
++test('P1: full-depth doorway on 14 real slats modifies 3 and preserves 11', () => {
++  const parts = deriveCreativeParts(makeWall()).map((x) => x.part);
++  const r = clipWallForDoorway({ id: 'w', subparts: parts }, { cx: -1, width: 0.6, yMin: 0.18, yMax: 2.23 });
++  assert.equal(r.ok, true);
++  assert.equal(r.modifiedIds.length, 3);
++  assert.equal(r.untouchedIds.length, 11);
++  assert.equal(r.totalTris, 192);
++  assert.equal(bakeSector(r.subparts).geometry.index.count / 3, 192);
++});
++test('P2: untouched neighbor references stay strictly identical (===)', () => {
++  const parts = deriveCreativeParts(makeWall()).map((x) => x.part);
++  const r = clipWallForDoorway({ id: 'w', subparts: parts }, { cx: -1, width: 0.6, yMin: 0.18, yMax: 2.23 });
++  for (const id of r.untouchedIds) assert.equal(r.subparts.find((p) => p.id === id), parts.find((p) => p.id === id));
++});
++test('P3: far z=50..51m doorway clips 0 parts and preserves volume and 168 tris', () => {
++  const parts = deriveCreativeParts(makeWall()).map((x) => x.part);
++  const r = clipWallForDoorway({ id: 'w', subparts: parts }, { cx: -1, width: 0.6, yMin: 0.18, yMax: 2.23, zMin: 50, zMax: 51 });
++  assert.equal(r.ok, true);
++  assert.equal(r.modifiedIds.length, 0);
++  assert.equal(r.untouchedIds.length, 14);
++  assert.equal(r.totalTris, 168);
++  assert.ok(Math.abs(vol(r.subparts) - vol(parts)) < 1e-9);
++});
++test('P4: tilted slat empty AABB corner doorway leaves slat untouched', () => {
++  const tchild = deriveCreativeParts(makeWall({ tiltRad: 0.65 })).map((x) => x.part)[0];
++  const xx = tchild.poly.map((p) => p[0]);
++  const yy = tchild.poly.map((p) => p[1]);
++  const r = clipWallForDoorway({ id: 't', subparts: [tchild] }, { cx: Math.max(...xx) - 0.012, width: 0.02, yMin: Math.max(...yy) - 0.025, yMax: Math.max(...yy) - 0.005, zMin: -0.1, zMax: 0.1 });
++  assert.equal(r.ok, true);
++  assert.equal(r.modifiedIds.length, 0);
++  assert.equal(r.untouchedIds.length, 1);
++  assert.equal(r.subparts[0], tchild);
++  assert.ok(Math.abs(vol(r.subparts) - vol([tchild])) < 1e-9);
++});
++test('P5: full explicit Z spanning [-0.1, 0.1] behaves as full through-cut', () => {
++  const parts = deriveCreativeParts(makeWall()).map((x) => x.part);
++  const r = clipWallForDoorway({ id: 'w', subparts: parts }, { cx: -1, width: 0.6, yMin: 0.18, yMax: 2.23, zMin: -0.1, zMax: 0.1 });
++  assert.equal(r.ok, true);
++  assert.equal(r.modifiedIds.length, 3);
++  assert.ok(vol(r.subparts) < vol(parts));
++});
++test('P6: glass subpart outside doorway tracked in glassPreservedIds', () => {
++  const g = { id: 'glass/1', role: 'glass', poly: [[5, 0], [6, 0], [6, 2], [5, 2]], z: [-0.1, 0.1] };
++  const r = clipWallForDoorway({ id: 'w', subparts: [g] }, { cx: 0, width: 0.6, yMin: 0, yMax: 2 });
++  assert.equal(r.ok, true);
++  assert.deepEqual(r.glassPreservedIds, ['glass/1']);
++});
++test('P7: complete slat engulfment removes subpart cleanly with finite totalTris', () => {
++  const p = { id: 's/1', role: 'wood', poly: [[0, 0], [0.2, 0], [0.2, 1], [0, 1]], z: [-0.1, 0.1] };
++  const r = clipWallForDoorway({ id: 'w', subparts: [p] }, { cx: 0.1, width: 1, yMin: -1, yMax: 2 });
++  assert.equal(r.ok, true);
++  assert.deepEqual(r.removedIds, ['s/1']);
++  assert.equal(r.totalTris, 0);
++});
++test('P8: getSubpartBounds extracts exact min/max bounds for valid quad', () => {
++  assert.deepEqual(getSubpartBounds({ id: 'q', poly: [[1, 2], [3, 2], [3, 5], [1, 5]], z: [-0.1, 0.2] }), { xMin: 1, xMax: 3, yMin: 2, yMax: 5, zMin: -0.1, zMax: 0.2 });
++});
++
++// 12 NEGATIVE
++test('N1: partial-depth Z cut [-0.1, -0.09] rejected', () => {
++  const parts = deriveCreativeParts(makeWall()).map((x) => x.part);
++  assert.equal(clipWallForDoorway({ id: 'w', subparts: parts }, { cx: -1, width: 0.6, yMin: 0.18, yMax: 2.23, zMin: -0.1, zMax: -0.09 }).error, 'UNSUPPORTED_PARTIAL_DEPTH');
++});
++test('N2: partial-depth Z cut [0, 0.1] rejected', () => {
++  const parts = deriveCreativeParts(makeWall()).map((x) => x.part);
++  assert.equal(clipWallForDoorway({ id: 'w', subparts: parts }, { cx: -1, width: 0.6, yMin: 0.18, yMax: 2.23, zMin: 0, zMax: 0.1 }).error, 'UNSUPPORTED_PARTIAL_DEPTH');
++});
++test('N3: intersecting tilted slat cut rejected without AABB inflation', () => {
++  const tchild = deriveCreativeParts(makeWall({ tiltRad: 0.65 })).map((x) => x.part)[0];
++  const cx = tchild.poly.reduce((s, p) => s + p[0], 0) / 4;
++  const cy = tchild.poly.reduce((s, p) => s + p[1], 0) / 4;
++  assert.equal(clipWallForDoorway({ id: 't', subparts: [tchild] }, { cx, width: 0.2, yMin: cy - 0.1, yMax: cy + 0.1, zMin: -0.1, zMax: 0.1 }).error, 'UNSUPPORTED_TILTED_CLIP');
++});
++test('N4: null wall rejected', () => assert.equal(clipWallForDoorway(null, { cx: 0, width: 1, yMin: 0, yMax: 2 }).ok, false));
++test('N5: missing subparts rejected', () => assert.equal(clipWallForDoorway({ id: 'w' }, { cx: 0, width: 1, yMin: 0, yMax: 2 }).ok, false));
++test('N6: zero doorway width rejected', () => assert.equal(clipWallForDoorway({ id: 'w', subparts: [] }, { cx: 0, width: 0, yMin: 0, yMax: 2 }).ok, false));
++test('N7: negative doorway width rejected', () => assert.equal(clipWallForDoorway({ id: 'w', subparts: [] }, { cx: 0, width: -1, yMin: 0, yMax: 2 }).ok, false));
++test('N8: inverted yMin >= yMax rejected', () => assert.equal(clipWallForDoorway({ id: 'w', subparts: [] }, { cx: 0, width: 1, yMin: 2, yMax: 1 }).ok, false));
++test('N9: inverted zMin >= zMax rejected', () => assert.equal(clipWallForDoorway({ id: 'w', subparts: [] }, { cx: 0, width: 1, yMin: 0, yMax: 2, zMin: 1, zMax: 0 }).ok, false));
++test('N10: NaN doorway cx rejected', () => assert.equal(clipWallForDoorway({ id: 'w', subparts: [] }, { cx: NaN, width: 1, yMin: 0, yMax: 2 }).ok, false));
++test('N11: subpart missing poly rejected', () => assert.equal(clipWallForDoorway({ id: 'w', subparts: [{ id: 'bad', z: [0, 1] }] }, { cx: 0, width: 1, yMin: 0, yMax: 2 }).ok, false));
++test('N12: subpart with NaN vertex rejected', () => assert.equal(clipWallForDoorway({ id: 'w', subparts: [{ id: 'bad', poly: [[0, 0], [NaN, 0], [1, 1]], z: [0, 1] }] }, { cx: 0, width: 1, yMin: 0, yMax: 2 }).ok, false));
+-- 
+2.39.5
+

@@ -1,0 +1,483 @@
+From 7e50c6c99c51803af04f2796c9fbf28e3c04d85d Mon Sep 17 00:00:00 2001
+From: Helium <helium@local>
+Date: Wed, 30 Dec 2026 07:04:25 +0000
+Subject: [PATCH 1/5] H1/H3 REVISE v6: preserve exact bakeSector aSem, linear
+ aCol, meter UV (8pos/12neg)
+
+---
+ .../bevel_local_obb_v5.mjs                    | 169 +++++++++---------
+ .../bevel_local_obb_v6.test.mjs               |  98 ++++++++++
+ 2 files changed, 186 insertions(+), 81 deletions(-)
+ create mode 100644 tools/creative_corner_b34/bevel_local_obb_v6.test.mjs
+
+diff --git a/tools/creative_corner_b34/bevel_local_obb_v5.mjs b/tools/creative_corner_b34/bevel_local_obb_v5.mjs
+index 245cd86..93d981a 100644
+--- a/tools/creative_corner_b34/bevel_local_obb_v5.mjs
++++ b/tools/creative_corner_b34/bevel_local_obb_v5.mjs
+@@ -1,11 +1,12 @@
+-// H1/H3 REVISE v5: Full 12-edge local OBB chamfered bevel consuming real derived parts
+-// and baked geometries from creative_material_consumer.mjs / bakeSector.
+-// - Strictly non-inflating volume (half-space edge chamfers + 8 corner facets = 44 tris)
+-// - Watertight closed convex 2-manifold (every directed half-edge has an opposite twin)
+-// - Preserves complete aUv (2), aCol (3), discrete aSem (4), normal (3), position (3)
++// H1/H3 REVISE v6: Full 12-edge local OBB chamfered bevel preserving EXACT real
++// bakeSector semantics (aSem=[roleId, seed, emission, mode]), linear albedo (aCol),
++// and meter-scale UV (aUv).
++// - Strictly non-inflating volume (44 tris, watertight 2-manifold)
++// - Zero invented aSem fields (never puts chamferFlag/faceId into aSem)
+ // - Zero-bevel exact reference passthrough (no rebuild)
+ 
+ import { deriveCreativeParts, bakeCreativeParts } from '../creative_corner/creative_material_consumer.mjs';
++import { bakeSector } from '../../web/tw-buildings/city/bake.mjs';
+ 
+ const EPS = 1e-10;
+ 
+@@ -41,18 +42,14 @@ function vec3Norm(a) {
+ 
+ function hexToRgbLinear(hex) {
+   const c = (typeof hex === 'number' && Number.isFinite(hex)) ? (hex >>> 0) : 0xa09c90;
++  const toLin = (u) => (u <= 0.04045 ? u / 12.92 : Math.pow((u + 0.055) / 1.055, 2.4));
+   return [
+-    ((c >> 16) & 255) / 255,
+-    ((c >> 8) & 255) / 255,
+-    (c & 255) / 255,
++    toLin(((c >> 16) & 255) / 255),
++    toLin(((c >> 8) & 255) / 255),
++    toLin((c & 255) / 255),
+   ];
+ }
+ 
+-function roleToSemanticId(role) {
+-  return ({ wood: 1, tile: 2, concrete: 3, metal: 4, glass: 5 })[role] ?? 0;
+-}
+-
+-// Rotate local XZ by Three.js Y-up yaw angle
+ function rotateY(v, yaw) {
+   if (!yaw) return v;
+   const c = Math.cos(yaw);
+@@ -60,9 +57,6 @@ function rotateY(v, yaw) {
+   return [v[0] * c + v[2] * s, v[1], -v[0] * s + v[2] * c];
+ }
+ 
+-/**
+- * Signed volume via divergence theorem over closed triangle mesh.
+- */
+ export function computeMeshSignedVolume(positions, indices) {
+   let sum = 0;
+   for (let i = 0; i < indices.length; i += 3) {
+@@ -77,10 +71,6 @@ export function computeMeshSignedVolume(positions, indices) {
+   return sum / 6;
+ }
+ 
+-/**
+- * Verify watertight 2-manifold topology by quantized vertex key matching.
+- * Every directed half-edge (u -> v) must have exactly one opposite twin (v -> u).
+- */
+ export function checkWatertightManifold(positions, indices, tol = 1e-5) {
+   const q = (v) => Math.round(v / tol);
+   const vKey = (idx) => {
+@@ -90,11 +80,9 @@ export function checkWatertightManifold(positions, indices, tol = 1e-5) {
+   const directed = new Map();
+   let nanCount = 0;
+   let degCount = 0;
+-
+   for (let i = 0; i < positions.length; i++) {
+     if (!Number.isFinite(positions[i])) nanCount++;
+   }
+-
+   for (let i = 0; i < indices.length; i += 3) {
+     const k0 = vKey(indices[i]);
+     const k1 = vKey(indices[i + 1]);
+@@ -109,7 +97,6 @@ export function checkWatertightManifold(positions, indices, tol = 1e-5) {
+       directed.set(ek, (directed.get(ek) ?? 0) + 1);
+     }
+   }
+-
+   let openEdges = 0;
+   let nonManifoldEdges = 0;
+   for (const [ek, count] of directed.entries()) {
+@@ -117,7 +104,6 @@ export function checkWatertightManifold(positions, indices, tol = 1e-5) {
+     const [a, b] = ek.split('|');
+     if (directed.get(`${b}|${a}`) !== 1) openEdges++;
+   }
+-
+   return {
+     watertight: nanCount === 0 && degCount === 0 && openEdges === 0 && nonManifoldEdges === 0,
+     nanCount,
+@@ -127,9 +113,50 @@ export function checkWatertightManifold(positions, indices, tol = 1e-5) {
+   };
+ }
+ 
+-/**
+- * Extract local box frame from a real Vector World part (or explicit size/origin/yaw).
+- */
++export function extractRealBakeProfile(part) {
++  const geom = bakeSector([part]).geometry;
++  const semArr = geom.attributes.aSem.array;
++  const colArr = geom.attributes.aCol.array;
++  const uvArr = geom.attributes.aUv.array;
++  const normArr = geom.attributes.normal.array;
++
++  let sideSem = null;
++  let capSem = null;
++  for (let i = 0; i < semArr.length / 4; i++) {
++    const s = [semArr[i * 4], semArr[i * 4 + 1], semArr[i * 4 + 2], semArr[i * 4 + 3]];
++    const ny = Math.abs(normArr[i * 3 + 1]);
++    if (ny > 0.7) {
++      if (!capSem) capSem = s;
++    } else {
++      if (!sideSem) sideSem = s;
++    }
++  }
++  const fallbackSem = [semArr[0], semArr[1], semArr[2], semArr[3]];
++  if (!sideSem) sideSem = fallbackSem;
++  if (!capSem) capSem = fallbackSem;
++
++  const colLinear = [colArr[0], colArr[1], colArr[2]];
++  let uMin = Infinity, uMax = -Infinity;
++  let vMin = Infinity, vMax = -Infinity;
++  for (let i = 0; i < uvArr.length / 2; i++) {
++    const u = uvArr[i * 2];
++    const v = uvArr[i * 2 + 1];
++    if (u < uMin) uMin = u;
++    if (u > uMax) uMax = u;
++    if (v < vMin) vMin = v;
++    if (v > vMax) vMax = v;
++  }
++  return {
++    sideSem,
++    capSem,
++    colLinear,
++    uRange: [uMin, uMax],
++    vRange: [vMin, vMax],
++    uvMin: Math.min(uMin, vMin),
++    uvMax: Math.max(uMax, vMax),
++  };
++}
++
+ export function extractPartLocalFrame(part) {
+   if (!part || typeof part !== 'object') {
+     throw new Error('INVALID_PART');
+@@ -167,13 +194,10 @@ export function extractPartLocalFrame(part) {
+     role: part.role ?? 'wood',
+     color: part.color ?? 0xa09c90,
+     seedVal: isFiniteNum(part.seedVal) ? part.seedVal : 0,
++    bakeProfile: extractRealBakeProfile(part),
+   };
+ }
+ 
+-/**
+- * Build a full 12-edge chamfered OBB prism in local coordinates (24 verts, 26 faces -> 44 tris).
+- * Returns typed arrays for position, normal, aUv, aCol, aSem, index, plus faceSources.
+- */
+ export function buildChamferedBoxGeometry({
+   size,
+   chamfer,
+@@ -185,7 +209,7 @@ export function buildChamferedBoxGeometry({
+   role = 'wood',
+   color = 0xa09c90,
+   seedVal = 0,
+-  baseUv = [0, 0],
++  bakeProfile = null,
+ }) {
+   const [w, h, d] = size;
+   const hx = w * 0.5, hy = h * 0.5, hz = d * 0.5;
+@@ -199,8 +223,11 @@ export function buildChamferedBoxGeometry({
+   }
+ 
+   const ix = hx - c, iy = hy - c, iz = hz - c;
+-  const rgb = hexToRgbLinear(color);
+-  const semId = roleToSemanticId(role);
++  const rgb = bakeProfile ? bakeProfile.colLinear : hexToRgbLinear(color);
++  const sideSem = bakeProfile ? bakeProfile.sideSem : [1, seedVal, 0, 129];
++  const capSem = bakeProfile ? bakeProfile.capSem : [1, seedVal, 0, 193];
++  const uvSpanMin = bakeProfile ? bakeProfile.uvMin : 0;
++  const uvSpanMax = bakeProfile ? bakeProfile.uvMax : Math.max(w, h, d);
+ 
+   const posList = [];
+   const normList = [];
+@@ -210,7 +237,6 @@ export function buildChamferedBoxGeometry({
+   const idxList = [];
+   const faceSources = [];
+ 
+-  // Transform point from slat-centered OBB frame -> local XY(+tilt) -> rotated world
+   const xformPoint = (p) => {
+     const lx = centerLocal[0] + p[0] * u2[0] + p[1] * v2[0];
+     const ly = centerLocal[1] + p[0] * u2[1] + p[1] * v2[1];
+@@ -226,12 +252,12 @@ export function buildChamferedBoxGeometry({
+     return vec3Norm(rotateY([lx, ly, lz], yaw));
+   };
+ 
+-  const emitPoly = (localVerts, sourceTag, isChamfer, semSubId) => {
+-    // Compute outward local normal from first 3 verts
++  const mapMeterUv = (t, lo, hi) => lo + t * (hi - lo);
++
++  const emitPoly = (localVerts, sourceTag) => {
+     const e1 = vec3Sub(localVerts[1], localVerts[0]);
+     const e2 = vec3Sub(localVerts[2], localVerts[0]);
+     let nLocal = vec3Norm(vec3Cross(e1, e2));
+-    // Ensure normal points strictly outward from origin (convex polyhedron centered at 0)
+     const cx = localVerts.reduce((s, v) => s + v[0], 0) / localVerts.length;
+     const cy = localVerts.reduce((s, v) => s + v[1], 0) / localVerts.length;
+     const cz = localVerts.reduce((s, v) => s + v[2], 0) / localVerts.length;
+@@ -243,45 +269,44 @@ export function buildChamferedBoxGeometry({
+     const nWorld = xformNormal(nLocal);
+     const baseIdx = posList.length / 3;
+ 
+-    // Planar UV projection aligned to dominant face normal axis
++    const isCap = Math.abs(nLocal[1]) > 0.7;
++    const semVec = isCap ? capSem : sideSem;
++
+     const ax = Math.abs(nLocal[0]), ay = Math.abs(nLocal[1]), az = Math.abs(nLocal[2]);
+     for (const lv of ordered) {
+       const wp = xformPoint(lv);
+       posList.push(wp[0], wp[1], wp[2]);
+       normList.push(nWorld[0], nWorld[1], nWorld[2]);
+-      let u = 0, v = 0;
++      let tU = 0, tV = 0;
+       if (ax >= ay && ax >= az) {
+-        u = (lv[2] + hz) / d;
+-        v = (lv[1] + hy) / h;
++        tU = (lv[2] + hz) / d;
++        tV = (lv[1] + hy) / h;
+       } else if (ay >= ax && ay >= az) {
+-        u = (lv[0] + hx) / w;
+-        v = (lv[2] + hz) / d;
++        tU = (lv[0] + hx) / w;
++        tV = (lv[2] + hz) / d;
+       } else {
+-        u = (lv[0] + hx) / w;
+-        v = (lv[1] + hy) / h;
++        tU = (lv[0] + hx) / w;
++        tV = (lv[1] + hy) / h;
+       }
+-      uvList.push(baseUv[0] + u, baseUv[1] + v);
++      const u = bakeProfile ? mapMeterUv(tU, bakeProfile.uRange[0], bakeProfile.uRange[1]) : (uvSpanMin + tU * (uvSpanMax - uvSpanMin));
++      const v = bakeProfile ? mapMeterUv(tV, bakeProfile.vRange[0], bakeProfile.vRange[1]) : (uvSpanMin + tV * (uvSpanMax - uvSpanMin));
++      uvList.push(u, v);
+       colList.push(rgb[0], rgb[1], rgb[2]);
+-      // Discrete aSem: [roleId, chamferFlag(0=main,1=edge,2=corner), partSeed, faceSubId]
+-      semList.push(semId, isChamfer, seedVal, semSubId);
++      semList.push(semVec[0], semVec[1], semVec[2], semVec[3]);
+     }
+-
+     for (let k = 1; k < ordered.length - 1; k++) {
+       idxList.push(baseIdx, baseIdx + k, baseIdx + k + 1);
+       faceSources.push(sourceTag);
+     }
+   };
+ 
+-  // 6 inset main faces (each a quad -> 2 tris = 12 tris)
+-  emitPoly([[hx, -iy, -iz], [hx, -iy, iz], [hx, iy, iz], [hx, iy, -iz]], 'px', 0, 1);
+-  emitPoly([[-hx, -iy, iz], [-hx, -iy, -iz], [-hx, iy, -iz], [-hx, iy, iz]], 'nx', 0, 2);
+-  emitPoly([[-ix, hy, -iz], [-ix, hy, iz], [ix, hy, iz], [ix, hy, -iz]], 'py', 0, 3);
+-  emitPoly([[-ix, -hy, iz], [-ix, -hy, -iz], [ix, -hy, -iz], [ix, -hy, iz]], 'ny', 0, 4);
+-  emitPoly([[-ix, -iy, hz], [ix, -iy, hz], [ix, iy, hz], [-ix, iy, hz]], 'pz', 0, 5);
+-  emitPoly([[ix, -iy, -hz], [-ix, -iy, -hz], [-ix, iy, -hz], [ix, iy, -hz]], 'nz', 0, 6);
++  emitPoly([[hx, -iy, -iz], [hx, -iy, iz], [hx, iy, iz], [hx, iy, -iz]], 'px');
++  emitPoly([[-hx, -iy, iz], [-hx, -iy, -iz], [-hx, iy, -iz], [-hx, iy, iz]], 'nx');
++  emitPoly([[-ix, hy, -iz], [-ix, hy, iz], [ix, hy, iz], [ix, hy, -iz]], 'py');
++  emitPoly([[-ix, -hy, iz], [-ix, -hy, -iz], [ix, -hy, -iz], [ix, -hy, iz]], 'ny');
++  emitPoly([[-ix, -iy, hz], [ix, -iy, hz], [ix, iy, hz], [-ix, iy, hz]], 'pz');
++  emitPoly([[ix, -iy, -hz], [-ix, -iy, -hz], [-ix, iy, -hz], [ix, iy, -hz]], 'nz');
+ 
+-  // 12 chamfer bevel strips (each a quad -> 2 tris = 24 tris)
+-  // 4 vertical edges parallel to Y (X/Z bevels) — critical for vertical wood slats!
+   for (const sx of [-1, 1]) {
+     for (const sz of [-1, 1]) {
+       emitPoly([
+@@ -289,10 +314,9 @@ export function buildChamferedBoxGeometry({
+         [sx * hx, iy, sz * iz],
+         [sx * ix, iy, sz * hz],
+         [sx * ix, -iy, sz * hz],
+-      ], `chamfer:y-${sx > 0 ? 'p' : 'n'}x${sz > 0 ? 'p' : 'n'}z`, 1, 10);
++      ], `chamfer:y-${sx > 0 ? 'p' : 'n'}x${sz > 0 ? 'p' : 'n'}z`);
+     }
+   }
+-  // 4 horizontal edges parallel to Z (X/Y bevels)
+   for (const sx of [-1, 1]) {
+     for (const sy of [-1, 1]) {
+       emitPoly([
+@@ -300,10 +324,9 @@ export function buildChamferedBoxGeometry({
+         [sx * hx, sy * iy, iz],
+         [sx * ix, sy * hy, iz],
+         [sx * ix, sy * hy, -iz],
+-      ], `chamfer:z-${sx > 0 ? 'p' : 'n'}x${sy > 0 ? 'p' : 'n'}y`, 1, 11);
++      ], `chamfer:z-${sx > 0 ? 'p' : 'n'}x${sy > 0 ? 'p' : 'n'}y`);
+     }
+   }
+-  // 4 horizontal edges parallel to X (Y/Z bevels)
+   for (const sy of [-1, 1]) {
+     for (const sz of [-1, 1]) {
+       emitPoly([
+@@ -311,11 +334,9 @@ export function buildChamferedBoxGeometry({
+         [ix, sy * hy, sz * iz],
+         [ix, sy * iy, sz * hz],
+         [-ix, sy * iy, sz * hz],
+-      ], `chamfer:x-${sy > 0 ? 'p' : 'n'}y${sz > 0 ? 'p' : 'n'}z`, 1, 12);
++      ], `chamfer:x-${sy > 0 ? 'p' : 'n'}y${sz > 0 ? 'p' : 'n'}z`);
+     }
+   }
+-
+-  // 8 corner triangular facets (each 1 tri = 8 tris)
+   for (const sx of [-1, 1]) {
+     for (const sy of [-1, 1]) {
+       for (const sz of [-1, 1]) {
+@@ -323,7 +344,7 @@ export function buildChamferedBoxGeometry({
+           [sx * hx, sy * iy, sz * iz],
+           [sx * ix, sy * hy, sz * iz],
+           [sx * ix, sy * iy, sz * hz],
+-        ], `corner:${sx > 0 ? 'p' : 'n'}${sy > 0 ? 'p' : 'n'}${sz > 0 ? 'p' : 'n'}`, 2, 20);
++        ], `corner:${sx > 0 ? 'p' : 'n'}${sy > 0 ? 'p' : 'n'}${sz > 0 ? 'p' : 'n'}`);
+       }
+     }
+   }
+@@ -357,12 +378,6 @@ export function buildChamferedBoxGeometry({
+   };
+ }
+ 
+-/**
+- * Main real-consumer bevel entry point.
+- * - Accepts real Vector World part (`{ part, chamfer }` or raw `part` + chamfer arg)
+- * - When chamfer === 0: exact original reference passthrough (no rebuild)
+- * - When chamfer > 0: full 12-edge local OBB chamfered prism with UV/Color/discrete aSem
+- */
+ export function bevelLocalObbSlat(input) {
+   try {
+     if (!input || typeof input !== 'object') {
+@@ -372,8 +387,6 @@ export function bevelLocalObbSlat(input) {
+     if (!isFiniteNum(chamfer) || chamfer < 0) {
+       return { ok: false, error: 'INVALID_CHAMFER' };
+     }
+-
+-    // Real part path
+     if (input.part) {
+       const part = input.part;
+       if (chamfer === 0) {
+@@ -407,8 +420,6 @@ export function bevelLocalObbSlat(input) {
+         hasSem: mesh.aSem.length === mesh.vertexCount * 4,
+       };
+     }
+-
+-    // Legacy direct size/yaw/origin path (also upgraded to 12-edge + UV/aCol/aSem + exact passthrough)
+     const { size, yaw = 0, origin = [0, 0, 0], color = 0xa09c90, role = 'wood', seedVal = 0 } = input;
+     if (!Array.isArray(size) || size.length !== 3 || !size.every((v) => isFiniteNum(v) && v > 0)) {
+       return { ok: false, error: 'INVALID_SIZE' };
+@@ -459,10 +470,6 @@ export function bevelLocalObbSlat(input) {
+   }
+ }
+ 
+-/**
+- * Bevel all real derived subparts of a parent Vector World part (e.g., 14-slat wood wall).
+- * Reuses deriveCreativeParts + bakeCreativeParts for the zero-chamfer passthrough!
+- */
+ export function bevelCreativeParentPart(parentPart, { chamfer = 0 } = {}) {
+   if (!isFiniteNum(chamfer) || chamfer < 0) {
+     return { ok: false, error: 'INVALID_CHAMFER' };
+diff --git a/tools/creative_corner_b34/bevel_local_obb_v6.test.mjs b/tools/creative_corner_b34/bevel_local_obb_v6.test.mjs
+new file mode 100644
+index 0000000..4528ea3
+--- /dev/null
++++ b/tools/creative_corner_b34/bevel_local_obb_v6.test.mjs
+@@ -0,0 +1,98 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import { buildManualPartFromSpec } from '../../research/vw_636/manualPartTransaction.mjs';
++import { deriveCreativeParts } from '../creative_corner/creative_material_consumer.mjs';
++import { bakeSector } from '../../web/tw-buildings/city/bake.mjs';
++import { bevelLocalObbSlat, bevelCreativeParentPart, computeMeshSignedVolume, checkWatertightManifold } from './bevel_local_obb_v5.mjs';
++
++const makeWall = (opts = {}) => buildManualPartFromSpec({
++  id: 'h1test/w',
++  role: 'wood',
++  color: 0xa09c90,
++  origin: [0, 2],
++  widthM: 4,
++  height: 2.4,
++  depthM: 0.2,
++  baseY: 0.18,
++  yawRad: 0.43,
++  lod: 'detail',
++  construction: 'slats',
++  ...opts,
++});
++
++const uniq = (arr, n) => [...new Set(Array.from({ length: arr.length / n }, (_, i) => Array.from(arr.slice(i * n, i * n + n)).map((x) => +x.toFixed(6)).join(',')))];
++
++// 8 POSITIVE
++test('P1: real wood slat chamfer produces 44 watertight tris with volume <= original', () => {
++  const child = deriveCreativeParts(makeWall())[0].part;
++  const r = bevelLocalObbSlat({ part: child, chamfer: 0.012 });
++  assert.equal(r.ok, true);
++  assert.equal(r.triCount, 44);
++  assert.equal(r.watertight, true);
++  assert.ok(r.volume < r.originalVolume);
++  assert.ok(r.volume > 0.06);
++});
++test('P2: aSem preserved verbatim from real bakeSector', () => {
++  const child = deriveCreativeParts(makeWall())[0].part;
++  const baked = bakeSector([child]).geometry;
++  const r = bevelLocalObbSlat({ part: child, chamfer: 0.012 });
++  assert.deepEqual(uniq(r.aSem, 4).sort(), uniq(baked.attributes.aSem.array, 4).sort());
++});
++test('P3: linear aCol preserved verbatim from real bakeSector', () => {
++  const child = deriveCreativeParts(makeWall())[0].part;
++  const baked = bakeSector([child]).geometry;
++  const r = bevelLocalObbSlat({ part: child, chamfer: 0.012 });
++  assert.deepEqual(uniq(r.aCol, 3), uniq(baked.attributes.aCol.array, 3));
++});
++test('P4: meter-scale aUv range preserved from real bakeSector', () => {
++  const child = deriveCreativeParts(makeWall())[0].part;
++  const baked = bakeSector([child]).geometry;
++  const r = bevelLocalObbSlat({ part: child, chamfer: 0.012 });
++  const oUv = [Math.min(...baked.attributes.aUv.array), Math.max(...baked.attributes.aUv.array)];
++  const cUv = [Math.min(...r.aUv), Math.max(...r.aUv)];
++  assert.ok(Math.abs(cUv[0] - oUv[0]) < 1e-5);
++  assert.ok(Math.abs(cUv[1] - oUv[1]) < 1e-5);
++  assert.ok(cUv[1] > 1.5);
++});
++test('P5: zero chamfer returns exact original part reference untouched', () => {
++  const child = deriveCreativeParts(makeWall())[0].part;
++  const r = bevelLocalObbSlat({ part: child, chamfer: 0 });
++  assert.equal(r.ok, true);
++  assert.equal(r.passthrough, true);
++  assert.equal(r.part, child);
++  assert.equal(r.triCount, 12);
++});
++test('P6: parent zero chamfer returns real 168-tri baked reference', () => {
++  const r = bevelCreativeParentPart(makeWall(), { chamfer: 0 });
++  assert.equal(r.ok, true);
++  assert.equal(r.passthrough, true);
++  assert.equal(r.totalTris, 168);
++});
++test('P7: parent positive chamfer bevels all 14 real subparts watertight with non-inflating volume', () => {
++  const r = bevelCreativeParentPart(makeWall(), { chamfer: 0.012 });
++  assert.equal(r.ok, true);
++  assert.equal(r.subpartCount, 14);
++  assert.equal(r.totalTris, 14 * 44);
++  assert.equal(r.allWatertight, true);
++  assert.ok(r.totalVolume < r.totalOrigVolume);
++});
++test('P8: manifold & signed volume confirm closed positive volume', () => {
++  const child = deriveCreativeParts(makeWall())[0].part;
++  const r = bevelLocalObbSlat({ part: child, chamfer: 0.01 });
++  assert.equal(checkWatertightManifold(r.position, r.index).watertight, true);
++  assert.ok(Math.abs(computeMeshSignedVolume(r.position, r.index)) > 0.06);
++});
++
++// 12 NEGATIVE
++test('N1: null input rejected', () => assert.equal(bevelLocalObbSlat(null).ok, false));
++test('N2: negative chamfer rejected', () => assert.equal(bevelLocalObbSlat({ part: deriveCreativeParts(makeWall())[0].part, chamfer: -0.01 }).ok, false));
++test('N3: NaN chamfer rejected', () => assert.equal(bevelLocalObbSlat({ part: deriveCreativeParts(makeWall())[0].part, chamfer: NaN }).ok, false));
++test('N4: Infinity chamfer rejected', () => assert.equal(bevelLocalObbSlat({ part: deriveCreativeParts(makeWall())[0].part, chamfer: Infinity }).ok, false));
++test('N5: oversized chamfer rejected', () => assert.equal(bevelLocalObbSlat({ part: deriveCreativeParts(makeWall())[0].part, chamfer: 0.5 }).ok, false));
++test('N6: invalid part missing poly rejected', () => assert.equal(bevelLocalObbSlat({ part: { id: 'bad', z: [-0.1, 0.1] }, chamfer: 0.01 }).ok, false));
++test('N7: invalid part missing z rejected', () => assert.equal(bevelLocalObbSlat({ part: { id: 'bad', poly: [[0,0],[1,0],[1,1],[0,1]] }, chamfer: 0.01 }).ok, false));
++test('N8: zero thickness part rejected', () => assert.equal(bevelLocalObbSlat({ part: { id: 'bad', poly: [[0,0],[1,0],[1,1],[0,1]], z: [0,0] }, chamfer: 0.01 }).ok, false));
++test('N9: legacy invalid size rejected', () => assert.equal(bevelLocalObbSlat({ size: [1, -1, 1], chamfer: 0.01 }).ok, false));
++test('N10: legacy NaN yaw rejected', () => assert.equal(bevelLocalObbSlat({ size: [1, 1, 1], yaw: NaN, chamfer: 0.01 }).ok, false));
++test('N11: legacy invalid origin rejected', () => assert.equal(bevelLocalObbSlat({ size: [1, 1, 1], origin: [NaN, 0], chamfer: 0.01 }).ok, false));
++test('N12: parent negative chamfer rejected', () => assert.equal(bevelCreativeParentPart(makeWall(), { chamfer: -0.02 }).ok, false));
+-- 
+2.39.5
+

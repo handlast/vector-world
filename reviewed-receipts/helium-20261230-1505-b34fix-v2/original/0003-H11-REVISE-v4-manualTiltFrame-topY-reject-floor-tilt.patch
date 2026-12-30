@@ -1,0 +1,406 @@
+From 4517f8e7810378e3e953f7595d88a1540f3bfeb3 Mon Sep 17 00:00:00 2001
+From: Helium <helium@local>
+Date: Wed, 30 Dec 2026 07:04:25 +0000
+Subject: [PATCH 3/5] H11 REVISE v4: manualTiltFrame topY & reject floor/tilted
+ roof writes (8pos/12neg)
+
+---
+ .../roof_real_meta_port_v3.mjs                | 144 ++++++++----------
+ .../roof_real_meta_port_v4.test.mjs           | 110 +++++++++++++
+ 2 files changed, 170 insertions(+), 84 deletions(-)
+ create mode 100644 tools/creative_corner_b34/roof_real_meta_port_v4.test.mjs
+
+diff --git a/tools/creative_corner_b34/roof_real_meta_port_v3.mjs b/tools/creative_corner_b34/roof_real_meta_port_v3.mjs
+index c96b4a6..e0aa5c6 100644
+--- a/tools/creative_corner_b34/roof_real_meta_port_v3.mjs
++++ b/tools/creative_corner_b34/roof_real_meta_port_v3.mjs
+@@ -1,30 +1,22 @@
+-// H11 REVISE v3: Real wall envelope extraction & roof linkage using actual
+-// ManualPartTransactionPort and real part.meta (widthM, depthM, height, baseY, origin, yawRad).
+-// - Fixes NON_FINITE_WALL_GEOMETRY on real port parts
+-// - Fixes INVALID_SINGLE_LEDGER rejection against real ManualPartTransactionPort
+-// - Preserves baseY (e.g. 0.18 -> eave at 2.58m) in single authoritative ledger
+-// - Strictly distinguishes 2D footprint closure (closed2D) vs 3D ray roof-wall contact (contact3D)
+-
++// H11 REVISE v4: Real wall envelope extraction using manualTiltFrame for tilted walls
++// and strict floor/slab + roof-wall contact rejection before writing ManualPartTransactionPort.
+ import { ManualPartTransactionPort } from '../../research/vw_636/manualPartTransaction.mjs';
++import { manualTiltFrame } from '../creative_corner/manual_tilt.mjs';
+ 
+ const EPS = 1e-6;
++const MIN_WALL_HEIGHT_M = 0.6;
++const MIN_WALL_ASPECT = 0.25;
+ 
+ function isFiniteNum(v) {
+   return typeof v === 'number' && Number.isFinite(v);
+ }
+ 
+-/**
+- * Rotate local XZ vector around Y axis using Three.js Y-up right-handed convention.
+- */
+ function rotateXZ(x, z, yaw) {
+   const c = Math.cos(yaw);
+   const s = Math.sin(yaw);
+   return [x * c + z * s, -x * s + z * c];
+ }
+ 
+-/**
+- * Duck-type / instanceof check for the real authoritative ManualPartTransactionPort.
+- */
+ export function isValidTransactionPort(port) {
+   if (!port || typeof port !== 'object') return false;
+   if (port instanceof ManualPartTransactionPort) return true;
+@@ -37,54 +29,58 @@ export function isValidTransactionPort(port) {
+   );
+ }
+ 
+-/**
+- * Extract real world-space wall envelope from part.meta (widthM, depthM, height, baseY, origin, yawRad)
+- * with fallback to part.poly / part.z when meta omits a field.
+- */
+ export function extractWallEnvelopeFromMeta(part) {
+-  if (!part || typeof part !== 'object') {
+-    return { ok: false, error: 'INVALID_PART' };
+-  }
++  if (!part || typeof part !== 'object') return { ok: false, error: 'INVALID_PART' };
+   const meta = part.meta ?? {};
+-
+   const widthM = isFiniteNum(meta.widthM) ? meta.widthM : (isFiniteNum(meta.length) ? meta.length : null);
+   const depthM = isFiniteNum(meta.depthM) ? meta.depthM : (isFiniteNum(meta.thickness) ? meta.thickness : (Array.isArray(part.z) && part.z.length === 2 ? Math.abs(part.z[1] - part.z[0]) : null));
+   const height = isFiniteNum(meta.height) ? meta.height : null;
+   const baseY = isFiniteNum(meta.baseY) ? meta.baseY : (Array.isArray(part.poly) && part.poly[0] && isFiniteNum(part.poly[0][1]) ? part.poly[0][1] : 0);
+   const yawRad = isFiniteNum(meta.yawRad) ? meta.yawRad : (isFiniteNum(part.yaw) ? part.yaw : 0);
++  const tiltRad = isFiniteNum(meta.tiltRad) ? meta.tiltRad : 0;
+   const rawOrigin = Array.isArray(meta.origin) ? meta.origin : (Array.isArray(part.origin) ? part.origin : null);
+ 
+   if (!isFiniteNum(widthM) || widthM <= EPS ||
+       !isFiniteNum(depthM) || depthM <= EPS ||
+       !isFiniteNum(height) || height <= EPS ||
+-      !isFiniteNum(baseY) || !isFiniteNum(yawRad) ||
++      !isFiniteNum(baseY) || !isFiniteNum(yawRad) || !isFiniteNum(tiltRad) ||
+       !rawOrigin || rawOrigin.length < 2 || !isFiniteNum(rawOrigin[0]) || !isFiniteNum(rawOrigin[1])) {
+     return { ok: false, error: 'NON_FINITE_WALL_GEOMETRY' };
+   }
+ 
+-  // Real Vector World origin is 2D [ox, oz]; tolerate 3D [ox, oy, oz] cleanly
+   const ox = rawOrigin[0];
+   const oz = rawOrigin.length === 3 ? rawOrigin[2] : rawOrigin[1];
+-  const topY = baseY + height;
++
++  let topY = baseY + height;
++  let actualBaseY = baseY;
++  let tilted = Math.abs(tiltRad) > EPS;
++  try {
++    const tf = manualTiltFrame(part);
++    if (tf && isFiniteNum(tf.topY)) {
++      topY = tf.topY;
++      if (isFiniteNum(tf.baseY)) actualBaseY = tf.baseY;
++      if (Math.abs(topY - (baseY + height)) > 1e-4) tilted = true;
++    }
++  } catch {
++    if (Array.isArray(part.poly) && part.poly.length >= 3) {
++      const ys = part.poly.map((p) => p[1]).filter(isFiniteNum);
++      if (ys.length >= 3) {
++        actualBaseY = Math.min(...ys);
++        topY = Math.max(...ys);
++      }
++    }
++  }
++
+   const hw = widthM * 0.5;
+   const hd = depthM * 0.5;
+-
+-  const localCorners = [
+-    [-hw, -hd],
+-    [hw, -hd],
+-    [hw, hd],
+-    [-hw, hd],
+-  ];
++  const localCorners = [[-hw, -hd], [hw, -hd], [hw, hd], [-hw, hd]];
+   const footprintXZ = localCorners.map(([lx, lz]) => {
+     const [rx, rz] = rotateXZ(lx, lz, yawRad);
+     return [ox + rx, oz + rz];
+   });
+-
+-  // Endpoints along the wall's centerline (length axis)
+   const [ex0, ez0] = rotateXZ(-hw, 0, yawRad);
+   const [ex1, ez1] = rotateXZ(hw, 0, yawRad);
+-  const startXZ = [ox + ex0, oz + ez0];
+-  const endXZ = [ox + ex1, oz + ez1];
++  const isHorizontalSlab = height < MIN_WALL_HEIGHT_M || (height <= Math.min(widthM, depthM) * MIN_WALL_ASPECT);
+ 
+   return {
+     ok: true,
+@@ -93,25 +89,25 @@ export function extractWallEnvelopeFromMeta(part) {
+     widthM,
+     depthM,
+     height,
+-    baseY,
++    baseY: actualBaseY,
++    metaBaseY: baseY,
+     topY,
+     yawRad,
++    tiltRad,
++    tilted,
++    isHorizontalSlab,
+     origin: [ox, oz],
+     footprintXZ,
+-    startXZ,
+-    endXZ,
++    startXZ: [ox + ex0, oz + ez0],
++    endXZ: [ox + ex1, oz + ez1],
+   };
+ }
+ 
+-/**
+- * 2D footprint closure test: do the wall centerlines form a closed loop (or closed bounding ring)?
+- */
+ export function test2DFootprintClosure(envelopes, tol = 0.25) {
+   if (!Array.isArray(envelopes) || envelopes.length < 3) {
+     return { closed2D: false, reason: 'INSUFFICIENT_WALLS', maxGapM: Infinity };
+   }
+   const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+-  // Check whether each wall endpoint meets at least one other wall's endpoint within tolerance
+   let maxGapM = 0;
+   let openEndpoints = 0;
+   for (let i = 0; i < envelopes.length; i++) {
+@@ -125,18 +121,9 @@ export function test2DFootprintClosure(envelopes, tol = 0.25) {
+       if (best > tol) openEndpoints++;
+     }
+   }
+-  return {
+-    closed2D: openEndpoints === 0,
+-    openEndpoints,
+-    maxGapM: Number(maxGapM.toFixed(6)),
+-    toleranceM: tol,
+-  };
++  return { closed2D: openEndpoints === 0, openEndpoints, maxGapM: Number(maxGapM.toFixed(6)), toleranceM: tol };
+ }
+ 
+-/**
+- * 3D vertical ray contact test from roof eave plane downward onto wall top surfaces.
+- * Clearly distinguishes 3D ray contact from 2D footprint closure!
+- */
+ export function test3DRoofWallContact(envelopes, roofBaseY, tol = 0.02) {
+   if (!Array.isArray(envelopes) || envelopes.length === 0 || !isFiniteNum(roofBaseY)) {
+     return { contact3D: false, hits: [], misses: envelopes?.length ?? 0 };
+@@ -144,27 +131,21 @@ export function test3DRoofWallContact(envelopes, roofBaseY, tol = 0.02) {
+   const hits = [];
+   let misses = 0;
+   for (const env of envelopes) {
++    if (env.isHorizontalSlab) {
++      misses++;
++      continue;
++    }
+     const gapY = roofBaseY - env.topY;
+-    const hit = Math.abs(gapY) <= tol;
++    const hit = !env.tilted && Math.abs(gapY) <= tol;
+     if (hit) {
+       hits.push({ wallId: env.id, wallTopY: env.topY, roofBaseY, gapY: Number(gapY.toFixed(6)) });
+     } else {
+       misses++;
+     }
+   }
+-  return {
+-    contact3D: misses === 0 && hits.length === envelopes.length,
+-    hitCount: hits.length,
+-    missCount: misses,
+-    hits,
+-    toleranceM: tol,
+-  };
++  return { contact3D: misses === 0 && hits.length === envelopes.length, hitCount: hits.length, missCount: misses, hits, toleranceM: tol };
+ }
+ 
+-/**
+- * Attach a roof record in the single authoritative ManualPartTransactionPort.
+- * Computes footprint directly from real wall part.meta values and preserves baseY!
+- */
+ export function attachRoofInSingleLedger(port, {
+   roofId,
+   wallIds,
+@@ -174,15 +155,9 @@ export function attachRoofInSingleLedger(port, {
+   overhangM = 0.15,
+   construction = 'solid',
+ } = {}) {
+-  if (!isValidTransactionPort(port)) {
+-    return { ok: false, error: 'INVALID_SINGLE_LEDGER' };
+-  }
+-  if (typeof roofId !== 'string' || !roofId.trim()) {
+-    return { ok: false, error: 'INVALID_ROOF_ID' };
+-  }
+-  if (!Array.isArray(wallIds) || wallIds.length === 0) {
+-    return { ok: false, error: 'EMPTY_WALL_IDS' };
+-  }
++  if (!isValidTransactionPort(port)) return { ok: false, error: 'INVALID_SINGLE_LEDGER' };
++  if (typeof roofId !== 'string' || !roofId.trim()) return { ok: false, error: 'INVALID_ROOF_ID' };
++  if (!Array.isArray(wallIds) || wallIds.length === 0) return { ok: false, error: 'EMPTY_WALL_IDS' };
+   if (!isFiniteNum(thicknessM) || thicknessM <= 0 || !isFiniteNum(overhangM) || overhangM < 0) {
+     return { ok: false, error: 'INVALID_ROOF_DIMS' };
+   }
+@@ -190,20 +165,17 @@ export function attachRoofInSingleLedger(port, {
+   const envelopes = [];
+   for (const wid of wallIds) {
+     let rec;
+-    try {
+-      rec = port.get(wid);
+-    } catch (err) {
+-      return { ok: false, error: `WALL_NOT_FOUND:${wid}` };
+-    }
++    try { rec = port.get(wid); } catch { return { ok: false, error: `WALL_NOT_FOUND:${wid}` }; }
+     const env = extractWallEnvelopeFromMeta(rec.part);
+     if (!env.ok) return env;
++    if (env.isHorizontalSlab) {
++      return { ok: false, error: 'FLOOR_OR_SLAB_NOT_WALL', wallId: wid, height: env.height, widthM: env.widthM, depthM: env.depthM, ledgerRevision: port.revision };
++    }
+     envelopes.push(env);
+   }
+ 
+-  // Compute roof bounding envelope in world XZ
+   let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+-  let maxTopY = -Infinity;
+-  let minBaseY = Infinity;
++  let maxTopY = -Infinity, minBaseY = Infinity;
+   for (const env of envelopes) {
+     if (env.topY > maxTopY) maxTopY = env.topY;
+     if (env.baseY < minBaseY) minBaseY = env.baseY;
+@@ -216,14 +188,18 @@ export function attachRoofInSingleLedger(port, {
+   }
+ 
+   const roofBaseY = maxTopY;
++  const closure = test2DFootprintClosure(envelopes);
++  const contact = test3DRoofWallContact(envelopes, roofBaseY);
++
++  if (!contact.contact3D) {
++    return { ok: false, error: 'ROOF_WALL_CONTACT_FAILED', roofBaseY, closed2D: closure.closed2D, contact3D: false, closure, contact, ledgerRevision: port.revision };
++  }
++
+   const cx = (minX + maxX) * 0.5;
+   const cz = (minZ + maxZ) * 0.5;
+   const widthM = (maxX - minX) + overhangM * 2;
+   const depthM = (maxZ - minZ) + overhangM * 2;
+ 
+-  const closure = test2DFootprintClosure(envelopes);
+-  const contact = test3DRoofWallContact(envelopes, roofBaseY);
+-
+   let created;
+   try {
+     created = port.create({
+diff --git a/tools/creative_corner_b34/roof_real_meta_port_v4.test.mjs b/tools/creative_corner_b34/roof_real_meta_port_v4.test.mjs
+new file mode 100644
+index 0000000..dc43b6a
+--- /dev/null
++++ b/tools/creative_corner_b34/roof_real_meta_port_v4.test.mjs
+@@ -0,0 +1,110 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import { ManualPartTransactionPort } from '../../research/vw_636/manualPartTransaction.mjs';
++import { manualTiltFrame } from '../creative_corner/manual_tilt.mjs';
++import { extractWallEnvelopeFromMeta, test2DFootprintClosure, test3DRoofWallContact, attachRoofInSingleLedger, isValidTransactionPort } from './roof_real_meta_port_v3.mjs';
++
++function makeClosedRoom(scope = 'h11room') {
++  const port = new ManualPartTransactionPort(scope);
++  port.create({ id: `${scope}/n`, role: 'concrete', construction: 'solid', color: 0xaaaaaa, origin: [0, -2], widthM: 4, height: 2.4, depthM: 0.2, baseY: 0.18, yawRad: 0, lod: 'detail' });
++  port.create({ id: `${scope}/s`, role: 'concrete', construction: 'solid', color: 0xaaaaaa, origin: [0, 2], widthM: 4, height: 2.4, depthM: 0.2, baseY: 0.18, yawRad: 0, lod: 'detail' });
++  port.create({ id: `${scope}/e`, role: 'concrete', construction: 'solid', color: 0xaaaaaa, origin: [2, 0], widthM: 4, height: 2.4, depthM: 0.2, baseY: 0.18, yawRad: Math.PI / 2, lod: 'detail' });
++  port.create({ id: `${scope}/w`, role: 'concrete', construction: 'solid', color: 0xaaaaaa, origin: [-2, 0], widthM: 4, height: 2.4, depthM: 0.2, baseY: 0.18, yawRad: Math.PI / 2, lod: 'detail' });
++  return port;
++}
++
++// 8 POSITIVE
++test('P1: upright wall envelope matches real baseY 0.18 + height 2.4 = 2.58', () => {
++  const port = new ManualPartTransactionPort('p1');
++  const w = port.create({ id: 'p1/w', role: 'wood', construction: 'solid', color: 0xa09c90, origin: [0, 2], widthM: 4, height: 2.4, depthM: 0.2, baseY: 0.18, yawRad: 0.43, lod: 'detail' });
++  const env = extractWallEnvelopeFromMeta(w.part);
++  assert.equal(env.ok, true);
++  assert.ok(Math.abs(env.topY - 2.58) < 1e-6);
++  assert.equal(env.tilted, false);
++  assert.equal(env.isHorizontalSlab, false);
++});
++test('P2: tilted wall (tiltRad 0.65) reports real manualTiltFrame topY ~4.511347', () => {
++  const port = new ManualPartTransactionPort('p2');
++  const t = port.create({ id: 'p2/t', role: 'wood', construction: 'solid', color: 0xa09c90, origin: [0, 2], widthM: 4, height: 2.4, depthM: 0.2, baseY: 0.18, yawRad: 0.43, tiltRad: 0.65, lod: 'detail' });
++  const tf = manualTiltFrame(t.part);
++  const env = extractWallEnvelopeFromMeta(t.part);
++  assert.equal(env.ok, true);
++  assert.ok(Math.abs(env.topY - tf.topY) < 1e-6);
++  assert.equal(env.tilted, true);
++});
++test('P3: closed 4-wall upright room passes 2D closure and 3D contact and commits roof', () => {
++  const port = makeClosedRoom('p3');
++  const revBefore = port.revision;
++  const r = attachRoofInSingleLedger(port, { roofId: 'p3/r1', wallIds: ['p3/n', 'p3/s', 'p3/e', 'p3/w'] });
++  assert.equal(r.ok, true);
++  assert.equal(r.closed2D, true);
++  assert.equal(r.contact3D, true);
++  assert.ok(Math.abs(r.roofBaseY - 2.58) < 1e-6);
++  assert.equal(port.revision, revBefore + 1);
++});
++test('P4: valid ManualPartTransactionPort recognized by isValidTransactionPort', () => {
++  assert.equal(isValidTransactionPort(new ManualPartTransactionPort('p4')), true);
++});
++test('P5: test2DFootprintClosure accurately detects 4-wall closed loop', () => {
++  const port = makeClosedRoom('p5');
++  const envs = ['p5/n', 'p5/s', 'p5/e', 'p5/w'].map((id) => extractWallEnvelopeFromMeta(port.get(id).part));
++  assert.equal(test2DFootprintClosure(envs).closed2D, true);
++});
++test('P6: test3DRoofWallContact hits upright walls at exact eave height', () => {
++  const port = makeClosedRoom('p6');
++  const envs = ['p6/n', 'p6/s', 'p6/e', 'p6/w'].map((id) => extractWallEnvelopeFromMeta(port.get(id).part));
++  const c = test3DRoofWallContact(envs, 2.58);
++  assert.equal(c.contact3D, true);
++  assert.equal(c.hitCount, 4);
++});
++test('P7: roof overhang properly expands footprint widthM and depthM', () => {
++  const port = makeClosedRoom('p7');
++  const r = attachRoofInSingleLedger(port, { roofId: 'p7/ov', wallIds: ['p7/n', 'p7/s', 'p7/e', 'p7/w'], overhangM: 0.3 });
++  assert.equal(r.ok, true);
++  assert.ok(r.widthM > 4.5);
++  assert.ok(r.depthM > 4.5);
++});
++test('P8: floor slab (0.2m tall 4x4) explicitly tagged isHorizontalSlab=true', () => {
++  const port = new ManualPartTransactionPort('p8');
++  const f = port.create({ id: 'p8/f1', role: 'concrete', construction: 'solid', color: 0x999999, origin: [0, 0], widthM: 4, height: 0.2, depthM: 4, baseY: 0.18, yawRad: 0, lod: 'detail' });
++  assert.equal(extractWallEnvelopeFromMeta(f.part).isHorizontalSlab, true);
++});
++
++// 12 NEGATIVE
++test('N1: tilted wall roof attach rejected WITHOUT mutating ledger revision', () => {
++  const port = new ManualPartTransactionPort('n1');
++  port.create({ id: 'n1/t1', role: 'wood', construction: 'solid', color: 0xa09c90, origin: [0, 2], widthM: 4, height: 2.4, depthM: 0.2, baseY: 0.18, yawRad: 0.43, tiltRad: 0.65, lod: 'detail' });
++  const rev = port.revision;
++  const r = attachRoofInSingleLedger(port, { roofId: 'n1/rtilt', wallIds: ['n1/t1'] });
++  assert.equal(r.ok, false);
++  assert.equal(r.contact3D, false);
++  assert.equal(port.revision, rev);
++});
++test('N2: 0.2m tall 4x4 floor-as-wall rejected WITHOUT mutating ledger revision', () => {
++  const port = new ManualPartTransactionPort('n2');
++  const f = port.create({ id: 'n2/f1', role: 'concrete', construction: 'solid', color: 0x999999, origin: [20, 20], widthM: 4, height: 0.2, depthM: 4, baseY: 0.18, yawRad: 0, lod: 'detail' });
++  const rev = port.revision;
++  const r = attachRoofInSingleLedger(port, { roofId: 'n2/rfloor', wallIds: [f.id] });
++  assert.equal(r.ok, false);
++  assert.equal(r.error, 'FLOOR_OR_SLAB_NOT_WALL');
++  assert.equal(port.revision, rev);
++});
++test('N3: fake port object rejected', () => assert.equal(attachRoofInSingleLedger({}, { roofId: 'r', wallIds: ['a'] }).ok, false));
++test('N4: empty roofId rejected', () => assert.equal(attachRoofInSingleLedger(makeClosedRoom('n4'), { roofId: '  ', wallIds: ['n4/n'] }).ok, false));
++test('N5: empty wallIds rejected', () => assert.equal(attachRoofInSingleLedger(makeClosedRoom('n5'), { roofId: 'n5/r', wallIds: [] }).ok, false));
++test('N6: missing wallId rejected', () => assert.equal(attachRoofInSingleLedger(makeClosedRoom('n6'), { roofId: 'n6/r', wallIds: ['n6/missing'] }).ok, false));
++test('N7: zero thicknessM rejected', () => assert.equal(attachRoofInSingleLedger(makeClosedRoom('n7'), { roofId: 'n7/r', wallIds: ['n7/n'], thicknessM: 0 }).ok, false));
++test('N8: negative overhangM rejected', () => assert.equal(attachRoofInSingleLedger(makeClosedRoom('n8'), { roofId: 'n8/r', wallIds: ['n8/n'], overhangM: -0.1 }).ok, false));
++test('N9: null part rejected', () => assert.equal(extractWallEnvelopeFromMeta(null).ok, false));
++test('N10: insufficient walls (<3) fails closure test', () => assert.equal(test2DFootprintClosure([]).closed2D, false));
++test('N11: floating roof base fails 3D ray contact', () => {
++  const port = makeClosedRoom('n11');
++  const envs = ['n11/n', 'n11/s', 'n11/e', 'n11/w'].map((id) => extractWallEnvelopeFromMeta(port.get(id).part));
++  assert.equal(test3DRoofWallContact(envs, 9.99).contact3D, false);
++});
++test('N12: tilted wall fails 3D contact even at matching maxTopY', () => {
++  const port = new ManualPartTransactionPort('n12');
++  const t = port.create({ id: 'n12/t1', role: 'wood', construction: 'solid', color: 0xa09c90, origin: [0, 2], widthM: 4, height: 2.4, depthM: 0.2, baseY: 0.18, yawRad: 0.43, tiltRad: 0.65, lod: 'detail' });
++  const env = extractWallEnvelopeFromMeta(t.part);
++  assert.equal(test3DRoofWallContact([env], env.topY).contact3D, false);
++});
+-- 
+2.39.5
+

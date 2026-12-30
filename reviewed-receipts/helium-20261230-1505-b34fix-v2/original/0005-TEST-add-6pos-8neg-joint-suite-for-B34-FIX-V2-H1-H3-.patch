@@ -1,0 +1,145 @@
+From 9f1b86cf9e4aba3880d8fbdaa7d5e1973edb2340 Mon Sep 17 00:00:00 2001
+From: Helium <helium@local>
+Date: Wed, 30 Dec 2026 07:04:25 +0000
+Subject: [PATCH 5/5] TEST: add 6pos/8neg joint suite for B34-FIX-V2
+ (H1/H3+H10+H11+H12)
+
+---
+ .../b34fix_v2_joint.test.mjs                  | 125 ++++++++++++++++++
+ 1 file changed, 125 insertions(+)
+ create mode 100644 tools/creative_corner_b34/b34fix_v2_joint.test.mjs
+
+diff --git a/tools/creative_corner_b34/b34fix_v2_joint.test.mjs b/tools/creative_corner_b34/b34fix_v2_joint.test.mjs
+new file mode 100644
+index 0000000..5ad8c9a
+--- /dev/null
++++ b/tools/creative_corner_b34/b34fix_v2_joint.test.mjs
+@@ -0,0 +1,125 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import fs from 'node:fs';
++import { ManualPartTransactionPort, buildManualPartFromSpec } from '../../research/vw_636/manualPartTransaction.mjs';
++import { deriveCreativeParts, constructionOf } from '../creative_corner/creative_material_consumer.mjs';
++import { bakeSector } from '../../web/tw-buildings/city/bake.mjs';
++import { manualTiltFrame } from '../creative_corner/manual_tilt.mjs';
++import { bevelLocalObbSlat, bevelCreativeParentPart } from './bevel_local_obb_v5.mjs';
++import { clipWallForDoorway } from './doorway_subpart_clip_v3.mjs';
++import { extractWallEnvelopeFromMeta, attachRoofInSingleLedger } from './roof_real_meta_port_v3.mjs';
++import { normalizeCreativePartRecord, rotateLocalXZ } from './part_role_frame_guard_v3.mjs';
++
++const fixture = JSON.parse(fs.readFileSync(new URL('../creative_corner/fixtures/actual-record-fixture.json', import.meta.url), 'utf8'));
++const makeWall = (opts = {}) => buildManualPartFromSpec({
++  id: 'joint/w',
++  role: 'wood',
++  color: 0xa09c90,
++  origin: [0, 2],
++  widthM: 4,
++  height: 2.4,
++  depthM: 0.2,
++  baseY: 0.18,
++  yawRad: 0.43,
++  lod: 'detail',
++  construction: 'slats',
++  ...opts,
++});
++
++// 6 POSITIVE JOINT TESTS
++test('J-P1: normalize -> derive -> bevel preserves exact real aSem, linear aCol, meter aUv', () => {
++  const norm = normalizeCreativePartRecord(makeWall());
++  const child = deriveCreativeParts(norm)[0].part;
++  const baked = bakeSector([child]).geometry;
++  const bev = bevelLocalObbSlat({ part: child, chamfer: 0.012 });
++  assert.equal(bev.ok, true);
++  assert.equal(bev.watertight, true);
++  assert.equal(bev.triCount, 44);
++  assert.ok(bev.aUv[0] < 1 && Math.max(...bev.aUv) > 1.5);
++  assert.ok(Math.abs(bev.aCol[0] - baked.attributes.aCol.array[0]) < 1e-6);
++});
++test('J-P2: normalize -> derive -> full doorway clip -> real bakeSector gives 192 tris', () => {
++  const norm = normalizeCreativePartRecord(makeWall());
++  const parts = deriveCreativeParts(norm).map((x) => x.part);
++  const clip = clipWallForDoorway({ id: norm.id, subparts: parts }, { cx: -1, width: 0.6, yMin: 0.18, yMax: 2.23 });
++  assert.equal(clip.ok, true);
++  assert.equal(bakeSector(clip.subparts).geometry.index.count / 3, 192);
++});
++test('J-P3: upright room ledger -> roof attach -> bevel zero passthrough remains consistent', () => {
++  const port = new ManualPartTransactionPort('jroom');
++  port.create({ id: 'jroom/n', role: 'concrete', construction: 'solid', color: 0xaaaaaa, origin: [0, -2], widthM: 4, height: 2.4, depthM: 0.2, baseY: 0.18, yawRad: 0, lod: 'detail' });
++  port.create({ id: 'jroom/s', role: 'concrete', construction: 'solid', color: 0xaaaaaa, origin: [0, 2], widthM: 4, height: 2.4, depthM: 0.2, baseY: 0.18, yawRad: 0, lod: 'detail' });
++  port.create({ id: 'jroom/e', role: 'concrete', construction: 'solid', color: 0xaaaaaa, origin: [2, 0], widthM: 4, height: 2.4, depthM: 0.2, baseY: 0.18, yawRad: Math.PI / 2, lod: 'detail' });
++  port.create({ id: 'jroom/w', role: 'concrete', construction: 'solid', color: 0xaaaaaa, origin: [-2, 0], widthM: 4, height: 2.4, depthM: 0.2, baseY: 0.18, yawRad: Math.PI / 2, lod: 'detail' });
++  const r = attachRoofInSingleLedger(port, { roofId: 'jroom/r1', wallIds: ['jroom/n', 'jroom/s', 'jroom/e', 'jroom/w'] });
++  assert.equal(r.ok, true);
++  assert.equal(r.closed2D, true);
++  assert.equal(r.contact3D, true);
++  assert.equal(bevelCreativeParentPart(port.get('jroom/n').part, { chamfer: 0 }).passthrough, true);
++});
++test('J-P4: all 5 real fixture roles agree with constructionOf', () => {
++  for (const { part } of fixture.records) {
++    const n = normalizeCreativePartRecord(part);
++    assert.equal(n.ok, true);
++    assert.equal(n.pattern, constructionOf(part));
++  }
++});
++test('J-P5: tilted wall envelope topY matches manualTiltFrame and empty AABB doorway leaves slat untouched', () => {
++  const t = makeWall({ tiltRad: 0.65 });
++  const env = extractWallEnvelopeFromMeta(t);
++  assert.ok(Math.abs(env.topY - manualTiltFrame(t).topY) < 1e-6);
++  const tchild = deriveCreativeParts(t)[0].part;
++  const xx = tchild.poly.map((p) => p[0]);
++  const yy = tchild.poly.map((p) => p[1]);
++  const r = clipWallForDoorway({ id: 't', subparts: [tchild] }, { cx: Math.max(...xx) - 0.012, width: 0.02, yMin: Math.max(...yy) - 0.025, yMax: Math.max(...yy) - 0.005, zMin: -0.1, zMax: 0.1 });
++  assert.equal(r.ok, true);
++  assert.equal(r.modifiedIds.length, 0);
++});
++test('J-P6: right-handed yaw rotation matches between H12 and H11 envelope', () => {
++  const rot = rotateLocalXZ(2, 0, 0.43);
++  const env = extractWallEnvelopeFromMeta(makeWall());
++  assert.ok(Math.abs((env.endXZ[0] - env.origin[0]) - rot.x) < 1e-5);
++  assert.ok(Math.abs((env.endXZ[1] - env.origin[1]) - rot.z) < 1e-5);
++});
++
++// 8 NEGATIVE JOINT TESTS
++test('J-N1: NaN yaw blocked at H12', () => {
++  const w = makeWall();
++  assert.equal(normalizeCreativePartRecord({ ...w, yaw: NaN, meta: { ...w.meta, yawRad: NaN } }).ok, false);
++});
++test('J-N2: partial depth cut blocked at H10', () => {
++  const parts = deriveCreativeParts(makeWall()).map((x) => x.part);
++  assert.equal(clipWallForDoorway({ id: 'w', subparts: parts }, { cx: -1, width: 0.6, yMin: 0.18, yMax: 2.23, zMin: -0.1, zMax: -0.09 }).ok, false);
++});
++test('J-N3: intersecting tilted cut blocked at H10', () => {
++  const tchild = deriveCreativeParts(makeWall({ tiltRad: 0.65 }))[0].part;
++  const cx = tchild.poly.reduce((s, p) => s + p[0], 0) / 4;
++  const cy = tchild.poly.reduce((s, p) => s + p[1], 0) / 4;
++  assert.equal(clipWallForDoorway({ id: 't', subparts: [tchild] }, { cx, width: 0.2, yMin: cy - 0.1, yMax: cy + 0.1, zMin: -0.1, zMax: 0.1 }).ok, false);
++});
++test('J-N4: tilted wall roof write blocked at H11 without bumping revision', () => {
++  const port = new ManualPartTransactionPort('jn4');
++  port.create({ id: 'jn4/t', role: 'wood', construction: 'solid', color: 0xa09c90, origin: [0, 2], widthM: 4, height: 2.4, depthM: 0.2, baseY: 0.18, yawRad: 0.43, tiltRad: 0.65, lod: 'detail' });
++  const rev = port.revision;
++  assert.equal(attachRoofInSingleLedger(port, { roofId: 'jn4/r', wallIds: ['jn4/t'] }).ok, false);
++  assert.equal(port.revision, rev);
++});
++test('J-N5: floor-as-wall roof write blocked at H11 without bumping revision', () => {
++  const port = new ManualPartTransactionPort('jn5');
++  const f = port.create({ id: 'jn5/f', role: 'concrete', construction: 'solid', color: 0x999999, origin: [0, 0], widthM: 4, height: 0.2, depthM: 4, baseY: 0.18, yawRad: 0, lod: 'detail' });
++  const rev = port.revision;
++  assert.equal(attachRoofInSingleLedger(port, { roofId: 'jn5/r', wallIds: [f.id] }).ok, false);
++  assert.equal(port.revision, rev);
++});
++test('J-N6: missing construction never invents slats in H12', () => {
++  const n = normalizeCreativePartRecord(makeWall({ construction: undefined }));
++  assert.notEqual(n.pattern, 'slats');
++  assert.equal(n.pattern, 'solid');
++});
++test('J-N7: oversized bevel chamfer rejected', () => {
++  assert.equal(bevelLocalObbSlat({ part: deriveCreativeParts(makeWall())[0].part, chamfer: 0.9 }).ok, false);
++});
++test('J-N8: invalid doorway z-range rejected', () => {
++  const parts = deriveCreativeParts(makeWall()).map((x) => x.part);
++  assert.equal(clipWallForDoorway({ id: 'w', subparts: parts }, { cx: 0, width: 1, yMin: 0, yMax: 2, zMin: 2, zMax: 1 }).ok, false);
++});
+-- 
+2.39.5
+

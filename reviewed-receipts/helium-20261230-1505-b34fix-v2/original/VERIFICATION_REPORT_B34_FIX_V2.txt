@@ -1,0 +1,53 @@
+VECTOR WORLD — B34-FIX-V2 REWORK VERIFICATION REPORT
+Date: 2026-12-29T23:04-08:00
+Task Track: P0 H1/H3 + P1 H10, H11, H12 REVISE (from agent-briefs aee187f / B34-FIX independent review)
+Remote Anchors:
+  handlast/agent-briefs main: aee187f0884ea4d0e39024ddab5a56b8dd7eb441
+  handlast/vector-world main: c24d267347167d932f0bc8b84139ff7ddfd53852 (UNTOUCHED)
+  handlast/vector-world archive/verified-tools: 7cc39900d6be7443a84c5de2615f0cced0005788
+Playable Candidate Tree (9-step verified): 6419907613e2f81000c983add5cc6e52c00d6728
+Predecessor B34-FIX Tree:                  ec8d06b33322bd74479dca63f46a083802c9ef4f
+Reworked HEAD Tree (B34-FIX-V2):           a924578ef35c4738d3bfed8ce1d39fa801d2b290
+Remote Push / PR / engine/world_game.py:   NONE (0 remote mutations)
+
+1. SUMMARY OF FIXES AGAINST INDEPENDENT REVIEW COUNTEREXAMPLES
+- H1/H3 (P0, 0001): tools/creative_corner_b34/bevel_local_obb_v5.mjs + bevel_local_obb_v6.test.mjs (8 pos + 12 neg)
+  Reuses real bakeSector([part]).geometry profile so chamfered 44-tri watertight mesh preserves exact
+  aSem [13, 0.405354, 0, 129/193], linear aCol [0.284551, 0.2714, 0.234331], and meter UV [-0.2, 2.4].
+  Zero-bevel returns exact original reference untouched (parent zero = 168 tris).
+- H10 (P1, 0002): tools/creative_corner_b34/doorway_subpart_clip_v3.mjs + doorway_subpart_clip_v4.test.mjs (8 pos + 12 neg)
+  Uses real Sutherland-Hodgman 2D polygon intersection against part.poly so tilted empty AABB corner hits
+  leave slat untouched (modified=0, volume unchanged 0.0672 m^3, zero 9.29x inflation). Explicitly rejects
+  partial-depth Z cuts (UNSUPPORTED_PARTIAL_DEPTH) and intersecting tilted cuts (UNSUPPORTED_TILTED_CLIP) without mutating.
+- H11 (P1, 0003): tools/creative_corner_b34/roof_real_meta_port_v3.mjs + roof_real_meta_port_v4.test.mjs (8 pos + 12 neg)
+  Computes real tilted topY via manualTiltFrame(part) (4.511346739 m instead of fake 2.58 m). Explicitly rejects
+  horizontal slabs/floors (FLOOR_OR_SLAB_NOT_WALL) and tilted non-contact roofs (ROOF_WALL_CONTACT_FAILED)
+  without bumping ManualPartTransactionPort revision.
+- H12 (P1, 0004): tools/creative_corner_b34/part_role_frame_guard_v3.mjs + part_role_frame_guard_v4.test.mjs (8 pos + 12 neg)
+  Delegates construction default & validation to real constructionOf(part) (missing -> 'solid', never invented 'slats').
+  Explicitly rejects non-finite part.yaw or part.meta.yawRad (never coerces NaN -> 0).
+- Joint Suite (0005): tools/creative_corner_b34/b34fix_v2_joint.test.mjs (6 pos + 8 neg)
+  End-to-end normalize -> derive -> bevel / doorway clip -> bakeSector and ledger roof gates.
+
+2. 6-STEP VERIFICATION GATE
+- Suite Run (5 new suites + 4 core regressions: save_roundtrip, default_cel_ablation, night_cel_retention, direct_move_handles):
+  193 / 193 PASS | 0 FAIL | 0 SKIPPED | elapsed_ms=4447.954 ms (runner duration_ms=4301.056 ms)
+- Clean git am Replay (from ec8d06b33322bd74479dca63f46a083802c9ef4f):
+  REPLAYED_TREE=a924578ef35c4738d3bfed8ce1d39fa801d2b290
+  TREE_MATCH=OK
+- Reverse Roundtrip (git apply -R --index):
+  ROUNDTRIP_TREE=ec8d06b33322bd74479dca63f46a083802c9ef4f
+  ROUNDTRIP_INDEX_MATCH=OK
+
+3. STANDALONE PATCH MANIFEST (5 .patch files, zero .zip / merged / .mjs)
+- 0001-H1-H3-REVISE-v6-preserve-exact-bakeSector-aSem-linea.patch | 21031 bytes | SHA256=d4ffdb8834d667f099f90915e263ecaf23e3f519cef71752ce5d898878cff244
+- 0002-H10-REVISE-v4-real-polygon-intersection-reject-parti.patch | 18532 bytes | SHA256=2e4a4958498135b0de25ed46e049e24a7b027b5faa35d8b1c11328acb96dda57
+- 0003-H11-REVISE-v4-manualTiltFrame-topY-reject-floor-tilt.patch | 19158 bytes | SHA256=da4d205353694e0873934f14524c0a351161a2fe1213e5c98b7c59f59ddfeb2b
+- 0004-H12-REVISE-v4-reuse-real-constructionOf-default-soli.patch | 12005 bytes | SHA256=8405cf1354d841da5633c0f364d1987afa9c30daa7a198cf3e59ad1241ac1404
+- 0005-TEST-add-6pos-8neg-joint-suite-for-B34-FIX-V2-H1-H3-.patch | 8077 bytes | SHA256=3caf1c91d042ae84af3c7a3d13bcabb818fc9e64dd1a3313ec1ea78ff973a0dc
+
+4. HONEST LIMITATIONS / WAIT_INPUT
+- Hardware GPU / WebGL2 visual rendering & real desktop/mobile browser acceptance: WAIT_INPUT
+  (Sandbox VM lacks hardware GPU. Node v18.20.4 cannot run unrelated Node 22+ registerHooks tests.)
+- App-level wiring (app.mjs/index.html/CITY_FS) for these 4 geometry modules remains tracked separately;
+  earlier P0-WIRE batch for UI-01~04 & H7/H8 was already sent to xingceshenglun@dotmail.com.
