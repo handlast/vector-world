@@ -100,6 +100,26 @@ vec3 shadeUrban(S s,vec3 Ng,vec3 N,vec3 wp){
  vec3 lf=urbanLightField(wp,N);
  vec3 loc=localLights(wp,N,V,s.rough,s.spec);
  vec3 diff=uSunCol*sunT*mix(.66,1.,aov)+(hemi+canyonFill)*aov+lf;
+ // Art-directed irradiance on the existing city light contract. Only diffuse
+ // sunlight uses a soft geometric-normal band: the original bump, specular,
+ // reflection, local lamps and emissive paths remain untouched.
+ if(uFa.w>.5){
+  float width=min(.19,max(.065,.65*fwidth(ndg)));
+  float lo=smoothstep(.22-width,.22+width,ndg);
+  float hi=smoothstep(.68-width,.68+width,ndg);
+  float bands=mix(mix(0.,.54,lo),1.,hi);
+  float diffuseSun=mix(sunT,bands*sh*uFa.w,.66);
+  // Preserve fractional occluder visibility and the old direction-off
+  // diagnostic; never introduce an unoccluded contribution through shadows.
+  float moon=smoothstep(.52,1.,uNight);
+  vec3 sunTint=mix(vec3(1.06,1.01,.93),vec3(.83,.88,.95),moon);
+  vec3 ambientTint=mix(vec3(.96,.97,1.03),vec3(.78,.90,1.03),1.-clamp(ndg*sh,0.,1.));
+  vec3 indirect=hemi*ambientTint*mix(.91,.82,moon);
+  // Modest warm ground bounce, attenuated after sunset; cool sky fill
+  // remains tied to the existing hemisphere palette and occupancy AO.
+  indirect+=uGndCol*uAmbI*vec3(.14,.055,.012)*(1.-abs(Ng.y))*(1.-moon*.9);
+  diff=uSunCol*sunTint*diffuseSun*mix(.58,1.,aov)+(indirect+canyonFill)*aov+lf;
+ }
  vec3 col=s.alb*diff*s.ao*(1.-s.metal*.82)+s.alb*loc*(1.-s.metal*.65);
  vec3 H=normalize(uSunDir+V);
  float nh=max(dot(N,H),0.);
