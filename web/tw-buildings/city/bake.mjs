@@ -4,6 +4,7 @@
 import * as THREE from 'three';
 import {bakeWallLogSegment} from './wall_log_geometry.mjs';
 import { bakeRawLog } from './raw_log.mjs';
+import {clipConvexFaces} from './convex_plane_clip.mjs';
 import { unit } from '../finish/rng.mjs';
 import { CITY_ROLE_SEM, CITY_SEM, urbanAlbedoFor, buildingKey } from './palette.mjs';
 import {
@@ -45,7 +46,7 @@ function faceBasis(n, sem, pts) {
 
 // Bake an array of real 3D vector parts (e.g., one spatial city block or the streetscape) into ONE indexed
 // THREE.BufferGeometry with two LOD index tiers ('macro' and 'detail').
-export function bakeSector(parts, { keyColors = null, owner = 'sector', legacyManualUv = false, smoothWallLogs = true } = {}) {
+export function bakeSector(parts, { keyColors = null, owner = 'sector', legacyManualUv = false, smoothWallLogs = true, craftPlanes = null } = {}) {
   const key = keyColors ? buildingKey(keyColors) : [1, 1, 1];
   const pos = [], nor = [], col = [], uv = [], sem = [];
   const logFaces=parts.some(p=>p.meta?.wallLog)?[]:null;
@@ -148,8 +149,9 @@ export function bakeSector(parts, { keyColors = null, owner = 'sector', legacyMa
       }
     };
 
-    face([...A].reverse(), [...LA].reverse(), 'cap');
-    face(B, LB, 'cap');
+    const clipPlane=craftPlanes?.get(p.id);
+    const localFaces=clipPlane?[{points:[...LA].reverse(),kind:'cap'},{points:LB,kind:'cap'}]:null;
+    if(!clipPlane){face([...A].reverse(), [...LA].reverse(), 'cap');face(B, LB, 'cap');}
     for (let i = 0; i < n; i++) {
       const k = (i + 1) % n;
       let sideKind = 'vert';
@@ -159,8 +161,10 @@ export function bakeSector(parts, { keyColors = null, owner = 'sector', legacyMa
         const dev = Math.abs(ex * axes.v2[0] + ey * axes.v2[1]);
         sideKind = deu >= dev ? 'horiz' : 'vert';
       }
-      face([A[i], A[k], B[k], B[i]], [LA[i], LA[k], LB[k], LB[i]], sideKind);
+      if(localFaces)localFaces.push({points:[LA[i], LA[k], LB[k], LB[i]],kind:sideKind});
+      else face([A[i], A[k], B[k], B[i]], [LA[i], LA[k], LB[k], LB[i]], sideKind);
     }
+    if(localFaces)for(const f of clipConvexFaces(localFaces,clipPlane))face(f.points.map(q=>v(q,q[2])),f.points,f.kind);
     ranges.push({ id: p.id, tier, start, end: list.length, sem: s });
   }
 

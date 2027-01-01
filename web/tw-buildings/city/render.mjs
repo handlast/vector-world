@@ -32,6 +32,7 @@ export function createCityUniforms(){
     uProcTex: { value: 1.0 },
     uCreativePaint: { value: 0 },
     uCreativeCraft: { value: 0 },
+    uHandcraftB: { value: 0 },
     uShadow: { value: null }, uShU: { value: V3() }, uShV: { value: V3() }, uShMin: { value: V3() }, uShScale: { value: V3(1, 1, 1) }, uShTexel: { value: 0.15 },
     uAO: { value: null }, uAOMin: { value: V3() }, uAOInv: { value: V3(1, 1, 1) },
     uLightField: { value: null }, uLFRect: { value: V4() },

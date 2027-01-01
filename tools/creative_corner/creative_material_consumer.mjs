@@ -3,6 +3,8 @@
 import {derivePanelFamily} from './material_panel_family.mjs';
 import {deriveFramedPanelFamily,MATERIAL_CONSTRUCTION_PRESETS as P} from './framed_panel_family.mjs';
 import {applyRealBevelToCreativeBake} from './bevel_real_geometry.mjs';
+import {craftDecorativeChildren} from './handcraft_geometry.mjs';
+import {timberRoofFinish,timberRoofReserve} from './timber_roof_finish.mjs';
 import {manualTiltFrame} from './manual_tilt.mjs';
 import {validateManualPartState} from '../../research/vw_636/manualPartTransaction.mjs';
 import {deriveSolidWallWithOpenings,clipDerivedChildrenToOpenings,validateOpeningsForPart} from './wall_openings.mjs';
@@ -34,12 +36,12 @@ function configFor(part,id){
 // local XY, derive in its true rectangular basis, then map each real child
 // polygon back into source-local XY. Z/yaw/origin are unchanged. All children
 // independently validated/rebaked, never an object transform.
-export function deriveCreativeParts(part){
+export function deriveCreativeParts(part,{roofReserve=0}={}){
   const id=constructionOf(part);
   const hasOpenings=Array.isArray(part.meta?.openings)&&part.meta.openings.length>0;
   if(id==='roof'||part.meta?.roof){
     if(id!=='roof'||hasOpenings)throw Error('ROOF_RECIPE_CONFLICT');
-    return deriveRoofParts(part,{maxChildren:MAX_PARENT_CHILDREN});
+    return deriveRoofParts(part,{maxChildren:MAX_PARENT_CHILDREN-roofReserve});
   }
   if(id==='logWall')return deriveLogWall(part,{maxChildren:MAX_PARENT_CHILDREN});
   if(id==='rawLog'){
@@ -69,11 +71,14 @@ export function deriveCreativeParts(part){
  * 1=creative-only glass alpha material. Only set groups if glass present, to
  * keep old single-material meshes exact for existing solid geometry.
  */
-export function bakeCreativeParts(parts,{owner='corner',legacyManualUv=false,bevelMeters=0,keyColors=null,smoothWallLogs=true}={}){
+export function bakeCreativeParts(parts,{owner='corner',legacyManualUv=false,bevelMeters=0,keyColors=null,smoothWallLogs=true,handcraftA=false,contextParts=parts}={}){
   if(!Number.isFinite(bevelMeters)||bevelMeters<0||bevelMeters>MAX_CREATIVE_BEVEL_METERS)throw RangeError('INVALID_CREATIVE_BEVEL');
-  const children=[],counts=new Map();
-  for(const part of parts){const c=deriveCreativeParts(part);if(children.length+c.length>MAX_BOARD_CHILDREN)throw Error('CREATIVE_BOARD_CHILD_BUDGET');counts.set(part.id,c.length);children.push(...c);}
-  const baked=bakeSector(children.map(c=>c.part),{owner,legacyManualUv,keyColors,smoothWallLogs}),lookup=new Map(children.map(c=>[c.childId,c]));
+  let children=[];const counts=new Map();
+  for(const part of parts){const c=deriveCreativeParts(part,{roofReserve:handcraftA?timberRoofReserve(part,contextParts):0});if(children.length+c.length>MAX_BOARD_CHILDREN)throw Error('CREATIVE_BOARD_CHILD_BUDGET');counts.set(part.id,c.length);children.push(...c);}
+  children=craftDecorativeChildren(children,handcraftA);
+  if(handcraftA){children=timberRoofFinish(children,contextParts,MAX_BOARD_CHILDREN,MAX_PARENT_CHILDREN);counts.clear();for(const c of children)counts.set(c.sourceId,(counts.get(c.sourceId)??0)+1);}
+  const craftPlanes=handcraftA?new Map(children.filter(c=>c.craftPlane).map(c=>[c.childId,c.craftPlane])):null;
+  const baked=bakeSector(children.map(c=>c.part),{owner,legacyManualUv,keyColors,smoothWallLogs,craftPlanes}),lookup=new Map(children.map(c=>[c.childId,c]));
   const childAt=hit=>lookup.get(baked.memberAt(hit))??null;
   const memberAt=hit=>childAt(hit)?.sourceId??null;
   const hasGlass=children.some(c=>c.part.role==='glass');

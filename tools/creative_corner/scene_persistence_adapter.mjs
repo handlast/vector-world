@@ -268,7 +268,7 @@ export function exportBoardState(board, { district = undefined, selectedId = und
  * real ManualPartTransactionPort instance. On ANY failure, the original board
  * records, revision, history, and baked buffers remain completely untouched.
  */
-export function importBoardState(board, jsonText, { expectedRevision, legacyManualUv = false, bevelMeters = 0, preValidate = null, publish = null } = {}) {
+export function importBoardState(board, jsonText, { expectedRevision, legacyManualUv = false, bevelMeters = 0, smoothWallLogs = true, handcraftA = false, preValidate = null, publish = null } = {}) {
   if (!board || typeof board.replaceSnapshot !== 'function') {
     throw new Error('BOARD_MISSING_ATOMIC_REPLACE');
   }
@@ -301,7 +301,7 @@ export function importBoardState(board, jsonText, { expectedRevision, legacyManu
     preflight = bakeCreativeParts(check.records.map(r => r.part), {
       owner: board.hostScope ?? 'corner',
       legacyManualUv,
-      bevelMeters,
+      bevelMeters, smoothWallLogs, handcraftA,
     });
     const g = preflight.geometry;
     const pos = g.attributes?.position?.array;

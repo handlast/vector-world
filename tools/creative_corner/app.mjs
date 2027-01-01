@@ -122,6 +122,7 @@ let city,seed;
 const districtSelect=$('district-type');
 const creativePaint={value:1};
 const creativeCraft={value:7};
+let handcraftA=true;const handcraftB={value:1};
 const woodSwatch=createWoodSwatch();
 const logSideNormals={value:1},logSurfaceMaterial={value:1};
 let smoothLogWalls=true;
@@ -158,7 +159,7 @@ function displayDistrict(next,value,key){
   next.sync?.(board.list(),board.revision);
   // Reuse the city lighting, shadow and AO uniform values. Only the painterly
   // flag is editor-owned, so tinted city props never enter the creative branch.
-  const creativeUniforms={...next.uniforms,uCreativePaint:creativePaint,uCreativeCraft:creativeCraft};
+  const creativeUniforms={...next.uniforms,uCreativePaint:creativePaint,uCreativeCraft:creativeCraft,uHandcraftB:handcraftB};
   // Three's WebGL material cache retains the *uniform dictionary object*
   // first submitted to the program. Replacing .uniforms here leaves the
   // previous scene's shadow/AO/lighting bound after switching (A/B/A leak).
@@ -208,7 +209,7 @@ add('柜台',0,.56,2.84,.93,.52,0,'wood',board.revision);
 let initialHead=board.historyHead;
 let selected='corner/柜台', baked, revision, head, placing=false, pointer, closed=false;
 let creativeBevel=0;
-function bakeCreativeParts(parts,options){return bakeParts(parts,{...options,bevelMeters:creativeBevel,smoothWallLogs:smoothLogWalls});}
+function bakeCreativeParts(parts,options){return bakeParts(parts,{...options,bevelMeters:creativeBevel,smoothWallLogs:smoothLogWalls,handcraftA,contextParts:[...board.list().map(r=>r.part),...parts]});}
 let legacyManualUv=false, lastGlassStats={paneCount:0,triangleCount:0,intersections:{supported:true,status:'SUPPORTED_NON_INTERSECTING',intersectingPairs:[]}};
 const manual = new T.Mesh(new T.BufferGeometry(),null); // bound by loadDistrict before first draw
 // One shared Fresnel glass ShaderMaterial across ALL independent glass panes (0 per-pane full Material objects).
@@ -1406,7 +1407,7 @@ on($('empty-work'),'click',()=>{
  if(!window.confirm('清空当前试玩场地？此操作重置撤销历史，请先保存需要保留的作品。'))return;
  finishAppearance();cancel();
  const prior=baked;
- const result=importBoardState(board,'{"schemaVersion":2,"records":[]}',{expectedRevision:board.revision,legacyManualUv,bevelMeters:creativeBevel,
+ const result=importBoardState(board,'{"schemaVersion":2,"records":[]}',{expectedRevision:board.revision,legacyManualUv,bevelMeters:creativeBevel,smoothWallLogs:smoothLogWalls,handcraftA,
    publish(next){selected=null;initialHead=board.historyHead;attachSnapshot(next);}});
  if(result.ok){prior.geometry.dispose();$('menu').open=false;tell('场地已清空 · 可开始拖绘小屋');}
  else tell('未清空场地 · '+result.errors.join('，'),true);
@@ -1446,7 +1447,7 @@ on(fileInput,'change',async()=>{
   const previous={city,baked,selected,initialHead};
   let staged=null,published=false,declined=false;
   const result=importBoardState(board,text,{
-    expectedRevision:expected,legacyManualUv,bevelMeters:creativeBevel,
+    expectedRevision:expected,legacyManualUv,bevelMeters:creativeBevel,smoothWallLogs:smoothLogWalls,handcraftA,
     preValidate(snapshot,district){
       // Legacy packets with no scene type were exported by the city-only
       // editor, so restore city; explicit woodland is persisted independently.
@@ -1507,7 +1508,7 @@ export function setCreativeBevelDiagnostic(meters){
   if(closed||placing||resizing||selectedGesture||move.preview||stroke.read().active)
     throw Error('CREATIVE_BEVEL_EDIT_ACTIVE');
   if(meters===creativeBevel)return false;
-  const next=bakeParts(board.list().map(record=>record.part),{legacyManualUv,bevelMeters:meters,smoothWallLogs:smoothLogWalls});
+  const next=bakeParts(board.list().map(record=>record.part),{legacyManualUv,bevelMeters:meters,smoothWallLogs:smoothLogWalls,handcraftA});
   creativeBevel=meters;
   refresh(null,next);
   return true;
@@ -1516,6 +1517,18 @@ export function setCreativeCraftDiagnostic(mask){
   if(!Number.isInteger(mask)||mask<0||mask>7)throw RangeError('INVALID_CREATIVE_CRAFT');
   creativeCraft.value=mask;
   draw();
+}
+// Compare the new geometry and material layers, preserving the currently
+// shipped painterly baseline, camera, source records and single history.
+export function setHandcraftDiagnostic(mode){
+ if(!Number.isInteger(mode)||mode<0||mode>3)throw RangeError('INVALID_HANDCRAFT_MODE');
+ if(closed||placing||resizing||selectedGesture||move.preview||stroke.read().active||rotationOpen)
+   throw Error('HANDCRAFT_EDIT_ACTIVE');
+ const nextA=!!(mode&1),nextB=Number(!!(mode&2));
+ const next=nextA===handcraftA?null:bakeParts(board.list().map(r=>r.part),{legacyManualUv,bevelMeters:creativeBevel,smoothWallLogs:smoothLogWalls,handcraftA:nextA});
+ handcraftA=nextA;handcraftB.value=nextB;
+ if(next)refresh(null,next);else draw();
+ return mode;
 }
 export function setCreativePaintDiagnostic(enabled){
   if(typeof enabled!=='boolean')throw TypeError('INVALID_CREATIVE_PAINT');
@@ -2190,7 +2203,7 @@ export function setLogSurfaceDiagnostic({smooth=smoothLogWalls,material=!!logSur
   if(closed||placing||resizing||selectedGesture||move.preview||stroke.read().active||rotationOpen)
     throw Error('LOG_SURFACE_EDIT_ACTIVE');
   const next=smooth===smoothLogWalls?null:bakeParts(board.list().map(r=>r.part),{
-    legacyManualUv,bevelMeters:creativeBevel,smoothWallLogs:smooth});
+    legacyManualUv,bevelMeters:creativeBevel,smoothWallLogs:smooth,handcraftA});
   smoothLogWalls=smooth;
   logSideNormals.value=Number(smooth);
   logSurfaceMaterial.value=Number(material);
@@ -2271,7 +2284,7 @@ refresh();
 // Start with the editable cottage and the real daylight/shadow receiver, not a screenshot.
 const starterPrior=baked;
 const starter=importBoardState(board,JSON.stringify(woodlandSample),{
-  expectedRevision:board.revision,legacyManualUv,bevelMeters:creativeBevel,
+  expectedRevision:board.revision,legacyManualUv,bevelMeters:creativeBevel,smoothWallLogs:smoothLogWalls,handcraftA,
   publish(next,district,selection){
     selected=null;initialHead=board.historyHead;attachSnapshot(next);
   }

@@ -12,6 +12,7 @@ uniform vec4 uFb; // x shadow, y ao, z lights, w interior
 uniform vec4 uFc; // x street, y props, z sky/fog, w 0 original, 1 soft cel, 2 crisp cel
 uniform vec4 uAblate; // x h-suppress scale (0=off), y albedo-flatten scale, z macro-band enable, w soft-spec enable
 uniform float uCreativeCraft; // bits: wood, masonry, mineral finishes
+uniform float uHandcraftB; // comparison only; zero for legacy and baseline
 uniform float uCreativePaint; // creative editor pigment and brush layer
 uniform float uProcTex; // 1.0 procedural texture on, 0.0 off (developer ablation)
 uniform sampler2D uShadow; uniform vec3 uShU,uShV,uShMin,uShScale; uniform float uShTexel;
@@ -942,6 +943,51 @@ void main(){
  if(uLogSurfaceMaterial>.5&&vLogSurface>.5&&isCreative&&sem==13.&&uFa.x>.5&&uProcTex>.5)
   logSurfaceFinish(s,uv,seed,foot,length(uCam-wp),cFinish);
 #endif
+ // B: Material-specific craft finish, in local metres. For natural wood
+ // retain bark and end grain; only verified machined material gets tool marks.
+ // Sparse, broad pigment changes rather than uniform scratches or black seams.
+ if(paint&&uHandcraftB>.5){
+  float fade=1.-smoothstep(9.,31.,distanceM);
+  if(sem==13.){
+   float bend=vn(vec2(uv.x*.8+seed*19.,uv.y*1.5+seed*5.));
+   float broad=vn(vec2(uv.x*1.25+seed*8.,uv.y*4.8+bend*1.1));
+   float ribbon=smoothstep(.42,.77,broad)-.30;
+   float speck=smoothstep(.64,.88,vn(vec2(uv.x*3.4,uv.y*11.6)+seed*43.));
+   float naturalMark=(ribbon*.32-speck*.14)*fade;
+   // Fresh end-grain: painterly ring contrast and rare fine radial checks.
+   // Never draw a check across the entire end or cut actual supporting geometry.
+   if(cEndGrain){
+    vec2 local=uv-vec2(.11,0.);
+    float rr=length(local*vec2(1.,.90));
+    float ripple=vn(local*13.3+seed*7.);
+    float growth=.5+.5*sin(rr*88.+ripple*.95+seed*6.283);
+    float cut=0.;
+    float angle=h11(seed*119.7+3.1)*6.283;
+    vec2 dir=vec2(cos(angle),sin(angle));
+    float along=dot(local,dir),across=abs(dot(local,vec2(-dir.y,dir.x)));
+    float thin=1.-smoothstep(.0007,.0035+fp,across);
+    cut=step(.78,h11(seed*71.3+17.))*thin*smoothstep(.035,.055,along)*(1.-smoothstep(.085,.105,along));
+    naturalMark=((growth-.5)*.15+(ripple-.5)*.10-cut*.20)*fade;
+   }
+   bool worked=cFinish>.5&&(cSolidPat||cSubpart);
+#ifdef CREATIVE_LOG_SURFACE
+   worked=worked&&vLogSurface<.5;
+#endif
+   if(worked&&!cEndGrain){
+    vec2 q=vec2(uv.x*6.2,uv.y*2.3)+seed*41.;
+    float rake=smoothstep(.64,.83,vn(q))*smoothstep(.56,.82,vn(q*.48+13.));
+    naturalMark-=rake*.12*fade;
+    s.h-=rake*.00065*fade;
+   }
+   s.alb*=vec3(1.+naturalMark,1.+naturalMark*.84,1.+naturalMark*.63);
+  }else if(sem==1.&&cSubpart){
+   float fired=vn(uv*4.7+vec2(seed*41.2,seed*13.3));
+   float wash=vn(uv*2.4+vec2(seed*37.,seed*5.9))-.5;
+   float d=(wash*.30+smoothstep(.64,.89,fired)*.15-.035)*fade;
+   s.alb*=vec3(1.+d*.86,1.+d,1.+d*1.12);
+   if(cFinish<.5)s.rough=clamp(s.rough+(fired-.5)*.07*fade,.65,.94);
+  }
+ }
  if(uFc.w>.5){
   // A2/A3 calibrated channel separation: keep creative material microstructure &
   // color variation readable instead of flattening toward uniform plastic blocks.
