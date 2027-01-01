@@ -1,0 +1,501 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<script>
+if (location.protocol === 'http:' || location.protocol === 'https:') {
+  let hub;
+  function connectHub() {
+    if (!hub || hub.readyState >= WebSocket.CLOSING) {
+      hub = new WebSocket((location.protocol === 'https:' ? 'wss:' : 'ws:')+'//'+location.host+'/ws/hub');
+    }
+  }
+  connectHub();
+  window.addEventListener('pageshow', connectHub);
+  window.addEventListener('pagehide', () => { if (hub) hub.close(1000, 'nav'); });
+}
+</script>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>林间工坊 · 向量世界</title>
+<link rel="icon" href="data:,">
+<style>
+*{box-sizing:border-box}
+:root{font:14px/1.4 system-ui,"Noto Sans CJK SC",sans-serif;color:#3d4140;--paper:#fffbef;--ink:#525146;--stroke:#ded8c6;--accent:#687c58}
+body{margin:0;background:#c3dbe2;overflow:hidden}
+canvas{width:100%;height:100dvh;display:block;touch-action:none;outline:none}
+button,input,select{font:inherit;color:var(--ink);background:#fffdf5;border:1px solid var(--stroke);border-radius:12px;padding:8px 12px;min-width:0}
+button,select{touch-action:manipulation;cursor:pointer;font-weight:600}button:hover:enabled,select:hover{background:#eee9d7}button:disabled{opacity:.35;cursor:default}
+:focus-visible{outline:3px solid #d29945;outline-offset:2px}
+svg{width:23px;height:23px;stroke:currentColor;stroke-width:1.7;fill:none;stroke-linecap:round;stroke-linejoin:round}
+#title,#tools,#menu,#advanced,footer,#selection,#handles,#touch-actions,#rotation-panel{position:fixed;z-index:2}
+#title{left:20px;top:18px;color:#354743;text-shadow:0 1px 3px #fff8;font-weight:650;letter-spacing:.12em;font-size:15px;pointer-events:none}
+#title small{display:block;font-size:10px;letter-spacing:.24em;opacity:.7;margin-top:3px}
+#tools{left:50%;bottom:23px;transform:translateX(-50%);display:flex;align-items:center;gap:5px;padding:7px;background:var(--paper);border:1px solid #d9d1ba;border-radius:17px;box-shadow:0 8px 22px #423a342b}
+#tools .tool{display:grid;place-items:center;min-width:45px;height:45px;padding:5px;border:1px solid transparent;border-radius:11px;background:none}
+#tools .tool[aria-pressed=true]{background:#dce3cf;border-color:#b7c2a2;color:#42573a}
+#tools .tool:hover:enabled{background:#eee9d7}
+#tools .tool svg{width:25px;height:25px}#tools .tool[hidden]{display:none}#tools .label-tool{gap:0;grid-template-rows:24px 12px;min-width:45px}#tools .label-tool small{font-size:9px;white-space:nowrap;line-height:1}
+.sep{width:1px;height:29px;background:var(--stroke);margin:0 3px}
+#finish{display:flex;gap:6px;align-items:center}
+#finish button{font-size:0;width:29px;height:29px;padding:3px;border:2px solid transparent;border-radius:50%;background:none}
+#finish i{display:block;width:100%;height:100%;border-radius:50%;box-shadow:inset 0 0 0 1px #0002,0 1px 2px #0001}
+#finish button[aria-pressed=true]{border-color:#687c58}
+#menu[open],#advanced[open]{z-index:4;max-height:calc(100dvh - 28px);overflow:auto}
+#advanced[open]{max-height:calc(100dvh - 88px)}
+#menu{top:16px;right:18px}#menu summary,#advanced summary{list-style:none;cursor:pointer;font-weight:650;background:var(--paper);box-shadow:0 3px 14px #3332;border:1px solid var(--stroke);border-radius:13px;padding:10px 14px}
+summary::-webkit-details-marker{display:none}
+#menu .surface,#advanced .surface{margin-top:8px;background:var(--paper);padding:12px;border:1px solid var(--stroke);border-radius:14px;box-shadow:0 8px 24px #3332;display:grid;gap:9px}
+#menu .lighting{display:flex;gap:8px;align-items:center}#lighting,#render-quality{flex:1;min-width:0}
+#files button{flex:1}#save-work{background:#537340;color:white}#file-note{max-width:250px;font-size:12px;line-height:1.45;color:#465638}#menu input{width:86px}#menu form{display:flex;gap:5px;align-items:center}
+#advanced{left:16px;top:77px;font-size:12px}
+#advanced form{display:flex;align-items:center;gap:5px;margin-top:6px}
+#advanced label{width:38px}#advanced input{width:82px}#advanced form button{padding:7px}
+#parts{max-width:214px}
+#info{font-size:11px;color:#777;margin:0}
+#selection{left:50%;bottom:88px;transform:translateX(-50%);background:#fffbedb8;color:#555548;padding:4px 11px;border-radius:999px;font-size:12px;pointer-events:none;white-space:nowrap}
+footer{left:50%;bottom:121px;transform:translateX(-50%);color:#414e37;background:#f3f5e5dd;z-index:3;font-size:12px;padding:7px 13px;border-radius:10px;max-width:85vw;text-align:center;pointer-events:none;box-shadow:0 2px 10px #3331}
+footer[data-level=error]{background:#ffdfce;color:#793e2f}footer:empty{display:none}
+#handles{inset:0;pointer-events:none;z-index:1}
+.handle{position:absolute;transform:translate(-50%,-50%);pointer-events:auto;background:#fff6df;border:1px solid #b5a581;color:#655b41;width:37px;height:37px;padding:6px;display:grid;place-items:center;border-radius:50%;box-shadow:0 2px 9px #21291b42;touch-action:none}
+.handle:hover,.handle[data-active=true]{background:#f7d992;color:#784c27;outline:2px solid #fff9;z-index:2}
+.handle[hidden]{display:none}
+.handle svg{width:20px;height:20px}
+#measure{position:absolute;transform:translate(-50%,-100%);background:#554c35ed;color:#fff9e5;padding:5px 10px;border-radius:8px;font-variant-numeric:tabular-nums;font-size:12px;white-space:nowrap;pointer-events:none}
+#touch-actions{left:50%;bottom:164px;transform:translateX(-50%);display:flex;gap:9px;background:#fffbed;padding:6px;border-radius:15px;box-shadow:0 4px 18px #3335}#touch-actions[hidden]{display:none}#confirm-placement{color:#fff;background:#537340;border-color:#435e34;min-width:94px}#confirm-placement:disabled{opacity:.4}#touch-actions button{min-height:41px}
+@media(max-width:560px){#title{left:10px;top:12px;font-size:12px}#title small{display:none}#menu{top:9px;right:9px}#menu summary,#advanced summary{padding:7px 10px}#advanced{left:8px;top:43px}#tools{padding:4px;bottom:13px;gap:2px}.sep{margin:0 1px}#tools .tool{min-width:37px;height:37px}#finish{gap:1px}#finish button{width:25px;height:25px}#selection{bottom:67px}footer{bottom:97px;width:max-content;max-width:95vw}.handle{width:33px;height:33px}}
+
+/* Named construction blueprints: compact, two-row dock with readable touch targets. */
+#tools{display:grid;gap:4px;padding:6px 9px;max-width:calc(100vw - 12px);bottom:13px}
+.tool-row{display:flex;gap:4px;align-items:center;justify-content:center}
+#catalog,#wood-tools{display:flex;gap:3px;align-items:center}
+#tools .tool{display:flex;flex-direction:column;justify-content:center;gap:1px;min-width:47px;height:51px;padding:3px;font-size:11px;white-space:nowrap}
+#tools .tool svg{width:23px;height:23px}
+#finish{gap:4px;flex-wrap:nowrap}
+#finish button{display:flex;align-items:center;gap:4px;font-size:11px;width:auto;height:34px;min-width:42px;padding:3px 6px;border-radius:9px;white-space:nowrap}
+#finish i{width:16px;height:16px;flex:none}
+.row-label{font-size:11px;color:#625e50;white-space:nowrap}
+#selection{bottom:119px}footer{bottom:151px}#touch-actions{bottom:194px}
+#material-note{font-size:10px;color:#5d5d52;text-align:center}
+#material-note[hidden]{display:none}
+body:has(#material-note:not([hidden])) #selection{bottom:137px}body:has(#material-note:not([hidden])) footer{bottom:169px}body:has(#material-note:not([hidden])) #touch-actions{bottom:213px}
+@media(max-width:560px){#tools{padding:4px;gap:3px} .tool-row{gap:1px}#catalog,#wood-tools{gap:1px}
+#tools .tool{min-width:42px;height:47px;font-size:10px;padding:2px}
+#tools .tool svg{width:21px;height:21px}#finish{gap:2px}#finish button{padding:2px 4px;min-width:39px;height:34px}#finish i{width:13px;height:13px}
+#selection{bottom:113px}footer{bottom:144px}#touch-actions{bottom:186px} }
+@media(max-width:340px){#tools .tool{min-width:39px;font-size:10px} #finish button{min-width:36px;padding:2px} }
+#rotation-panel{left:50%;bottom:223px;transform:translateX(-50%);display:grid;grid-template-columns:auto minmax(105px,180px) auto;gap:6px;align-items:center;background:#fffbed;padding:10px;border-radius:15px;border:1px solid var(--stroke);box-shadow:0 4px 18px #3335;width:max-content;max-width:96vw}#rotation-panel[hidden]{display:none}#rotation-panel .rotation-header,#rotation-panel .rotation-actions{grid-column:1/-1;display:flex;align-items:center;justify-content:space-between;gap:8px}#rotation-panel input{width:100%;padding:0;accent-color:#687c58}#rotation-panel button{padding:6px 9px;min-height:34px}#rotation-apply{background:#537340;color:white;border-color:#435e34}
+#rotation-panel{bottom:257px}body:has(#material-note:not([hidden])) #rotation-panel{bottom:278px}
+#tools .label-tool{min-width:43px;height:34px;flex-direction:row;gap:3px;border:1px solid #d9d1ba;padding:3px 5px}#tools .label-tool svg{width:17px;height:17px}#tools .label-tool small{font-size:10px}
+#tools .tool[hidden]{display:none}
+#tools .utility-row{border-top:1px solid #e7dfc9;padding-top:3px;gap:5px}
+#selection{bottom:163px}footer{bottom:194px}#touch-actions{bottom:236px}#rotation-panel{bottom:294px}
+body:has(#material-note:not([hidden])) #selection{bottom:181px}body:has(#material-note:not([hidden])) footer{bottom:212px}body:has(#material-note:not([hidden])) #touch-actions{bottom:254px}body:has(#material-note:not([hidden])) #rotation-panel{bottom:312px}
+@media(max-width:560px){#selection{bottom:150px}footer{bottom:181px}#touch-actions{bottom:223px}#rotation-panel{bottom:280px}body:has(#material-note:not([hidden])) #selection{bottom:168px}body:has(#material-note:not([hidden])) footer{bottom:199px}body:has(#material-note:not([hidden])) #touch-actions{bottom:241px}body:has(#material-note:not([hidden])) #rotation-panel{bottom:298px}}
+@media(max-width:560px){#rotation-panel{top:96px;bottom:auto}body:has(#material-note:not([hidden])) #rotation-panel{top:96px;bottom:auto}}
+#ghost-tools{position:absolute;transform:translate(-50%,-50%);display:grid;grid-template-columns:auto auto;gap:4px;align-items:center;pointer-events:none;background:#fffbedeb;border:1px solid #b4a477;border-radius:13px;padding:4px;box-shadow:0 4px 15px #261b1650}
+#ghost-tools[hidden],#ghost-tools [hidden]{display:none}
+#ghost-tools button{pointer-events:auto;min-height:39px;padding:5px 8px;border-radius:9px;white-space:nowrap;font-size:12px}
+#preview-rotate{display:flex;align-items:center;gap:4px;touch-action:none;cursor:ew-resize;background:#f7df92;border-color:#a78231;color:#624317;min-width:102px}#preview-rotate span{font-size:11px}#preview-tilt{display:flex;align-items:center;gap:4px;touch-action:none;cursor:ns-resize;background:#e9e2f6;border-color:#9a84c0;color:#60467d;min-width:90px}#preview-tilt[data-active=true]{background:#d7c6ef;outline:2px solid #fff9}#preview-tilt svg{width:22px;height:22px}#preview-tilt output{font-variant-numeric:tabular-nums;min-width:30px}#preview-tilt span{font-size:11px}#tilt-limit-note{font-size:11px;color:#74654b;grid-column:1/-1}#tilt-limit-note[hidden]{display:none}
+#preview-rotate[data-active=true]{background:#e5b867;outline:2px solid #fff8}
+#preview-rotate svg{width:23px;height:23px}#preview-rotate output{font-variant-numeric:tabular-nums;min-width:31px}
+#preview-suggestion{grid-column:1/-1;background:#e6f1ec;border-color:#91b6a1;color:#315f4c}
+#suggest-reason{grid-column:1/-1;max-width:190px;font-size:10px;color:#456556;overflow-wrap:anywhere;pointer-events:none;padding:1px 4px}
+#preview-size-controls{grid-column:1/-1;display:grid;grid-template-columns:repeat(3,minmax(51px,1fr));gap:3px}
+#ghost-tools .preview-size{display:grid;gap:0;padding:3px 5px;min-height:38px;touch-action:none;background:#fff7dc;border-color:#beaa70;color:#5d4e29;cursor:ew-resize;text-align:center}
+#ghost-tools .preview-size[data-axis=y]{cursor:ns-resize}
+#ghost-tools .preview-size[data-active=true]{background:#f0d181;outline:2px solid #fff9}
+.preview-size strong{font-size:10px;line-height:1.1}.preview-size output{font-size:11px;line-height:1.2;font-variant-numeric:tabular-nums}
+#preview-size-reset{grid-column:1/-1;min-height:32px!important}
+#preview-size-panel{position:fixed;z-index:3;left:50%;bottom:294px;transform:translateX(-50%);display:grid;gap:7px;min-width:252px;max-width:95vw;padding:12px;background:#fffbed;border:1px solid var(--stroke);border-radius:15px;box-shadow:0 4px 18px #3335}
+#preview-size-panel[hidden]{display:none}#preview-size-panel label{display:flex;align-items:center;justify-content:space-between;gap:8px}
+#preview-size-panel input{width:100px;min-height:34px;padding:4px 8px;text-align:right;font-variant-numeric:tabular-nums}
+#preview-size-panel .rotation-actions{display:flex;justify-content:space-between;gap:8px}#preview-size-apply{background:#537340;color:white;border-color:#435e34}
+@media(max-width:560px){#preview-size-panel{top:96px;bottom:auto}}
+/* Selected controls stay distinct even when a thin part's true projection
+   coincides. Lines preserve the real projected local-axis anchor. */
+#selected-leaders{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;overflow:hidden;stroke-width:1.7;stroke-dasharray:4 3}
+#selected-leaders circle{stroke-dasharray:none;fill:#fff8}
+#leader-x{stroke:#cf9340}#leader-y{stroke:#6a9a68}#leader-z{stroke:#6795b1}#leader-rotation{stroke:#8c74af}
+.handle{width:47px;height:44px;border-radius:11px;grid-template-rows:20px 12px;gap:1px;padding:4px;background:#fff8e8}
+.handle small{font-size:10px;line-height:1;white-space:nowrap}
+#handle-x{border-color:#cf9340}#handle-y{border-color:#6a9a68}#handle-z{border-color:#6795b1}
+#selected-rotation-tools{position:absolute;transform:translate(-50%,-50%);display:flex;align-items:center;gap:5px;padding:5px;pointer-events:none;background:#fffbedee;border:1px solid #c3b296;border-radius:13px;box-shadow:0 4px 15px #3327}
+#selected-rotation-tools[hidden]{display:none}
+#selected-rotation-tools button{display:flex;align-items:center;gap:4px;padding:5px 8px;min-height:42px;border-radius:9px;pointer-events:auto;touch-action:none;font-size:11px;white-space:nowrap}
+#selected-move{cursor:pointer;background:#e1ecd9;border-color:#789968;color:#35522d}
+#selected-remove,#remove-selected{color:#8a3529;border-color:#d4998f;background:#fff0ed}
+#selected-rotate{cursor:ew-resize;background:#f7df92;border-color:#a78231;color:#624317}
+#selected-tilt{cursor:ns-resize;background:#e9e2f6;border-color:#9a84c0;color:#60467d}
+#selected-rotation-tools button[data-active=true]{outline:2px solid #fff9}
+#selected-rotation-tools svg{width:19px;height:19px}
+#selected-rotation-tools output{min-width:22px;font-variant-numeric:tabular-nums}
+@media(max-width:380px){#selected-rotation-tools button{gap:3px;padding:4px 6px;font-size:10px}}
+#construction-select{height:33px;padding:3px 5px;max-width:112px;font-size:11px;background:#fffdf5}.construction-label{font-size:10px;white-space:nowrap;color:#625e50}
+@media(max-width:560px){#tools .utility-row{gap:3px;flex-wrap:nowrap}#construction-select{max-width:94px;padding:2px;font-size:10px}.construction-label{display:none}#tools .label-tool{min-width:35px;padding:2px 3px}}
+#tools #move-selected[aria-pressed=true]{color:white;background:#537340;border-color:#435e34}
+#path-size:not([hidden]){display:flex;gap:6px;align-items:center;font-size:11px}
+#path-size input{padding:4px 5px;width:52px;height:32px;border-radius:8px}
+#draw-path[aria-pressed=true]{background:#537340;color:white}
+@media(max-width:560px){#tools .row-label{display:none}#tools #draw-path{min-width:34px}}
+/* UI-01~04: >=44px touch targets and non-overlapping responsive dock (Desktop / 430x900 / 360x740). */
+#tools .tool,#tools .label-tool,#tools #draw-path,#finish button,#selected-rotation-tools button,#ghost-tools button,#ghost-tools .preview-size,#rotation-panel button,#touch-actions button,#menu summary,#advanced summary,.handle{min-width:44px;min-height:44px}
+#tools .tool,#tools .label-tool,#tools #draw-path,#finish button{height:auto}
+#preview-size-reset{min-height:44px!important;min-width:44px}
+#construction-select,#path-size input{min-height:44px}
+#menu summary,#advanced summary{display:inline-flex;align-items:center;justify-content:center}
+#tools{max-width:calc(100vw - 12px)}
+.tool-row{flex-wrap:wrap}
+#catalog,#wood-tools,#finish{overflow-x:auto;max-width:100%;scrollbar-width:none}
+#selected-rotation-tools{max-width:calc(100vw - 12px);flex-wrap:wrap;justify-content:center}
+@media(max-width:560px){
+  #tools{width:calc(100vw - 12px);padding:6px;gap:4px}
+  .tool-row{gap:4px;justify-content:center;flex-wrap:wrap}
+  #tools .utility-row{gap:4px;flex-wrap:wrap}
+  #tools .tool,#tools .label-tool,#tools #draw-path{min-width:44px;min-height:44px;padding:3px 4px}
+  #finish{gap:4px}
+  #finish button{min-width:44px;min-height:44px;padding:3px 6px}
+  .handle{min-width:44px;min-height:44px;width:47px;height:44px}
+  #construction-select{min-height:44px;max-width:108px}
+  #tools .sep{display:none}
+  #finish button{padding:3px;gap:3px;font-size:10px}
+  #tools .tool-row:first-child{gap:3px}
+  #catalog,#wood-tools{gap:3px}
+  #selected-rotation-tools button{padding:4px 6px;gap:3px}
+  #selected-rotation-tools :is(#selected-rotate,#selected-tilt) svg{display:none}
+  #advanced{top:55px}
+  body:has(details[open]) :is(#handles,#rotation-panel,#preview-size-panel,#touch-actions,footer,#selection){visibility:hidden}
+  body:has(#menu[open]) #advanced{visibility:hidden}
+}
+#selected-rotation-tools,#ghost-tools{width:max-content}
+#selected-rotation-tools output{min-width:4.1em;text-align:center}
+#menu summary{display:flex;width:max-content;margin-left:auto}
+#menu,#advanced{max-width:calc(100vw - 20px)}
+#menu .surface{width:290px;max-width:100%}
+#advanced label{width:auto}
+#advanced form label{min-width:38px}
+#menu :is(input,button,select),#advanced :is(input,button,select),#rotation-angle,#preview-size-panel :is(input,button){min-height:44px;min-width:44px}
+#menu[open],#advanced[open]{max-height:calc(100dvh - var(--dock,180px) - 94px)}
+#selection,body:has(#material-note:not([hidden])) #selection{bottom:calc(var(--dock,180px) + 5px);max-width:96vw;overflow:hidden;text-overflow:ellipsis}
+footer,body:has(#material-note:not([hidden])) footer{bottom:calc(var(--dock,180px) + 34px)}
+#touch-actions,body:has(#material-note:not([hidden])) #touch-actions{bottom:calc(var(--dock,180px) + 88px)}
+@media(min-width:561px){
+  #rotation-panel,#preview-size-panel,body:has(#material-note:not([hidden])) #rotation-panel{bottom:calc(var(--dock,180px) + 150px)}
+}
+@media(max-width:380px){
+  #selected-rotation-tools button{font-size:10px;padding:4px}
+  #tools .label-tool svg{width:14px}
+  #tools .utility-row{gap:3px}
+}
+
+#fps-ui{position:fixed;z-index:2;top:77px;left:103px;display:grid;justify-items:start;gap:5px;max-width:265px}
+#fps-ui button{min-width:44px;min-height:44px;padding:6px 10px}
+#fps-tools{display:grid;gap:5px;justify-items:start}
+#fps-ui [hidden]{display:none}
+#fps-hint{font-size:11px;background:var(--paper);border-radius:8px;padding:3px 7px;pointer-events:none}
+#fps-walk{display:none}
+body[data-view=first-look] canvas{cursor:grab!important}
+body:has(details[open]) #fps-ui{visibility:hidden}
+@media(pointer:coarse){
+  #fps-lock{display:none}
+  #fps-walk{display:grid;grid-template-columns:repeat(3,44px);gap:3px;touch-action:none}
+  #fps-walk button:first-child{grid-column:2}
+  #fps-walk button:nth-child(2){grid-column:1}
+  #fps-walk button{touch-action:none}
+  #fps-hint{display:none}
+}
+@media(max-width:560px){
+  #fps-ui{top:55px;left:auto;right:9px;justify-items:end;max-width:174px}
+  #fps-tools{justify-items:end}
+}
+
+#cp-options,#cp-draft{position:fixed;z-index:2;left:16px;top:126px;display:flex;gap:4px;flex-wrap:wrap;max-width:calc(100vw - 28px)}
+#cp-draft{top:176px}
+@media(max-width:560px){#cp-options,#cp-draft{left:8px;top:106px}#cp-draft{top:156px;max-width:185px}}
+body:has(details[open]) :is(#cp-options,#cp-draft,#cp-handles){visibility:hidden}
+#cp-options[hidden],#cp-draft[hidden],#cp-options button[hidden],#cp-draft button[hidden],#cp-handles button[hidden]{display:none}
+#cp-options button,#cp-draft button{min-width:44px;min-height:44px;padding:4px 8px}
+#cp-toggle[aria-pressed=true],#cp-adjust[aria-pressed=true],#cp-commit{background:#537340;color:white}
+#cp-handles{position:fixed;z-index:1;inset:0;pointer-events:none}
+#cp-handles button{position:absolute;transform:translate(-50%,-50%);border:1px solid #956329;
+  border-radius:50%;padding:0;width:44px;height:44px;min-height:44px;touch-action:none;
+  color:#513510;background:#ffeab5cc;font-weight:bold}
+#cp-handles button[data-editable=true]{pointer-events:auto;cursor:move;background:#ffe2a1}
+
+#direct-build{position:fixed;z-index:2;left:16px;top:126px;display:flex;align-items:center;gap:7px;color:#413a29}
+#direct-build[hidden],#direct-height[hidden],#direct-measure[hidden]{display:none}
+#direct-build-hint{background:#f9f4e8;padding:6px 8px;border-radius:10px;font-size:13px;pointer-events:none}
+#direct-adjust,#direct-height{min-width:44px;min-height:44px}
+#direct-adjust[aria-pressed=true]{background:#537340;color:white}
+#direct-height{position:fixed;z-index:2;transform:translate(-50%,-50%);padding:0 8px;border-color:#99602a;background:#ffeab5;color:#543112;cursor:ns-resize;touch-action:none}
+#direct-measure{position:fixed;z-index:2;transform:translateX(-50%);padding:5px 9px;pointer-events:none;background:#f9f5e8;color:#413a29;font-size:13px;border-radius:8px;white-space:nowrap;font-variant-numeric:tabular-nums}
+#tools[data-mouse-draw=true] :is(#draw-path,.construction-label,#construction-select,#move-selected,#remove-selected){display:none}
+#tools[data-mouse-draw=true] .utility-row:not(:has(button:not([hidden],#move-selected,#remove-selected),#path-size:not([hidden]))){display:none}
+#advanced #placement-grid,#advanced #legacy-point-place{width:auto;min-width:20px;min-height:20px;vertical-align:middle}
+#advanced .placement-grid-option{width:auto;display:flex;align-items:center;gap:7px;min-height:44px}
+body:has(#direct-build:not([hidden])) #cp-draft{top:180px}
+body:has(details[open]) :is(#direct-build,#direct-height,#direct-measure){visibility:hidden}
+@media(max-width:560px){#direct-build{top:110px;left:8px}}
+/* Viewport chrome and projected editing controls. Keep visual marks separate
+   from pointer targets so touch editing does not depend on the paint size. */
+:root{--ui-ink:#313c35;--ui-paper:#fcfaefec;--ui-border:#47492f35;--ui-active:#e1e8d2;--glyph:#fffef5;--glyph-shadow:#27362f}
+.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+#title{color:#24352c;font-size:13px;font-weight:700;letter-spacing:.09em;left:15px;top:17px;text-shadow:0 1px 3px #fff}
+#title small{font-size:8px}
+#menu{top:8px;right:8px}
+#advanced{top:8px;left:auto;right:55px}
+#fps-ui{top:8px;left:auto;right:102px;justify-items:end;max-width:180px}
+#menu,#advanced{width:max-content;max-width:calc(100vw - 22px)}
+#menu summary,#advanced summary,#fps-ui>button{
+  display:grid;place-items:center;position:relative;width:44px;height:44px;min-width:44px;min-height:44px;
+  margin-left:auto;padding:0;background:transparent;border:0;box-shadow:none;color:var(--ui-ink)
+}
+#menu summary::before,#advanced summary::before,#fps-ui>button::before{
+  content:"";position:absolute;inset:6px;border-radius:11px;background:var(--ui-paper);border:1px solid var(--ui-border);pointer-events:none
+}
+#menu summary svg,#advanced summary svg,#fps-ui>button svg{position:relative;width:19px;height:19px;stroke-width:1.4;pointer-events:none}
+#fps-ui>button[aria-pressed=true]::before{background:var(--ui-active)}
+#fps-tools{justify-items:end}
+#fps-tools button{border-radius:8px;box-shadow:none;background:var(--ui-paper);border-color:var(--ui-border)}
+#advanced .surface{width:min(254px,calc(100vw - 79px))}
+#precise-placement{display:flex;gap:5px}
+#precise-placement button{min-width:44px;min-height:44px;padding:4px 8px}
+#precise-placement button[hidden]{display:none}
+#precise-placement button svg{width:17px;height:17px;vertical-align:middle}
+
+#tools{grid-template-columns:auto;max-width:calc(100vw - 10px);width:max-content;
+  padding:3px 5px;gap:0;bottom:max(8px,env(safe-area-inset-bottom));border-radius:13px;
+  border-color:var(--ui-border);background:var(--ui-paper);box-shadow:0 3px 11px #252b251f}
+#tools .sep,#tools .row-label{display:none}
+#tools .tool-row,#catalog,#wood-tools,#finish{gap:2px}
+#tools .tool,#tools .label-tool,#finish button{
+  width:44px;height:44px;min-width:44px;min-height:44px;padding:2px;gap:1px;border:0;
+  border-radius:8px;justify-content:center;flex-shrink:0;font-size:9px;color:var(--ui-ink);background:transparent
+}
+#tools .tool svg{width:19px;height:19px;stroke-width:1.4;flex:none}
+#tools .tool[aria-pressed=true],#finish button[aria-pressed=true]{background:var(--ui-active);color:#263c2b}
+#tools .tool [aria-hidden=true]{pointer-events:none}
+#tools .label-tool{flex-direction:column}
+#tools .tool[hidden]{display:none}
+#finish button{display:flex;flex-direction:column;align-items:center;font-size:9px}
+#finish i{width:13px;height:13px;box-shadow:inset 0 0 0 1px #0003}
+#tools .utility-row{border:0;padding:0}
+#tools .utility-row:not(:has(:is(button:not([hidden]),#path-size:not([hidden])))){display:none}
+#tools:not([data-mouse-draw=true]) #construction-select,#tools .construction-label{display:none}
+#tools:has(#path-size:not([hidden])) #construction-select,
+#tools[data-placement=point] #construction-select{display:block}
+#tools:not([data-placement=point]) .utility-row:not(:has(#path-size:not([hidden]),#camera-tool:not([hidden]),#suggest-mode:not([hidden]),#move-selected[aria-pressed=true])){display:none}
+#tools #move-selected:not([aria-pressed=true]){display:none}
+#tools #remove-selected{color:#883f34}
+#material-note{display:none}
+#tools[data-mouse-draw=true] .utility-row:not(:has(#camera-tool:not([hidden]))){display:none}
+
+#selection,body:has(#material-note:not([hidden])) #selection{
+  bottom:calc(var(--dock,108px) + 2px);background:none;padding:1px 4px;font-size:10px;
+  font-weight:650;color:#fffef3;text-shadow:0 1px 3px #242d22,0 0 2px #242d22
+}
+footer,body:has(#material-note:not([hidden])) footer{
+  bottom:calc(var(--dock,108px) + 18px);padding:1px 6px;
+  background:#25372eda;border-radius:4px;box-shadow:none;font-size:11px;color:#fffcee;line-height:1.35
+}
+footer[data-level=error]{background:#53352f;color:#fff2e7}
+#touch-actions,body:has(#material-note:not([hidden])) #touch-actions{bottom:calc(var(--dock,108px) + 49px);padding:1px;gap:4px;box-shadow:none;border-radius:8px;background:var(--ui-paper)}
+#touch-actions button{height:44px;min-width:44px;font-size:11px;border-radius:7px}
+
+#selected-rotation-tools{
+  display:block;position:absolute;width:auto;max-width:none;inset:0;transform:none;padding:0;
+  border:0;background:none;box-shadow:none;pointer-events:none
+}
+#selected-rotation-tools[hidden],#selected-rotation-tools button[hidden]{display:none}
+#selected-rotation-tools button,.handle,#cp-handles button,#direct-height{
+  width:44px;height:44px;min-width:44px;min-height:44px;padding:0;margin:0;
+  position:absolute;transform:translate(-50%,-50%);display:grid;place-items:center;
+  background:transparent;border:0;border-radius:50%;box-shadow:none;outline:none;color:var(--glyph);
+  line-height:1;touch-action:none
+}
+#handles :is(.handle,#selected-rotation-tools button):hover:not(:disabled),
+#handles :is(.handle,#selected-rotation-tools button)[data-active=true],
+#cp-handles button[data-editable=true],#cp-handles button:hover,#direct-height:hover{
+  color:#fff;box-shadow:none;background:none;outline:none
+}
+#handles :is(.handle,#selected-rotation-tools button):focus-visible,
+#cp-handles button:focus-visible,#direct-height:focus-visible{
+  outline:1.5px dashed var(--glyph);outline-offset:-7px
+}
+#handles :is(.handle,#selected-rotation-tools button)[data-active=true] svg,
+#handles :is(.handle,#selected-rotation-tools button):hover:not(:disabled) svg,
+#cp-handles button[data-editable=true]:hover svg,#direct-height:hover svg{stroke-width:2.2}
+#handles :is(.handle,#selected-rotation-tools button):disabled{opacity:.45}
+#handles .handle[hidden],#cp-handles button[hidden],#direct-height[hidden]{display:none}
+#handles .handle small,#selected-rotation-tools span,#selected-rotation-tools output{display:none}
+#selected-rotation-tools button[data-active=true] output{
+  display:block;position:absolute;top:36px;min-width:0;pointer-events:none;
+  font-size:10px;white-space:nowrap;color:var(--glyph);text-shadow:0 1px 2px var(--glyph-shadow)
+}
+#selected-rotation-tools button[data-active=true] output:empty{display:none}
+#handles :is(.handle,#selected-rotation-tools button) svg,#cp-handles button svg,#direct-height svg{
+  display:block;width:22px;height:22px;stroke-width:1.55;pointer-events:none;
+  filter:drop-shadow(0 1px 1px var(--glyph-shadow)) drop-shadow(0 0 1px #233129bb)
+}
+#selected-rotation-tools #selected-tilt svg{color:#fff0cf}
+#cp-handles button svg{width:19px;height:19px}
+#direct-height{position:fixed;z-index:2}
+#selected-rings{position:fixed;inset:0;width:100%;height:100%;z-index:1;pointer-events:none;fill:none;stroke-linecap:round}
+#selected-rings path{vector-effect:non-scaling-stroke}
+#selected-leaders,#draft-leaders{
+  position:fixed;inset:0;width:100%;height:100%;z-index:1;pointer-events:none;overflow:hidden;
+  color:var(--glyph);stroke-width:1.05;stroke-dasharray:none;
+  filter:drop-shadow(0 1px 1px #26352bb0)
+}
+#selected-leaders g,#draft-leaders g{stroke:currentColor;opacity:.89}
+#selected-leaders circle,#draft-leaders circle{r:1.8;fill:var(--glyph);stroke:none}
+#selected-leaders :is(#leader-rotation,#leader-tilt) line{stroke-dasharray:2.5 3}
+#selected-leaders #leader-tilt{color:#fff0cf}
+#selected-leaders #leader-move,#draft-leaders g{stroke-dasharray:2 2}
+
+#measure,#direct-measure{
+  padding:2px 5px;font-size:11px;border-radius:4px;
+  color:var(--glyph);background:#2b3c32db;box-shadow:none
+}
+#direct-build{top:57px;left:8px;gap:3px;align-items:center}
+#direct-build-hint{font-size:10px;background:none;color:#fffef2;text-shadow:0 1px 3px #233526;padding:0 4px}
+#cp-options,#cp-draft,body:has(#direct-build:not([hidden])) #cp-draft{top:104px;left:8px;gap:3px}
+#cp-options{top:58px}
+#cp-options button,#cp-draft button,#direct-adjust{
+  min-height:44px;min-width:44px;font-size:11px;padding:4px 8px;
+  background:var(--ui-paper);border:1px solid var(--ui-border);border-radius:7px;box-shadow:none
+}
+#cp-adjust[aria-pressed=true],#cp-toggle[aria-pressed=true],#direct-adjust[aria-pressed=true],#cp-commit{background:#50734e;color:white}
+body:has(details[open]) :is(#draft-leaders,#direct-build,#cp-options,#cp-draft){visibility:hidden}
+
+/* Point placement preview remains available without a raised toolbar. */
+#ghost-tools{background:none;border:0;box-shadow:none;padding:0;gap:1px}
+#ghost-tools button{border:0;color:var(--glyph);box-shadow:none;background:#27372e9e;min-width:44px;min-height:44px;border-radius:7px;font-size:10px}
+#ghost-tools button svg{width:17px;height:17px;stroke-width:1.45}
+#ghost-tools .preview-size{background:#27372e9e;color:var(--glyph);min-height:44px}
+#suggest-reason{background:#27372e9e;color:var(--glyph);border-radius:4px}
+
+@media(max-width:560px){
+  #title{top:18px;left:11px}
+  #title small{display:none}
+  #tools{gap:0;padding:2px 4px;border-radius:11px}
+  #tools .tool-row,#catalog,#wood-tools,#finish{gap:1px}
+  #tools .tool,#tools .label-tool,#finish button{font-size:8.5px}
+  #tools .tool svg{width:18px;height:18px}
+  #tools .tool-row .label-tool small{font-size:9px}
+  #advanced .surface,#menu .surface{max-width:min(275px,calc(100vw - 69px))}
+}
+#building-panel{position:fixed;top:54px;left:8px;z-index:5;background:none;color:var(--ui-ink)}
+#building-panel summary{height:44px;min-width:44px;display:flex;align-items:center;gap:4px;padding:0 9px;cursor:pointer;font-size:12px;border-radius:10px;background:var(--ui-paper);border:1px solid var(--ui-border);list-style:none}
+#building-panel .building-surface{margin-top:4px;padding:9px;display:grid;gap:4px;width:min(264px,calc(100vw - 24px));max-height:calc(100dvh - 138px);overflow:auto;background:var(--ui-paper);border:1px solid var(--ui-border);border-radius:10px}
+#building-panel .building-row{display:flex;gap:4px}#building-panel button{min-height:44px;flex:1}#building-panel label{display:flex;align-items:center;justify-content:space-between;font-size:12px;gap:4px}
+#building-panel input[type=number]{width:56px;min-width:0}#building-panel select{max-width:160px}#building-panel small{font-size:11px}#roof-params{display:grid;gap:4px}#roof-params[hidden],#wall-wood-recipe-row[hidden]{display:none}
+</style>
+<script type="importmap">{"imports":{"three":"../../web/vendor/three/build/three.module.min.js"}}</script>
+</head>
+<body>
+<canvas aria-label="街角建造区，拖动观察，点击构件选中"></canvas>
+<div id="title">街角工坊<small>VECTOR WORLD</small></div>
+<details id="menu" name="inspector"><summary aria-label="街区与存档" title="街区与存档"><svg class="" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16M8 5v4m8 1v4m-6 1v4"/></svg><span class="sr-only">街区与存档</span></summary><div class="surface">
+<div class="lighting" id="files">
+<button type="button" id="save-work">保存作品</button><button type="button" id="load-work">打开作品</button>
+<input id="work-file" type="file" accept=".json,application/json" hidden>
+</div>
+<button type="button" id="empty-work">清空试建场地</button>
+<small id="file-note" role="status">下载到本机 · 打开前会确认替换</small>
+<label class="lighting" for="lighting">光照<select id="lighting" autocomplete="off"><option value="original">原版 · 默认</option></select></label>
+<label class="lighting"><input type="checkbox" id="wood-swatch" checked>实物木纹</label>
+<label class="lighting" for="render-quality">画质<select id="render-quality" autocomplete="off" aria-keyshortcuts="Shift+P" title="Shift+P 切换画质"><option value="clear">清晰 · 默认</option><option value="smooth">流畅</option></select></label>
+<label class="lighting" for="district-type">场景<select id="district-type" aria-label="场景类型" autocomplete="off"><option value="tokyo-city">城市街区</option><option value="woodland-clearing">林间空地</option></select></label>
+<form id="district" novalidate><label for="seed">种子</label><input id="seed" aria-label="街区种子" inputmode="numeric" value="11"><button>生成</button></form>
+<div class="lighting"><button id="sound" aria-pressed="false">声音：开启</button><button id="material-sound" aria-pressed="false">材质声音：关</button></div>
+<small id="camera-keys-hint">WASD 移动视角（8米/秒，可同时拖绘） · 鼠标拖动旋转 · 滚轮缩放</small><button id="street">街面视角</button><button id="home">回到全景</button><p id="info"></p>
+</div></details>
+<div id="fps-ui" aria-label="视角">
+<button id="view-mode" aria-pressed="false" aria-label="第一人称" title="第一人称"><svg class="" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12s3.4-5 9-5 9 5 9 5-3.4 5-9 5-9-5-9-5Zm9-2.2a2.2 2.2 0 1 0 0 4.4 2.2 2.2 0 0 0 0-4.4Z"/></svg><span class="sr-only">第一人称</span></button>
+<div id="fps-tools" hidden>
+<div><button id="fps-edit" aria-pressed="false">建造</button> <button id="fps-lock">锁定鼠标</button></div>
+<div id="fps-walk" aria-label="第一人称移动">
+<button data-key="KeyW" aria-label="向前走">↑</button>
+<button data-key="KeyA" aria-label="向左走">←</button>
+<button data-key="KeyS" aria-label="向后走">↓</button>
+<button data-key="KeyD" aria-label="向右走">→</button>
+</div>
+<button id="fps-eye" type="button" aria-label="切换鼠眼和建造眼高" aria-pressed="false" title="切换 0.208 米鼠眼和 1.62 米建造眼高">建造眼高</button>
+<small id="fps-hint"></small><small id="walk-contact" role="status">脚底贴地</small>
+</div>
+</div>
+<details id="advanced" name="inspector"><summary title="精确尺寸" aria-label="精确尺寸"><svg class="" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 16 16 4l4 4L8 20zM8 12l2 2m1-5 2 2m1-5 2 2"/></svg><span class="sr-only">精确尺寸</span></summary><div class="surface">
+<label for="parts">选中构件 <span id="count"></span></label><select id="parts" aria-label="选中构件"></select>
+<label for="surface-finish-select">表面工艺</label><select id="surface-finish-select" aria-label="表面工艺"></select>
+<label for="surface-color-input">基色／漆色 <input id="surface-color-input" type="color" aria-label="基础颜色" value="#d28a49" style="width:48px;height:30px;padding:2px;vertical-align:middle"></label>
+<label><input id="legacy-point-place" type="checkbox"> 墙和地板使用点放</label>
+<label class="placement-grid-option"><input id="placement-grid" type="checkbox" checked> 放置网格与对齐线</label>
+<div id="precise-placement" aria-label="精确构件操作"><button id="rotate" class="tool label-tool" aria-pressed="false" title="旋转构件" aria-label="旋转构件"><svg viewBox="0 0 24 24"><path d="M5 11a7 7 0 1 1 2 6M3 6v5h5M11 12h4v4h-4z"/></svg><small>水平</small></button><button id="tilt" class="tool label-tool" aria-pressed="false" title="局部纵面倾斜" aria-label="局部纵面倾斜"><svg viewBox="0 0 24 24"><path d="M4 20 20 8M6 16 3 19 6 22M18 12l3-3-3-3M12 3v6"/></svg><small>倾斜</small></button></div><div id="sizes"></div></div></details>
+<details id="building-panel" name="inspector"><summary aria-label="门窗与屋顶" title="门窗与屋顶">⌂ <span>房屋</span></summary>
+<div class="building-surface">
+<div class="building-row"><label>墙高 <input id="room-height" type="number" min="1" max="5" step=".1" value="2.35"></label><label>厚 <input id="room-depth" type="number" min=".04" max=".55" step=".01" value=".18"></label></div><button id="room-brush" aria-pressed="false">拖绘四面围墙</button><button id="log-room-brush" aria-pressed="false">原木围墙</button>
+<small>选中已有墙体可开门、窗。</small><label id="wall-wood-recipe-row" hidden>木墙构法 <select id="wall-wood-recipe" aria-label="木墙构法"><option value="solid">整板</option><option value="slats">木条</option><option value="logWall">天然横木墙</option><option value="runningBond">错缝砌块</option><option value="precast">预制板</option><option value="thinRibs">薄肋条</option><option value="openFrame">透空框架</option><option value="glazedFrame">边框＋面板</option></select></label>
+<div class="building-row"><button id="add-door">开门</button><button id="add-window">开窗</button><button id="remove-opening">去洞</button></div>
+<label>洞口位置 <input type="range" id="opening-center" min="15" max="85" step="5" value="50"><output id="opening-center-out">50%</output></label>
+<label>样式 <select id="opening-style"><option value="none">敞口</option><option value="frame">木框</option><option value="glazed">玻璃窗</option></select></label>
+<label>已有洞口 <select id="opening-list"><option value="">新洞口</option></select></label>
+<div class="building-row"><label>宽 <input id="opening-width" type="number" min=".06" step=".05" placeholder="自动"></label><label>高 <input id="opening-height" type="number" min=".06" step=".05" placeholder="自动"></label></div>
+<label>窗台高度 <input id="opening-sill" type="number" min="0" step=".05" placeholder="自动"></label><button id="apply-opening" disabled>应用洞口尺寸</button>
+<small id="opening-info"></small>
+<label>闭合轮廓 <select id="roof-loop"></select></label>
+<label>屋顶造型 <select id="roof-style"><option value="gable">双坡</option><option value="shed">单坡</option><option value="flat">平顶</option></select></label>
+<button id="generate-roof">生成屋顶</button>
+<div id="roof-params" hidden>
+<label>屋面做法 <select id="roof-cladding"><option value="craft">实体错缝瓦</option><option value="plain">整板</option></select></label><small id="roof-cladding-info"></small>
+<label>坡度 ° <input type="number" id="roof-pitch" min="5" max="65" value="28"></label>
+<label>檐口 m <input type="number" id="roof-overhang" min="0" max="1.5" step=".05" value=".35"></label>
+<label>升高 m <input type="number" id="roof-elevation" min="-1" max="2" step=".05" value="0"></label>
+<div class="building-row"><button id="apply-roof">应用屋顶</button><button id="sync-roof">按墙同步</button></div>
+</div></div></details>
+<svg id="selected-rings" aria-hidden="true"><g data-axis="yaw_world_y"><path/><path/></g><g data-axis="tilt_local_z"><path/><path/></g></svg>
+<div id="handles" aria-label="直接建造尺寸工具"><svg id="selected-leaders" aria-hidden="true"><g id="leader-x"><line/><circle r="3"/></g><g id="leader-y"><line/><circle r="3"/></g><g id="leader-z"><line/><circle r="3"/></g><g id="leader-rotation"><line/><circle r="2"/></g><g id="leader-tilt"><line/><circle r="2"/></g><g id="leader-move"><line/><circle r="2"/></g></svg><div id="selected-rotation-tools" hidden aria-label="选中构件直接操作"><button id="selected-move" aria-label="移动已放置构件" title="点击进入水平移动，保持高度"><svg class="line-glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v18M3 12h18M9 6l3-3 3 3m-6 12 3 3 3-3M6 9l-3 3 3 3m12-6 3 3-3 3"/></svg><span>移动</span></button><button id="selected-rotate" aria-label="左右拖转已放置构件" title="左右拖动，松手应用 · 轻点精确角度"><svg class="line-glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M4.4 15.4c-1.9-2 .5-5 4.4-6.4 4.2-1.5 8.8-1.2 10.7.8 2.3 2.3-1 5.9-5.6 7m1.1-3.4-2 3.8 4.1 1"/></svg><span>水平拖转</span><output>0°</output></button><button id="selected-tilt" aria-label="上下倾斜已放置构件" title="上下拖动倾斜，松手应用 · 轻点精确角度"><svg class="line-glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 19.4C5.2 17.9 5.1 13 7.9 8.2 10.6 3.5 15 2 17.3 4.5c1.5 1.7 1.3 5.2-.2 8.8m-2.2-3.6 1.6 4.6 4.1-2.6"/></svg><span>倾斜</span><output>0°</output></button><button id="selected-remove" hidden aria-label="拆除已放置构件" title="拆除当前构件（Delete），可撤销"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6"/></svg><span>拆除</span></button></div>
+<button class="handle" id="handle-x" data-axis="x" title="拖动改变宽度" aria-label="拖动改变宽度"><svg class="line-glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 12h17m-13-3.5L4 12l3.5 3.5m9-7 3.5 3.5-3.5 3.5"/></svg><small>宽</small></button>
+<button class="handle" id="handle-y" data-axis="y" title="拖动改变高度" aria-label="拖动改变高度"><svg class="line-glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5v17m-3.5-13L12 4l3.5 3.5m-7 9 3.5 3.5 3.5-3.5"/></svg><small>高</small></button>
+<button class="handle" id="handle-z" data-axis="z" title="拖动改变厚度" aria-label="拖动改变厚度"><svg class="line-glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 19 14-14M5 13.5V19h5.5m3-14H19v5.5"/></svg><small>厚</small></button>
+<div id="measure" hidden></div><div id="ghost-tools" hidden aria-label="虚影直接操作"><button id="preview-rotate" aria-label="左右拖动旋转虚影，轻点精确角度" title="左右拖动旋转虚影，轻点精确角度"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 11a7 7 0 1 1 2 6M3 6v5h5"/></svg><span>水平</span><output>0°</output></button><button id="preview-tilt" aria-label="上下拖动局部倾斜虚影，轻点精确角度" title="上下拖动倾斜（局部纵面），另一旋转轴暂不支持"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20 20 8M6 16 3 19 6 22M18 12l3-3-3-3M12 3v6"/></svg><span>倾斜</span><output>0°</output></button><button id="preview-angle-reset" hidden aria-label="复原此次预览旋转">复原水平</button><button id="preview-tilt-reset" hidden aria-label="复原此次预览倾斜">复原倾斜</button><div id="preview-size-controls" aria-label="虚影尺寸拖动"><button id="preview-size-x" class="preview-size" data-axis="x" aria-label="左右拖动虚影宽度，轻点精确尺寸"><strong>宽 ↔</strong><output>1.8m</output></button><button id="preview-size-y" class="preview-size" data-axis="y" aria-label="上下拖动虚影高度，轻点精确尺寸"><strong>高 ↕</strong><output>1.8m</output></button><button id="preview-size-z" class="preview-size" data-axis="z" aria-label="左右拖动虚影厚度，轻点精确尺寸"><strong>厚 ↔</strong><output>0.18m</output></button></div><button id="preview-size-reset" hidden>复原尺寸</button><button id="preview-suggestion" hidden>采纳建议</button><div id="suggest-reason" hidden></div></div>
+</div>
+<div id="direct-build" hidden>
+  <span id="direct-build-hint"></span>
+  <button id="direct-adjust" aria-pressed="false" title="先拖出轮廓，松手后直接拖手柄，再点建造">微调这一笔</button>
+</div>
+<button id="direct-height" hidden title="拖动调整墙高" aria-label="拖动调整墙高"><svg class="line-glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5v17m-3.5-13L12 4l3.5 3.5m-7 9 3.5 3.5 3.5-3.5"/></svg></button>
+<output id="direct-measure" hidden></output>
+<div id="cp-options" hidden>
+  <button id="cp-toggle" aria-pressed="false" title="切换原连绘和控制点实验">A · 原连绘</button>
+  <button id="cp-adjust" aria-pressed="false" hidden>先调整</button>
+</div>
+<div id="cp-draft" hidden>
+  <button id="cp-straighten" hidden>拉直建议</button>
+  <button id="cp-cancel">取消草稿</button>
+  <button id="cp-commit">建造</button>
+</div>
+<svg id="draft-leaders" aria-hidden="true"><g><line/><circle/></g><g><line/><circle/></g><g><line/><circle/></g><g><line/><circle/></g></svg>
+<div id="cp-handles" aria-label="草稿控制点">
+  <button hidden title="调整第一个控制点" aria-label="调整第一个控制点"><svg class="line-glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8a4 4 0 1 0 0 8 4 4 0 1 0 0-8Z"/></svg></button>
+  <button hidden title="调整第二个控制点" aria-label="调整第二个控制点"><svg class="line-glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 7l5 5-5 5-5-5z"/></svg></button>
+  <button hidden title="调整第三个控制点" aria-label="调整第三个控制点"><svg class="line-glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8a4 4 0 1 0 0 8 4 4 0 1 0 0-8Z"/></svg></button>
+</div>
+<div id="selection"></div>
+<div id="tools" role="toolbar" aria-label="建造工具">
+<div class="tool-row" aria-label="构件类型">
+<button id="select-mode" class="tool" aria-pressed="true" title="选择与调整" aria-label="选择与调整"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 4 13 10-7 1-3 6Z"/></svg><span>选择</span></button>
+<div class="sep"></div><div id="catalog" role="group" aria-label="建造构件"></div>
+<div class="sep"></div><button id="undo" class="tool" disabled title="撤销" aria-label="撤销"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5-5 5 5 5M4 10h10a6 6 0 0 1 6 6v2"/></svg><span>撤销</span></button>
+</div>
+<div class="tool-row"><div id="wood-tools" role="group" aria-label="天然木构件"></div><span class="row-label">材质</span><div id="finish" role="group" aria-label="构件材质"></div>
+<button id="draw-path" class="tool label-tool" aria-pressed="false" title="连续拖绘墙或栏杆" aria-label="连续拖绘墙或栏杆"><svg viewBox="0 0 24 24"><path d="M3 19 10 7l10 6M3 19V12L10 2l10 5v6M10 2v5"/></svg><small>连绘</small></button><button id="remove-selected" class="tool label-tool" aria-label="拆除选中构件" title="拆除当前构件（Delete），可撤销"><svg class="line-glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 7h12M9 7l1-2h4l1 2M8 9l1 10h6l1-10m-5 1v6m2-6v6"/></svg><small>拆除</small></button></div>
+<div class="tool-row utility-row"><label class="construction-label" for="construction-select">构法</label><select id="construction-select" aria-label="构法"></select>
+<span id="path-size" hidden><label>高 <input id="path-height" type="number" inputmode="decimal" min="0.01" step="any" value="2.4"></label><label>厚 <input id="path-depth" type="number" inputmode="decimal" min="0.01" step="any" value="0.12"></label>米</span><button id="move-selected" class="tool label-tool" aria-pressed="false" aria-label="移动选中构件" title="开启后拖动选中件，保持高度"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v20M2 12h20M8 6l4-4 4 4M8 18l4 4 4-4M6 8l-4 4 4 4M18 8l4 4-4 4"/></svg><small>移动</small></button><button id="camera-tool" hidden class="tool label-tool" aria-pressed="false" title="转动视角" aria-label="转动视角"><svg viewBox="0 0 24 24"><path d="M3 7h4l2-2h6l2 2h4v12H3z"/><circle cx="12" cy="13" r="4"/></svg><small>转视角</small></button><button id="suggest-mode" class="tool label-tool" hidden aria-pressed="true" aria-label="切换几何建议"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 2.5 6.5L21 12l-6.5 2.5L12 21l-2.5-6.5L3 12l6.5-2.5z"/></svg><small>建议开</small></button></div>
+<div id="material-note" hidden>玻璃：创作透视预览，非物理折射</div>
+</div>
+<div id="touch-actions" hidden><button id="cancel-placement">取消</button><button id="confirm-placement" disabled>✓ 建造</button></div>
+<div id="rotation-panel" hidden><div class="rotation-header"><strong id="rotation-kind-label">水平旋转</strong><output id="angle-readout">0°</output></div><div id="tilt-limit-note" hidden>局部纵面倾斜；另一轴翻滚暂不支持</div><button id="rotate-minus" aria-label="向左旋转15度">−15°</button><input id="rotation-angle" type="range" min="-180" max="180" step="1" value="0" aria-label="旋转角度"><button id="rotate-plus" aria-label="向右旋转15度">+15°</button><div class="rotation-actions"><button id="rotation-cancel">取消</button><button id="rotation-apply">应用旋转</button></div></div><div id="preview-size-panel" hidden><strong>虚影尺寸（米）</strong><label>宽度 <input id="preview-input-widthM" inputmode="decimal" autocomplete="off"></label><label>高度 <input id="preview-input-height" inputmode="decimal" autocomplete="off"></label><label>厚度 <input id="preview-input-depthM" inputmode="decimal" autocomplete="off"></label><div class="rotation-actions"><button id="preview-size-cancel">取消</button><button id="preview-size-apply">保留尺寸</button></div></div><footer role="status" aria-live="polite">正在生成街景…</footer>
+<script type="module" src="./app.mjs"></script>
+
+</body>
+</html>

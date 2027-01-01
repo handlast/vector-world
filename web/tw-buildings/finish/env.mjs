@@ -131,7 +131,7 @@ export function buildEnv({ src, composed, openings, fin, voxels = [], seed }) {
   });
 
   // -------- semantic voxels from the authored VEC1: fence, vine, flower. Positions are the real data. --------
-  const lv0 = src.layers[0], g0 = lv0.lo;   // ground-level voxel row
+  const lv0 = src.layers[0], g0 = lv0?.lo ?? -Infinity;   // ground-level voxel row
   const fence = voxels.filter(v => v.role === 'fence' && v.y === g0), fset = new Set(fence.map(v => v.x + ',' + v.z));
   for (const v of fence) {
     report.fencePosts++;

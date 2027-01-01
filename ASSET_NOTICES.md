@@ -11,3 +11,5 @@
   对公开发行、参赛传播和商业用途，应独立确认原作元素及单独美术资源的许可条件；
   无法确认时，使用有明确权利的原创名称、造型与素材替代。
 - 拖入用户提供的 VRM/GLB 仅在本地预览，导出的项目不附这些用户文件。
+
+- 林间工坊的木材灰度小样源自 ambientCG 的 CC0 资源 [Wood080](https://ambientcg.com/view?id=Wood080) 与 [TreeEnd004](https://ambientcg.com/view?id=TreeEnd004)，仅保留风格化木纹灰度数据；见 `tools/creative_corner/wood_swatch_data.mjs`。

@@ -13,8 +13,41 @@ import { generateBuilding } from './grammar.mjs';
 import { buildStreetscape } from './streetscape.mjs';
 import { bakeSector, buildInstancedPropGeometry, PROP_TEMPLATES } from './bake.mjs';
 import { bakeDistrictSunDepth, bakeDistrictAO, bakeUrbanLightField, selectLocalLights, MAX_CITY_LOCAL_LIGHTS } from './volumes.mjs';
+import { previewPreset } from './preview.mjs';
+import { applyPresetAtomic } from './preset-tx.mjs';
 import { CITY_PRESETS } from './light.mjs';
 import { CITY_VS, CITY_INST_VS, CITY_FS, CANOPY_VS, CANOPY_FS, CITY_SKY_VS, CITY_SKY_FS } from './shaders.mjs';
+
+export function createCityUniforms(){
+  const V3=(x=0,y=0,z=0)=>new THREE.Vector3(x,y,z), V4=(x=0,y=0,z=0,w=0)=>new THREE.Vector4(x,y,z,w);
+  return {
+    uCam: { value: V3() }, uTime: { value: 0 },
+    uSunDir: { value: V3(0, 1, 0) }, uSunCol: { value: V3() }, uSkyCol: { value: V3() }, uHorCol: { value: V3() },
+    uGndCol: { value: V3() }, uFogCol: { value: V3() }, uUrbanGlow: { value: V3() },
+    uSharedSky: { value: 0 },
+    uFogDen: { value: 0 }, uExposure: { value: 1 }, uNight: { value: 1 }, uAmbI: { value: 1 },
+    uLampOn: { value: 1 }, uSignOn: { value: 1 }, uWetness: { value: 0.4 }, uMoon: { value: 1 },
+    uFa: { value: V4(1, 1, 1, 1) }, uFb: { value: V4(1, 1, 1, 1) }, uFc: { value: V4(1, 1, 1, 2) },
+    uAblate: { value: V4(0.35, 0.10, 1.0, 1.0) },
+    uProcTex: { value: 1.0 },
+    uCreativePaint: { value: 0 },
+    uCreativeCraft: { value: 0 },
+    uShadow: { value: null }, uShU: { value: V3() }, uShV: { value: V3() }, uShMin: { value: V3() }, uShScale: { value: V3(1, 1, 1) }, uShTexel: { value: 0.15 },
+    uAO: { value: null }, uAOMin: { value: V3() }, uAOInv: { value: V3(1, 1, 1) },
+    uLightField: { value: null }, uLFRect: { value: V4() },
+    uLCount: { value: 0 },
+    uLP: { value: Array.from({ length: MAX_CITY_LOCAL_LIGHTS }, () => V4()) },
+    uLC: { value: Array.from({ length: MAX_CITY_LOCAL_LIGHTS }, () => V4()) },
+    uCamR: { value: V3() }, uCamU: { value: V3() }, uCamF: { value: V3() }, uTan: { value: new THREE.Vector2(1, 1) },
+  };
+}
+
+export const CITY_RENDER_PROFILES = Object.freeze({
+  LEGACY_CITY: 'legacy-city',
+  CREATIVE: 'creative',
+});
+
+const CEL_MODE_CODES = Object.freeze({ realistic: 0, cel_soft: 1, cel_crisp: 2 });
 
 function buildCanopyGeometry(canopies) {
   const ico = new THREE.IcosahedronGeometry(1, 1); // lean 80-tri canopy sphere
@@ -40,10 +73,19 @@ function buildCanopyGeometry(canopies) {
   return { geometry: g, instanceCount: n, trisPerInstance, bytes };
 }
 
-export function createCity({ seed = 11, count = 30, on, presetKey = 'night', shadowSize = 1024, aoCell = 1.6, lightFieldSize = 128 } = {}) {
+// Existing callers retain stock preset selection and fallback behaviour.
+export function createCity(options = {}) { return buildCity({renderProfile: CITY_RENDER_PROFILES.LEGACY_CITY, ...options}, false); }
+export function createPreviewCity(options) { return buildCity(options, true); }
+
+function buildCity({ seed = 11, count = 30, on, presetKey = 'night', shadowSize = 1024, aoCell = 1.6, lightFieldSize = 128,
+  renderProfile = CITY_RENDER_PROFILES.CREATIVE } = {}, preview) {
+  const legacyCity = renderProfile === CITY_RENDER_PROFILES.LEGACY_CITY;
+  if ((!legacyCity && renderProfile !== CITY_RENDER_PROFILES.CREATIVE) || (preview && legacyCity)) {
+    throw new RangeError('UNKNOWN_CITY_RENDER_PROFILE');
+  }
+  const initialCelMode = legacyCity ? 'realistic' : 'cel_crisp';
+  if (preview) previewPreset(presetKey);
   const tStart = performance.now();
-  const V3 = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
-  const V4 = (x = 0, y = 0, z = 0, w = 0) => new THREE.Vector4(x, y, z, w);
 
   // 1. District lot plan
   let t0 = performance.now();
@@ -108,26 +150,15 @@ export function createCity({ seed = 11, count = 30, on, presetKey = 'night', sha
   const bakeMs = performance.now() - t0;
 
   // 5. Shared uniform dictionary across all city shaders
-  const U = {
-    uCam: { value: V3() }, uTime: { value: 0 },
-    uSunDir: { value: V3(0, 1, 0) }, uSunCol: { value: V3() }, uSkyCol: { value: V3() }, uHorCol: { value: V3() },
-    uGndCol: { value: V3() }, uFogCol: { value: V3() }, uUrbanGlow: { value: V3() },
-    uFogDen: { value: 0 }, uExposure: { value: 1 }, uNight: { value: 1 }, uAmbI: { value: 1 },
-    uLampOn: { value: 1 }, uSignOn: { value: 1 }, uWetness: { value: 0.4 }, uMoon: { value: 1 },
-    uFa: { value: V4(1, 1, 1, 1) }, uFb: { value: V4(1, 1, 1, 1) }, uFc: { value: V4(1, 1, 1, 0) },
-    uShadow: { value: null }, uShU: { value: V3() }, uShV: { value: V3() }, uShMin: { value: V3() }, uShScale: { value: V3(1, 1, 1) }, uShTexel: { value: 0.15 },
-    uAO: { value: null }, uAOMin: { value: V3() }, uAOInv: { value: V3(1, 1, 1) },
-    uLightField: { value: null }, uLFRect: { value: V4() },
-    uLCount: { value: 0 },
-    uLP: { value: Array.from({ length: MAX_CITY_LOCAL_LIGHTS }, () => V4()) },
-    uLC: { value: Array.from({ length: MAX_CITY_LOCAL_LIGHTS }, () => V4()) },
-    uCamR: { value: V3() }, uCamU: { value: V3() }, uCamF: { value: V3() }, uTan: { value: new THREE.Vector2(1, 1) },
-  };
+  const U = createCityUniforms();
+  U.uFc.value.w = CEL_MODE_CODES[initialCelMode];
+  // The old irradiance is compiled only for the stand-alone city entry.
+  const urbanShader = legacyCity ? { defines: { LEGACY_CITY_IRRADIANCE: 1 } } : {};
 
   // Shared materials (only 4 ShaderMaterial programs for the entire 30-building city!)
-  const staticMat = new THREE.ShaderMaterial({ uniforms: U, vertexShader: CITY_VS, fragmentShader: CITY_FS });
-  const instMat = new THREE.ShaderMaterial({ uniforms: U, vertexShader: CITY_INST_VS, fragmentShader: CITY_FS });
-  const canopyMat = new THREE.ShaderMaterial({ uniforms: U, vertexShader: CANOPY_VS, fragmentShader: CANOPY_FS });
+  const staticMat = new THREE.ShaderMaterial({ ...urbanShader, uniforms: U, vertexShader: CITY_VS, fragmentShader: CITY_FS });
+  const instMat = new THREE.ShaderMaterial({ ...urbanShader, uniforms: U, vertexShader: CITY_INST_VS, fragmentShader: CITY_FS });
+  const canopyMat = new THREE.ShaderMaterial({ ...urbanShader, uniforms: U, vertexShader: CANOPY_VS, fragmentShader: CANOPY_FS });
   const skyMat = new THREE.ShaderMaterial({
     uniforms: U, vertexShader: CITY_SKY_VS, fragmentShader: CITY_SKY_FS,
     depthWrite: false, depthTest: true, depthFunc: THREE.LessEqualDepth, side: THREE.DoubleSide,
@@ -197,6 +228,8 @@ export function createCity({ seed = 11, count = 30, on, presetKey = 'night', sha
   const S = {
     on: { ...on },
     preset: presetKey,
+    celMode: initialCelMode,
+    ablation: { hSuppress: 0.35, albFlatten: 0.10, macroBands: true, softSpec: true, procTex: true },
     sun: null,
     bakes: {
       district_ms: Math.round(districtMs * 100) / 100,
@@ -232,6 +265,7 @@ export function createCity({ seed = 11, count = 30, on, presetKey = 'night', sha
   }
 
   function setPreset(key) {
+    if (preview) return applyPresetAtomic({ state: S, uniforms: U, buildings }, key, { occluders, shadowSize });
     const P = CITY_PRESETS[key] ?? CITY_PRESETS.night;
     S.preset = CITY_PRESETS[key] ? key : 'night';
     U.uSunDir.value.set(...P.sunDir);
@@ -252,12 +286,47 @@ export function createCity({ seed = 11, count = 30, on, presetKey = 'night', sha
     rebakeShadow();
   }
 
+  // The same shader programs serve all three modes. A mode change is not
+  // evidence of compilation. Only the caller with a live renderer can check it.
+  function setCelMode(mode, redraw) {
+    if (typeof mode !== 'string' || !Object.hasOwn(CEL_MODE_CODES, mode)) {
+      throw new RangeError('UNKNOWN_CEL_MODE');
+    }
+    if (legacyCity && mode !== initialCelMode) throw new RangeError('LEGACY_CITY_REQUIRES_REALISTIC');
+    const previous = S.celMode;
+    S.celMode = mode;
+    U.uFc.value.w = CEL_MODE_CODES[mode];
+    try {
+      redraw?.();
+    } catch (err) {
+      S.celMode = previous;
+      U.uFc.value.w = CEL_MODE_CODES[previous];
+      throw err;
+    }
+  }
+
+  function setCelAblation(patch = {}) {
+    const next = { ...S.ablation, ...patch };
+    for (const k of ['hSuppress', 'albFlatten']) {
+      if (typeof next[k] !== 'number' || !Number.isFinite(next[k]) || next[k] < 0 || next[k] > 1) {
+        throw new RangeError(`INVALID_ABLATION_${k}`);
+      }
+    }
+    for (const k of ['macroBands', 'softSpec', 'procTex']) {
+      if (typeof next[k] !== 'boolean') throw new RangeError(`INVALID_ABLATION_${k}`);
+    }
+    S.ablation = next;
+    U.uAblate.value.set(next.hSuppress, next.albFlatten, +next.macroBands, +next.softSpec);
+    U.uProcTex.value = +next.procTex;
+    return { ...S.ablation };
+  }
+
   function setFlags(next) {
     S.on = { ...next };
     const o = S.on;
     U.uFa.value.set(+o.mat, +o.detail, +o.lod, +o.sun);
     U.uFb.value.set(+o.shadow, +o.ao, +o.lights, +o.interior);
-    U.uFc.value.set(+o.street, +o.props, +o.sky, 0);
+    U.uFc.value.set(+o.street, +o.props, +o.sky, CEL_MODE_CODES[S.celMode]);
     streetMesh.visible = o.street;
     for (const ib of instBuilt) {
       ib.mesh.visible = ib.cat === 'props' ? o.props : o.geo;
@@ -290,7 +359,8 @@ export function createCity({ seed = 11, count = 30, on, presetKey = 'night', sha
   }
 
   setFlags(on);
-  setPreset(presetKey);
+  try { setPreset(presetKey); }
+  catch (error) { dispose(); throw error; }
   S.bakes.total_build_ms = Math.round((performance.now() - tStart) * 100) / 100;
 
   function pickMember(raycaster) {
@@ -387,11 +457,13 @@ export function createCity({ seed = 11, count = 30, on, presetKey = 'night', sha
     blockBatches,
     uniforms: U,
     setPreset,
+    setCelMode, setCelAblation,
     setFlags,
     update,
     pickMember,
     dispose,
     info,
     state: S,
+    renderProfile,
   };
 }

@@ -221,8 +221,78 @@ export function deriveBuildingSpec(lot, seed) {
   };
 }
 
+const _ALLOWED_SPEC_OVERRIDE_KEYS = new Set(['floors', 'groundH', 'floorH', 'totalH', 'setbackFloors', 'hasBeacon']);
+
+function checkOptions(value, keys, label) {
+  if (!value || typeof value !== 'object' || Object.getPrototypeOf(value) !== Object.prototype) {
+    throw new TypeError(`generateBuilding: ${label} must be a plain object`);
+  }
+  for (const key of Reflect.ownKeys(value)) {
+    if (!keys.has(key)) throw new TypeError(`generateBuilding: unsupported option ${String(key)} in ${label}`);
+    const d = Object.getOwnPropertyDescriptor(value, key);
+    if (!d.enumerable || !Object.hasOwn(d, 'value') || d.value === undefined) {
+      throw new TypeError(`generateBuilding: invalid ${label} field ${key}`);
+    }
+  }
+}
+
+function applyOptions(baseSpec, options) {
+  checkOptions(options, new Set(['specOverride', 'onPartTag']), 'options');
+  const hook = Object.hasOwn(options, 'onPartTag') ? options.onPartTag : null;
+  if (Object.hasOwn(options, 'onPartTag') && typeof hook !== 'function') {
+    throw new TypeError('generateBuilding: onPartTag must be a function');
+  }
+  if (!Object.hasOwn(options, 'specOverride') || options.specOverride === null) return hook;
+  const ov = options.specOverride;
+  checkOptions(ov, _ALLOWED_SPEC_OVERRIDE_KEYS, 'specOverride');
+  if (!['floors', 'groundH', 'floorH'].some(k => Object.hasOwn(ov, k))) {
+    throw new RangeError('generateBuilding: missing height edit');
+  }
+  const floors = ov.floors !== undefined ? ov.floors : baseSpec.floors;
+  const groundH = ov.groundH !== undefined ? ov.groundH : baseSpec.groundH;
+  const floorH = ov.floorH !== undefined ? ov.floorH : baseSpec.floorH;
+  if (typeof floors !== 'number' || !Number.isSafeInteger(floors) || floors < 1 || floors > 60) {
+    throw new RangeError(`generateBuilding: floors must be a safe integer in [1, 60], got ${String(floors)}`);
+  }
+  if (typeof groundH !== 'number' || !Number.isFinite(groundH) || groundH < 2.8 || groundH > 10.0) {
+    throw new RangeError(`generateBuilding: groundH must be a finite number in [2.8, 10], got ${String(groundH)}`);
+  }
+  if (typeof floorH !== 'number' || !Number.isFinite(floorH) || floorH < 2.4 || floorH > 8.0) {
+    throw new RangeError(`generateBuilding: floorH must be a finite number in [2.4, 8], got ${String(floorH)}`);
+  }
+  const computedTotalH = groundH + (floors - 1) * floorH;
+  if (ov.totalH !== undefined) {
+    if (typeof ov.totalH !== 'number' || !Number.isFinite(ov.totalH) || Math.abs(ov.totalH - computedTotalH) > 1e-4) {
+      throw new RangeError(`generateBuilding: totalH (${String(ov.totalH)}) disagrees with derived massing totalH (${computedTotalH.toFixed(6)})`);
+    }
+  }
+  const setbackFloors = Math.min(baseSpec.setbackFloors, Math.max(0, floors - 2));
+  if (ov.setbackFloors !== undefined && ov.setbackFloors !== setbackFloors) {
+    throw new RangeError('generateBuilding: setbackFloors disagrees with derived value');
+  }
+  const expectedBeacon = computedTotalH >= 32.0;
+  const hasBeacon = ov.hasBeacon !== undefined ? ov.hasBeacon : expectedBeacon;
+  if (typeof hasBeacon !== 'boolean' || hasBeacon !== expectedBeacon) {
+    throw new RangeError(`generateBuilding: hasBeacon (${String(hasBeacon)}) disagrees with totalH >= 32.0 (${expectedBeacon})`);
+  }
+  baseSpec.floors = floors;
+  baseSpec.groundH = groundH;
+  baseSpec.floorH = floorH;
+  baseSpec.totalH = computedTotalH;
+  baseSpec.setbackFloors = setbackFloors;
+  baseSpec.hasBeacon = hasBeacon;
+  return hook;
+}
+
 // Generate all real 3D vector parts, shared instance anchors, massing occluders, and semantic light emitters for ONE building.
-export function generateBuilding(lot, seed) {
+export function generateBuilding(lot, seed, options = null) {
+  // Preserve the legacy two-argument path, including omitted seed.
+  if (options !== null && (!Number.isSafeInteger(seed) ||
+      ![lot.cx, lot.cz, lot.frontYaw, lot.baseY, lot.frontageW, lot.lotDepth].every(Number.isFinite) ||
+      (lot.cornerYaw != null && !Number.isFinite(lot.cornerYaw)) ||
+      !(lot.frontageW > 0 && lot.lotDepth > 0))) {
+    throw new TypeError('generateBuilding: invalid lot or seed');
+  }
   const spec = deriveBuildingSpec(lot, seed);
   const rnd = mulberry32(hash32(`bld:${seed}:${lot.id}:${spec.archetype}`));
   const origin = [lot.cx, lot.cz];
@@ -232,7 +302,13 @@ export function generateBuilding(lot, seed) {
   const instances = { acUnits: [], hvacUnits: [], beacons: [] };
   const emitters = [];
   const occluders = [];
-  const push = (p) => { if (p) parts.push(p); };
+  const onPartTag = options === null ? null : applyOptions(spec, options);
+  let currentTag;
+  const push = (p) => {
+    if (!p) return;
+    parts.push(p);
+    if (onPartTag) onPartTag({ owner: lot.id, memberId: p.id, role: p.role, lod: p.lod, ...currentTag });
+  };
 
   const sideCorner = cornerSideFace(yaw, lot.cornerYaw);
   const halfW = spec.w * 0.5;
@@ -249,6 +325,7 @@ export function generateBuilding(lot, seed) {
   // Building-wide solid interior core recessed behind the window planes so openings have real depth
   // and zero see-through gaps from any angle.
   const coreInset = Math.max(spec.recessD + 0.14, 0.42);
+  if (onPartTag) currentTag = { tier: 'main', floorScope: 'multi', floorIndex: null, facadeScope: 'NOT_APPLICABLE', facadeName: null };
   push(makeLocalBox(
     origin, yaw,
     `${lot.id}/core/main`, spec.wallRole, spec.pal.wall,
@@ -260,6 +337,7 @@ export function generateBuilding(lot, seed) {
   if (hasSetback) {
     const sw = halfW - spec.setbackInset;
     const sd = halfD - spec.setbackInset;
+    if (onPartTag) currentTag = { tier: 'setback', floorScope: 'multi', floorIndex: null, facadeScope: 'NOT_APPLICABLE', facadeName: null };
     push(makeLocalBox(
       origin, yaw,
       `${lot.id}/core/setback`, spec.wallRole, spec.pal.wall,
@@ -340,12 +418,14 @@ export function generateBuilding(lot, seed) {
     // Solid corner pilasters spanning the full tier height (clean sealed building corners)
     const cpRole = spec.archetype === 'curtain_wall' ? 'metal' : spec.wallRole;
     const cpCol = spec.archetype === 'curtain_wall' ? spec.pal.metal : spec.pal.wall;
+    if (onPartTag) currentTag = { tier: tierName, floorScope: 'multi', floorIndex: null, facadeScope: 'single', facadeName: face };
     push(makeFaceBox(origin, yaw, hw, hd, face, `${lot.id}/${tierName}/${face}/cornerL`, cpRole, cpCol,
       -span * 0.5, -span * 0.5 + cornerPierW, tierY0, tierY1, -coreInset, 0, 'macro'));
     push(makeFaceBox(origin, yaw, hw, hd, face, `${lot.id}/${tierName}/${face}/cornerR`, cpRole, cpCol,
       span * 0.5 - cornerPierW, span * 0.5, tierY0, tierY1, -coreInset, 0, 'macro'));
 
     for (let f = fStart; f < fEnd; f++) {
+      if (onPartTag) currentTag = { tier: tierName, floorScope: 'single', floorIndex: f, facadeScope: 'single', facadeName: face };
       const y0 = floorY0(f);
       const fh = floorHOf(f);
       const y1 = y0 + fh;
@@ -598,6 +678,7 @@ export function generateBuilding(lot, seed) {
         const proj = range(0.75, 1.15, rnd);
         const sCol = spec.signColors[(i + 1) % spec.signColors.length];
         // Mounting steel brackets
+        if (onPartTag) currentTag = { tier: tierName, floorScope: 'multi', floorIndex: null, facadeScope: 'single', facadeName: face };
         push(makeFaceBox(origin, yaw, hw, hd, face, `${lot.id}/blade/${face}/${i}/brT`, 'metal', 0x2a3038,
           bladeU - 0.05, bladeU + 0.05, by1 - 0.22, by1 - 0.14, 0.0, 0.26, 'detail'));
         push(makeFaceBox(origin, yaw, hw, hd, face, `${lot.id}/blade/${face}/${i}/brB`, 'metal', 0x2a3038,
@@ -619,6 +700,7 @@ export function generateBuilding(lot, seed) {
       if (mY1 - mY0 >= 2.4 && mW >= 2.8) {
         const mCol = spec.signColors[face === 'front' ? 0 : 1];
         const mU = face === 'front' && sideCorner ? (sideCorner === 'right' ? innerSpan * 0.18 : -innerSpan * 0.18) : 0;
+        if (onPartTag) currentTag = { tier: tierName, floorScope: 'multi', floorIndex: null, facadeScope: 'single', facadeName: face };
         push(makeFaceBox(origin, yaw, hw, hd, face, `${lot.id}/media/${face}/frame`, 'frame', 0x20262e,
           mU - mW * 0.5 - 0.14, mU + mW * 0.5 + 0.14, mY0 - 0.14, mY1 + 0.14, -0.02, 0.26, 'macro'));
         push(makeFaceBox(origin, yaw, hw, hd, face, `${lot.id}/media/${face}/panel`, 'sign', mCol,
@@ -639,6 +721,7 @@ export function generateBuilding(lot, seed) {
     topHW = halfW - spec.setbackInset;
     topHD = halfD - spec.setbackInset;
     // Main roof terrace deck & perimeter parapet
+    if (onPartTag) currentTag = { tier: 'terrace', floorScope: 'NOT_APPLICABLE', floorIndex: null, facadeScope: 'NOT_APPLICABLE', facadeName: null };
     push(makeLocalBox(origin, yaw, `${lot.id}/terrace/deck`, 'roof', spec.pal.roof,
       -halfW + 0.15, halfW - 0.15, mainTopY - 0.12, mainTopY + 0.04, -halfD + 0.15, halfD - 0.15, 'macro'));
     const pt = 0.26, ph = 0.85;
@@ -653,6 +736,7 @@ export function generateBuilding(lot, seed) {
   }
 
   // ---- TOP ROOF DECK, PARAPET, ARCHITECTURAL CROWN & ROOFTOP EQUIPMENT ----
+  if (onPartTag) currentTag = { tier: 'roof', floorScope: 'NOT_APPLICABLE', floorIndex: null, facadeScope: 'NOT_APPLICABLE', facadeName: null };
   push(makeLocalBox(origin, yaw, `${lot.id}/roof/deck`, 'roof', spec.pal.roof,
     -topHW + 0.15, topHW - 0.15, roofY - 0.15, roofY + 0.05, -topHD + 0.15, topHD - 0.15, 'macro'));
 

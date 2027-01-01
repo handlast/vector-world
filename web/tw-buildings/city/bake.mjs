@@ -2,8 +2,22 @@
 // Reuses the exact polygon-extrusion, world-meter UV basis, and dynamic index-range toggling
 // architecture of ../finish/bake.mjs so toggling LOD/geo never re-uploads vertex buffers.
 import * as THREE from 'three';
+import {bakeWallLogSegment} from './wall_log_geometry.mjs';
+import { bakeRawLog } from './raw_log.mjs';
 import { unit } from '../finish/rng.mjs';
 import { CITY_ROLE_SEM, CITY_SEM, urbanAlbedoFor, buildingKey } from './palette.mjs';
+import {
+  isCanonicalManualPart,
+  isTrueSubpartChild,
+  resolveAnchorMode,
+  resolvePartLocalFrame,
+  localVertexUV, localFaceBasis,
+  defaultGrainAxis,
+  stableSubpartSeed,
+  surfaceFinishOf,
+  encodeSurfaceMode,
+  isEndGrainFace,
+} from './material_local.mjs';
 
 const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
@@ -31,9 +45,10 @@ function faceBasis(n, sem, pts) {
 
 // Bake an array of real 3D vector parts (e.g., one spatial city block or the streetscape) into ONE indexed
 // THREE.BufferGeometry with two LOD index tiers ('macro' and 'detail').
-export function bakeSector(parts, { keyColors = null, owner = 'sector' } = {}) {
+export function bakeSector(parts, { keyColors = null, owner = 'sector', legacyManualUv = false, smoothWallLogs = true } = {}) {
   const key = keyColors ? buildingKey(keyColors) : [1, 1, 1];
   const pos = [], nor = [], col = [], uv = [], sem = [];
+  const logFaces=parts.some(p=>p.meta?.wallLog)?[]:null;
   const lists = { macro: [], detail: [] };
   const ranges = [];
   let vcount = 0;
@@ -49,27 +64,79 @@ export function bakeSector(parts, { keyColors = null, owner = 'sector' } = {}) {
     const n = p.poly.length;
     const A = p.poly.map(u => v(u, p.z[0]));
     const B = p.poly.map(u => v(u, p.z[1]));
+    const LA = p.poly.map(u => [u[0], u[1], p.z[0]]);
+    const LB = p.poly.map(u => [u[0], u[1], p.z[1]]);
     const alb = urbanAlbedoFor(p.role, p.color, key);
-    const seed01 = p.seedVal !== null && p.seedVal !== undefined ? p.seedVal : unit(p.id);
+    const manual = !legacyManualUv && isCanonicalManualPart(p);
+    const isSubpart = manual && isTrueSubpartChild(p);
+    const anchorMode = manual ? resolveAnchorMode(p) : 'world';
+    const localFrame = manual && anchorMode === 'local' ? resolvePartLocalFrame(p) : null;
+    const grainAxis = manual ? defaultGrainAxis(p, isSubpart) : 'x';
+    // World anchoring changes the phase, never which physical faces cut the fibres.
+    const wood = manual && p.role === 'wood' && (p.room === undefined || p.room === 0);
+    const axes = localFrame ?? (wood ? resolvePartLocalFrame(p) : null);
+    const seed01 = isSubpart
+      ? stableSubpartSeed(p.meta?.sourceId ?? p.id.split('/derived/')[0], p.meta?.materialChildId ?? p.id, p.role)
+      : (p.seedVal !== null && p.seedVal !== undefined ? p.seedVal : unit(p.id));
     const emis = p.emis ?? 0;
-    const room = p.room ?? 0;
+    const room = (p.room !== undefined && p.room !== 0)
+      ? p.room
+      : (manual
+          ? encodeSurfaceMode({
+              role: p.role,
+              finish: surfaceFinishOf(p),
+              isSubpart,
+              worldAnchor: anchorMode === 'world',
+              construction: p.meta?.construction ?? 'solid',
+            })
+          : 0);
     const start = list.length;
 
-    const face = (pts) => {
+    if(p.meta?.construction==='rawLog'){
+      const wallLog=!!p.meta.wallLog,raw=wallLog?bakeWallLogSegment(p,{smoothSides:smoothWallLogs}):bakeRawLog(p), base=vcount;
+      // A raw log always has two true endgrain surfaces and no false board seams.
+      const rawRoom=encodeSurfaceMode({role:p.role,finish:surfaceFinishOf(p),construction:'rawLog',...(wallLog?{isSubpart:true}:{})});
+      for(const v of raw.vertices){
+        pos.push(...v.pos);nor.push(...v.nor);
+        logFaces?.push(wallLog?(v.cap?2:v.slice?3:1):0);
+        // The bark-facing mantle is darker than the fresh cut, with the same
+        // shared cel material and true endgrain sample still driving detail.
+        const tone=v.cap?[1.14,1.10,1.06]:wallLog?(v.slice?[1.04,1.01,.95]:[.89,.82,.73]):[.75,.67,.61];
+        col.push(...alb.map((x,j)=>Math.min(1,x*tone[j])));uv.push(...v.uv);
+        sem.push(s,seed01,emis,rawRoom|(v.cap?64:0));
+        for(let j=0;j<3;j++){aabb.lo[j]=Math.min(aabb.lo[j],v.pos[j]);aabb.hi[j]=Math.max(aabb.hi[j],v.pos[j]);}
+        vcount++;
+      }
+      for(const i of raw.indices)list.push(base+i);
+      ranges.push({id:p.id,tier,start,end:list.length,sem:s});
+      continue;
+    }
+
+    const face = (pts, localPts, faceKind) => {
       const [a, b, c] = pts;
       const e = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
       const f = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
       const nn = cross(e, f), len = Math.hypot(nn[0], nn[1], nn[2]);
       if (len < 1e-8) return;
       const nv = [nn[0] / len, nn[1] / len, nn[2] / len];
-      const [U, V] = faceBasis(nv, s, pts);
+      const [U, V] = localFrame ? [null, null] :
+        wood ? localFaceBasis(nv, axes, {grainAxis}) : faceBasis(nv, s, pts);
+      const faceRoom = wood && isEndGrainFace(faceKind, grainAxis) ? room | 64 : room;
       const base = vcount;
-      for (const pt of pts) {
+      for (let pi = 0; pi < pts.length; pi++) {
+        const pt = pts[pi];
         pos.push(pt[0], pt[1], pt[2]);
+        logFaces?.push(0);
         nor.push(nv[0], nv[1], nv[2]);
         col.push(alb[0], alb[1], alb[2]);
-        uv.push(dot(pt, U), dot(pt, V));
-        sem.push(s, seed01, emis, room);
+        if (localFrame) {
+          const lp = localPts[pi];
+          const [lu, lv] = localVertexUV(lp[0], lp[1], lp[2], faceKind, localFrame, { grainAxis });
+          uv.push(lu, lv);
+        } else {
+          uv.push(dot(pt, U), dot(pt, V));
+        }
+        sem.push(s, seed01, emis, faceRoom);
         for (let i = 0; i < 3; i++) {
           if (pt[i] < aabb.lo[i]) aabb.lo[i] = pt[i];
           if (pt[i] > aabb.hi[i]) aabb.hi[i] = pt[i];
@@ -81,11 +148,18 @@ export function bakeSector(parts, { keyColors = null, owner = 'sector' } = {}) {
       }
     };
 
-    face([...A].reverse());
-    face(B);
+    face([...A].reverse(), [...LA].reverse(), 'cap');
+    face(B, LB, 'cap');
     for (let i = 0; i < n; i++) {
       const k = (i + 1) % n;
-      face([A[i], A[k], B[k], B[i]]);
+      let sideKind = 'vert';
+      if (axes) {
+        const ex = p.poly[k][0] - p.poly[i][0], ey = p.poly[k][1] - p.poly[i][1];
+        const deu = Math.abs(ex * axes.u2[0] + ey * axes.u2[1]);
+        const dev = Math.abs(ex * axes.v2[0] + ey * axes.v2[1]);
+        sideKind = deu >= dev ? 'horiz' : 'vert';
+      }
+      face([A[i], A[k], B[k], B[i]], [LA[i], LA[k], LB[k], LB[i]], sideKind);
     }
     ranges.push({ id: p.id, tier, start, end: list.length, sem: s });
   }
@@ -95,6 +169,7 @@ export function bakeSector(parts, { keyColors = null, owner = 'sector' } = {}) {
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   geometry.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  if(logFaces)geometry.setAttribute('aLogSurface',new THREE.Uint8BufferAttribute(logFaces,1));
   geometry.setAttribute('aCol', new THREE.Float32BufferAttribute(col, 3));
   geometry.setAttribute('aUv', new THREE.Float32BufferAttribute(uv, 2));
   geometry.setAttribute('aSem', new THREE.Float32BufferAttribute(sem, 4));
@@ -154,7 +229,7 @@ export function bakeSector(parts, { keyColors = null, owner = 'sector' } = {}) {
     aabb,
     center: aabb.lo.map((v, i) => (v + aabb.hi[i]) * 0.5),
     tris,
-    vertexBytes: (pos.length + nor.length + col.length + uv.length + sem.length) * 4,
+    vertexBytes: (pos.length + nor.length + col.length + uv.length + sem.length) * 4 + (logFaces?.length??0),
     indexBytes: total * 4,
   };
 }

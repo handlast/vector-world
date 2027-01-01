@@ -3001,6 +3001,8 @@ _active_ws_clients = 0
 _ws_conn_seq = 0
 _shutdown_task: asyncio.Task | None = None
 _auto_shutdown_delay = 3.0
+_navigation_grace_until = 0.0
+_NAVIGATION_GRACE_SECONDS = 15.0
 
 
 def _cancel_pending_shutdown():
@@ -3023,8 +3025,28 @@ async def _delayed_shutdown(delay: float):
         return
 
 
+def _renew_navigation_grace():
+    """A real HTML navigation may be in flight between counted tabs."""
+    global _shutdown_task, _navigation_grace_until
+    if _auto_shutdown_delay <= 0:
+        return
+    # A heavy WebGL teardown may delay the incoming document's handshake.
+    # Keep a bounded launch grace only until the new counted tab arrives.
+    _navigation_grace_until = time.monotonic() + _NAVIGATION_GRACE_SECONDS
+    if _active_ws_clients == 0 and _shutdown_task is not None and not _shutdown_task.done():
+        _cancel_pending_shutdown()
+        _shutdown_task = asyncio.create_task(_delayed_shutdown(max(_auto_shutdown_delay, _NAVIGATION_GRACE_SECONDS)))
+
+
+@app.get("/previews/creative/")
+async def creative_preview():
+    _renew_navigation_grace()
+    return FileResponse(WEB_DIR / "previews" / "creative" / "index.html")
+
+
 @app.get("/")
 async def index(request: Request):
+    _renew_navigation_grace()
     # Existing arena deep links still open directly; the plain launch URL is the lobby.
     return FileResponse(WEB_DIR / ("playtest.html" if not (set(request.query_params) - {"diag"}) else "index.html"))
 
@@ -3032,14 +3054,16 @@ async def index(request: Request):
 @app.get("/playtest/lab")
 @app.get("/playtest")
 async def playtest_hub():
+    _renew_navigation_grace()
     return FileResponse(WEB_DIR / "playtest.html")
 
 
 @contextmanager
 def _accepted_tab():
     """A tab stays counted until cleanup ends, even if init or teardown raises."""
-    global _active_ws_clients, _shutdown_task
+    global _active_ws_clients, _shutdown_task, _navigation_grace_until
     _active_ws_clients += 1
+    _navigation_grace_until = 0.0
     _cancel_pending_shutdown()
     try:
         yield
@@ -3047,7 +3071,7 @@ def _accepted_tab():
         _active_ws_clients -= 1
         if not _active_ws_clients and _active_server is not None and _auto_shutdown_delay > 0:
             _cancel_pending_shutdown()
-            _shutdown_task = asyncio.create_task(_delayed_shutdown(_auto_shutdown_delay))
+            _shutdown_task = asyncio.create_task(_delayed_shutdown(max(_auto_shutdown_delay, _navigation_grace_until - time.monotonic())))
 
 
 @app.websocket("/ws/hub")

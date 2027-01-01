@@ -7,7 +7,7 @@ import { CityFramePerf } from './perf.mjs';
 import { sha256Hex } from '../finish/rng.mjs';
 import { FEATURES, parseOff, flagString, parseDistrictParams } from './flags.mjs';
 import { CITY_PRESETS, CITY_PRESET_KEYS } from './light.mjs';
-import { createCity } from './render.mjs';
+import { CITY_RENDER_PROFILES, createCity } from './render.mjs';
 
 // Install WebGL2 upload meter + GL object lifecycle tracker BEFORE creating the WebGL context.
 const meter = new UploadMeter().install();
@@ -156,7 +156,7 @@ async function start() {
       city = null;
     }
     meter.mark();
-    city = createCity({ seed: S.seed, count: S.count, on: S.on, presetKey: S.preset });
+    city = createCity({ seed: S.seed, count: S.count, on: S.on, presetKey: S.preset, renderProfile: CITY_RENDER_PROFILES.LEGACY_CITY });
     scene.add(city.group);
     const buildMs = performance.now() - t0;
     // First-draw CPU wall time includes city.update, submission and any synchronous driver work.

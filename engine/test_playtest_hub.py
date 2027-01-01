@@ -21,6 +21,12 @@ class PlaytestHubTest(unittest.TestCase):
         self.assertIn('/playtest_modes.js', r_hub.text)
         self.assertEqual(client.get("/").content, r_hub.content)
         self.assertEqual(client.get("/playtest/lab").status_code, 200)
+        self.assertIn('href="/previews/creative/"', r_hub.text)
+        creative = client.get("/previews/creative/")
+        self.assertEqual(creative.status_code, 200)
+        self.assertIn("林间工坊 · 向量世界", creative.text)
+        self.assertIn("/ws/hub", creative.text)
+        self.assertNotIn('id="match"', creative.text)
         for query in ("?scene=shibuya_ward_2025&fighter=sukuna&play=1",
                       "?scene=shibuya_scramble&play=0", "?scene=tokyo_10km&play=1", "?scene=rift_7000&play=1"):
             self.assertIn('id="stage"', client.get("/" + query).text)
