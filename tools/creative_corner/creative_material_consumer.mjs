@@ -1,4 +1,4 @@
-import {deriveFurnitureTable} from './furniture_table.mjs';
+import {deriveFurnitureTable,isFurnitureRecipe} from './furniture_table.mjs';
 import {deriveFloorWithShaft} from './floor_shaft.mjs';
 import {deriveFittedFloor} from './floor_door_fit.mjs';
 import {validateWindowCraftClearance} from './window_craft.mjs';
@@ -27,11 +27,12 @@ import {applyRoofClayFinish} from './roof_clay_finish.mjs';
 import {deriveRoofParts,planShedTimberClosure} from './roof_generator.mjs';
 import {bakeSector} from '../../web/tw-buildings/city/bake.mjs';
 
-export const CONSTRUCTION_LABELS=Object.freeze({solid:'实体／整板',woodTable:'小木桌',stair:'直楼梯',ceiling:'室内吊顶',roundFloor:'室内贴合厚地板',floorPlanks:'错缝木地板',ceramicFloor:'错缝陶砖地板',stoneFloor:'天然石板铺地',rawLog:'天然圆木',logWall:'天然横木墙',roof:'可编辑屋顶',slats:'木条／竖栏',runningBond:'错缝砌块',stoneWall:'天然粗凿石墙',precast:'预制板',thinRibs:'薄肋条',openFrame:'透空框架',glazedFrame:'边框＋面板'});
+export const CONSTRUCTION_LABELS=Object.freeze({solid:'实体／整板',woodTable:'小木桌',woodStool:'矮木凳',stair:'直楼梯',ceiling:'室内吊顶',roundFloor:'室内贴合厚地板',floorPlanks:'错缝木地板',ceramicFloor:'错缝陶砖地板',stoneFloor:'天然石板铺地',rawLog:'天然圆木',logWall:'天然横木墙',roof:'可编辑屋顶',slats:'木条／竖栏',runningBond:'错缝砌块',stoneWall:'天然粗凿石墙',precast:'预制板',thinRibs:'薄肋条',openFrame:'透空框架',glazedFrame:'边框＋面板'});
 export const MAX_CREATIVE_BEVEL_METERS=.02;
 export const MAX_PARENT_CHILDREN=256,MAX_BOARD_CHILDREN=1024;
 export function constructionOf(part){const id=part.meta?.construction??(part.meta?.roof?'roof':'solid');if(!Object.hasOwn(CONSTRUCTION_LABELS,id))throw Error('UNKNOWN_CONSTRUCTION');return id;}
 export function defaultConstruction(tool,role){
+  if(tool==='wood-stool'&&role==='wood')return 'woodStool';
   if(tool==='wood-table'&&role==='wood')return 'woodTable';
   if((tool==='raw-log'||tool==='twig-row')&&role==='wood')return 'rawLog';
   if(tool==='slab'&&role==='wood')return 'floorPlanks';
@@ -63,7 +64,7 @@ export function deriveCreativeParts(part,{roofReserve=0,contextParts=[],shedClos
     return deriveRoofParts(part,{maxChildren:MAX_PARENT_CHILDREN-roofReserve,contextParts,shedClosure});
   }
   if(part.meta?.floorFit)return deriveFittedFloor(part,{maxChildren:MAX_PARENT_CHILDREN});
-  if(id==='woodTable')return deriveFurnitureTable(part);
+  if(isFurnitureRecipe(id))return deriveFurnitureTable(part);
   if(id==='stair')return deriveStair(part);
   if(id==='ceiling')return deriveCeiling(part);
   if(id==='roundFloor')return deriveRoundFloor(part);

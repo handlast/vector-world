@@ -10,16 +10,18 @@ const local=(p,x,z)=>{const c=Math.cos(p.yaw),s=Math.sin(p.yaw),dx=x-p.origin[0]
 const world=(p,x,z)=>{const c=Math.cos(p.yaw),s=Math.sin(p.yaw);return [p.origin[0]+c*x+s*z,p.origin[1]-s*x+c*z];};
 const area=p=>Math.abs(p.reduce((s,a,i)=>{const b=p[(i+1)%p.length];return s+a[0]*b[1]-a[1]*b[0]},0))/2;
 function clipRect(poly,r){for(const [k,v,plus] of [[0,r.x0,true],[0,r.x1,false],[1,r.z0,true],[1,r.z1,false]]){let out=[];const inside=p=>plus?p[k]>=v:p[k]<=v;for(let i=0;i<poly.length;i++){const a=poly[i],b=poly[(i+1)%poly.length],ai=inside(a),bi=inside(b);if(ai)out.push(a);if(ai!==bi){const t=(v-a[k])/(b[k]-a[k]);out.push([a[0]+t*(b[0]-a[0]),a[1]+t*(b[1]-a[1])]);}}poly=out;}return poly;}
+export const isFurnitureRecipe=id=>id==='woodTable'||id==='woodStool';
 export function validateFurniturePart(part){
- const m=part?.meta??{},is=m.construction==='woodTable';
+ const m=part?.meta??{},is=isFurnitureRecipe(m.construction);
  if(!is&&m.furnitureHost===undefined)return part;
  if(!is||part.role!=='wood'||typeof m.furnitureHost!=='string'||!m.furnitureHost||m.furnitureHost===part.id||(m.furnitureHost!=='platform'&&!m.furnitureHost.startsWith(part.id.split('/')[0]+'/'))||m.openings!==undefined||m.roof||m.floorFit||m.floorShaft||m.roundFloor||m.stair||m.ceiling||m.logJoint||m.connections)throw Error('FURNITURE_INVALID_SOURCE');
  const f=manualTiltFrame(part),{widthM:w,height:h,depthM:d}=m;
- if(![w,h,d,m.baseY].every(Number.isFinite)||w<.55||w>1.50||d<.42||d>1.05||h<.48||h>.90||Math.abs(f.angleRad)>1e-8||!near(f.lowestY,m.baseY))throw Error('FURNITURE_DIMENSIONS_WAIT');
+ const stool=m.construction==='woodStool',bounds=stool?[.28,.62,.28,.55,.12,.28]:[.55,1.50,.42,1.05,.48,.90];
+ if(![w,h,d,m.baseY].every(Number.isFinite)||w<bounds[0]||w>bounds[1]||d<bounds[2]||d>bounds[3]||h<bounds[4]||h>bounds[5]||Math.abs(f.angleRad)>1e-8||!near(f.lowestY,m.baseY))throw Error('FURNITURE_DIMENSIONS_WAIT');
  return part;
 }
 function metrics(p){
- const {widthM:w,height:h,depthM:d,baseY:y}=p.meta,thick=clamp(h*.105,.045,.075),leg=clamp(Math.min(w,d)*.145,.070,.105),inset=clamp(Math.min(w,d)*.14,.065,.125),feet=[];
+ const {widthM:w,height:h,depthM:d,baseY:y}=p.meta,stool=p.meta.construction==='woodStool',thick=stool?clamp(h*.22,.028,.046):clamp(h*.105,.045,.075),leg=stool?clamp(Math.min(w,d)*.14,.039,.065):clamp(Math.min(w,d)*.145,.070,.105),inset=stool?clamp(Math.min(w,d)*.11,.032,.065):clamp(Math.min(w,d)*.14,.065,.125),feet=[];
  for(const z of [-1,1])for(const x of [-1,1]){
   const cx=x*(w/2-inset-leg/2),cz=z*(d/2-inset-leg/2),half=leg*.46;
   feet.push({x0:cx-half,x1:cx+half,z0:cz-half,z1:cz+half,cx,cz,leg});
@@ -29,14 +31,14 @@ function metrics(p){
 export function tableFootprints(p){validateFurniturePart(p);return metrics(p).feet.map(({x0,x1,z0,z1})=>({x0,x1,z0,z1}));}
 function tone(color,k){const rgb=[(color>>>16)&255,(color>>>8)&255,color&255].map(x=>Math.round(clamp(x*k,0,255)));return (rgb[0]<<16)|(rgb[1]<<8)|rgb[2];}
 export function deriveFurnitureTable(p){
- validateFurniturePart(p);const {w,h,d,y,thick,feet}=metrics(p),out=[],rnd=k=>stableSubpartSeed(p.id,k,'furniture_table');
+ validateFurniturePart(p);const {w,h,d,y,thick,feet}=metrics(p),out=[],stool=p.meta.construction==='woodStool',rnd=k=>stableSubpartSeed(p.id,k,stool?'furniture_stool':'furniture_table');
  const add=(name,poly,z,grain,brightness,extra={})=>{
   const id=p.id+'/furniture/'+name,xs=poly.map(v=>v[0]),ys=poly.map(v=>v[1]),m={...p.meta,construction:'solid',sourceId:p.id,materialChildId:id,isSubpart:true,grainAxis:grain,uvAnchorMode:'local',widthM:Math.max(...xs)-Math.min(...xs),height:Math.max(...ys)-Math.min(...ys),depthM:z[1]-z[0],baseY:Math.min(...ys)};delete m.furnitureHost;
   out.push({sourceId:p.id,childId:id,part:{...p,id,poly,z,color:tone(p.color,brightness),seedVal:rnd(name),meta:m},furniturePart:name,...extra});
  };
  let top=[[-w/2,y+h-thick],[w/2,y+h-thick],[w/2,y+h],[-w/2,y+h]];
  top=cutExposedCorner(top,rnd('corner')>.5?2:3,.005+.006*rnd('corner-depth'));
- add('top',top,[-d/2,d/2],'x',1.04);
+ add(stool?'seat':'top',top,[-d/2,d/2],'x',1.04);
  // Tapered legs, broad at the tabletop and subtly slimmer at the floor.
  // Actual bottom footprint is exactly the rectangle returned above.
  for(let i=0;i<feet.length;i++){const f=feet[i],t=f.leg*.5,shift=(rnd('taper'+i)-.5)*.006;
@@ -44,12 +46,12 @@ export function deriveFurnitureTable(p){
  return out;
 }
 export function furnitureHostEligible(p){
- if(!p||p.role!=='wood'||p.meta?.construction==='woodTable'||p.meta?.roof||p.meta?.stair||p.meta?.ceiling||p.meta?.roundFloor||p.meta?.floorFit||p.meta?.openings?.length||!['solid','floorPlanks'].includes(p.meta?.construction??'solid'))return false;
+ if(!p||p.role!=='wood'||isFurnitureRecipe(p.meta?.construction)||p.meta?.roof||p.meta?.stair||p.meta?.ceiling||p.meta?.roundFloor||p.meta?.floorFit||p.meta?.openings?.length||!['solid','floorPlanks'].includes(p.meta?.construction??'solid'))return false;
  try{const f=manualTiltFrame(p),m=p.meta;return Math.abs(f.angleRad)<1e-8&&m.height>=.025&&m.height<=.35&&m.widthM>=.42&&m.depthM>=.42&&near(f.topY,m.baseY+m.height);}catch{return false;}
 }
 export function validateFurnitureGroups(records){
  const by=new Map(records.map(r=>[r.id,r.part]));
- for(const r of records){const p=r.part;if(p.meta?.construction!=='woodTable'&&p.meta?.furnitureHost===undefined)continue;validateFurniturePart(p);const id=p.meta.furnitureHost;
+ for(const r of records){const p=r.part;if(!isFurnitureRecipe(p.meta?.construction)&&p.meta?.furnitureHost===undefined)continue;validateFurniturePart(p);const id=p.meta.furnitureHost;
   if(id==='platform'){if(!near(p.meta.baseY,.18))throw Error('FURNITURE_PLATFORM_HEIGHT');}
   else {const host=by.get(id);if(!furnitureHostEligible(host)||!near(p.meta.baseY,host.meta.baseY+host.meta.height))throw Error('FURNITURE_HOST_MISSING_OR_MOVED');}
  }
@@ -100,7 +102,7 @@ export function tableSupport(p,records,baked){
  return coverage;
 }
 export function validateFurnitureClearance(records,baked){
- for(const r of records)if(r.part.meta?.construction==='woodTable')validateTableAgainst(r.part,records,baked);
+ for(const r of records)if(isFurnitureRecipe(r.part.meta?.construction))validateTableAgainst(r.part,records,baked);
 }
 export function validateTableAgainst(p,records,baked){
  const hostId=p.meta.furnitureHost;tableSupport(p,records,baked);const supportIds=actualSupportIds(baked,hostId);

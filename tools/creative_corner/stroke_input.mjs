@@ -81,7 +81,7 @@ export function bindStrokeInput({on,canvas,camera,controls,board,marker,markerOu
   }
   function strokePlan(g,mode){
     if(g.direct==='beam')return planBeamSpan(board,g.boardBake,{host:g.host,pointXZ:g.samples[0]},g.beamEnd,g.options,g.revision);
-    if(g.direct==='room')return {...planRoomBrush(g.samples,{...g.options,boardChildren:g.boardBake.totalChildren,support:spec=>floorSupport(spec,g.host)}),points:[g.samples[0],g.samples.at(-1)]};
+    if(g.direct==='room')return {...planRoomBrush(g.samples,{...g.options,boardChildren:g.boardBake.totalChildren,support:spec=>floorSupport(spec,g.host,'room')}),points:[g.samples[0],g.samples.at(-1)]};
     if(g.direct==='twig')return {...planTwigRow(g.samples,{...g.options,boardChildren:g.boardBake.totalChildren,support:spec=>floorSupport(spec,g.host)}),points:g.samples.slice()};
     return g.experimental?controlPlan(g,mode):planGesture(g.samples,{...g.options,mode});
   }
