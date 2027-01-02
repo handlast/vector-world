@@ -1,3 +1,4 @@
+import {normalizeWindowSash,windowSashChildren} from './window_sash.mjs';
 import {normalizeWindowCraft,assertWindowCraftNeighbors,windowCraftChildren} from './window_craft.mjs';
 import {normalizeDoorLeaf,doorLeafAssemblyChildren} from './door_leaf.mjs';
 // Pillar B (VW-505-512/177/617/618/653/657/658):
@@ -15,7 +16,7 @@ import { manualTiltFrame } from './manual_tilt.mjs';
 const EPS = 1e-7;
 const ALLOWED_KINDS = new Set(['window', 'door']);
 const ALLOWED_FRAME_STYLES = new Set(['none', 'frame', 'glazed']);
-const ALLOWED_OPENING_KEYS = new Set(['id', 'kind', 'u0', 'u1', 'v0', 'v1', 'frameStyle', 'frameWidthM', 'frameRole', 'frameColor', 'hostId', 'shared', 'leaf', 'craft']);
+const ALLOWED_OPENING_KEYS = new Set(['id', 'kind', 'u0', 'u1', 'v0', 'v1', 'frameStyle', 'frameWidthM', 'frameRole', 'frameColor', 'hostId', 'shared', 'leaf', 'craft', 'sash']);
 
 const finite = v => typeof v === 'number' && Number.isFinite(v);
 
@@ -135,6 +136,7 @@ export function validateOpeningsForPart(part, openings) {
     };
     if(raw.craft!==undefined)item.craft=normalizeWindowCraft(part,item,basis,raw.craft);
     if(raw.leaf!==undefined)item.leaf=normalizeDoorLeaf(part,item,basis,raw.leaf);
+    if(raw.sash!==undefined)item.sash=normalizeWindowSash(part,item,basis,raw.sash);
     for (const prev of normalized) {
       if (rectsOverlapArea(prev, item) > 0) {
         throw new Error(`OPENING_OVERLAP:${prev.id}:${item.id}`);
@@ -215,7 +217,7 @@ export function buildOpeningTrimChildren(part, opening, basis, maxRemaining) {
   if (hasSill) {
     strips.push({ name: 'sill', u0: u0 + fw, u1: u1 - fw, v0, v1: v0 + fw, role: frameRole, color: frameColor, z: fz });
   }
-  if (opening.frameStyle === 'glazed') {
+  if (opening.frameStyle === 'glazed' && !opening.sash) {
     const clearance = 0.004;
     const gu0 = u0 + fw + clearance, gu1 = u1 - fw - clearance;
     const gv0 = (hasSill ? v0 + fw : v0) + clearance, gv1 = v1 - fw - clearance;
@@ -268,7 +270,8 @@ export function buildOpeningTrimChildren(part, opening, basis, maxRemaining) {
     return { sourceId: part.id, childId, openingId: opening.id, trimPart: st.name, part: childPart,...(opening.shared?{sharedDoorId:opening.shared.id}:{}),...(st.trimPlane?{openingTrimPlane:st.trimPlane}:{}) };
   });
   const craft=windowCraftChildren(part,opening,basis,maxRemaining-frameChildren.length);
-  return [...frameChildren,...craft,...doorLeafAssemblyChildren(part,opening,maxRemaining-frameChildren.length-craft.length)];
+  const leaf=doorLeafAssemblyChildren(part,opening,maxRemaining-frameChildren.length-craft.length);
+  return [...frameChildren,...craft,...leaf,...windowSashChildren(part,opening,maxRemaining-frameChildren.length-craft.length-leaf.length)];
 }
 
 /**

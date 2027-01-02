@@ -1,3 +1,4 @@
+import {deriveFloorWithShaft} from './floor_shaft.mjs';
 import {deriveFittedFloor} from './floor_door_fit.mjs';
 import {validateWindowCraftClearance} from './window_craft.mjs';
 import {deriveCeiling,validateCeilingClearance} from './ceiling.mjs';
@@ -65,6 +66,7 @@ export function deriveCreativeParts(part,{roofReserve=0,contextParts=[],shedClos
   if(id==='roundFloor')return deriveRoundFloor(part);
   if(id==='stoneFloor')return deriveStoneFloor(part,{maxChildren:MAX_PARENT_CHILDREN});
   if(id==='ceramicFloor')return deriveCeramicFloor(part,{maxChildren:MAX_PARENT_CHILDREN});
+  if(part.meta?.floorShaft)return deriveFloorWithShaft(part,{maxChildren:MAX_PARENT_CHILDREN});
   if(id==='floorPlanks')return deriveFloorPlanks(part,{maxChildren:MAX_PARENT_CHILDREN});
   if(id==='stoneWall')return deriveStoneWall(part,{maxChildren:MAX_PARENT_CHILDREN});
   if(id==='logWall')return deriveLogWall(part,{maxChildren:MAX_PARENT_CHILDREN});

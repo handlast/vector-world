@@ -1,9 +1,12 @@
+import {Mesh,MeshBasicMaterial,Raycaster,Vector3,DoubleSide} from 'three';
+import {floorShaftFrame,deriveFloorWithShaft,validateFloorShaftPart} from './floor_shaft.mjs';
 // Bounded straight stairs between actual ground and a live upright solid
 // landing. One authored parent, real convex solid steps, no invisible ramp.
 import {manualTiltFrame} from './manual_tilt.mjs';
 import {readBeamSupport} from './beam_span.mjs';
-import {compileWalkWorld,RAT_WALK_BODY} from './walk_collision.mjs';
+import {compileWalkWorld,RAT_WALK_BODY,supportHeight} from './walk_collision.mjs';
 import {stableSubpartSeed,defaultSurfaceFinish} from '../../web/tw-buildings/city/material_local.mjs';
+const MAX_STORY_H=2.65,MAX_STORY_STEPS=17;
 const EPS=2e-5,FLOOR=.18,WIDTH=.82,MIN_TREAD=.32,MAX_RISE=.16,LANDING=.58,MAX_H=1.92;
 const finite2=p=>Array.isArray(p)&&p.length===2&&p.every(Number.isFinite);
 const dot=(a,b)=>a.reduce((s,x,i)=>s+x*b[i],0),sub=(a,b)=>a.map((v,i)=>v-b[i]),cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];
@@ -21,7 +24,9 @@ function landingFrame(p){
 }
 function stairFrame(part){
  const {f,u,v}=axes(part),{widthM:L,height:H,depthM:W}=f.dimensions,n=count(H),t=L/n;
- if(Math.abs(f.angleRad)>EPS||!near(f.lowestY,FLOOR)||!near(W,WIDTH)||H<.30-EPS||H>MAX_H+EPS||n<2||n>12||t<MIN_TREAD-EPS||t>.85+EPS)throw Error('STAIR_DIMENSIONS');
+ const story=part.meta?.stair?.story===true;
+ if(Math.abs(f.angleRad)>EPS||!near(f.lowestY,FLOOR)||!near(W,WIDTH)||H<.30-EPS||H>(story?MAX_STORY_H:MAX_H)+EPS||n<2||n>(story?MAX_STORY_STEPS:12)||t<MIN_TREAD-EPS||t>.85+EPS)throw Error('STAIR_DIMENSIONS');
+ if(story&&(!near(part.poly[0][0],-L/2)||!near(part.poly[1][0],L/2)||!near(part.z[0],-W/2)||!near(part.z[1],W/2)))throw Error('STAIR_STORY_LOCAL_FRAME');
  const start=world(part.origin,u,v,-L/2,0),end=world(part.origin,u,v,L/2,0);
  for(const x of [-L/2-LANDING,L/2])for(const z of [-W/2,W/2])if(world(part.origin,u,v,x,z).some(c=>Math.abs(c)>4.62+EPS))throw Error('STAIR_OUTSIDE_GROUND');
  return {f,u,v,L,H,W,n,t,start,end};
@@ -29,11 +34,31 @@ function stairFrame(part){
 export function validateStairPart(part){
  const m=part.meta??{},cfg=m.stair;
  if(m.construction!=='stair'&&!cfg)return part;
- if(m.construction!=='stair'||!cfg||Object.keys(cfg).length!==1||typeof cfg.upperId!=='string'||cfg.upperId===part.id||!cfg.upperId.startsWith(part.id.split('/')[0]+'/')||part.role!=='wood'||m.roof||m.openings?.length||m.connections?.length||m.roundFloor)throw Error('STAIR_INVALID_PARENT');
+ if(m.construction!=='stair'||!cfg||Object.keys(cfg).some(k=>!['upperId','story'].includes(k))||(cfg.story!==undefined&&cfg.story!==true)||typeof cfg.upperId!=='string'||cfg.upperId===part.id||!cfg.upperId.startsWith(part.id.split('/')[0]+'/')||part.role!=='wood'||m.roof||m.openings?.length||m.connections?.length||m.roundFloor)throw Error('STAIR_INVALID_PARENT');
  stairFrame(part);return part;
 }
+function storyFrame(host){
+ validateFloorShaftPart(host);if(!host?.meta?.floorShaft)throw Error('STAIR_REQUIRES_SHAFT');
+ const f=floorShaftFrame(host),a=axes(host),c=host.meta.floorShaft;
+ if(f.top-FLOOR<=MAX_H+EPS||f.top-FLOOR>MAX_STORY_H+EPS)throw Error('STAIR_STORY_HEIGHT');
+ return {...f,u:a.u,v:a.v,c,origin:host.origin};
+}
+function localXZ(p,l){const q=sub(p,l.origin);return [dot(q,l.u),dot(q,l.v)];}
+function storySide(l,start,end,dir){
+ const [a,b]=localXZ(end,l),dx=dot(dir,l.u),dz=dot(dir,l.v),c=l.c;
+ let lat,lo,hi,run;
+ if(near(Math.abs(dx),1)&&near(dz,0)&&near(a,dx>0?c.x1:c.x0)){lat=b;lo=c.z0;hi=c.z1;run=dx>0?l.x1-c.x1:c.x0-l.x0;}
+ else if(near(Math.abs(dz),1)&&near(dx,0)&&near(b,dz>0?c.z1:c.z0)){lat=a;lo=c.x0;hi=c.x1;run=dz>0?l.z1-c.z1:c.z0-l.z0;}
+ else throw Error('STAIR_SHAFT_ALIGNMENT');
+ if(lat-WIDTH/2<lo+.02-EPS||lat+WIDTH/2>hi-.02+EPS||run<LANDING-EPS)throw Error('STAIR_SHAFT_LANDING_WIDTH');
+ const q=localXZ(start,l);
+ if(q[0]>c.x0&&q[0]<c.x1&&q[1]>c.z0&&q[1]<c.z1)throw Error('STAIR_SHAFT_START_IN_HOLE');
+ return true;
+}
 function binding(part,host){
- validateStairPart(part);const s=stairFrame(part),l=landingFrame(host);
+ validateStairPart(part);const s=stairFrame(part);
+ if(part.meta.stair.story===true){const l=storyFrame(host);if(!near(s.H,l.top-FLOOR))throw Error('STAIR_LANDING_HEIGHT_CHANGED');storySide(l,s.start,s.end,s.u);return s;}
+ const l=landingFrame(host);
  if(!near(s.H,l.h))throw Error('STAIR_LANDING_HEIGHT_CHANGED');
  const rel=sub(s.end,host.origin),a=dot(rel,l.u),b=dot(rel,l.v),dx=dot(s.u,l.u),dz=dot(s.u,l.v);
  let lat,half,run;
@@ -79,8 +104,16 @@ export function validateStairClearance(records,baked){
   // stairs ignored; the landing only touches the corridor at allowed planes.
   for(const b of boxes)for(const solid of w.query(b.lo[0],b.lo[2],b.hi[0],b.hi[2]))if(owner.get(solid.id)!==p.id&&overlap(b,solid))throw Error('STAIR_OBSTRUCTED');
   // Landing surface must actually exist as a genuine flat top from the bake.
-  const landing=w.solids.find(x=>x.id===p.meta.stair.upperId);
-  if(!landing||!landing.convex||!landing.triangles.some(t=>t.n[1]>.999999&&t.v.every(v=>near(v[1],top))))throw Error('STAIR_REAL_LANDING_REQUIRED');
+  if(p.meta.stair.story===true){
+   const selected={...w,query:(...a)=>w.query(...a).filter(x=>owner.get(x.id)===p.meta.stair.upperId)};
+   for(const u of [.22,.40,.48])for(const v of [-.22,0,.22]){
+    const [x,z]=world(s.end,s.u,s.v,u,v),h=supportHeight(selected,{x,z},Math.atan2(-s.u[0],-s.u[1]),top+.003);
+    if(!Number.isFinite(h)||h<top-.035-EPS||h>top+.003)throw Error('STAIR_REAL_SHAFT_LANDING_REQUIRED');
+   }
+  }else{
+   const landing=w.solids.find(x=>x.id===p.meta.stair.upperId);
+   if(!landing||!landing.convex||!landing.triangles.some(t=>t.n[1]>.999999&&t.v.every(v=>near(v[1],top))))throw Error('STAIR_REAL_LANDING_REQUIRED');
+  }
  }
 }
 export function planDirectStair(board,baked,start,upper,{id,expectedRevision}){
@@ -88,6 +121,7 @@ export function planDirectStair(board,baked,start,upper,{id,expectedRevision}){
  if(baked.counts.size!==board.list().length||board.list().some(r=>!baked.counts.has(r.id)))throw Error('STAIR_STALE_BAKE');
  const a=start.pointXZ,b=upper.pointXZ;
  if(board.has(id)||a.some(x=>Math.abs(x)>4.62))throw Error('STAIR_INVALID_START');
+ if(upper.host.kind==='member'&&board.has(upper.host.id)&&board.get(upper.host.id).part.meta?.floorShaft)return planStoryStair(board,baked,start,upper,{id,expectedRevision});
  const support=readBeamSupport(board,baked,upper.host,b,expectedRevision),h=support.record.part,l=landingFrame(h);
  const realHost=baked.children.find(c=>c.childId===h.id&&c.sourceId===h.id);if(!realHost||JSON.stringify(realHost.part)!==JSON.stringify(h))throw Error('STAIR_STALE_BAKE');
  const d=sub(a,h.origin),e=sub(b,h.origin),A=dot(d,l.u),B=dot(d,l.v),E=dot(e,l.u),F=dot(e,l.v);
@@ -99,4 +133,27 @@ export function planDirectStair(board,baked,start,upper,{id,expectedRevision}){
  const end=world(a,u,v,run,0),origin=world(a,u,v,run/2,0);
  const spec={id,role:'wood',color:0xa4774c,construction:'stair',stair:{upperId:h.id},widthM:run,depthM:WIDTH,height:l.h,baseY:FLOOR,origin,yawRad:Math.atan2(-u[1],u[0])||0,uvAnchorMode:'local',grainAxis:'x'};
  return {spec,start:[...a],end,levels:count(l.h),rise:l.h/count(l.h),tread:run/count(l.h)};
+}
+
+function planStoryStair(board,baked,start,upper,{id,expectedRevision}){
+ const h=upper.host,r=board.get(h.id),p=r.part,l=storyFrame(p);
+ if(r.version!==h.version||r.generation!==h.generation||!near(h.topY,l.top))throw Error('STAIR_STALE_STORY_HOST');
+ const current=deriveFloorWithShaft(p).find(c=>c.childId===h.childId),shown=baked.children.find(c=>c.childId===h.childId&&c.sourceId===r.id);
+ if(!current||!shown||JSON.stringify(current.part)!==JSON.stringify(shown.part))throw Error('STAIR_STALE_STORY_BAKE');
+ const mesh=new Mesh(baked.geometry,new MeshBasicMaterial({side:DoubleSide}));let hit;
+ try{mesh.updateMatrixWorld(true);hit=new Raycaster(new Vector3(upper.pointXZ[0],l.top+.004,upper.pointXZ[1]),new Vector3(0,-1,0),0,.008).intersectObject(mesh)[0];}finally{mesh.material.dispose();}
+ if(!hit||baked.childAt(hit)?.childId!==h.childId||hit.face.normal.y<.999999||!near(hit.point.y,l.top))throw Error('STAIR_REAL_SHAFT_TARGET');
+ const a=localXZ(start.pointXZ,l),b=localXZ(upper.pointXZ,l),c=l.c,candidates=[];
+ for(const k of [0,1])for(const sign of [-1,1]){
+  const lo=k===0?c.x0:c.z0,hi=k===0?c.x1:c.z1,latLo=k===0?c.z0:c.x0,latHi=k===0?c.z1:c.x1,bound=sign>0?hi:lo,lat=a[1-k],t=(bound-a[k])*sign;
+  if(t<.01||lat-WIDTH/2<latLo+.02||lat+WIDTH/2>latHi-.02||Math.abs(b[1-k]-lat)>.42||(b[k]-bound)*sign<.025||(b[k]-bound)*sign>1.3)continue;
+  const dir=(k===0?l.u:l.v).map(v=>v*sign),v=[-dir[1],dir[0]],end=world(start.pointXZ,dir,v,t,0);
+  try{storySide(l,start.pointXZ,end,dir);}catch{continue;}
+  candidates.push({dir,v,end,run:t,score:Math.abs((b[k]-bound)*sign-.3)});
+ }
+ if(candidates.length!==1)throw Error('STAIR_SHAFT_TARGET_ALIGNMENT');
+ const {dir,v,end,run}=candidates[0],H=l.top-FLOOR,n=count(H);
+ const spec={id,role:'wood',color:0xa4774c,construction:'stair',stair:{upperId:p.id,story:true},widthM:run,depthM:WIDTH,height:H,baseY:FLOOR,origin:world(start.pointXZ,dir,v,run/2,0),yawRad:Math.atan2(-dir[1],dir[0])||0,uvAnchorMode:'local',grainAxis:'x'};
+ if(run/n<MIN_TREAD||run/n>.85||end.some(c=>Math.abs(c)>4.62))throw Error('STAIR_STORY_DIMENSIONS');
+ return {spec,start:[...start.pointXZ],end,levels:n,rise:H/n,tread:run/n,story:true};
 }
