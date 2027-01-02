@@ -1,5 +1,7 @@
 import { Euler, Vector3 } from 'three';
 import {resolveWalk,reconcileSnapshotWalk} from './walk_collision.mjs';
+import {beginSeatMotion,requestSeatMotionExit,advanceSeatMotion,seatPlanLive} from './seat_interaction.mjs';
+import {seatedEyeHeight} from '../fancy_rat_step14/rat_seat_pose.mjs';
 import { cameraPanDelta, CAMERA_SPEED_MPS } from './camera_keyboard.mjs';
 
 const WALK_SPEED = 3.6;
@@ -15,7 +17,7 @@ const textEntry = target => target?.closest?.('input,select,textarea,[contentedi
 export function bindFirstPerson({
   on, canvas, camera, controls, ui, floorY, extent, canNavigate, onChange, onReset,
   bindAction = (button, run) => on(button, 'click', run),
-  onTravel = () => {}, onRest = () => {}, getWalkWorld = null,
+  onTravel = () => {}, onRest = () => {}, getWalkWorld = null,getSeatContext=null,onSeatStatus=()=>{},
 }) {
   const keys = new Set();
   const touchKeys = new Map();
@@ -23,6 +25,8 @@ export function bindFirstPerson({
   let playerX = 2.6, playerZ = 4.45;
   let walk={x:playerX,z:playerZ,footY:floorY,bodyYaw:aim.y,grounded:true,fallVelocity:0,blocked:null};
   let eyeHeight = BUILDER_EYE_HEIGHT;
+  let seat=null,afterSeatExit=null;
+  const effectiveEye=()=>seat?seatedEyeHeight(seat.weight):eyeHeight;
   const forward = new Vector3();
   const limit = v => Math.max(-extent, Math.min(extent, v));
   let orbit = null;
@@ -36,7 +40,7 @@ export function bindFirstPerson({
   let locked = false;
   let firstLockedMove = false;
   const isLocked = () => document.pointerLockElement === canvas;
-  const canEdit = () => !orbit || (edit && !isLocked() && !lockPending);
+  const canEdit = () => !seat&&(!orbit || (edit && !isLocked() && !lockPending));
   const allowsMovement = () => orbit && !document.hidden && canNavigate() && !textEntry(document.activeElement);
 
   function renderUi() {
@@ -97,8 +101,58 @@ export function bindFirstPerson({
     orient();
     onChange(reason, event, !!look?.temporary);
   }
+  function setSeatLabel(){
+    if(ui.walkStatus&&seat)ui.walkStatus.textContent=seat.phase==='seated'?'已坐下 · E 起身':seat.phase==='rising'||seat.phase==='leaving'?'正在安全起身':'正在登上木凳';
+  }
+  function seatLive(){
+    const c=getSeatContext?.();return c&&seatPlanLive(seat?.plan,c.board,c.baked,getWalkWorld());
+  }
+  function startSeat(plan){
+    if(!orbit||edit||seat||!getWalkWorld||!getSeatContext||!allowsMovement())return false;
+    const c=getSeatContext();if(!seatPlanLive(plan,c.board,c.baked,getWalkWorld()))return false;
+    clearKeys();eyeHeight=RAT_EYE_HEIGHT;seat=beginSeatMotion(plan);
+    setSeatLabel();renderUi();camera.position.set(playerX,walk.footY+effectiveEye(),playerZ);refreshCamera('seat');scheduleWalk();return true;
+  }
+  function requestSeatExit(after=null){
+    if(!seat)return false;
+    try{
+      if(!seatLive())throw Error('SEAT_STALE_REQUEST');
+      seat=requestSeatMotionExit(seat,getWalkWorld(),walk);
+      if(after)afterSeatExit=after;setSeatLabel();scheduleWalk();return true;
+    }catch(e){onSeatStatus('无法安全起身，请保持场地或先撤回障碍');return false;}
+  }
+  // All ordinary app scene mutations are guarded while this transient action
+  // is live. A stale geometry diagnostic still falls back to ordinary real
+  // collision rather than leaving a false occupied-seat state or teleport.
+  function staleSeat(){
+    seat=null;afterSeatExit=null;clearKeys();eyeHeight=RAT_EYE_HEIGHT;
+    walk=resolveWalk(getWalkWorld(),walk,{yaw:aim.y,seconds:0});
+    playerX=walk.x;playerZ=walk.z;camera.position.set(playerX,walk.footY+eyeHeight,playerZ);
+    if(ui.walkStatus)ui.walkStatus.textContent=walk.blocked==='BODY_INSIDE_CONSTRUCT'?'角色被新构件占据 · 请撤销':walk.grounded?'脚底贴地':'下落中';
+    onSeatStatus('木凳或场地已变化 · 已退出坐姿');refreshCamera('seat');
+    if(!walk.grounded&&walk.blocked!=='BODY_INSIDE_CONSTRUCT')scheduleWalk();
+  }
+  function tickSeat(now){
+    if(document.hidden)return;
+    if(!seatLive())return staleSeat();
+    const dt=Math.max(0,(now-time)/1000);time=now;
+    const prev=walk;
+    let result;
+    try{result=advanceSeatMotion(seat,getWalkWorld(),walk,dt);}catch(e){onSeatStatus('木凳路径出现阻挡 · 请撤回障碍');return;}
+    seat=result.session;walk=result.walk;playerX=walk.x;playerZ=walk.z;
+    const distance=Math.hypot(walk.x-prev.x,walk.z-prev.z);
+    if(distance>1e-9){traveling=true;onTravel(distance,dt);}else stopTravel();
+    camera.position.set(playerX,walk.footY+effectiveEye(),playerZ);
+    setSeatLabel();refreshCamera('seat');
+    if(result.done){
+      const after=afterSeatExit;afterSeatExit=null;stopTravel();if(ui.walkStatus)ui.walkStatus.textContent='脚底贴地';
+      renderUi();if(after){clearKeys();after();return;}if(keys.size||touchKeys.size)scheduleWalk();return;
+    }
+    if(seat?.phase!=='seated')frame=requestAnimationFrame(tick);
+  }
   function tick(now) {
     frame = 0;
+    if(seat)return tickSeat(now);
     if(!allowsMovement()){
       // UI focus blocks intentional walking, not gravity after a support edit.
       keys.clear();touchKeys.clear();stopTravel();
@@ -130,6 +184,7 @@ export function bindFirstPerson({
   // Reconcile actual authored geometry changes, never the transient preview.
   function updateWorld({restoreSupport=false}={}){
     if(!getWalkWorld)return false;
+    if(seat){if(!seatLive())staleSeat();else setSeatLabel();return false;}
     const old=walk;walk=restoreSupport?reconcileSnapshotWalk(getWalkWorld(),walk,{yaw:aim.y}).state:resolveWalk(getWalkWorld(),walk,{yaw:aim.y,seconds:0});
     playerX=walk.x;playerZ=walk.z;
     if(ui.walkStatus)ui.walkStatus.textContent=walk.blocked==='BODY_INSIDE_CONSTRUCT'?'角色被新构件占据 · 请编辑或撤销':walk.grounded?'脚底贴地':'下落中';
@@ -145,6 +200,7 @@ export function bindFirstPerson({
     frame = requestAnimationFrame(tick);
   }
   function toggle() {
+    if(seat){requestSeatExit(toggle);return;}
     onReset();
     reset();
     edit = false;
@@ -171,6 +227,7 @@ export function bindFirstPerson({
   }
   function toggleEdit() {
     if (!orbit) return;
+    if(seat){requestSeatExit(toggleEdit);return;}
     onReset();
     reset();
     edit = !edit;
@@ -186,6 +243,7 @@ export function bindFirstPerson({
   bindAction(ui.edit, toggleEdit);
   if (ui.eye) bindAction(ui.eye, () => {
     if (!orbit || edit) return;
+    if(seat){onSeatStatus('请先起身再切换眼高');return;}
     onReset();
     reset();
     eyeHeight = eyeHeight === RAT_EYE_HEIGHT ? BUILDER_EYE_HEIGHT : RAT_EYE_HEIGHT;
@@ -230,6 +288,7 @@ export function bindFirstPerson({
   on(window, 'keydown', e => {
     if (!orbit || !e.isTrusted) return;
     if (e.key === 'Escape') {
+      if(seat){consume(e);requestSeatExit();return;}
       reset();
       if (edit) onReset();
       return;
@@ -244,6 +303,7 @@ export function bindFirstPerson({
     consume(e);
     if (e.repeat && !keys.has(e.code)) return;
     keys.add(e.code);
+    if(seat)requestSeatExit();
     scheduleWalk();
   }, true);
   on(window, 'keyup', e => {
@@ -252,7 +312,8 @@ export function bindFirstPerson({
   }, true);
   on(window, 'blur', reset);
   on(window, 'pagehide', reset);
-  on(document, 'visibilitychange', () => { if (document.hidden) reset(); });
+  on(document, 'visibilitychange', () => { if (document.hidden) reset(); else if(seat&&seat.phase!=='seated')scheduleWalk(); });
+  on(window,'focus',()=>{if(seat&&seat.phase!=='seated')scheduleWalk();});
   on(document, 'focusin', e => { if (textEntry(e.target)) clearKeys(); });
 
   // Pointer Events report only the first pressed mouse button and the last
@@ -350,6 +411,7 @@ export function bindFirstPerson({
       consume(e);
       try { button.setPointerCapture(e.pointerId); } catch { return; }
       touchKeys.set(e.pointerId, button.dataset.key);
+      if(seat)requestSeatExit();
       scheduleWalk();
     });
     for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
@@ -361,8 +423,8 @@ export function bindFirstPerson({
   }
 
   return {
-    toggle, reset, updateWorld, previewSnapshotSupport:world=>reconcileSnapshotWalk(world,walk,{yaw:aim.y}), canEdit, enterEdit(){if(orbit&&!edit)toggleEdit();},
+    toggle, reset, updateWorld,startSeat,requestSeatExit,seatActive:()=>!!seat,previewSnapshotSupport:world=>seat?{ok:false,reason:'SEAT_STAND_FIRST'}:reconcileSnapshotWalk(world,walk,{yaw:aim.y}), canEdit, enterEdit(){if(orbit&&!edit)toggleEdit();},
     state: () => ({active:!!orbit, edit, locked:isLocked(), canEdit:canEdit(), observing:!!look?.temporary}),
-    playerPose: () => ({active:!!orbit, x:playerX, z:playerZ, floorY:getWalkWorld?walk.footY:floorY, yaw:aim.y, pitch:aim.x, eyeHeight, ...(getWalkWorld?{bodyYaw:walk.bodyYaw,grounded:walk.grounded,blocked:walk.blocked,fallVelocity:walk.fallVelocity}:{})}),
+    playerPose: () => ({active:!!orbit, x:playerX, z:playerZ, floorY:getWalkWorld?walk.footY:floorY, yaw:aim.y, pitch:aim.x, eyeHeight:effectiveEye(),seatedWeight:seat?.weight??0,seatPhase:seat?.phase??null,seatId:seat?.plan.id??null, ...(getWalkWorld?{bodyYaw:walk.bodyYaw,grounded:walk.grounded,blocked:walk.blocked,fallVelocity:walk.fallVelocity}:{})}),
   };
 }

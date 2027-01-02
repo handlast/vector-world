@@ -1,3 +1,4 @@
+import {RAT_SEAT_POSE,seatWeight} from './rat_seat_pose.mjs';
 import * as THREE from 'three';
 
 /**
@@ -474,11 +475,12 @@ export function createThirdPersonRatRig(options = {}) {
   const hindGeo = new THREE.SphereGeometry(0.048 * scale, 7, 6);
   hindGeo.scale(0.75, 0.85, 1.15);
   tracker.geometries.add(hindGeo);
+  const hindParts=[];
   for (const s of [-1, 1]) {
     const hind = new THREE.Mesh(hindGeo, backMat);
     hind.name = s < 0 ? 'rat_hind_left' : 'rat_hind_right';
     hind.position.set(s * 0.072 * scale, -0.062 * scale, 0.105 * scale);
-    torsoPivot.add(hind);
+    torsoPivot.add(hind);hindParts.push(hind);
   }
 
   // 7-segment tapered tail chain
@@ -508,10 +510,15 @@ export function createThirdPersonRatRig(options = {}) {
 
   function applyLocalPose(pose) {
     if (disposed || !pose) return;
+    const s=seatWeight(pose.seated);
+    torsoPivot.position.y=(RAT_SEAT_POSE.torsoBase+RAT_SEAT_POSE.torsoLift*s)*scale;
+    torsoPivot.rotation.x=RAT_SEAT_POSE.torsoPitch*s;
+    for(const hind of hindParts){hind.position.y=(-.062+RAT_SEAT_POSE.hindY*s)*scale;hind.position.z=(.105+RAT_SEAT_POSE.hindZ*s)*scale;hind.rotation.x=RAT_SEAT_POSE.hindPitch*s;}
+    tailSegments[0].rotation.x=RAT_SEAT_POSE.tailCounterPitch*s;
     if (pose.breathScaleY !== undefined) torsoPivot.scale.y = pose.breathScaleY;
-    if (pose.headPitch !== undefined) headPivot.rotation.x = pose.headPitch;
-    if (pose.leftForeRotX !== undefined) leftFore.group.rotation.x = 0.38 + pose.leftForeRotX;
-    if (pose.rightForeRotX !== undefined) rightFore.group.rotation.x = 0.38 + pose.rightForeRotX;
+    if (pose.headPitch !== undefined||s) headPivot.rotation.x = (pose.headPitch??0)*(1-s)+RAT_SEAT_POSE.headCounterPitch*s;
+    if (pose.leftForeRotX !== undefined||s) leftFore.group.rotation.x = .38+(pose.leftForeRotX??0)*(1-s)+RAT_SEAT_POSE.foreTuck*s;
+    if (pose.rightForeRotX !== undefined||s) rightFore.group.rotation.x = .38+(pose.rightForeRotX??0)*(1-s)+RAT_SEAT_POSE.foreTuck*s;
     if (Array.isArray(pose.tailYaws)) {
       for (let i = 0; i < Math.min(tailSegments.length, pose.tailYaws.length); i++) {
         tailSegments[i].rotation.y = pose.tailYaws[i];

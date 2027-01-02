@@ -1,3 +1,4 @@
+import {validateBookGroups,validateBooksClearance} from './desk_book.mjs';
 import {validateFurnitureGroups,validateFurnitureClearance} from './furniture_table.mjs';
 import {validateWindowSliderClearance} from './window_slider.mjs';
 import {validateWindowSashClearance} from './window_sash.mjs';
@@ -200,7 +201,7 @@ export function validateScenePacket(packet, { expectedHostScope = null, owner = 
       if (!CREATIVE_ROLE_SET.has(p.role) || !isPlainObject(m) || !Number.isInteger(p.color) || p.color<0 || p.color>0xffffff)
         throw Error('INVALID_CREATIVE_PART');
       if (Object.keys(p).some(k=>!['id','role','color','poly','z','origin','yaw','lod','seedVal','meta'].includes(k)) ||
-          Object.keys(m).some(k=>!['widthM','height','baseY','depthM','yawRad','origin','construction','surfaceFinish','grainAxis','uvAnchorMode','openings','roof','connections','roundFloor','stair','ceiling','floorFit','logJoint','floorShaft','furnitureHost','shaftRail'].includes(k)))
+          Object.keys(m).some(k=>!['widthM','height','baseY','depthM','yawRad','origin','construction','surfaceFinish','grainAxis','uvAnchorMode','openings','roof','connections','roundFloor','stair','ceiling','floorFit','logJoint','floorShaft','furnitureHost','shaftRail','deskAnchor'].includes(k)))
         throw Error('UNKNOWN_PART_FIELD');
       if ('construction' in m && typeof m.construction!=='string') throw Error('UNKNOWN_CONSTRUCTION');
       if ('surfaceFinish' in m && typeof m.surfaceFinish!=='string') throw Error('INVALID_FINISH');
@@ -236,7 +237,7 @@ export function validateScenePacket(packet, { expectedHostScope = null, owner = 
     }
   }
 
-  if(!errors.length){try{validateFurnitureGroups(validatedRecords);validateFloorFitGroups(validatedRecords);validateSharedOpeningGroups(validatedRecords);validateRoundFloorGroups(validatedRecords);validateStairGroups(validatedRecords);validateCeilingGroups(validatedRecords)}catch(e){errors.push(e.message||String(e));}}
+  if(!errors.length){try{validateBookGroups(validatedRecords);validateFurnitureGroups(validatedRecords);validateFloorFitGroups(validatedRecords);validateSharedOpeningGroups(validatedRecords);validateRoundFloorGroups(validatedRecords);validateStairGroups(validatedRecords);validateCeilingGroups(validatedRecords)}catch(e){errors.push(e.message||String(e));}}
   if(!errors.length){
     const contextParts=validatedRecords.map(r=>r.part);
     for(const rec of validatedRecords.filter(r=>r.part.meta?.roof?.style==='shed')){
@@ -328,7 +329,7 @@ export function importBoardState(board, jsonText, { expectedRevision, legacyManu
       legacyManualUv,
       bevelMeters, smoothWallLogs, handcraftA,
     });
-    validateFurnitureClearance(check.records,preflight);validateFloorFitClearance(check.records,preflight);validateStairClearance(check.records,preflight);validateDoorLeafClearance(check.records,preflight);validateWindowSashClearance(check.records,preflight);validateWindowSliderClearance(check.records,preflight);validateCeilingClearance(check.records,preflight);
+    validateBooksClearance(check.records,preflight);validateFurnitureClearance(check.records,preflight);validateFloorFitClearance(check.records,preflight);validateStairClearance(check.records,preflight);validateDoorLeafClearance(check.records,preflight);validateWindowSashClearance(check.records,preflight);validateWindowSliderClearance(check.records,preflight);validateCeilingClearance(check.records,preflight);
     const g = preflight.geometry;
     const pos = g.attributes?.position?.array;
     const nrm = g.attributes?.normal?.array;

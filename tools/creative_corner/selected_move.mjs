@@ -166,7 +166,8 @@ export function bindSelectedMove({on,canvas,camera,controls,board,manual,platfor
     const part=g.ticket.part;
     // Show the same parent/child bake as refresh(), including material groups.
     // Only the displayed geometry changes. The committed bake remains owned by the app.
-    g.preview=bakeParts(board.list().map(r=>r===g.record?part:r.part));
+    const replacements=new Map((g.ticket.parts??[part]).map(p=>[p.id,p]));
+    g.preview=bakeParts(board.list().map(r=>replacements.get(r.id)??r.part));
     manual.geometry=g.preview.geometry;
     onPreviewDisplay?.(g.preview);
     outline.visible=false;drawEdges(part,true);

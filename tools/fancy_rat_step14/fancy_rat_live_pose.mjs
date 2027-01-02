@@ -21,12 +21,13 @@ export function sampleFancyRatPose(phase, stride, confirm) {
 }
 
 export function composeFpPose(anchors, pose) {
+  const s=Math.max(0,Math.min(1,pose.seated??0)),rest=(left,i)=>[left ? .014 : -.014,-.026,.035][i]*s;
   return {
-    leftPos: anchors.left.position.map((value,i)=>value + pose.leftOffset[i]),
-    rightPos: anchors.right.position.map((value,i)=>value + pose.rightOffset[i]),
-    leftRot: anchors.left.rotation,
-    rightRot: anchors.right.rotation,
-    leftPalmPitch: pose.leftPalmPitch,
-    rightPalmPitch: pose.rightPalmPitch,
+    leftPos: anchors.left.position.map((value,i)=>value + pose.leftOffset[i]*(1-s)+rest(true,i)),
+    rightPos: anchors.right.position.map((value,i)=>value + pose.rightOffset[i]*(1-s)+rest(false,i)),
+    leftRot: anchors.left.rotation.map((v,i)=>i===0?v+.18*s:v),
+    rightRot: anchors.right.rotation.map((v,i)=>i===0?v+.18*s:v),
+    leftPalmPitch: pose.leftPalmPitch*(1-s)+.20*s,
+    rightPalmPitch: pose.rightPalmPitch*(1-s)+.20*s,
   };
 }

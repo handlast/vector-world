@@ -108,7 +108,8 @@ export function createRatView(world,draw) {
   }
 
   function render(renderer,camera,player) {
-    const pose=localPose();
+    const ordinary=localPose(),stable=player.seatPhase==='seating'||player.seatPhase==='seated'||player.seatPhase==='rising';
+    const pose={...(stable?sampleFancyRatPose(0,0,0):ordinary),seated:player.seatedWeight??0};
     queueSettle();
     body.applyLocalPose(pose);
     body.root.visible=!player.active;

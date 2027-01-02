@@ -10,6 +10,7 @@ export const catalog = Object.freeze([
   {id:'twig-row',label:'枝栏',buttonId:'draw-twig-row',widthM:.12,height:.90,depthM:.12,role:'wood',path:'M5 20 6 6m0 6-3-3m8 11 1-17m0 7 3-4m3 14 1-12m0 5 3-3'},
   {id:'wood-table',label:'小木桌',buttonId:'add-wood-table',widthM:1.10,height:.72,depthM:.68,role:'wood',path:'M3 7h18v4H3zM5 11v9m14-9v9M8 11v6m8-6v6'},
   {id:'wood-stool',label:'矮木凳',buttonId:'add-wood-stool',widthM:.42,height:.16,depthM:.36,role:'wood',path:'M5 9l9-4 5 4-9 4zM5 9v3l5 4 9-4V9M6 13v6m4-3v6m8-9v5'},
+  {id:'desk-book',label:'小书',buttonId:'add-desk-book',widthM:.22,height:.04,depthM:.16,role:'wood',path:'M4 7 16 4 20 15 8 20zM4 7v3L8 23l12-4v-4M8 8l7-2 2 6-7 2z'},
 ].map(Object.freeze));
 export function mountCatalog(root, onSelect, on, woodToolsRoot=root) {
   for (const item of catalog) {
@@ -19,6 +20,6 @@ export function mountCatalog(root, onSelect, on, woodToolsRoot=root) {
     button.title=(item.id==='twig-row'?'拖绘':'放置')+item.label;button.setAttribute('aria-label',button.title);
     button.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="'+item.path+'"/></svg><span>'+item.label+'</span>';
     on(button,'click',()=>onSelect(item));
-    (item.id==='raw-log'||item.id==='twig-row'||item.id==='wood-table'||item.id==='wood-stool'?woodToolsRoot:root).append(button);
+    (item.id==='raw-log'||item.id==='twig-row'||item.id==='wood-table'||item.id==='wood-stool'||item.id==='desk-book'?woodToolsRoot:root).append(button);
   }
 }

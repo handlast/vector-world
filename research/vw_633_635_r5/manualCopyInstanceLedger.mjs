@@ -146,6 +146,15 @@ export class ManualCopyInstanceLedger {
   // publish one revision and one reversible history item for both hosts.
   editParts(parts) {
     if(!Array.isArray(parts)||parts.length!==2)throw Error('INVALID_EDIT_BATCH');
+    return this.#editBatch(parts);
+  }
+
+  editFurnitureParts(parts){
+    if(!Array.isArray(parts)||parts.length<2||parts[0]?.meta?.construction!=='woodTable'||parts.slice(1).some(p=>p?.meta?.construction!=='deskBook'||p.meta.deskAnchor?.hostId!==parts[0].id))throw Error('INVALID_FURNITURE_EDIT_BATCH');
+    return this.#editBatch(parts);
+  }
+
+  #editBatch(parts){
     const version=this.revision+1,ids=new Set(),snapshots=[],next=[];
     for(const part of parts){
       const before=this._instances.get(part?.id);

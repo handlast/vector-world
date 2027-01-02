@@ -1,3 +1,5 @@
+import {isBookRecipe,isDeskBook,bookAnchor,validateBookAgainst} from './desk_book.mjs';
+import {planSeatInteraction} from './seat_interaction.mjs';
 import {upperRoomWallSupport} from './upper_wall_support.mjs';
 import {validateTableAgainst,furnitureHostEligible,isFurnitureRecipe} from './furniture_table.mjs';
 import {normalizeWindowSlider,previewWindowSlider,validateWindowSliderClearance,windowSliderHandle} from './window_slider.mjs';
@@ -245,8 +247,9 @@ function materialForAppearance(result){return result.hasGlass?[creativeOpaque,cr
 function syncDisplayGlass(result){lastGlassStats=syncGlassPaneGroup(glassGroup,result,creativeGlass);}
 function bakeCandidate(part,owner='corner'){const result=bakeCreativeParts([part],{owner,legacyManualUv});if(baked&&baked.totalChildren-(baked.counts.get(part.id)??0)+result.totalChildren>MAX_BOARD_CHILDREN){result.geometry.dispose();throw Error('CREATIVE_BOARD_CHILD_BUDGET');}return result;}
 function commitChecked(draft){
- try{
+ try{if(seatMutationBlocked())throw Error("SEAT_STAND_FIRST");
   const next=draft.part,parts=board.list().map(r=>r.part);
+  if(draft.parts?.length>1&&next.meta?.construction==='woodTable'){const replacements=new Map(draft.parts.map(p=>[p.id,p]));const result=bakeCreativeParts(parts.map(p=>replacements.get(p.id)??p),{legacyManualUv});result.geometry.dispose();return draft.commit();}
   const archChange=next.meta?.openings?.some(o=>['arch','circle'].includes(o.shape))||parts.find(p=>p.id===next.id)?.meta?.openings?.some(o=>['arch','circle'].includes(o.shape));
   // A real timber shed's derived closure depends on the linked walls. Preflight
   // the entire prospective source state before mutating this one ledger.
@@ -407,7 +410,7 @@ function rotatePreview(angle){
   outline.visible=false;
   const record=board.get(selected);
   try{const a=rad(angle);rotationDraft=board.previewControlledEdit(selected,{op:rotationKind==='tilt'?'tilt':'rotate',expectedRevision:revision,expectedVersion:record.version,transform:p=>rotationKind==='tilt'?tiltExistingPart(p,a):yawExistingPart(p,a)});
-    const result=bakeCandidate(rotationDraft.part,'creative_rotate_preview');ghost.geometry.dispose();ghost.geometry=result.geometry;ghost.visible=true;drawEdges(rotationDraft.part,true);
+    const result=rotationDraft.parts?.length>1?bakeCreativeParts(rotationDraft.parts,{owner:'creative_rotate_preview',legacyManualUv}):bakeCandidate(rotationDraft.part,'creative_rotate_preview');ghost.geometry.dispose();ghost.geometry=result.geometry;ghost.visible=true;drawEdges(rotationDraft.part,true);
   }catch{if(rotationDraft)rotationDraft.cancel();rotationDraft=null;outline.visible=true;tell('无法旋转该构件；原件未变。',true);}
   rotationUi();draw();
 }
@@ -1711,24 +1714,24 @@ function moveResize(e){
   if(Math.abs(delta)<.004){if(r.draft){r.draft.cancel();r.draft=null;}r.invalid=false;r.target=r.original;ghost.visible=ghostOutline.visible=false;draw();return;}
   if(r.target===target&&r.draft&&!r.invalid){updateHandles();return;}
   if(r.draft){r.draft.cancel(); r.draft=null;}
-  r.target=target;r.invalid=true;ghost.visible=ghostOutline.visible=false;
+  r.target=target;r.invalid=true;r.bookBlocked=false;ghost.visible=ghostOutline.visible=false;
   try{
     if(!(target>=.02&&target<=500))throw Error('out of range');
     const opts={expectedRevision:r.rev,expectedVersion:r.version};
     const draft=r.axis==='z'?previewThicknessChange(board,r.id,{depthM:target,anchor:'center'},opts):
       previewWallResize(r.id,{axis:r.axis,deltaM:target-r.original,anchor:r.axis==='y'?'min':'center'},opts);
     r.draft=draft;
-    const result=bakeCandidate(draft.part,'creative_resize_preview');
+    const result=draft.parts?.length>1?bakeCreativeParts(draft.parts,{owner:'creative_resize_preview',legacyManualUv}):bakeCandidate(draft.part,'creative_resize_preview');
     ghost.geometry.dispose();ghost.geometry=result.geometry;
     const b=new T.Box3().setFromBufferAttribute(ghost.geometry.attributes.position);
     ghostOutline.box.copy(b);ghost.visible=ghostOutline.visible=true;r.invalid=false;
-  }catch{if(r.draft){r.draft.cancel();r.draft=null;}}
+  }catch(e){if(r.draft){r.draft.cancel();r.draft=null;}if(e.message.includes('BOOK_TOP_EDGE')){r.bookBlocked=true;tell('先移动或移走桌上的小书，再缩小桌面。',true);}}
   draw();
 }
 for(const handle of handleEls){
   on(handle,'pointerdown',beginResize);
   on(handle,'pointermove',moveResize);
-  on(handle,'pointerup',e=>{if(resizing&&e.pointerId===resizing.pointerId){moveResize(e);if(!stopResize(true))tell('没有应用尺寸调整');draw();}});
+  on(handle,'pointerup',e=>{if(resizing&&e.pointerId===resizing.pointerId){moveResize(e);const blocked=resizing.bookBlocked;if(!stopResize(true))tell(blocked?'先移动或移走桌上的小书，再缩小桌面。':'没有应用尺寸调整',blocked);draw();}});
   on(handle,'pointercancel',()=>{stopResize(false); draw();});
   on(handle,'lostpointercapture',()=>{if(resizing){stopResize(false);draw();}});
 }
@@ -1889,7 +1892,7 @@ function updateToolUi(){
   const stoneFloorOption=[...$('construction-select').options].find(o=>o.value==='stoneFloor');if(stoneFloorOption)stoneFloorOption.disabled=placing?role!=='stone'||blueprint.id!=='slab'||pathMode:!p||!stoneFloorEligible(p);
   const ceramicOption=[...$('construction-select').options].find(o=>o.value==='ceramicFloor');
   if(ceramicOption)ceramicOption.disabled=placing?role!=='tile'||blueprint.id!=='slab'||pathMode:!p||!ceramicFloorEligible(p);
-  for(const o of $('construction-select').options)if(isFurnitureRecipe(o.value))o.disabled=placing?defaultConstruction(blueprint.id,'wood')!==o.value:cons!==o.value;
+  for(const o of $('construction-select').options)if(isFurnitureRecipe(o.value)||isBookRecipe(o.value))o.disabled=placing?defaultConstruction(blueprint.id,'wood')!==o.value:cons!==o.value;
   const roofOption=[...$('construction-select').options].find(o=>o.value==='roof');if(roofOption)roofOption.disabled=true;
   const ceilingOption=[...$('construction-select').options].find(o=>o.value==='ceiling');if(ceilingOption)ceilingOption.disabled=true;
   const stairOption=[...$('construction-select').options].find(o=>o.value==='stair');if(stairOption)stairOption.disabled=true;
@@ -1969,6 +1972,7 @@ function refresh(animateId=null,prepared=null,feedback=null) {
   sync();
 }
 function perform(fn) {
+ if(seatMutationBlocked())return;
   if(directRoofMode){tell('先确认或退出屋顶，再调整其他参数');return;}
   finishAppearance();
   cancel();
@@ -1984,7 +1988,7 @@ function perform(fn) {
     else sync();
     tell(msg);
   } catch (err) {
-    tell(err.message.includes('STAIR_OBSTRUCTED')?'该处会挡住真实楼梯，请保留通道。':err.message.includes('SHAFT_RAIL_REMOVE_BEFORE_EDIT')?'先拆下洞沿护栏，再调整楼板洞口。':err.message.includes('SHAFT_RAIL_AMBIGUOUS')?'不能确定单一梯口，请选择要加护栏的边。':err.message.includes('RAFTERS')?'未应用露木椽：请检查原木双坡陶瓦、实际净空与剩余构件预算。':err.message.includes('ROUND_FLOOR')?'先移除室内地板，再改变围墙轮廓。':err.message.includes('SHARED_DOOR')?'先移除共用门洞，再改变相连围墙。':'未应用，请检查尺寸、材质或版本。',true);
+    tell(err.message.includes('BOOK_TOP_EDGE')?'先移动或移走桌上的小书，再缩小桌面。':err.message.includes('STAIR_OBSTRUCTED')?'该处会挡住真实楼梯，请保留通道。':err.message.includes('SHAFT_RAIL_REMOVE_BEFORE_EDIT')?'先拆下洞沿护栏，再调整楼板洞口。':err.message.includes('SHAFT_RAIL_AMBIGUOUS')?'不能确定单一梯口，请选择要加护栏的边。':err.message.includes('RAFTERS')?'未应用露木椽：请检查原木双坡陶瓦、实际净空与剩余构件预算。':err.message.includes('ROUND_FLOOR')?'先移除室内地板，再改变围墙轮廓。':err.message.includes('SHARED_DOOR')?'先移除共用门洞，再改变相连围墙。':'未应用，请检查尺寸、材质或版本。',true);
     draw();
   }
 }
@@ -1997,7 +2001,7 @@ for (const [role,[name,color]] of finishes) {
   on(button,'click',()=>{
     if(directRoofMode){tell('先确定屋顶，再调整材质');return;}
     if(placing){
-      if((isTwigTool()||isFurnitureRecipe(blueprintConstruction))&&role!=='wood'){tell(isFurnitureRecipe(blueprintConstruction)?'木家具只能使用木材':'枝栏由天然木枝组成，请切换构件再用其他材质',true);return;}
+      if((isTwigTool()||isFurnitureRecipe(blueprintConstruction)||isBookRecipe(blueprintConstruction))&&role!=='wood'){tell((isFurnitureRecipe(blueprintConstruction)||isBookRecipe(blueprintConstruction))?'该物件使用专用材质':'枝栏由天然木枝组成，请切换构件再用其他材质',true);return;}
       if((['rawLog','logWall','floorPlanks'].includes(blueprintConstruction)&&role!=='wood')||(blueprintConstruction==='ceramicFloor'&&role!=='tile')||(['stoneWall','stoneFloor'].includes(blueprintConstruction)&&role!=='stone')){blueprintConstruction='solid';blueprintConstructionExplicit=false;}
       if(roundFloorMode){clearRoundFloor();if(!(fitFloorMode?['wood','tile','stone']:ceilingMode?['wood','concrete']:['wood','tile']).includes(role))cancelRoundFloorMode();}
       releaseSuggestion();blueprintRole=role;blueprintSurfaceFinish=null;blueprintColor=null;if(role!=='wood')blueprintLogJoint=undefined;
@@ -2010,7 +2014,7 @@ for (const [role,[name,color]] of finishes) {
       return;
     }
     const existing=selected?board.get(selected)?.part?.meta?.construction:null;
-    if((['rawLog','logWall','floorPlanks','woodTable','woodStool'].includes(existing)&&role!=='wood')||(existing==='ceramicFloor'&&role!=='tile')||(existing==='stoneFloor'&&role!=='stone')){tell('此铺法不能直接换成其他材质。先把构法改为整板。',true);return;}
+    if((['rawLog','logWall','floorPlanks','woodTable','woodStool','deskBook'].includes(existing)&&role!=='wood')||(existing==='ceramicFloor'&&role!=='tile')||(existing==='stoneFloor'&&role!=='stone')){tell('此铺法不能直接换成其他材质。先把构法改为整板。',true);return;}
     perform(({part},opts)=>{
       if (part.role===role) return '已是该材质';
       commitChecked(previewCreativeMaterialChange(board,selected,{role,color},opts));
@@ -2024,7 +2028,7 @@ for(const [id,label] of Object.entries(CONSTRUCTION_LABELS))$('construction-sele
 function changeConstructionChoice(id){
   if(!Object.hasOwn(CONSTRUCTION_LABELS,id)){updateToolUi();return;}
   if(placing){
-    if((isFurnitureRecipe(defaultConstruction(blueprint.id,'wood'))||isFurnitureRecipe(id))&&id!==defaultConstruction(blueprint.id,'wood')){updateToolUi();tell('木家具使用独立构法；请选择对应工具',true);return;}
+    if((isFurnitureRecipe(defaultConstruction(blueprint.id,'wood'))||isBookRecipe(defaultConstruction(blueprint.id,'wood'))||isFurnitureRecipe(id)||isBookRecipe(id))&&id!==defaultConstruction(blueprint.id,'wood')){updateToolUi();tell('木家具使用独立构法；请选择对应工具',true);return;}
     if(id==='ceiling'||id==='stair'||id==='roundFloor'||id==='roof'||(isFloorFinish(id)&&(id!==floorRecipeForRole(blueprintRole)||blueprint.id!=='slab'||pathMode))||(id==='stoneWall'&&blueprintRole!=='stone')||(['rawLog','logWall'].includes(id)&&blueprintRole!=='wood')||(id==='logWall'&&!['wall','room'].includes(mouseDrawTool())&&!pathMode&&blueprint.id!=='wall')||(isTwigTool()&&id!=='rawLog')){updateToolUi();tell('天然圆木仅适用于木材，枝栏只使用整根木枝',true);return;}
     if(roundFloorMode)clearRoundFloor();
     releaseSuggestion();blueprintConstruction=id;blueprintConstructionExplicit=true;if(id!=='logWall')blueprintLogJoint=undefined;if(id==='logWall'&&blueprintDims.depthM<.20)blueprintDims={...blueprintDims,depthM:.28};
@@ -2033,7 +2037,7 @@ function changeConstructionChoice(id){
   }
   perform(({part},opts)=>{
     if(constructionOf(part)===id)return '构法未变';
-    if(isFurnitureRecipe(constructionOf(part))||isFurnitureRecipe(id))throw Error('FURNITURE_RECIPE_BOUND');
+    if(isFurnitureRecipe(constructionOf(part))||isFurnitureRecipe(id)||isBookRecipe(constructionOf(part))||isBookRecipe(id))throw Error('FURNITURE_RECIPE_BOUND');
     if(part.meta?.ceiling||id==='ceiling'||part.meta?.stair||id==='stair'||part.meta?.roundFloor||id==='roundFloor'||part.meta?.roof||id==='roof')throw Error('ROOF_RECIPE_BOUND');
     const draft=board.previewControlledEdit(selected,{...opts,op:'construction',transform:p=>{const meta={...p.meta,construction:id};if(id!=='logWall')delete meta.logJoint;return {...p,meta};}});
     commitChecked(draft);return '构法已更新 · 保留材质、尺寸和构件身份';
@@ -2127,6 +2131,7 @@ for (const [key,label,axis] of dimensions) {
   });
 }
 function undo() {
+ if(seatMutationBlocked())return;
   if (head===initialHead) return;
   finishAppearance();
   cancel();
@@ -2153,6 +2158,7 @@ function undo() {
   }
 }
 function removeSelected() {
+ if(seatMutationBlocked())return;
   finishAppearance();
   if(!canRemoveSelected(board,{selected,revision,head,closed,placing,rotationOpen,resizing:!!resizing,selectedGesture:!!selectedGesture})){
     if(!board.list().length)tell('当前没有可拆除的构件',true);
@@ -2160,7 +2166,7 @@ function removeSelected() {
   }
   cancel();
   let res;try{res=removeSelectedPart(board,{selected,expectedRevision:revision,expectedHead:head});}
-  catch(e){tell(e.message.includes('SHARED_DOOR')?'先移除共用门洞，再拆除该墙或改变闭环。':'未能拆除；构件未变。',true);draw();return;}
+  catch(e){tell(e.message.includes('SHARED_DOOR')?'先移除共用门洞，再拆除该墙或改变闭环。':e.message.includes('BOOK_')?'先移走桌上的小书，再拆除桌子。':'未能拆除；构件未变。',true);draw();return;}
   if(!res.removed){tell('未能拆除；构件未变。',true);draw();return;}
   selected=res.nextSelected;
   refresh(); // No placement sound on delete (E5)
@@ -2177,6 +2183,7 @@ function fileStatus(message,error=false){
   tell(message,error);
 }
 on($('empty-work'),'click',()=>{
+ if(seatMutationBlocked())return;
  if(!window.confirm('清空当前试玩场地？此操作重置撤销历史，请先保存需要保留的作品。'))return;
  finishAppearance();cancel();
  const prior=baked;
@@ -2199,12 +2206,12 @@ on($('save-work'),'click',()=>{
     fileStatus('已请求下载 · '+result.packet.records.length+' 件，含街区和光照');
   }catch{fileStatus('无法保存，请检查作品。',true);}
 });
-on($('load-work'),'click',()=>{readSerial++;fileInput.value='';fileInput.click();});
+on($('load-work'),'click',()=>{if(seatMutationBlocked())return;readSerial++;fileInput.value='';fileInput.click();});
 on(fileInput,'cancel',()=>{readSerial++;fileStatus('已取消，当前作品未变');});
 on(fileInput,'change',async()=>{
   const file=fileInput.files?.[0],ticket=++readSerial;
   fileInput.value='';
-  if(!file)return;
+  if(!file||seatMutationBlocked())return;
   if(cancelSharedDoorPreview())draw();
   const expected=board.revision,oldSeed=seed,oldLook=look,oldType=city.group.name;
   if(file.size>MAX_PACKET_BYTES)return fileStatus('文件超过 8 MiB，未打开',true);
@@ -2216,7 +2223,7 @@ on(fileInput,'change',async()=>{
     if(ticket===readSerial)fileStatus('无法读取此文件，当前作品未变',true);
     return;
   }
-  if(closed||ticket!==readSerial)return;
+  if(closed||ticket!==readSerial||seatMutationBlocked())return;
   if(expected!==board.revision||seed!==oldSeed||look!==oldLook||city.group.name!==oldType||revision!==expected||
      stroke.read().active||resizing||selectedGesture||directSize||directRotation||move.preview||sharedDoorPreview)
     return fileStatus('作品或操作已变化，请重新打开文件',true);
@@ -2343,10 +2350,11 @@ function chooseDistrict(value,type){
 }
 on(districtSelect,'change',()=>chooseDistrict(String(seed),districtSelect.value));
 on($('district'),'submit',event=>{event.preventDefault();chooseDistrict($('seed').value,districtSelect.value);});
-on($('street'),'click',()=>{if(firstPerson.state().active)firstPerson.toggle();cancel(); view(true); tell('街面观察 · 拖动旋转');});
-on($('home'),'click',()=>{if(firstPerson.state().active)firstPerson.toggle();cancel(); view(); tell('');});
+on($('street'),'click',()=>{if(firstPerson.seatActive()){firstPerson.requestSeatExit();return;}if(firstPerson.state().active)firstPerson.toggle();cancel(); view(true); tell('街面观察 · 拖动旋转');});
+on($('home'),'click',()=>{if(firstPerson.seatActive()){firstPerson.requestSeatExit();return;}if(firstPerson.state().active)firstPerson.toggle();cancel(); view(); tell('');});
 on($('select-mode'),'click',()=>{cancel();tell('');draw();});
 function chooseBlueprint(item){
+ if(seatMutationBlocked())return;
   cancelRoofDirect();
   if(stroke.read().active)stroke.cancel('工具已改变 · 已取消这笔');
   firstPerson.enterEdit();
@@ -2451,6 +2459,7 @@ function updateWindowSashEditor(part,op){
  else $('window-sash-current').textContent='未安装';
 }
 function applyWindowSash(host,openingId,sash){
+ if(seatMutationBlocked())return;
  let draft,next;
  try{
   const r=board.get(host),before=new Map(board.list().map(r=>[r.id,r.part]));
@@ -2477,6 +2486,7 @@ function updateWindowSliderEditor(part,op){
  if(q){$('window-slider-moving').value=q.moving;$('window-slider-side').value=String(q.inside);$('window-slider-position').value=String(q.fraction);$('window-slider-toggle').textContent=q.fraction>0?'推回关闭':'左右滑开';$('window-slider-current').textContent=Math.round(q.fraction*100)+'%';}else $('window-slider-current').textContent='未安装';
 }
 function applyWindowSlider(host,openingId,slider){
+ if(seatMutationBlocked())return;
  let draft,next;try{
   const r=board.get(host),before=new Map(board.list().map(q=>[q.id,q.part]));if(revision!==board.revision||head!==board.historyHead)throw Error('STALE_REVISION');
   draft=previewWindowSlider(board,host,openingId,slider,{expectedRevision:revision,expectedVersion:r.version,expectedHead:head});
@@ -2521,6 +2531,7 @@ function activeDoorPlayer(){
  const p=firstPerson.playerPose();return p.active?{x:p.x,z:p.z,footY:p.floorY,bodyYaw:p.bodyYaw??p.yaw}:null;
 }
 function applyDoorLeaf(host,op,leaf){
+ if(seatMutationBlocked())return;
  let draft,next;
  try{
   const r=board.get(host);
@@ -2551,14 +2562,32 @@ function nearbyDoorLeaf(){
  }
  return candidates.sort((a,b)=>a.dist-b.dist)[0]??null;
 }
+let seatTargetCache=null;
+function seatMutationBlocked(){if(!firstPerson.seatActive())return false;tell('请先起身再编辑或打开作品',true);return true;}
+function nearbySeat(){
+ const p=firstPerson.playerPose();if(!p.active||firstPerson.canEdit()||firstPerson.seatActive()||!p.grounded||document.querySelector('details[open]'))return null;
+ const key=[board.revision,p.x,p.z,p.floorY,p.bodyYaw,p.yaw].join('|');
+ if(seatTargetCache?.key===key&&seatTargetCache.baked===baked)return seatTargetCache.plan;
+ let plan=null;
+ const candidates=board.list().filter(r=>r.part.meta?.construction==='woodStool').map(r=>({r,d:Math.hypot(r.part.origin[0]-p.x,r.part.origin[1]-p.z)})).filter(o=>o.d<=.82).sort((a,b)=>a.d-b.d).slice(0,4);
+ for(const {r} of candidates){try{plan=planSeatInteraction(board,baked,getWalkWorld(),{...p,footY:p.floorY},r.id);break;}catch{}}
+ seatTargetCache={key,baked,plan};return plan;
+}
+function useSeat(){if(firstPerson.seatActive())return firstPerson.requestSeatExit();const p=nearbySeat();return p?firstPerson.startSeat(p):false;}
 function updateDoorLeafAction(){
- const q=nearbyDoorLeaf(),el=$('fps-door-action');el.hidden=!q;
+ const active=firstPerson.seatActive(),q=active?null:nearbyDoorLeaf(),el=$('fps-door-action');el.hidden=!q;
  if(q){el.textContent=q.leaf.open?'关门 · E':'开门 · E';el.setAttribute('aria-label',q.leaf.open?'关闭木门':'开木门');}
- const sash=q?null:nearbyAnyWindow(),w=$('fps-window-action');w.hidden=!sash;if(sash)w.textContent=sash.slider?(sash.slider.fraction>0?'滑回关窗 · E':'滑开木窗 · E'):(sash.sash.angleDeg>=75?'关窗 · E':'推窗 · E');
+ const sash=active||q?null:nearbyAnyWindow(),w=$('fps-window-action');w.hidden=!sash;if(sash)w.textContent=sash.slider?(sash.slider.fraction>0?'滑回关窗 · E':'滑开木窗 · E'):(sash.sash.angleDeg>=75?'关窗 · E':'推窗 · E');
+ const seat=$('fps-seat-action');seat.hidden=!(active||(!q&&!sash&&nearbySeat()));const phase=firstPerson.playerPose().seatPhase;
+ seat.textContent=active?(phase==='entering'||phase==='seating'?'取消坐下 · E':phase==='seated'?'起身 · E':'正在起身 · E'):'坐下 · E';
 }
 function useDoorLeaf(){const q=nearbyDoorLeaf();if(!q)return false;return applyDoorLeaf(q.id,q.openingId,{...q.leaf,open:!q.leaf.open});}
 on($('fps-door-action'),'click',useDoorLeaf);
-on(window,'keydown',e=>{if(e.isTrusted&&e.code==='KeyE'&&!e.repeat&&!e.ctrlKey&&!e.altKey&&!e.metaKey&&!e.target.closest?.('input,select,textarea,[contenteditable]')&&(nearbyDoorLeaf()||nearbyAnyWindow())){e.preventDefault();e.stopImmediatePropagation();if(nearbyDoorLeaf())useDoorLeaf();else useAnyWindow();}},true);
+on($('fps-seat-action'),'click',useSeat);
+on(window,'keydown',e=>{if(!e.isTrusted||e.code!=='KeyE'||e.repeat||e.ctrlKey||e.altKey||e.metaKey||e.target.closest?.('input,select,textarea,[contenteditable]'))return;
+ const active=firstPerson.seatActive(),door=active?null:nearbyDoorLeaf(),win=active||door?null:nearbyAnyWindow(),seat=active||(!door&&!win&&nearbySeat());
+ if(!(door||win||seat))return;e.preventDefault();e.stopImmediatePropagation();if(door)useDoorLeaf();else if(win)useAnyWindow();else useSeat();},true);
+export function getSeatInteraction(){const q=nearbySeat(),p=firstPerson.playerPose();return {active:firstPerson.seatActive(),phase:p.seatPhase,weight:p.seatedWeight,id:p.seatId??q?.id??null};}
 export function getDoorLeafInteraction(){return nearbyDoorLeaf();}
 on($('opening-list'),'change',()=>{
  const p=selected&&board.has(selected)?board.get(selected).part:null,o=p?.meta?.openings?.find(x=>x.id===$('opening-list').value);
@@ -2594,6 +2623,7 @@ on($('roof-loop'),'change',()=>{$('roof-rafters-new').checked=$('roof-bed-new').
 on($('roof-style'),'change',()=>{if(!selected||!board.get(selected).part.meta?.roof){$('roof-rafters-new').checked=$('roof-bed-new').checked=false;updateToolUi();}});
 for(const [a,b] of [['roof-rafters','roof-bed'],['roof-bed','roof-rafters'],['roof-rafters-new','roof-bed-new'],['roof-bed-new','roof-rafters-new']])on($(a),'change',()=>{if($(a).checked)$(b).checked=false;});
 on($('generate-roof'),'click',()=>{
+ if(seatMutationBlocked())return;
  const loop=buildingLoops[Number($('roof-loop').value)];if(!loop||placing)return;
  const current=board.revision;
  try{
@@ -2646,7 +2676,7 @@ function surfaceFromHit(h){
   const record=board.get(id),child=baked.childAt(h);if(!child)return null;
   if(child.ceilingPart)return null;
   if(child.part.meta?.roof&&!child.roofPart?.endsWith('flat_slab'))return null; // roof slopes are not horizontal placement hosts in A1
-  const topY=(child.logWallPart||child.floorPlank||child.floorTile)?baked.geometry.attributes.position.getY(h.face.a):manualTiltFrame(child.part).topY;
+  const topY=child.furniturePart||child.bookPart?Math.max(...child.part.poly.map(q=>q[1])):(child.logWallPart||child.floorPlank||child.floorTile)?baked.geometry.attributes.position.getY(h.face.a):manualTiltFrame(child.part).topY;
   // Confirm the hit triangle itself is a horizontal upper face of that
   // member. Positions are baked Float32; use source Y for the new base so
   // adjacent surfaces share the same exact authoritative coordinate.
@@ -2671,6 +2701,7 @@ function makePlacementSpec(x,z,baseY,host=null){
   if(blueprintSurfaceFinish!==null)spec.surfaceFinish=blueprintSurfaceFinish;
   if(blueprintConstruction==='logWall'&&blueprintLogJoint)spec.logJoint=blueprintLogJoint;
   if(isFurnitureRecipe(blueprintConstruction))spec.furnitureHost=host?.id??'platform';
+  if(isBookRecipe(blueprintConstruction)){spec.color=blueprintColor??0x426e63;if(host?.kind==='member'&&host.childId===host.id+'/furniture/top'&&board.has(host.id)&&board.get(host.id).part.meta?.construction==='woodTable')spec.deskAnchor=bookAnchor(board.get(host.id),x,z,spec.yawRad);}
   return spec;
 }
 function updatePlacementGuides(){
@@ -2694,7 +2725,7 @@ function blockedReason(h){
 function releaseSuggestion(){if(adoptedSuggestion){adoptedSuggestion=null;rotationUi();}suggestion=null;}
 function refreshSuggestion(){
   suggestion=null;const raw=placement;
-  if(isFurnitureRecipe(blueprintConstruction)||!suggestionEnabled||placementRingPinned||Math.abs(blueprintTilt)>1e-9||!suggestionProvider||!raw?.valid||adoptedSuggestion||directRotation||directSize||sizePanelState||cameraMode)return;
+  if(isFurnitureRecipe(blueprintConstruction)||isBookRecipe(blueprintConstruction)||!suggestionEnabled||placementRingPinned||Math.abs(blueprintTilt)>1e-9||!suggestionProvider||!raw?.valid||adoptedSuggestion||directRotation||directSize||sizePanelState||cameraMode)return;
   try{
     const next=suggestionProvider({records:board.list(),revision:board.revision,expectedRevision:raw.revision,spec:raw.spec,support:raw.support,isAnchorLegal:spec=>anchoredSupport(raw,spec).valid});
     // The suggestion is advisory only. Fail closed on any changed identity,
@@ -2754,6 +2785,7 @@ function showPlacement(e){return renderPlacement(placementAt(e));}
 function renderPlacement(candidate){
   if(!candidate){clearPlacement();return null;}
   const rawSpec=candidate.rawSpec??candidate.spec,tiltRad=rad(blueprintTilt);
+  if(isBookRecipe(rawSpec.construction)&&!rawSpec.deskAnchor){clearPlacement();tell('小书只能放在真实小木桌桌面上',true);return null;}
   if(candidate.valid&&isFloorFinish(rawSpec.construction)&&(!candidate.support||!floorSupport(rawSpec,candidate.support))){
     candidate={...candidate,valid:false,reason:'铺面需要完整真实水平承载面'};
   }
@@ -2771,6 +2803,7 @@ function renderPlacement(candidate){
       try{if(!candidate.support||(candidate.support.kind==='member'&&!furnitureHostEligible(board.get(candidate.support.id).part)))throw Error('FURNITURE_INVALID_HOST');validateTableAgainst(part,board.list(),baked);}
       catch(e){candidate={...candidate,valid:false,reason:'木家具需四脚有实际木地板支撑，且不能占用楼梯或其他物体'};}
     }
+    if(candidate.valid&&isDeskBook(part)){try{validateBookAgainst(part,board.list(),baked);}catch(e){candidate={...candidate,valid:false,reason:'小书需完整桌面支撑且不得重叠'};}}
     const bakedPreview=bakeCandidate(part);
     bakedPreview.geometry.setAttribute('color',bakedPreview.geometry.attributes.aCol);
     marker.geometry.dispose();marker.geometry=bakedPreview.geometry;
@@ -2796,7 +2829,8 @@ function anchoredSupport(candidate,rawOverride=null){
   // A pre-existing valid anchor may never silently migrate to another member.
   const valid=samePoint&&(!candidate.support||sameSurface(candidate.support,actual))&&
     (!isFloorFinish(raw.construction)||floorSupport(raw,actual))&&
-    (!isFurnitureRecipe(raw.construction)||(()=>{try{validateTableAgainst(buildManualPartFromSpec(raw),board.list(),baked);return true;}catch{return false;}})());
+    (!isFurnitureRecipe(raw.construction)||(()=>{try{validateTableAgainst(buildManualPartFromSpec(raw),board.list(),baked);return true;}catch{return false;}})())&&
+    (!isBookRecipe(raw.construction)||(()=>{try{validateBookAgainst(buildManualPartFromSpec(raw),board.list(),baked);return true;}catch{return false;}})());
   return {valid,support:valid?actual:candidate.support,reason:valid?'':isFloorFinish(raw.construction)?'铺面需要完整真实水平承载面':blockedReason(h)};
 }
 function restorePlacementAnchor(){
@@ -2821,7 +2855,7 @@ function updateHover(e){
   hover=mouseOnCanvas(e)?{clientX:e.clientX,clientY:e.clientY,buttons:e.buttons}:null;
 }
 function openRotationKind(kind){
-  if(kind==='tilt'&&(placing?isFurnitureRecipe(blueprintConstruction):selected&&board.has(selected)&&isFurnitureRecipe(board.get(selected).part.meta?.construction))){tell('木家具四脚需贴地，只允许水平转向',true);return;}
+  if(kind==='tilt'&&(placing?(isFurnitureRecipe(blueprintConstruction)||isBookRecipe(blueprintConstruction)):selected&&board.has(selected)&&(isFurnitureRecipe(board.get(selected).part.meta?.construction)||isDeskBook(board.get(selected).part)))){tell('木家具四脚需贴地，只允许水平转向',true);return;}
   if(!placing&&kind==='tilt'&&selected&&board.has(selected)&&board.get(selected).part.meta?.roof){tell('使用房屋面板调整屋顶坡度');return;}
   move.cancel();
   if(selectedGesture)return;
@@ -3178,7 +3212,7 @@ function getWalkWorld(){
 }
 export function getWalkGeometryState(){const w=getWalkWorld();return {triangles:w.triangleCount,children:w.solids.length,convex:w.solids.every(x=>x.convex),body:RAT_WALK_BODY};}
 const firstPerson=bindFirstPerson({
-  on,canvas,camera,controls,floorY,extent:4.62,canNavigate:navigationAvailable,getWalkWorld,
+  on,canvas,camera,controls,floorY,extent:4.62,canNavigate:navigationAvailable,getWalkWorld,getSeatContext:()=>({board,baked}),onSeatStatus:m=>tell(m,true),
   bindAction:(button,run)=>buttonActions.set(button,run),
   ui:{toggle:$('view-mode'),tools:$('fps-tools'),edit:$('fps-edit'),lock:$('fps-lock'),hint:$('fps-hint'),walk:$('fps-walk'),eye:$('fps-eye'),walkStatus:$('walk-contact')},
   onReset(){cancel();},

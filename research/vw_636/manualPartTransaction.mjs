@@ -1,3 +1,4 @@
+import {isDeskBook,validateBookPart,validateBookGroups,validateBooksClearance,bookHost,reanchorBookEdit,followBookHost} from '../../tools/creative_corner/desk_book.mjs';
 import {isFurnitureRecipe,validateFurniturePart,validateFurnitureGroups,validateFurnitureClearance} from '../../tools/creative_corner/furniture_table.mjs';
 import {hasWindowSlider,validateWindowSliderClearance} from '../../tools/creative_corner/window_slider.mjs';
 import {validateFloorShaftPart} from '../../tools/creative_corner/floor_shaft.mjs';
@@ -32,7 +33,7 @@ export { createManualVectorPart, resizeManualMemberAxis, moveManualMember, valid
 const CREATE_FIELDS = new Set([
   'id', 'role', 'color', 'origin', 'widthM', 'height', 'depthM',
   'yawRad', 'lod', 'baseY', 'seedVal', 'tiltRad', 'construction',
-  'surfaceFinish', 'uvAnchorMode', 'grainAxis', 'openings', 'roof', 'connections', 'roundFloor', 'stair', 'ceiling', 'floorFit', 'logJoint', 'floorShaft', 'furnitureHost', 'shaftRail',
+  'surfaceFinish', 'uvAnchorMode', 'grainAxis', 'openings', 'roof', 'connections', 'roundFloor', 'stair', 'ceiling', 'floorFit', 'logJoint', 'floorShaft', 'furnitureHost', 'shaftRail', 'deskAnchor',
 ]);
 const DISPATCH_OPS = new Set(['add', 'move', 'resize', 'remove', 'copy', 'undo']);
 const DISPATCH_FIELDS = {
@@ -54,7 +55,7 @@ export function buildManualPartFromSpec(rawSpec) {
   for (const key of Object.keys(rawSpec)) {
     if (!CREATE_FIELDS.has(key)) throw new Error(`UNKNOWN_FIELD:${key}`);
   }
-  const { tiltRad = 0, construction, surfaceFinish, uvAnchorMode, grainAxis, openings, roof, connections, roundFloor, stair, ceiling, floorFit, logJoint, floorShaft, furnitureHost, shaftRail, ...spec } = rawSpec;
+  const { tiltRad = 0, construction, surfaceFinish, uvAnchorMode, grainAxis, openings, roof, connections, roundFloor, stair, ceiling, floorFit, logJoint, floorShaft, furnitureHost, shaftRail, deskAnchor, ...spec } = rawSpec;
   // Optional declarative creative shape ID only; source remains one vector rectangle.
   if(construction!==undefined && (typeof construction!=='string'||!/^[a-zA-Z][a-zA-Z0-9]{0,31}$/.test(construction)))throw Error('INVALID_CONSTRUCTION_ID');
   if(surfaceFinish!==undefined && (typeof surfaceFinish!=='string'||!/^[a-z][a-z0-9_]{0,31}$/.test(surfaceFinish)))throw Error('INVALID_SURFACE_FINISH_ID');
@@ -88,6 +89,7 @@ export function buildManualPartFromSpec(rawSpec) {
   if(shaftRail!==undefined)extraMeta.shaftRail=shaftRail;
   if(logJoint!==undefined)extraMeta.logJoint=logJoint;
   if(furnitureHost!==undefined)extraMeta.furnitureHost=furnitureHost;
+  if(deskAnchor!==undefined)extraMeta.deskAnchor=deskAnchor;
   if (Object.keys(extraMeta).length > 0) part.meta = { ...part.meta, ...extraMeta };
   return validateBuildingMeta(resizeManualMemberAxis(part));
 }
@@ -96,7 +98,7 @@ export function buildManualPartFromSpec(rawSpec) {
 // uses its own geometric validation rather than mistaken rectangle metadata.
 export function validateBuildingMeta(part){
  const m=part.meta??{};
- validateFurniturePart(part);validateLogJointPart(part);validateFloorShaftPart(part);validateFloorFitPart(part);validateRoundFloorPart(part);validateStairPart(part);validateCeilingPart(part);
+ validateBookPart(part);validateFurniturePart(part);validateLogJointPart(part);validateFloorShaftPart(part);validateFloorFitPart(part);validateRoundFloorPart(part);validateStairPart(part);validateCeilingPart(part);
  if(m.connections!==undefined){
   if(!Array.isArray(m.connections)||m.connections.length>32||m.connections.some(c=>!c||Object.keys(c).some(k=>!['targetId','kind'].includes(k))||typeof c.targetId!=='string'||!c.targetId.startsWith(part.id.split('/')[0]+'/')||c.targetId===part.id||!['WALL_CONTINUATION','WALL_CORNER_JOIN','WALL_T_JUNCTION'].includes(c.kind)))throw Error('INVALID_CONNECTIONS');
  }
@@ -175,11 +177,14 @@ export class ManualPartTransactionPort {
     const m=new Map(this.list().map(r=>[r.id,r]));
     for(const id of removed)m.delete(id);
     for(const r of replacements)m.set(r.id,{version:this.revision+1,generation:1,...m.get(r.id),...r});
-    const next=[...m.values()];
-    validateFurnitureGroups(next);validateFloorFitGroups(next);validateRoundFloorGroups(next);validateStairGroups(next);validateCeilingGroups(next);
-    if(next.some(r=>isFurnitureRecipe(r.part?.meta?.construction)||r.part?.meta?.floorFit||r.part?.meta?.roundFloor||r.part?.meta?.shaftRail||r.part?.meta?.stair||r.part?.meta?.ceiling||hasDoorLeaf(r.part)||hasWindowCraft(r.part)||hasWindowSash(r.part)||hasWindowSlider(r.part)||r.part?.meta?.roof?.rafters!==undefined)){
+    const next=[...m.values()],edited=new Set(replacements.map(r=>r.id));
+    // Only desk anchors consume the prospective transaction version. Preserve
+    // the existing shared-opening/floor/roof validation inputs verbatim.
+    const bookNext=next.map(r=>edited.has(r.id)?{...r,version:this.revision+1}:r);
+    validateBookGroups(bookNext);validateFurnitureGroups(next);validateFloorFitGroups(next);validateRoundFloorGroups(next);validateStairGroups(next);validateCeilingGroups(next);
+    if(next.some(r=>isDeskBook(r.part)||isFurnitureRecipe(r.part?.meta?.construction)||r.part?.meta?.floorFit||r.part?.meta?.roundFloor||r.part?.meta?.shaftRail||r.part?.meta?.stair||r.part?.meta?.ceiling||hasDoorLeaf(r.part)||hasWindowCraft(r.part)||hasWindowSash(r.part)||hasWindowSlider(r.part)||r.part?.meta?.roof?.rafters!==undefined)){
       const b=bakeCreativeParts(next.map(r=>r.part),{owner:this.hostScope,handcraftA:true});
-      try{validateFurnitureClearance(next,b);validateFloorFitClearance(next,b);validateStairClearance(next,b);validateDoorLeafClearance(next,b);validateWindowSashClearance(next,b,null,new Map(this.list().map(r=>[r.id,r.part])));validateWindowSliderClearance(next,b,null,new Map(this.list().map(r=>[r.id,r.part])));validateCeilingClearance(next,b);}finally{b.geometry.dispose();}
+      try{validateBooksClearance(bookNext,b);validateFurnitureClearance(next,b);validateFloorFitClearance(next,b);validateStairClearance(next,b);validateDoorLeafClearance(next,b);validateWindowSashClearance(next,b,null,new Map(this.list().map(r=>[r.id,r.part])));validateWindowSliderClearance(next,b,null,new Map(this.list().map(r=>[r.id,r.part])));validateCeilingClearance(next,b);}finally{b.geometry.dispose();}
     }
     return validateSharedOpeningGroups(next);
   }
@@ -272,6 +277,7 @@ export class ManualPartTransactionPort {
 
   #createRecord(rawSpec) {
     const part = buildManualPartFromSpec(rawSpec);
+    if(isDeskBook(part))bookHost(part,this.list());
     if(hasSharedDoor(part))throw Error('SHARED_DOOR_USE_EXISTING_PAIR');
     if(part.meta?.connections?.some(c=>!this.has(c.targetId)))throw Error('INVALID_CONNECTION_HOST');
     if(part.meta?.roof){
@@ -298,6 +304,7 @@ export class ManualPartTransactionPort {
       throw new Error('INVALID_OFFSET');
     }
     const origin = part.origin.map((value, i) => value + offset[i]);
+    if(isDeskBook(part))throw Error('BOOK_COPY_USE_TOOL');
     if(part.meta?.roundFloor)throw Error('ROUND_FLOOR_COPY_UNSUPPORTED');
     if(part.meta?.ceiling)throw Error('CEILING_COPY_UNSUPPORTED');
     if(part.meta?.roof)throw Error('ROOF_COPY_UNSUPPORTED');
@@ -323,13 +330,19 @@ export class ManualPartTransactionPort {
     const startRevision = this.revision;
     this.#check(opts, before);
     // Read candidate properties once, under the guard, before identity/bake checks.
-    const candidate = deepFreezeClone(transform(before.part));
+    let candidate = deepFreezeClone(transform(before.part));
     assertPlainObject(candidate, 'INVALID_PART');
     if (candidate.id !== id) {
       throw new Error(`INSTANCE_ID_MUTATION:expected=${id} got=${String(candidate.id)}`);
     }
+    if(isDeskBook(before.part))candidate=deepFreezeClone(reanchorBookEdit(candidate,before.part,this.get(before.part.meta.deskAnchor.hostId)));
+    else if(isDeskBook(candidate))throw Error('BOOK_RECIPE_BOUND');
     const validatedPart = validateBuildingMeta(validateManualPartState(candidate, { owner: `vw636_tx_${op}` }));
-    this.#validateSharedNext([{...before,part:validatedPart}]);
+    const attached=this.list().filter(r=>isDeskBook(r.part)&&r.part.meta.deskAnchor.hostId===id);
+    if(attached.length&&validatedPart.meta?.construction!=='woodTable')throw Error('BOOK_TOP_EDGE_MOVE_FIRST');
+    const moved=attached.map(r=>({...r,part:validateBuildingMeta(validateManualPartState(followBookHost(r.part,validatedPart,startRevision+1),{owner:'book_host_follow'}))}));
+    const next=[{...before,part:validatedPart},...moved];
+    this.#validateSharedNext(next);
     let active = true;
     return Object.freeze({
       op,
@@ -339,6 +352,7 @@ export class ManualPartTransactionPort {
       baseVersion: before.version,
       revision: startRevision,
       part: validatedPart,
+      ...(moved.length?{parts:Object.freeze(next.map(r=>r.part))}:{}),
       cancel: () => {
         this.#assertIdle();
         active = false;
@@ -359,6 +373,7 @@ export class ManualPartTransactionPort {
           throw new Error('STALE_INSTANCE_STATE');
         }
         active = false;
+        if(moved.length)return this.#ledger.editFurnitureParts(next.map(r=>r.part))[0];
         return this.#ledger.editPart(id, validatedPart);
       },
     });
@@ -430,7 +445,7 @@ export class ManualPartTransactionPort {
   }
 
   remove(id, opts = {}) {
-    this.#prepare(() => {this.#check(opts,this.get(id));this.#validateSharedNext([],[id]);});
+    this.#prepare(() => {this.#check(opts,this.get(id));if(this.list().some(r=>isDeskBook(r.part)&&r.part.meta.deskAnchor.hostId===id))throw Error('BOOK_TOP_EDGE_MOVE_FIRST');this.#validateSharedNext([],[id]);});
     return this.#ledger.deleteInstance(id);
   }
 
@@ -544,8 +559,8 @@ export class ManualPartTransactionPort {
         if (raw.version > maxVer) maxVer = raw.version;
       }
       validateSharedOpeningGroups([...staged.values()]);
-      validateFurnitureGroups([...staged.values()]);validateFloorFitGroups([...staged.values()]);validateRoundFloorGroups([...staged.values()]);validateStairGroups([...staged.values()]);validateCeilingGroups([...staged.values()]);
-      if([...staged.values()].some(r=>isFurnitureRecipe(r.part.meta?.construction)||r.part.meta?.floorFit||r.part.meta?.shaftRail||r.part.meta?.stair||r.part.meta?.ceiling||hasDoorLeaf(r.part)||hasWindowCraft(r.part)||hasWindowSash(r.part)||hasWindowSlider(r.part)||r.part?.meta?.roof?.rafters!==undefined)){const b=bakeCreativeParts([...staged.values()].map(r=>r.part),{owner:this.hostScope,handcraftA:true});try{validateFurnitureClearance([...staged.values()],b);validateFloorFitClearance([...staged.values()],b);validateStairClearance([...staged.values()],b);validateDoorLeafClearance([...staged.values()],b);validateWindowSashClearance([...staged.values()],b);validateWindowSliderClearance([...staged.values()],b);validateCeilingClearance([...staged.values()],b);}finally{b.geometry.dispose();}}
+      validateBookGroups([...staged.values()]);validateFurnitureGroups([...staged.values()]);validateFloorFitGroups([...staged.values()]);validateRoundFloorGroups([...staged.values()]);validateStairGroups([...staged.values()]);validateCeilingGroups([...staged.values()]);
+      if([...staged.values()].some(r=>isDeskBook(r.part)||isFurnitureRecipe(r.part.meta?.construction)||r.part.meta?.floorFit||r.part.meta?.shaftRail||r.part.meta?.stair||r.part.meta?.ceiling||hasDoorLeaf(r.part)||hasWindowCraft(r.part)||hasWindowSash(r.part)||hasWindowSlider(r.part)||r.part?.meta?.roof?.rafters!==undefined)){const b=bakeCreativeParts([...staged.values()].map(r=>r.part),{owner:this.hostScope,handcraftA:true});try{validateBooksClearance([...staged.values()],b);validateFurnitureClearance([...staged.values()],b);validateFloorFitClearance([...staged.values()],b);validateStairClearance([...staged.values()],b);validateDoorLeafClearance([...staged.values()],b);validateWindowSashClearance([...staged.values()],b);validateWindowSliderClearance([...staged.values()],b);validateCeilingClearance([...staged.values()],b);}finally{b.geometry.dispose();}}
       if (opts.preValidate !== undefined) {
         if (typeof opts.preValidate !== 'function') throw new Error('INVALID_PRE_VALIDATE');
         const frozenSnapshot = deepFreezeClone({

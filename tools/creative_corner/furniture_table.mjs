@@ -73,9 +73,9 @@ const topCache=new WeakMap(),worldCache=new WeakMap();
 function actualSupportIds(baked,hostId){
  return new Set(baked.children.filter(c=>c.sourceId===hostId&&!c.shaftRail&&(c.childId===hostId||c.floorBase===true||!!c.floorPlank)).map(c=>c.childId));
 }
-function topTriangles(baked,hostId,y,p){
- let map=topCache.get(baked);if(!map){map=new Map();topCache.set(baked,map);}const key=hostId+'@'+y;if(map.has(key))return map.get(key).map(t=>t.map(q=>local(p,q[0],q[1])));
- const g=baked.geometry,idx=g.index,pos=g.attributes.position,out=[],supportIds=actualSupportIds(baked,hostId);
+function topTriangles(baked,hostId,y,p,exactChild=null){
+ let map=topCache.get(baked);if(!map){map=new Map();topCache.set(baked,map);}const key=hostId+'@'+y+(exactChild?'@'+exactChild:'');if(map.has(key))return map.get(key).map(t=>t.map(q=>local(p,q[0],q[1])));
+ const g=baked.geometry,idx=g.index,pos=g.attributes.position,out=[],supportIds=exactChild?new Set(baked.children.filter(c=>c.sourceId===hostId&&c.childId===exactChild&&c.furniturePart==='top').map(c=>c.childId)):actualSupportIds(baked,hostId);
  for(let k=0;k<idx.count;k+=3){if(!supportIds.has(baked.childAt({faceIndex:k/3})?.childId))continue;
   const vs=[0,1,2].map(i=>idx.getX(k+i)),v=vs.map(i=>[pos.getX(i),pos.getY(i),pos.getZ(i)]);
   if(!v.every(q=>near(q[1],y)))continue;const a=v[0],b=v[1],c=v[2],ny=(b[2]-a[2])*(c[0]-a[0])-(b[0]-a[0])*(c[2]-a[2]);if(ny<=1e-10)continue;
@@ -83,6 +83,8 @@ function topTriangles(baked,hostId,y,p){
  }
  map.set(key,out);return out.map(t=>t.map(q=>local(p,q[0],q[1])));
 }
+export function coverageOfFurnitureTop(baked,hostId,childId,y,p,r){const tris=topTriangles(baked,hostId,y,p,childId),clips=tris.map(t=>clipRect(t,r)).filter(q=>q.length>=3&&area(q)>1e-12);return unionArea(clips)/((r.x1-r.x0)*(r.z1-r.z0));}
+export function cachedFurnitureWorld(baked){let w=worldCache.get(baked);if(!w){w=compileWalkWorld(baked);worldCache.set(baked,w);}return w;}
 export function tableSupport(p,records,baked){
  validateFurniturePart(p);const id=p.meta.furnitureHost,host=records.find(r=>r.id===id)?.part,feet=tableFootprints(p),coverage=[];
  if(id==='platform'){
