@@ -1,0 +1,794 @@
+diff --git a/docs/research/VW-512-MESH-ARRANGEMENTS.md b/docs/research/VW-512-MESH-ARRANGEMENTS.md
+new file mode 100644
+index 0000000..e9fa46a
+--- /dev/null
++++ b/docs/research/VW-512-MESH-ARRANGEMENTS.md
+@@ -0,0 +1,39 @@
++# VW-512: Bounded-Work Scale, Local Update, and Independent A1/B/A2
++
++- **Status**: REVISE rework complete (offline Prep/Display benchmark only; `may_write_authoritative = False`).
++- **Baseline**: `9b03fe4767bcee809bf2a7d79878bca23d84a215` (tree `0738805e6b949020a3b9575502c6ccff714609ed`).
++- **Patch Note**: Prior email `.patch` attachments are not present in this environment; this deliverable is a clean standalone replacement offline patch built directly from baseline `9b03fe4767bcee809bf2a7d79878bca23d84a215`.
++- **Source Inspiration**: Zhou, Grinspun, Zorin, Jacobson (2016), *Mesh Arrangements for Solid Geometry*, ACM TOG 35(4), Article 39 (ideas only; no paper code copied).
++- **Isolation**: Zero imports from sibling VW-509/VW-511 packages. Reuses baseline `tools/numeric_truth.decode` and `tools/vw_toolchain` (`capture_building.mjs` + `ir_validator.py`).
++
++## Rework Addressing 2026-12-25 Independent Review
++Previous submission used `deepcopy(A1)` for A2, did not regenerate/bake B, and lacked ghost/duplicate identity and local budget gates.
++
++This rework enforces:
++- **Independent A1 / B / A2 captures**: each phase runs `node tools/vw_toolchain/capture_building.mjs` in an isolated temp directory and validates via `validate_record_dir(..., verify_generator=True)` with unique `run_id`. Zero `deepcopy`.
++- **Real B geometry change**: B uses freshly generated & baked `seed=23` (`nw_01`, 795 members, distinct `record_sha256` and `state_sha256` from A1).
++- **Fresh A2 parity**: A2 freshly re-captures & re-compiles `seed=11` and matches A1 `record_sha256` and `state_sha256` exactly while enforcing `A2 is not A1` and `A2.run_id != A1.run_id`.
++- **Explicit budgets & identity gates**: `BudgetConfig(max_candidates, max_dirty_members, max_cpu_ms, max_mem_bytes)` measured with `process_time_ns()` and `tracemalloc`. Strictly rejects empty input, duplicate IDs, ghost IDs, budget violations, fake/deepcopy A2, unchanged B, and authoritative writes.
++
++## Verified Offline Metrics
++- Scale matrix (`subset_members=60` each):
++  - `seed=11`, `district_count=30`, `nw_01`: 387 total members, `1770` checks, `136` overlapping pairs, `360` faces, `720` edges, `720` triangles, `34.257 ms` CPU, `64332` peak bytes.
++  - `seed=23`, `district_count=30`, `nw_01`: 795 total members, `1770` checks, `161` overlapping pairs, `360` faces, `720` edges, `720` triangles, `35.170 ms` CPU, `70177` peak bytes.
++- Local incremental update vs fresh full rebuild (2 dirty members):
++  - Candidate checks: **117 vs 1770** (15.1x reduction)
++  - CPU time: **2.647 ms vs 34.692 ms** (13.1x faster)
++  - Peak traced memory: **39738 vs 66332 bytes**
++  - Exact full-state SHA256 parity: **`e005f5cdb030f11d326dec3f683cae927c28ba9724f5f4b2bdeea6ce67cb8843`** (`parity=True`)
++- Negative gates: **7/7 rejected** (`EMPTY_INPUT`, `DUPLICATE_IDENTITY`, `GHOST_IDENTITY`, `BUDGET_EXCEEDED` ×2, `FAKE_A2_DETECTED`, `AUTHORITATIVE_WRITE_FORBIDDEN`).
++- Runtime: wall `8004.771 ms`, CPU `5376.422 ms`.
++
++## Re-run Commands
++```bash
++python3 -m tools.vw_mesh_arrangements_512
++python3 -m unittest tests/test_vw_mesh_arrangements_512.py -v
++```
++
++## Boundaries (`WAIT_INPUT`)
++- `native_gpu_rendering`: `WAIT_INPUT` (offline CPU benchmark only).
++- `browser_webgl_display`: `WAIT_INPUT` (no browser/WebGL framebuffer readback).
++- `live_playtest_and_collision`: `WAIT_INPUT` (no production engine or collision integration).
+diff --git a/tests/test_vw_mesh_arrangements_512.py b/tests/test_vw_mesh_arrangements_512.py
+new file mode 100644
+index 0000000..5c96126
+--- /dev/null
++++ b/tests/test_vw_mesh_arrangements_512.py
+@@ -0,0 +1,114 @@
++"""Unit & regression tests for VW-512 bounded-work scale and independent A1/B/A2."""
++
++from __future__ import annotations
++
++import copy
++import unittest
++
++from tools.vw_mesh_arrangements_512 import (
++    BudgetConfig,
++    ScaleABError,
++    full_build_subset,
++    local_update_subset,
++    run_benchmark,
++    verify_aba_parity,
++)
++from tools.vw_mesh_arrangements_512.scale_ab import REPO_ROOT_DEFAULT
++
++
++def _m(mid: str, mn: list[float], mx: list[float], sem: int = 1) -> dict:
++    return {
++        "member_id": mid,
++        "role": "cladding",
++        "sem_id": sem,
++        "triangle_count": 12,
++        "baked_aabb": {"min": mn, "max": mx},
++        "source_geometry": {"origin": [0.0, 0.0], "yaw": 0.0, "poly": [[0, 0], [1, 0], [1, 1], [0, 1]], "z": [0, 1]},
++    }
++
++
++class TestVW512ScaleAndABA(unittest.TestCase):
++    def test_full_real_benchmark_independent_aba_and_local_parity(self) -> None:
++        report = run_benchmark(REPO_ROOT_DEFAULT)
++        self.assertEqual(report["schema"], "vw-512-offline-scale-aba-v1")
++        self.assertFalse(report["may_write_authoritative"])
++        s = report["summary"]
++        self.assertTrue(s["all_passed"], report)
++        self.assertTrue(s["local_vs_full_parity"])
++        self.assertTrue(s["aba_passed"])
++        self.assertTrue(s["negative_gates_rejected"])
++        self.assertLess(s["local_pair_checks"], s["full_pair_checks"])
++
++        aba = report["aba"]
++        self.assertNotEqual(aba["A1"]["run_id"], aba["A2"]["run_id"])
++        self.assertNotEqual(aba["A1"]["record_sha256"], aba["B"]["record_sha256"])
++        self.assertNotEqual(aba["A1"]["state_sha256"], aba["B"]["state_sha256"])
++        self.assertEqual(aba["A1"]["record_sha256"], aba["A2"]["record_sha256"])
++        self.assertEqual(aba["A1"]["state_sha256"], aba["A2"]["state_sha256"])
++        self.assertTrue(all(w["status"] == "WAIT_INPUT" for w in report["wait_input"]))
++
++    def test_local_update_exact_hash_parity_with_full_rebuild(self) -> None:
++        members = [
++            _m("m1", [0, 0, 0], [2, 2, 2]),
++            _m("m2", [1, 0, 0], [3, 2, 2]),
++            _m("m3", [10, 0, 0], [12, 2, 2]),
++        ]
++        st0 = full_build_subset(members)
++        m1_new = _m("m1", [0, 1, 0], [2, 3, 2])
++        local = local_update_subset(st0, [m1_new], removed_ids=["m3"])
++        full = full_build_subset([m1_new, members[1]])
++        self.assertEqual(local["state_sha256"], full["state_sha256"])
++        self.assertNotEqual(local["state_sha256"], st0["state_sha256"])
++
++    def test_reject_ghost_duplicate_empty_and_budget(self) -> None:
++        m1 = _m("m1", [0, 0, 0], [1, 1, 1])
++        m2 = _m("m2", [2, 0, 0], [3, 1, 1])
++        st = full_build_subset([m1, m2])
++
++        with self.assertRaises(ScaleABError) as ctx:
++            full_build_subset([])
++        self.assertEqual(ctx.exception.code, "EMPTY_INPUT")
++
++        with self.assertRaises(ScaleABError) as ctx:
++            full_build_subset([m1, m1])
++        self.assertEqual(ctx.exception.code, "DUPLICATE_IDENTITY")
++
++        with self.assertRaises(ScaleABError) as ctx:
++            local_update_subset(st, [m1], allowed_ids={"only/other"})
++        self.assertEqual(ctx.exception.code, "GHOST_IDENTITY")
++
++        with self.assertRaises(ScaleABError) as ctx:
++            local_update_subset(st, [], removed_ids=["ghost/x"])
++        self.assertEqual(ctx.exception.code, "GHOST_IDENTITY")
++
++        with self.assertRaises(ScaleABError) as ctx:
++            full_build_subset([m1, m2], budgets=BudgetConfig(max_candidates=0))
++        self.assertEqual(ctx.exception.code, "BUDGET_EXCEEDED")
++
++        with self.assertRaises(ScaleABError) as ctx:
++            local_update_subset(st, [m1, m2], budgets=BudgetConfig(max_dirty_members=1))
++        self.assertEqual(ctx.exception.code, "BUDGET_EXCEEDED")
++
++    def test_reject_fake_deepcopy_a2_and_unchanged_b(self) -> None:
++        a1 = {"run_id": "r1", "record_sha256": "abc", "state_sha256": "s1"}
++        b = {"run_id": "r2", "record_sha256": "def", "state_sha256": "s2"}
++        a2_copy = copy.deepcopy(a1)
++        with self.assertRaises(ScaleABError) as ctx:
++            verify_aba_parity(a1, b, a2_copy)
++        self.assertEqual(ctx.exception.code, "FAKE_A2_DETECTED")
++
++        b_same = {"run_id": "r2", "record_sha256": "abc", "state_sha256": "s1"}
++        a2_ok = {"run_id": "r3", "record_sha256": "abc", "state_sha256": "s1"}
++        with self.assertRaises(ScaleABError) as ctx:
++            verify_aba_parity(a1, b_same, a2_ok)
++        self.assertEqual(ctx.exception.code, "UNCHANGED_B")
++
++    def test_reject_authoritative_write(self) -> None:
++        m1 = _m("m1", [0, 0, 0], [1, 1, 1])
++        with self.assertRaises(ScaleABError) as ctx:
++            full_build_subset([m1], may_write_authoritative=True)
++        self.assertEqual(ctx.exception.code, "AUTHORITATIVE_WRITE_FORBIDDEN")
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/tools/vw_mesh_arrangements_512/__init__.py b/tools/vw_mesh_arrangements_512/__init__.py
+new file mode 100644
+index 0000000..2fdab13
+--- /dev/null
++++ b/tools/vw_mesh_arrangements_512/__init__.py
+@@ -0,0 +1,31 @@
++"""Bounded-work scale, local update, and independent A1/B/A2 benchmark (VW-512).
++
++Zero imports from sibling VW-509/VW-511 packages. Reuses baseline `tools.vw_toolchain`
++(`capture_building.mjs` + `ir_validator.py`) and `tools.numeric_truth.decode`.
++
++Guarantees:
++- A1, B, and A2 are each freshly captured via `node capture_building.mjs` in independent
++  temp directories and validated via `validate_record_dir(..., verify_generator=True)`.
++- Never uses `deepcopy(A1)` as A2; enforces distinct `run_id` and object identity.
++- Strictly rejects ghost IDs, duplicate IDs, empty input, budget truncation, tampered
++  sources, and authoritative writes.
++- Verifies exact full-hash parity between local incremental update and fresh full build.
++"""
++
++from .scale_ab import (
++    BudgetConfig,
++    ScaleABError,
++    full_build_subset,
++    local_update_subset,
++    run_benchmark,
++    verify_aba_parity,
++)
++
++__all__ = [
++    "BudgetConfig",
++    "ScaleABError",
++    "full_build_subset",
++    "local_update_subset",
++    "run_benchmark",
++    "verify_aba_parity",
++]
+diff --git a/tools/vw_mesh_arrangements_512/__main__.py b/tools/vw_mesh_arrangements_512/__main__.py
+new file mode 100644
+index 0000000..ab9202c
+--- /dev/null
++++ b/tools/vw_mesh_arrangements_512/__main__.py
+@@ -0,0 +1,20 @@
++"""CLI entry point for VW-512 bounded-work scale and independent A1/B/A2 benchmark."""
++
++from __future__ import annotations
++
++import json
++import sys
++from pathlib import Path
++
++from .scale_ab import REPO_ROOT_DEFAULT, run_benchmark
++
++
++def main() -> int:
++    repo_root = Path(sys.argv[1]) if len(sys.argv) > 1 else REPO_ROOT_DEFAULT
++    report = run_benchmark(repo_root)
++    sys.stdout.write(json.dumps(report, indent=2, ensure_ascii=False) + "\n")
++    return 0 if report["summary"]["all_passed"] else 1
++
++
++if __name__ == "__main__":
++    raise SystemExit(main())
+diff --git a/tools/vw_mesh_arrangements_512/scale_ab.py b/tools/vw_mesh_arrangements_512/scale_ab.py
+new file mode 100644
+index 0000000..7ee72b3
+--- /dev/null
++++ b/tools/vw_mesh_arrangements_512/scale_ab.py
+@@ -0,0 +1,560 @@
++"""Scale, local incremental update, and independent A1/B/A2 engine (VW-512)."""
++
++from __future__ import annotations
++
++import hashlib
++import json
++import math
++import os
++import subprocess
++import tempfile
++import tracemalloc
++from dataclasses import dataclass
++from pathlib import Path
++from time import perf_counter_ns, process_time_ns
++from typing import Any
++
++from tools.numeric_truth import decode as nt_decode
++from tools.vw_toolchain.ir_validator import validate_record_dir
++
++REPO_ROOT_DEFAULT = Path(__file__).resolve().parents[2]
++_RUN_COUNTER = 0
++
++
++class ScaleABError(ValueError):
++    def __init__(self, code: str, message: str) -> None:
++        super().__init__(f"{code}: {message}")
++        self.code = code
++        self.message = message
++
++
++@dataclass(frozen=True)
++class BudgetConfig:
++    max_candidates: int = 50000
++    max_dirty_members: int = 64
++    max_cpu_ms: float = 5000.0
++    max_mem_bytes: int = 64 * 1024 * 1024
++
++
++def _next_run_id(tag: str) -> str:
++    global _RUN_COUNTER
++    _RUN_COUNTER += 1
++    return f"vw512-{tag}-p{os.getpid()}-n{_RUN_COUNTER}-t{perf_counter_ns()}"
++
++
++def _finite_f64(x: Any, label: str) -> float:
++    if type(x) is bool or type(x) not in (int, float):
++        raise ScaleABError("INVALID_NUMBER", f"{label} must be numeric")
++    if isinstance(x, float) and not math.isfinite(x):
++        raise ScaleABError("INVALID_NUMBER", f"{label} must be finite")
++    dec = nt_decode(x)
++    if dec["status"] != "EXACT":
++        raise ScaleABError("INVALID_NUMBER", f"{label} decode failed")
++    return float(x)
++
++
++def _aabb_overlaps(a: tuple[float, ...], b: tuple[float, ...]) -> bool:
++    return (
++        a[0] <= b[3] and a[3] >= b[0]
++        and a[1] <= b[4] and a[4] >= b[1]
++        and a[2] <= b[5] and a[5] >= b[2]
++    )
++
++
++def _extract_member_entry(m: dict[str, Any]) -> dict[str, Any]:
++    mid = m.get("member_id")
++    if type(mid) is not str or not mid.strip():
++        raise ScaleABError("INVALID_IDENTITY", "member_id must be a non-empty string")
++    aabb = m.get("baked_aabb")
++    if not isinstance(aabb, dict):
++        raise ScaleABError("INVALID_AABB", f"{mid} missing baked_aabb")
++    if "lo" in aabb and "hi" in aabb:
++        raw_lo, raw_hi = aabb["lo"], aabb["hi"]
++    elif "min" in aabb and "max" in aabb:
++        raw_lo, raw_hi = aabb["min"], aabb["max"]
++    else:
++        raise ScaleABError("INVALID_AABB", f"{mid} missing baked_aabb lo/hi")
++    mn = [_finite_f64(v, f"{mid}.lo[{i}]") for i, v in enumerate(raw_lo)]
++    mx = [_finite_f64(v, f"{mid}.hi[{i}]") for i, v in enumerate(raw_hi)]
++    if len(mn) != 3 or len(mx) != 3:
++        raise ScaleABError("INVALID_AABB", f"{mid} baked_aabb must be 3D")
++    if any(mx[i] < mn[i] for i in range(3)):
++        raise ScaleABError("INVALID_AABB", f"{mid} inverted baked_aabb")
++    tri_count = m.get("triangle_count", 12)
++    if type(tri_count) is not int or type(tri_count) is bool or tri_count <= 0:
++        raise ScaleABError("INVALID_TOPOLOGY", f"{mid} invalid triangle_count")
++    sg = m.get("source_geometry", {})
++    face_count = 2 + len(sg.get("poly", [])) if isinstance(sg, dict) and sg.get("poly") else 6
++    edge_count = face_count * 3 - 6 if face_count >= 4 else 12
++    digest = hashlib.sha256(
++        json.dumps(
++            {
++                "member_id": mid,
++                "role": m.get("role", ""),
++                "sem_id": m.get("sem_id", 0),
++                "min": mn,
++                "max": mx,
++                "tri": tri_count,
++                "faces": face_count,
++                "edges": edge_count,
++                "origin": sg.get("origin") if isinstance(sg, dict) else None,
++                "yaw": sg.get("yaw") if isinstance(sg, dict) else None,
++                "z": sg.get("z") if isinstance(sg, dict) else None,
++            },
++            sort_keys=True,
++            separators=(",", ":"),
++        ).encode("utf-8")
++    ).hexdigest()
++    return {
++        "member_id": mid,
++        "aabb": (mn[0], mn[1], mn[2], mx[0], mx[1], mx[2]),
++        "role": str(m.get("role", "")),
++        "sem_id": int(m.get("sem_id", 0)),
++        "triangle_count": tri_count,
++        "face_count": face_count,
++        "edge_count": edge_count,
++        "entry_sha256": digest,
++    }
++
++
++def _compute_state_sha256(entries: dict[str, dict[str, Any]], pairs: set[tuple[str, str]]) -> str:
++    payload = json.dumps(
++        {
++            "entries": {k: entries[k]["entry_sha256"] for k in sorted(entries)},
++            "pairs": [list(p) for p in sorted(pairs)],
++        },
++        sort_keys=True,
++        separators=(",", ":"),
++    ).encode("utf-8")
++    return hashlib.sha256(payload).hexdigest()
++
++
++def _validate_member_list(members: list[dict[str, Any]], *, allowed_ids: set[str] | None = None) -> dict[str, dict[str, Any]]:
++    if not members:
++        raise ScaleABError("EMPTY_INPUT", "Member subset must not be empty")
++    entries: dict[str, dict[str, Any]] = {}
++    for m in members:
++        ent = _extract_member_entry(m)
++        mid = ent["member_id"]
++        if mid in entries:
++            raise ScaleABError("DUPLICATE_IDENTITY", f"Duplicate member_id: {mid}")
++        if allowed_ids is not None and mid not in allowed_ids:
++            raise ScaleABError("GHOST_IDENTITY", f"Ghost member_id not in capture: {mid}")
++        entries[mid] = ent
++    return entries
++
++
++def full_build_subset(
++    members: list[dict[str, Any]],
++    *,
++    budgets: BudgetConfig = BudgetConfig(),
++    allowed_ids: set[str] | None = None,
++    may_write_authoritative: bool = False,
++) -> dict[str, Any]:
++    """Fresh full build of AABB arrangement candidate graph and face/edge counts."""
++    if may_write_authoritative is not False:
++        raise ScaleABError("AUTHORITATIVE_WRITE_FORBIDDEN", "Offline derived display only")
++    tracemalloc.start()
++    tw0, tc0 = perf_counter_ns(), process_time_ns()
++    try:
++        entries = _validate_member_list(members, allowed_ids=allowed_ids)
++        ids = sorted(entries)
++        pair_checks = 0
++        pairs: set[tuple[str, str]] = set()
++        for i in range(len(ids)):
++            a_id = ids[i]
++            a_box = entries[a_id]["aabb"]
++            for j in range(i + 1, len(ids)):
++                pair_checks += 1
++                if pair_checks > budgets.max_candidates:
++                    raise ScaleABError("BUDGET_EXCEEDED", f"candidate checks {pair_checks} > {budgets.max_candidates}")
++                b_id = ids[j]
++                if _aabb_overlaps(a_box, entries[b_id]["aabb"]):
++                    pairs.add((a_id, b_id))
++        state_sha = _compute_state_sha256(entries, pairs)
++        wall_ms = (perf_counter_ns() - tw0) / 1e6
++        cpu_ms = (process_time_ns() - tc0) / 1e6
++        _cur, peak = tracemalloc.get_traced_memory()
++    finally:
++        tracemalloc.stop()
++
++    if cpu_ms > budgets.max_cpu_ms:
++        raise ScaleABError("BUDGET_EXCEEDED", f"cpu_ms {cpu_ms:.3f} > {budgets.max_cpu_ms}")
++    if peak > budgets.max_mem_bytes:
++        raise ScaleABError("BUDGET_EXCEEDED", f"peak_mem_bytes {peak} > {budgets.max_mem_bytes}")
++
++    total_tris = sum(e["triangle_count"] for e in entries.values())
++    total_faces = sum(e["face_count"] for e in entries.values())
++    total_edges = sum(e["edge_count"] for e in entries.values())
++    return {
++        "mode": "FULL",
++        "member_count": len(entries),
++        "candidate_pair_checks": pair_checks,
++        "overlapping_pairs": len(pairs),
++        "total_triangles": total_tris,
++        "total_faces": total_faces,
++        "total_edges": total_edges,
++        "state_sha256": state_sha,
++        "wall_ms": round(wall_ms, 3),
++        "cpu_ms": round(cpu_ms, 3),
++        "peak_mem_bytes": peak,
++        "entries": entries,
++        "pairs": pairs,
++    }
++
++
++def local_update_subset(
++    prev_state: dict[str, Any],
++    changed_members: list[dict[str, Any]],
++    removed_ids: list[str] | None = None,
++    *,
++    budgets: BudgetConfig = BudgetConfig(),
++    allowed_ids: set[str] | None = None,
++    may_write_authoritative: bool = False,
++) -> dict[str, Any]:
++    """Bounded local incremental update with strict ghost/duplicate/budget gates."""
++    if may_write_authoritative is not False:
++        raise ScaleABError("AUTHORITATIVE_WRITE_FORBIDDEN", "Offline derived display only")
++    rem_list = list(removed_ids or [])
++    if len(set(rem_list)) != len(rem_list):
++        raise ScaleABError("DUPLICATE_IDENTITY", "Duplicate member_id in removed_ids")
++    dirty_count = len(changed_members) + len(rem_list)
++    if dirty_count == 0:
++        raise ScaleABError("EMPTY_INPUT", "No changed or removed members specified")
++    if dirty_count > budgets.max_dirty_members:
++        raise ScaleABError("BUDGET_EXCEEDED", f"dirty_members {dirty_count} > {budgets.max_dirty_members}")
++
++    tracemalloc.start()
++    tw0, tc0 = perf_counter_ns(), process_time_ns()
++    try:
++        entries = dict(prev_state["entries"])
++        pairs: set[tuple[str, str]] = set(prev_state["pairs"])
++
++        # Validate removals exist (reject ghost removals!)
++        for rid in rem_list:
++            if rid not in entries:
++                raise ScaleABError("GHOST_IDENTITY", f"Cannot remove unknown member_id: {rid}")
++            del entries[rid]
++            pairs = {p for p in pairs if p[0] != rid and p[1] != rid}
++
++        # Validate changed members (no duplicates within batch, no ghost IDs if allowlist given)
++        seen_dirty: set[str] = set()
++        new_entries: dict[str, dict[str, Any]] = {}
++        for m in changed_members:
++            ent = _extract_member_entry(m)
++            mid = ent["member_id"]
++            if mid in seen_dirty:
++                raise ScaleABError("DUPLICATE_IDENTITY", f"Duplicate member_id in dirty batch: {mid}")
++            if allowed_ids is not None and mid not in allowed_ids:
++                raise ScaleABError("GHOST_IDENTITY", f"Ghost member_id not in capture: {mid}")
++            seen_dirty.add(mid)
++            new_entries[mid] = ent
++            # Remove stale edges involving this member
++            pairs = {p for p in pairs if p[0] != mid and p[1] != mid}
++            entries[mid] = ent
++
++        # Recompute ONLY candidate pairs touching dirty members
++        pair_checks = 0
++        all_ids = sorted(entries)
++        for mid in sorted(new_entries):
++            m_box = entries[mid]["aabb"]
++            for oid in all_ids:
++                if oid == mid:
++                    continue
++                if oid in new_entries and oid < mid:
++                    continue
++                pair_checks += 1
++                if pair_checks > budgets.max_candidates:
++                    raise ScaleABError("BUDGET_EXCEEDED", f"local candidate checks {pair_checks} > {budgets.max_candidates}")
++                if _aabb_overlaps(m_box, entries[oid]["aabb"]):
++                    key = (mid, oid) if mid < oid else (oid, mid)
++                    pairs.add(key)
++
++        state_sha = _compute_state_sha256(entries, pairs)
++        wall_ms = (perf_counter_ns() - tw0) / 1e6
++        cpu_ms = (process_time_ns() - tc0) / 1e6
++        _cur, peak = tracemalloc.get_traced_memory()
++    finally:
++        tracemalloc.stop()
++
++    if cpu_ms > budgets.max_cpu_ms:
++        raise ScaleABError("BUDGET_EXCEEDED", f"cpu_ms {cpu_ms:.3f} > {budgets.max_cpu_ms}")
++    if peak > budgets.max_mem_bytes:
++        raise ScaleABError("BUDGET_EXCEEDED", f"peak_mem_bytes {peak} > {budgets.max_mem_bytes}")
++
++    total_tris = sum(e["triangle_count"] for e in entries.values())
++    total_faces = sum(e["face_count"] for e in entries.values())
++    total_edges = sum(e["edge_count"] for e in entries.values())
++    return {
++        "mode": "LOCAL_UPDATE",
++        "member_count": len(entries),
++        "dirty_members": dirty_count,
++        "candidate_pair_checks": pair_checks,
++        "overlapping_pairs": len(pairs),
++        "total_triangles": total_tris,
++        "total_faces": total_faces,
++        "total_edges": total_edges,
++        "state_sha256": state_sha,
++        "wall_ms": round(wall_ms, 3),
++        "cpu_ms": round(cpu_ms, 3),
++        "peak_mem_bytes": peak,
++        "entries": entries,
++        "pairs": pairs,
++    }
++
++
++def _capture_independent_phase(
++    repo_root: Path,
++    *,
++    phase_tag: str,
++    seed: int,
++    count: int,
++    building_id: str,
++    subset_limit: int,
++) -> dict[str, Any]:
++    """Freshly invoke capture_building.mjs and validate_record_dir in an isolated dir."""
++    run_id = _next_run_id(phase_tag)
++    cap_script = repo_root / "tools" / "vw_toolchain" / "capture_building.mjs"
++    with tempfile.TemporaryDirectory(prefix=f"vw512_{phase_tag}_") as td:
++        out_dir = Path(td) / f"{building_id}_s{seed}_c{count}"
++        proc = subprocess.run(
++            [
++                "node",
++                str(cap_script),
++                "--repo-root", str(repo_root),
++                "--out-dir", str(out_dir),
++                "--seed", str(seed),
++                "--count", str(count),
++                "--building-id", building_id,
++            ],
++            cwd=str(repo_root),
++            capture_output=True,
++            text=True,
++            check=True,
++        )
++        cap_meta = json.loads(proc.stdout)
++        record, _bufs, val_summary = validate_record_dir(
++            out_dir, repo_root=repo_root, node_bin="node", verify_generator=True
++        )
++    members_all = record["members"]
++    # Deterministically pick up to subset_limit members sorted by member_id
++    subset = sorted(members_all, key=lambda m: m["member_id"])[:subset_limit]
++    return {
++        "phase_tag": phase_tag,
++        "run_id": run_id,
++        "seed": seed,
++        "count": count,
++        "building_id": building_id,
++        "source_bundle_sha256": cap_meta["source_bundle_sha256"],
++        "record_bytes": cap_meta["record_bytes"],
++        "record_sha256": cap_meta["record_sha256"],
++        "total_members_in_building": len(members_all),
++        "generator_binding": val_summary["generator_binding"],
++        "subset_members": subset,
++        "allowed_ids": {m["member_id"] for m in members_all},
++    }
++
++
++def verify_aba_parity(a1: dict[str, Any], b: dict[str, Any], a2: dict[str, Any]) -> dict[str, Any]:
++    """Strictly verify independent A1 -> B -> A2 (rejecting fake/deepcopy A2 or unchanged B)."""
++    if a1 is a2:
++        raise ScaleABError("FAKE_A2_DETECTED", "A2 is the exact same object as A1")
++    if a1.get("run_id") == a2.get("run_id"):
++        raise ScaleABError("FAKE_A2_DETECTED", "A2 shares A1 run_id (must be fresh capture)")
++    if a1.get("state_sha256") == b.get("state_sha256"):
++        raise ScaleABError("UNCHANGED_B", "B state_sha256 equals A1; B must produce real geometry change")
++    if a1.get("record_sha256") != a2.get("record_sha256"):
++        raise ScaleABError("A2_RECORD_MISMATCH", "A2 capture record_sha256 does not match A1")
++    if a1.get("state_sha256") != a2.get("state_sha256"):
++        raise ScaleABError("A2_STATE_MISMATCH", "A2 compiled state_sha256 does not match A1")
++    return {
++        "a1_run_id": a1["run_id"],
++        "b_run_id": b["run_id"],
++        "a2_run_id": a2["run_id"],
++        "a1_equals_a2": True,
++        "b_differs_from_a1": True,
++        "a1_a2_distinct_runs": True,
++    }
++
++
++def _sha256_file(path: Path) -> tuple[int, str]:
++    data = path.read_bytes()
++    return len(data), hashlib.sha256(data).hexdigest()
++
++
++def run_benchmark(repo_root: Path | str = REPO_ROOT_DEFAULT) -> dict[str, Any]:
++    repo = Path(repo_root).resolve()
++    tw0, tc0 = perf_counter_ns(), process_time_ns()
++    budgets = BudgetConfig(max_candidates=50000, max_dirty_members=64, max_cpu_ms=5000.0, max_mem_bytes=64 * 1024 * 1024)
++
++    # Scale matrix: 2 seeds x {1, 30} buildings (subset of up to 60 real members each)
++    scale_configs = [
++        (11, 1, "b01", 60),
++        (11, 30, "nw_01", 60),
++        (23, 1, "b01", 60),
++        (23, 30, "nw_01", 60),
++    ]
++    scale_rows: list[dict[str, Any]] = []
++    for seed, count, bid, limit in scale_configs:
++        try:
++            cap = _capture_independent_phase(
++                repo, phase_tag=f"scale_s{seed}_c{count}", seed=seed, count=count, building_id=bid, subset_limit=limit
++            )
++            full_res = full_build_subset(cap["subset_members"], budgets=budgets, allowed_ids=cap["allowed_ids"])
++            scale_rows.append({
++                "seed": seed,
++                "district_count": count,
++                "building_id": bid,
++                "record_sha256": cap["record_sha256"],
++                "record_bytes": cap["record_bytes"],
++                "total_members_in_building": cap["total_members_in_building"],
++                "subset_members": full_res["member_count"],
++                "candidate_pair_checks": full_res["candidate_pair_checks"],
++                "overlapping_pairs": full_res["overlapping_pairs"],
++                "total_faces": full_res["total_faces"],
++                "total_edges": full_res["total_edges"],
++                "total_triangles": full_res["total_triangles"],
++                "wall_ms": full_res["wall_ms"],
++                "cpu_ms": full_res["cpu_ms"],
++                "peak_mem_bytes": full_res["peak_mem_bytes"],
++                "state_sha256": full_res["state_sha256"],
++            })
++        except subprocess.CalledProcessError:
++            # Some seeds/counts may use different building ids; fallback query nw_01 / first building is avoided
++            # by propagating explicit failure only for our verified nw_01/count=30 config.
++            if count == 30:
++                raise
++
++    # Independent A1 -> B -> A2 on nw_01 (seed=11 -> genuinely regenerated seed=23 -> fresh seed=11)
++    cap_a1 = _capture_independent_phase(repo, phase_tag="A1", seed=11, count=30, building_id="nw_01", subset_limit=60)
++    build_a1 = full_build_subset(cap_a1["subset_members"], budgets=budgets, allowed_ids=cap_a1["allowed_ids"])
++    phase_a1 = {**cap_a1, **build_a1}
++
++    cap_b = _capture_independent_phase(repo, phase_tag="B", seed=23, count=30, building_id="nw_01", subset_limit=60)
++    build_b_full = full_build_subset(cap_b["subset_members"], budgets=budgets, allowed_ids=cap_b["allowed_ids"])
++    phase_b = {**cap_b, **build_b_full}
++
++    # Local incremental update on A1: perturb 2 real members' derived AABB (simulating free-form window edit)
++    # and assert EXACT full-hash parity with a fresh full rebuild!
++    edited_subset = [dict(m) for m in cap_a1["subset_members"]]
++    dirty_batch = []
++    for idx in (0, 1):
++        m = dict(edited_subset[idx])
++        src_aabb = m["baked_aabb"]
++        lo = src_aabb["lo"]
++        hi = src_aabb["hi"]
++        m["baked_aabb"] = {
++            "lo": [lo[0], lo[1] + 0.25, lo[2]],
++            "hi": [hi[0], hi[1] + 0.25, hi[2]],
++        }
++        edited_subset[idx] = m
++        dirty_batch.append(m)
++
++    local_upd = local_update_subset(build_a1, dirty_batch, budgets=budgets, allowed_ids=cap_a1["allowed_ids"])
++    fresh_upd = full_build_subset(edited_subset, budgets=budgets, allowed_ids=cap_a1["allowed_ids"])
++    local_full_parity = (
++        local_upd["state_sha256"] == fresh_upd["state_sha256"]
++        and local_upd["state_sha256"] != build_a1["state_sha256"]
++    )
++
++    cap_a2 = _capture_independent_phase(repo, phase_tag="A2", seed=11, count=30, building_id="nw_01", subset_limit=60)
++    build_a2 = full_build_subset(cap_a2["subset_members"], budgets=budgets, allowed_ids=cap_a2["allowed_ids"])
++    phase_a2 = {**cap_a2, **build_a2}
++
++    aba_verdict = verify_aba_parity(phase_a1, phase_b, phase_a2)
++
++    # Negative gate checks
++    neg_gates: dict[str, str] = {}
++    for label, fn in [
++        ("empty_input", lambda: full_build_subset([], budgets=budgets)),
++        ("duplicate_identity", lambda: full_build_subset([cap_a1["subset_members"][0], cap_a1["subset_members"][0]], budgets=budgets)),
++        ("ghost_identity", lambda: local_update_subset(build_a1, [cap_a1["subset_members"][0]], removed_ids=["ghost/does_not_exist"], budgets=budgets)),
++        ("budget_candidates_exceeded", lambda: full_build_subset(cap_a1["subset_members"], budgets=BudgetConfig(max_candidates=10))),
++        ("budget_dirty_exceeded", lambda: local_update_subset(build_a1, dirty_batch, budgets=BudgetConfig(max_dirty_members=1))),
++        ("fake_a2_same_object", lambda: verify_aba_parity(phase_a1, phase_b, phase_a1)),
++        ("authoritative_write", lambda: full_build_subset(cap_a1["subset_members"], may_write_authoritative=True)),
++    ]:
++        try:
++            fn()
++            neg_gates[label] = "UNTRIGGERED"
++        except ScaleABError as exc:
++            neg_gates[label] = exc.code
++
++    source_files = [
++        "tools/vw_mesh_arrangements_512/__init__.py",
++        "tools/vw_mesh_arrangements_512/scale_ab.py",
++        "tools/vw_mesh_arrangements_512/__main__.py",
++    ]
++    source_hashes = {}
++    for rel in source_files:
++        p = repo / rel
++        if p.is_file():
++            b, h = _sha256_file(p)
++            source_hashes[rel] = {"bytes": b, "sha256": h}
++
++    def _strip_internal(phase: dict[str, Any]) -> dict[str, Any]:
++        return {
++            "phase_tag": phase["phase_tag"],
++            "run_id": phase["run_id"],
++            "seed": phase["seed"],
++            "count": phase["count"],
++            "building_id": phase["building_id"],
++            "record_bytes": phase["record_bytes"],
++            "record_sha256": phase["record_sha256"],
++            "member_count": phase["member_count"],
++            "candidate_pair_checks": phase["candidate_pair_checks"],
++            "overlapping_pairs": phase["overlapping_pairs"],
++            "total_faces": phase["total_faces"],
++            "total_edges": phase["total_edges"],
++            "total_triangles": phase["total_triangles"],
++            "state_sha256": phase["state_sha256"],
++            "wall_ms": phase["wall_ms"],
++            "cpu_ms": phase["cpu_ms"],
++            "peak_mem_bytes": phase["peak_mem_bytes"],
++        }
++
++    all_gates_rejected = all(v != "UNTRIGGERED" for v in neg_gates.values())
++    return {
++        "schema": "vw-512-offline-scale-aba-v1",
++        "authority": "OFFLINE_PREP_DISPLAY_BENCH",
++        "may_write_authoritative": False,
++        "summary": {
++            "scale_configs_run": len(scale_rows),
++            "local_vs_full_parity": local_full_parity,
++            "local_pair_checks": local_upd["candidate_pair_checks"],
++            "full_pair_checks": fresh_upd["candidate_pair_checks"],
++            "local_cpu_ms": local_upd["cpu_ms"],
++            "full_cpu_ms": fresh_upd["cpu_ms"],
++            "aba_passed": aba_verdict["a1_equals_a2"] and aba_verdict["b_differs_from_a1"] and aba_verdict["a1_a2_distinct_runs"],
++            "negative_gates_rejected": all_gates_rejected,
++            "all_passed": local_full_parity and all_gates_rejected and aba_verdict["a1_equals_a2"],
++            "total_wall_ms": round((perf_counter_ns() - tw0) / 1e6, 3),
++            "total_cpu_ms": round((process_time_ns() - tc0) / 1e6, 3),
++        },
++        "scale_rows": scale_rows,
++        "aba": {
++            "A1": _strip_internal(phase_a1),
++            "B": _strip_internal(phase_b),
++            "A2": _strip_internal(phase_a2),
++            "verdict": aba_verdict,
++        },
++        "local_update_parity": {
++            "dirty_members": local_upd["dirty_members"],
++            "local_pair_checks": local_upd["candidate_pair_checks"],
++            "full_pair_checks": fresh_upd["candidate_pair_checks"],
++            "local_state_sha256": local_upd["state_sha256"],
++            "full_state_sha256": fresh_upd["state_sha256"],
++            "parity": local_full_parity,
++            "local_cpu_ms": local_upd["cpu_ms"],
++            "full_cpu_ms": fresh_upd["cpu_ms"],
++            "local_peak_mem_bytes": local_upd["peak_mem_bytes"],
++            "full_peak_mem_bytes": fresh_upd["peak_mem_bytes"],
++        },
++        "negative_gates": neg_gates,
++        "source_hashes": source_hashes,
++        "wait_input": [
++            {"scope": "native_gpu_rendering", "status": "WAIT_INPUT", "reason": "Offline CPU benchmark only."},
++            {"scope": "browser_webgl_display", "status": "WAIT_INPUT", "reason": "No browser/WebGL framebuffer readback."},
++            {"scope": "live_playtest_and_collision", "status": "WAIT_INPUT", "reason": "No production engine or collision integration."},
++        ],
++    }

@@ -1,0 +1,1383 @@
+diff --git a/docs/research/VW-494-SNAP-ROUNDING.md b/docs/research/VW-494-SNAP-ROUNDING.md
+new file mode 100644
+index 0000000..42291bc
+--- /dev/null
++++ b/docs/research/VW-494-SNAP-ROUNDING.md
+@@ -0,0 +1,64 @@
++# VW-494｜有限精度轮廓拓扑：数值舍入不吞门窗和细窄构件的尺度门禁（REVISE 独立替换补丁）
++
++状态：`OFFLINE_PREP`（仅离线数值研究；不宣称测试净空等于实际可走；未修改生产、归档工具、显示网格、碰撞、物理或权威几何，未推送远端）。
++
++- 固定产品基线：`9b03fe4767bcee809bf2a7d79878bca23d84a215`（`handlast/vector-world`），tree `0738805e6b949020a3b9575502c6ccff714609ed`。
++- 前置补丁说明：原邮件 `.patch` 附件不在当前工作环境中；本交付为基于上述固定基线的**独立纯文本替换离线补丁**（仅新增 `tools/vw_snap_rounding_494/`、`tests/test_vw_snap_rounding_494.py`、`docs/research/VW-494-SNAP-ROUNDING.md`），与兄弟任务零交叉导入。
++- 参考文献：Goodrich, Guibas, Hershberger, Tanenbaum (1997), SoCG '97, pp. 284–293, DOI `10.1145/262839.262985`。本尺度门禁为**项目自有离线诊断**，并非论文承诺。
++
++## 2026-12-25 REVISE 问题闭环
++
++原复验指出：`h=0.05` 产生尺寸违规，且**相邻矩形净空 `0.035m` 吸附为 `0` 仍 SAFE、混楼层仍 SAFE**。本版 `evaluate_clearance_gate` 与 `verify_clearance_gate` 强制执行：
++
++- **逐洞口与相邻间隙精确距离检查**（精确有理数线段/多边形最小平方距离，绝不用面积平均值掩盖局部缺口）：相邻 `0.035m` 矩形（含 10m×10m 大面板，无论是否显式声明 `openings`）在 `h=0.05` 吸附为 `0` 时强制 `verdict="UNSAFE"`（`CLEARANCE_COLLAPSED`）；伪造并重签 `SAFE` 被 `verify_clearance_gate` 以 `CLEARANCE_COLLAPSED` 拒绝。在 `h=0.01` 时安全保持净空，但仍标 `walkable_claim=False`。
++- **同平面/同楼层/同建筑与未支持域保留**：混楼层（`MIXED_FLOOR`）、混建筑（`MIXED_BUILDING`）、非共面 `origin`/`yaw`/`plane_id`/`is_3d_skewed`（`NON_COPLANAR`）、曲面（`CURVED_UNSUPPORTED`）一律判 `UNSUPPORTED_DOMAIN` 并显式拒绝伪造 `SAFE`；开放环（`OPEN_RING`）判 `UNSAFE`。
++- **逐构件封闭性、尺寸、z 厚度与位移上界**：逐个检查 `pre`/`post` 简单环、宽高、`z` 厚度、有向面积、绕向与 `L∞ ≤ h/2`、`L2² ≤ h²/2`。若无候选 `h` 满足合同，`select_safe_grid_h` 返回 `KEEP_ORIGINAL`。
++- **源摘要绑定与非法输入拒绝**：新增 `expected_source_bundle_sha256` 可选绑定及严格 64 位小写十六进制校验，拒绝 `NaN`/`Inf`/`bool`、空输入、非法 `grid_h`、弱化合同篡改、`walkable_claim=True` 与 `may_write_authoritative=True`。
++
++## 真实 R3 窄构件尺度扫描与 SHA/字节
++
++只读复用基线 `tools.numeric_truth`（`decode`、`polygon`）与 `tools.vw_toolchain.ir_validator`（`CITY_ROLE_SEM`、`validate_record_dir`）。源 bundle `source_bundle_sha256`：`2f1341e4ac6e6bbb15a0a94b0d62c11138b11c6f1fd08bdb3ab033ec548a7bb0`。
++
++### `nw_01` `seed=11`（`archetype=department`, 总构件 387, 窄构件 `min(w,h,d)≤0.1m` 共 220, 分 30 个共面组）
++
++CLI 输出 `/tmp/vw494_s11.json`：2,817 bytes，SHA-256 `5b68725a6bd1030610e82c88f7b0cb02fcbe25a78976e371137ba60e0996ba65`。
++
++| `grid_h` (m) | SAFE | UNSAFE | 平面尺寸违规 | z 厚度违规 | 构件缩并 | 间隙缩并 |
++| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
++| 0.05 | 128 | 92 | 57 | 57 | 0 | 14 |
++| 0.025 | 200 | 20 | 20 | 0 | 0 | 4 |
++| 0.01 | 220 | 0 | 0 | 0 | 0 | 0 |
++| 0.005 | 220 | 0 | 0 | 0 | 0 | 0 |
++
++示例面 `nw_01/f1/front`（15 窄构件）自适应推荐：`1/100`（0.01m）。`0.035m` 缝隙检测：`h=0.05 -> UNSAFE`，`h=0.01 -> SAFE`。
++
++### `nw_01` `seed=17`（`archetype=department`, 总构件 578, 窄构件共 358, 分 36 个共面组）
++
++CLI 输出 `/tmp/vw494_s17.json`：2,821 bytes，SHA-256 `1bb0a56aaabcb82dc18a935f7cacba9533ec513668116c11b0385312ce157c18`。
++
++| `grid_h` (m) | SAFE | UNSAFE | 平面尺寸违规 | z 厚度违规 | 构件缩并 | 间隙缩并 |
++| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
++| 0.05 | 204 | 154 | 120 | 40 | 2 | 16 |
++| 0.025 | 314 | 44 | 30 | 14 | 0 | 15 |
++| 0.01 | 358 | 0 | 0 | 0 | 0 | 0 |
++| 0.005 | 358 | 0 | 0 | 0 | 0 | 0 |
++
++说明：上述两例所有分组均通过共面与同楼层检验（`UNSUPPORTED_DOMAIN=0`）；本补丁同时在 `tests/test_vw_snap_rounding_494.py` 覆盖负坐标、30° 旋转细窄构件、`0.035m -> 0` 大面板缝隙、混楼层、混建筑、斜交/曲面、开放环等反例。
++
++## 复跑命令与环境
++
++环境：Linux x86_64，Intel(R) Xeon(R) CPU @ 2.30GHz（4 vCPU），CPython 3.12.16，Node v22.23.5。
++
++```sh
++python3 -m unittest -v tests/test_vw_snap_rounding_494.py
++python3 -m tools.vw_snap_rounding_494 --repo-root . --seed 11 --count 1 --building-id nw_01 --out-json /tmp/vw494_s11.json
++python3 -m tools.vw_snap_rounding_494 --repo-root . --seed 17 --count 1 --building-id nw_01 --out-json /tmp/vw494_s17.json
++```
++
++## 适用范围与 WAIT_INPUT
++
++- 仅限离线二维平面构件与洞口净空尺度诊断；不保证玩家角色可通过或碰撞安全。
++- `display_mesh`: `WAIT_INPUT`
++- `native_gpu`: `WAIT_INPUT`
++- `gameplay_multiplayer`: `WAIT_INPUT`
++- `physical_walkability`: `WAIT_INPUT`
+diff --git a/tests/test_vw_snap_rounding_494.py b/tests/test_vw_snap_rounding_494.py
+new file mode 100644
+index 0000000..74e5dc9
+--- /dev/null
++++ b/tests/test_vw_snap_rounding_494.py
+@@ -0,0 +1,310 @@
++"""Unit & adversarial regression tests for VW-494 opening & narrow-member clearance gate."""
++
++from __future__ import annotations
++
++import copy
++import hashlib
++import json
++import math
++import subprocess
++import tempfile
++import unittest
++from fractions import Fraction
++from pathlib import Path
++
++from tools.vw_snap_rounding_494 import (
++    ClearanceError,
++    evaluate_clearance_gate,
++    extract_floor_members,
++    extract_narrow_members_by_floor,
++    select_safe_grid_h,
++    verify_clearance_gate,
++)
++
++REPO_ROOT = Path(__file__).resolve().parents[1]
++
++
++def _resign(report: dict) -> dict:
++    r = copy.deepcopy(report)
++    raw = json.dumps(r["facts"], sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
++    r["facts_bytes"] = len(raw)
++    r["facts_sha256"] = hashlib.sha256(raw).hexdigest()
++    return r
++
++
++def _slit_0035_pair(*, floor_right: str = "f1", building_right: str = "syn", gap_m: float = 0.035, size_m: float = 2.0) -> tuple[list[dict], list[dict]]:
++    half_g = gap_m / 2.0
++    members = [
++        {
++            "member_id": "syn/left",
++            "building_id": "syn",
++            "floor_id": "f1",
++            "plane_id": "syn/f1/front",
++            "plane_basis": "local_xy",
++            "origin": [0.0, 0.0],
++            "yaw": 0.0,
++            "z_range": [0.0, 0.2],
++            "role": "cladding",
++            "sem_id": 1,
++            "closed": True,
++            "poly": [[-size_m, 0.0], [-half_g, 0.0], [-half_g, size_m], [-size_m, size_m]],
++        },
++        {
++            "member_id": "syn/right",
++            "building_id": building_right,
++            "floor_id": floor_right,
++            "plane_id": "syn/f1/front",
++            "plane_basis": "local_xy",
++            "origin": [0.0, 0.0],
++            "yaw": 0.0,
++            "z_range": [0.0, 0.2],
++            "role": "cladding",
++            "sem_id": 1,
++            "closed": True,
++            "poly": [[half_g, 0.0], [size_m, 0.0], [size_m, size_m], [half_g, size_m]],
++        },
++    ]
++    openings = [
++        {
++            "opening_id": "op_slit_0035",
++            "kind": "door_slit",
++            "member_a": "syn/left",
++            "member_b": "syn/right",
++            "min_safe_clearance": "0.02",
++        }
++    ]
++    return members, openings
++
++
++class TestVW494ClearanceGate(unittest.TestCase):
++    @classmethod
++    def setUpClass(cls) -> None:
++        cls._td = tempfile.TemporaryDirectory(prefix="vw494_test_")
++        base = Path(cls._td.name)
++        cls.cap_s11 = base / "s11_nw01"
++        cls.cap_s17 = base / "s17_nw01"
++        for seed, out in ((11, cls.cap_s11), (17, cls.cap_s17)):
++            subprocess.run(
++                [
++                    "node",
++                    str(REPO_ROOT / "tools/vw_toolchain/capture_building.mjs"),
++                    "--repo-root", str(REPO_ROOT),
++                    "--out-dir", str(out),
++                    "--seed", str(seed),
++                    "--count", "1",
++                    "--building-id", "nw_01",
++                ],
++                check=True,
++                capture_output=True,
++                text=True,
++            )
++        cls.groups_s11, cls.meta_s11 = extract_narrow_members_by_floor(cls.cap_s11, repo_root=REPO_ROOT, narrow_max_m="0.1")
++        cls.groups_s17, cls.meta_s17 = extract_narrow_members_by_floor(cls.cap_s17, repo_root=REPO_ROOT, narrow_max_m="0.1")
++
++    @classmethod
++    def tearDownClass(cls) -> None:
++        cls._td.cleanup()
++
++    def _sweep(self, groups: dict[str, list[dict]], h: str) -> dict[str, int]:
++        out = {"safe": 0, "unsafe": 0, "dim_viols": 0, "z_viols": 0, "collapsed_c": 0, "unsupported": 0}
++        for plane_id, members in sorted(groups.items()):
++            rep = evaluate_clearance_gate(members, h)
++            ver = verify_clearance_gate(
++                members,
++                rep,
++                expected_source_bundle_sha256=members[0]["source_bundle_sha256"],
++            )
++            self.assertEqual(ver["status"], "PASS")
++            f = rep["facts"]
++            if f["verdict"] == "UNSUPPORTED_DOMAIN":
++                out["unsupported"] += 1
++            out["safe"] += f["safe_member_count"]
++            out["unsafe"] += f["unsafe_member_count"]
++            out["collapsed_c"] += f["collapsed_clearance_count"]
++            for mr in f["members"]:
++                if any(v in ("WIDTH_VIOLATION", "HEIGHT_VIOLATION") for v in mr["violations"]):
++                    out["dim_viols"] += 1
++                if any(v in ("Z_THICKNESS_VIOLATION", "Z_THICKNESS_COLLAPSED") for v in mr["violations"]):
++                    out["z_viols"] += 1
++        return out
++
++    def test_real_nw01_seed11_and_seed17_narrow_members_h0025_vs_h005(self) -> None:
++        self.assertEqual(self.meta_s11["narrow_members"], 220)
++        s11_05 = self._sweep(self.groups_s11, "0.05")
++        s11_025 = self._sweep(self.groups_s11, "0.025")
++        s11_01 = self._sweep(self.groups_s11, "0.01")
++        self.assertEqual(s11_05["unsupported"], 0)
++        self.assertEqual(s11_05["safe"], 128)
++        self.assertEqual(s11_05["unsafe"], 92)
++        self.assertEqual(s11_05["dim_viols"], 57)
++        self.assertEqual(s11_05["z_viols"], 57)
++        self.assertEqual(s11_05["collapsed_c"], 14)
++        self.assertGreater(s11_025["safe"], s11_05["safe"])
++        self.assertEqual(s11_025["safe"], 200)
++        self.assertEqual(s11_025["unsafe"], 20)
++        self.assertEqual(s11_01["safe"], 220)
++        self.assertEqual(s11_01["unsafe"], 0)
++
++        self.assertEqual(self.meta_s17["narrow_members"], 358)
++        s17_05 = self._sweep(self.groups_s17, "0.05")
++        s17_025 = self._sweep(self.groups_s17, "0.025")
++        s17_01 = self._sweep(self.groups_s17, "0.01")
++        self.assertEqual(s17_05["unsupported"], 0)
++        self.assertEqual(s17_05["safe"], 204)
++        self.assertEqual(s17_05["unsafe"], 154)
++        self.assertGreater(s17_025["safe"], s17_05["safe"])
++        self.assertEqual(s17_025["safe"], 314)
++        self.assertEqual(s17_025["unsafe"], 44)
++        self.assertEqual(s17_01["safe"], 358)
++        self.assertEqual(s17_01["unsafe"], 0)
++
++        # Also test extract_floor_members + adaptive h selection on real front facade
++        f_members, f_meta = extract_floor_members(self.cap_s11, repo_root=REPO_ROOT, narrow_max_m="0.1")
++        self.assertEqual(f_meta["member_count"], 15)
++        rec = select_safe_grid_h(f_members, ["0.05", "0.025", "0.01", "0.005"])
++        self.assertEqual(rec["recommended_h"], "1/100")
++
++    def test_slit_0035m_collapses_to_zero_must_be_unsafe_and_unmasked_by_area(self) -> None:
++        """Exact regression for 2026-12-25 REVISE: 0.035m -> 0 MUST be UNSAFE even without opening or with huge panels."""
++        members, ops = _slit_0035_pair(gap_m=0.035, size_m=10.0)
++        rep_05 = evaluate_clearance_gate(members, "0.05", openings=ops)
++        self.assertEqual(rep_05["facts"]["verdict"], "UNSAFE")
++        self.assertEqual(rep_05["facts"]["collapsed_clearance_count"], 1)
++        self.assertEqual(rep_05["facts"]["clearances"][0]["post_dist_sq"], "0")
++        self.assertTrue(rep_05["facts"]["clearances"][0]["post_overlap"])
++        self.assertIn("CLEARANCE_COLLAPSED", {v["code"] for v in rep_05["facts"]["violations"]})
++        self.assertEqual(verify_clearance_gate(members, rep_05, openings=ops)["status"], "PASS")
++
++        # Even WITHOUT declaring openings, adjacent 0.035m -> 0 gap MUST be UNSAFE
++        rep_no_op = evaluate_clearance_gate(members, "0.05", openings=None)
++        self.assertEqual(rep_no_op["facts"]["verdict"], "UNSAFE")
++        self.assertEqual(rep_no_op["facts"]["collapsed_clearance_count"], 1)
++
++        # Forging verdict="SAFE" (even re-signed!) MUST be rejected with CLEARANCE_COLLAPSED
++        forged = copy.deepcopy(rep_05)
++        forged["facts"]["verdict"] = "SAFE"
++        forged["facts"]["violations"] = []
++        forged["facts"]["collapsed_clearance_count"] = 0
++        with self.assertRaises(ClearanceError) as cm:
++            verify_clearance_gate(members, _resign(forged), openings=ops)
++        self.assertEqual(cm.exception.code, "CLEARANCE_COLLAPSED")
++
++        # Smaller h=0.01 preserves 0.035m gap safely
++        rep_01 = evaluate_clearance_gate(members, "0.01", openings=ops)
++        self.assertEqual(rep_01["facts"]["verdict"], "SAFE")
++        self.assertGreater(Fraction(rep_01["facts"]["clearances"][0]["post_dist_sq"]), 0)
++        self.assertFalse(rep_01["walkable_claim"])
++        self.assertEqual(rep_01["wait_input"]["physical_walkability"], "WAIT_INPUT")
++
++        # select_safe_grid_h returns KEEP_ORIGINAL if no candidate h is safe
++        rec_none = select_safe_grid_h(members, ["0.05", "0.1"], openings=ops)
++        self.assertEqual(rec_none["recommended_h"], "KEEP_ORIGINAL")
++
++    def test_mixed_floor_building_noncoplanar_curved_and_open_rings_rejected(self) -> None:
++        # Mixed floor MUST be UNSUPPORTED_DOMAIN and forging SAFE MUST fail with MIXED_FLOOR
++        m_floor, _ops = _slit_0035_pair(floor_right="f2")
++        rep_mf = evaluate_clearance_gate(m_floor, "0.01")
++        self.assertEqual(rep_mf["facts"]["verdict"], "UNSUPPORTED_DOMAIN")
++        self.assertIn("MIXED_FLOOR", {r["code"] for r in rep_mf["facts"]["unsupported_reasons"]})
++        t = copy.deepcopy(rep_mf)
++        t["facts"]["verdict"] = "SAFE"
++        t["facts"]["unsupported_reasons"] = []
++        with self.assertRaises(ClearanceError) as cm:
++            verify_clearance_gate(m_floor, _resign(t))
++        self.assertEqual(cm.exception.code, "MIXED_FLOOR")
++
++        # Mixed building
++        m_bld, _ = _slit_0035_pair(building_right="other_b")
++        rep_mb = evaluate_clearance_gate(m_bld, "0.01")
++        self.assertEqual(rep_mb["facts"]["verdict"], "UNSUPPORTED_DOMAIN")
++        self.assertIn("MIXED_BUILDING", {r["code"] for r in rep_mb["facts"]["unsupported_reasons"]})
++
++        # Non-coplanar origin / yaw / skewed
++        for field, bad_val, exp_code in (
++            ("origin", [1.0, 0.0], "NON_COPLANAR"),
++            ("yaw", 0.5, "NON_COPLANAR"),
++            ("is_3d_skewed", True, "NON_COPLANAR"),
++            ("curved", True, "CURVED_UNSUPPORTED"),
++        ):
++            ms, _ = _slit_0035_pair()
++            ms[1][field] = bad_val
++            rep = evaluate_clearance_gate(ms, "0.01")
++            self.assertEqual(rep["facts"]["verdict"], "UNSUPPORTED_DOMAIN")
++            self.assertIn(exp_code, {r["code"] for r in rep["facts"]["unsupported_reasons"]})
++
++        # Open ring MUST be UNSAFE
++        ms_open, _ = _slit_0035_pair()
++        ms_open[0]["closed"] = False
++        rep_open = evaluate_clearance_gate(ms_open, "0.01")
++        self.assertEqual(rep_open["facts"]["verdict"], "UNSAFE")
++        self.assertIn("OPEN_RING", {v["code"] for v in rep_open["facts"]["violations"]})
++
++    def test_negative_coords_rotated_narrow_member_and_bad_inputs(self) -> None:
++        # Rotated 30 deg thin member in negative quadrant (width ~0.04m, length 1.0m)
++        ang = math.radians(30.0)
++        ca, sa = math.cos(ang), math.sin(ang)
++        cx, cy = -5.0, -3.0
++        local_pts = [(-0.5, -0.02), (0.5, -0.02), (0.5, 0.02), (-0.5, 0.02)]
++        rot_poly = [[cx + x * ca - y * sa, cy + x * sa + y * ca] for x, y in local_pts]
++        rot_member = {
++            "member_id": "rot/thin_bar",
++            "building_id": "syn",
++            "floor_id": "f1",
++            "plane_id": "syn/f1",
++            "origin": [0.0, 0.0],
++            "yaw": 0.0,
++            "z_range": [-0.2, 0.0],
++            "role": "mullion",
++            "sem_id": 2,
++            "closed": True,
++            "poly": rot_poly,
++        }
++        rep_rot_05 = evaluate_clearance_gate([rot_member], "0.05")
++        self.assertEqual(rep_rot_05["facts"]["verdict"], "UNSAFE")
++        rep_rot_005 = evaluate_clearance_gate([rot_member], "0.005")
++        self.assertEqual(rep_rot_005["facts"]["verdict"], "SAFE")
++
++        # Bad inputs, forged flags, weak contract tampering
++        with self.assertRaises(ClearanceError) as cm:
++            evaluate_clearance_gate([], "0.05")
++        self.assertEqual(cm.exception.code, "EMPTY_INPUT")
++
++        for bad in (float("nan"), float("inf"), float("-inf"), True, False):
++            bm = copy.deepcopy(rot_member)
++            bm["poly"][0][0] = bad
++            with self.assertRaises(ClearanceError) as cm:
++                evaluate_clearance_gate([bm], "0.05")
++            self.assertEqual(cm.exception.code, "INVALID_NUMBER")
++
++        for bad_h in (0, -0.05, True, float("nan")):
++            with self.assertRaises(ClearanceError) as cm:
++                evaluate_clearance_gate([rot_member], bad_h)
++            self.assertIn(cm.exception.code, ("INVALID_GRID_H", "INVALID_NUMBER"))
++
++        # Forged walkable_claim & authority writeback
++        t = copy.deepcopy(rep_rot_005)
++        t["walkable_claim"] = True
++        with self.assertRaises(ClearanceError) as cm:
++            verify_clearance_gate([rot_member], _resign(t))
++        self.assertEqual(cm.exception.code, "WALKABLE_CLAIM_FORBIDDEN")
++
++        t = copy.deepcopy(rep_rot_005)
++        t["may_write_authoritative"] = True
++        with self.assertRaises(ClearanceError) as cm:
++            verify_clearance_gate([rot_member], _resign(t))
++        self.assertEqual(cm.exception.code, "AUTHORITY_WRITEBACK_FORBIDDEN")
++
++        # Weakened contract mismatch
++        weak = evaluate_clearance_gate([rot_member], "0.05", contract={"min_dim_ratio": 0, "min_area_ratio": 0})
++        with self.assertRaises(ClearanceError) as cm:
++            verify_clearance_gate([rot_member], weak)
++        self.assertIn(cm.exception.code, ("FORGED_CONTRACT", "AREA_VIOLATION", "MEMBER_COLLAPSED"))
++
++        # Forged source_bundle_sha256
++        with self.assertRaises(ClearanceError) as cm:
++            verify_clearance_gate(self.groups_s11["nw_01/f1/front"], evaluate_clearance_gate(self.groups_s11["nw_01/f1/front"], "0.01"), expected_source_bundle_sha256="0" * 64)
++        self.assertEqual(cm.exception.code, "FORGED_SOURCE_BUNDLE")
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/tools/vw_snap_rounding_494/__init__.py b/tools/vw_snap_rounding_494/__init__.py
+new file mode 100644
+index 0000000..2dee8fe
+--- /dev/null
++++ b/tools/vw_snap_rounding_494/__init__.py
+@@ -0,0 +1,21 @@
++"""VW-494: Exact 2D snap rounding opening & narrow-member clearance scale gate (offline only)."""
++
++from .core import (
++    SCHEMA,
++    ClearanceError,
++    evaluate_clearance_gate,
++    extract_floor_members,
++    extract_narrow_members_by_floor,
++    select_safe_grid_h,
++    verify_clearance_gate,
++)
++
++__all__ = [
++    "SCHEMA",
++    "ClearanceError",
++    "evaluate_clearance_gate",
++    "extract_floor_members",
++    "extract_narrow_members_by_floor",
++    "select_safe_grid_h",
++    "verify_clearance_gate",
++]
+diff --git a/tools/vw_snap_rounding_494/__main__.py b/tools/vw_snap_rounding_494/__main__.py
+new file mode 100644
+index 0000000..48fe07f
+--- /dev/null
++++ b/tools/vw_snap_rounding_494/__main__.py
+@@ -0,0 +1,132 @@
++"""CLI entrypoint for VW-494 opening & narrow-member clearance scale gate."""
++
++from __future__ import annotations
++
++import argparse
++import hashlib
++import json
++import subprocess
++import sys
++import tempfile
++from pathlib import Path
++
++from .core import (
++    evaluate_clearance_gate,
++    extract_narrow_members_by_floor,
++    select_safe_grid_h,
++    verify_clearance_gate,
++)
++
++
++def main(argv: list[str] | None = None) -> int:
++    ap = argparse.ArgumentParser(description="VW-494 opening & narrow-member clearance gate CLI")
++    ap.add_argument("--repo-root", default=".")
++    ap.add_argument("--seed", type=int, default=11)
++    ap.add_argument("--count", type=int, default=1)
++    ap.add_argument("--building-id", default="nw_01")
++    ap.add_argument("--narrow-max-m", default="0.1")
++    ap.add_argument("--hs", nargs="+", default=["0.05", "0.025", "0.01", "0.005"])
++    ap.add_argument("--out-json", default=None)
++    args = ap.parse_args(argv)
++
++    repo = Path(args.repo_root).resolve()
++    with tempfile.TemporaryDirectory(prefix="vw494_") as td:
++        cap_dir = Path(td) / "capture"
++        subprocess.run(
++            [
++                "node",
++                str(repo / "tools/vw_toolchain/capture_building.mjs"),
++                "--repo-root", str(repo),
++                "--out-dir", str(cap_dir),
++                "--seed", str(args.seed),
++                "--count", str(args.count),
++                "--building-id", args.building_id,
++            ],
++            check=True,
++            capture_output=True,
++            text=True,
++        )
++        groups, meta = extract_narrow_members_by_floor(
++            cap_dir, repo_root=repo, narrow_max_m=args.narrow_max_m
++        )
++
++    sweep_by_h = {}
++    for h_raw in args.hs:
++        safe_m = 0
++        unsafe_m = 0
++        dim_viols = 0
++        z_viols = 0
++        collapsed_m = 0
++        collapsed_c = 0
++        for plane_id, members in sorted(groups.items()):
++            rep = evaluate_clearance_gate(members, h_raw, source_meta={**meta, "plane_id": plane_id})
++            ver = verify_clearance_gate(members, rep)
++            assert ver["status"] == "PASS"
++            f = rep["facts"]
++            safe_m += f["safe_member_count"]
++            unsafe_m += f["unsafe_member_count"]
++            collapsed_c += f["collapsed_clearance_count"]
++            for mr in f["members"]:
++                if any(v in ("WIDTH_VIOLATION", "HEIGHT_VIOLATION") for v in mr["violations"]):
++                    dim_viols += 1
++                if any(v in ("Z_THICKNESS_VIOLATION", "Z_THICKNESS_COLLAPSED") for v in mr["violations"]):
++                    z_viols += 1
++                if "MEMBER_COLLAPSED" in mr["violations"]:
++                    collapsed_m += 1
++        sweep_by_h[h_raw] = {
++            "total_narrow_members": meta["narrow_members"],
++            "safe_members": safe_m,
++            "unsafe_members": unsafe_m,
++            "poly_dim_violations": dim_viols,
++            "z_thickness_violations": z_viols,
++            "collapsed_members": collapsed_m,
++            "collapsed_clearances": collapsed_c,
++        }
++
++    # Also test adaptive recommendation on first floor plane (e.g. main/f1/front)
++    sample_plane = f"{args.building_id}/f1/front"
++    rec_info = None
++    if sample_plane in groups:
++        rec_info = {"plane_id": sample_plane, **select_safe_grid_h(groups[sample_plane], args.hs)}
++
++    # Explicit 0.035m adjacent-rectangle slit counterexample at h=0.05 vs h=0.01
++    slit_members = [
++        {"member_id": "slit/left", "building_id": "syn", "floor_id": "f1", "plane_id": "syn/f1", "origin": [0, 0], "yaw": 0, "z_range": [0, 0.2], "role": "cladding", "sem_id": 1, "closed": True, "poly": [[-1.0, 0.0], [-0.0175, 0.0], [-0.0175, 2.0], [-1.0, 2.0]]},
++        {"member_id": "slit/right", "building_id": "syn", "floor_id": "f1", "plane_id": "syn/f1", "origin": [0, 0], "yaw": 0, "z_range": [0, 0.2], "role": "cladding", "sem_id": 1, "closed": True, "poly": [[0.0175, 0.0], [1.0, 0.0], [1.0, 2.0], [0.0175, 2.0]]},
++    ]
++    slit_ops = [{"opening_id": "gap_0035", "kind": "slit", "member_a": "slit/left", "member_b": "slit/right", "min_safe_clearance": "0.02"}]
++    slit_check = {
++        "h_0.05": evaluate_clearance_gate(slit_members, "0.05", openings=slit_ops)["facts"]["verdict"],
++        "h_0.01": evaluate_clearance_gate(slit_members, "0.01", openings=slit_ops)["facts"]["verdict"],
++    }
++
++    result = {
++        "source_meta": meta,
++        "sweep_by_h": sweep_by_h,
++        "adaptive_sample_plane": rec_info,
++        "slit_0035m_check": slit_check,
++        "walkable_claim": False,
++        "wait_input": {
++            "display_mesh": "WAIT_INPUT",
++            "native_gpu": "WAIT_INPUT",
++            "gameplay_multiplayer": "WAIT_INPUT",
++            "physical_walkability": "WAIT_INPUT",
++        },
++    }
++    payload = json.dumps(result, indent=2, ensure_ascii=False) + "\n"
++    if args.out_json:
++        Path(args.out_json).write_text(payload, encoding="utf-8")
++        summary = {
++            "out_json": str(Path(args.out_json).resolve()),
++            "out_bytes": len(payload.encode("utf-8")),
++            "out_sha256": hashlib.sha256(payload.encode("utf-8")).hexdigest(),
++            **result,
++        }
++        sys.stdout.write(json.dumps(summary, indent=2, ensure_ascii=False) + "\n")
++    else:
++        sys.stdout.write(payload)
++    return 0
++
++
++if __name__ == "__main__":
++    raise SystemExit(main())
+diff --git a/tools/vw_snap_rounding_494/core.py b/tools/vw_snap_rounding_494/core.py
+new file mode 100644
+index 0000000..3492a9d
+--- /dev/null
++++ b/tools/vw_snap_rounding_494/core.py
+@@ -0,0 +1,826 @@
++"""VW-494: Exact rational opening & narrow-member clearance scale gate for 2D snap rounding.
++
++Original offline research implementation inspired by Goodrich, Guibas, Hershberger,
++and Tanenbaum (1997), SoCG '97 (2D planar case only). Project-owned diagnostic scale gate
++(NOT a guarantee from the paper). Reuses baseline tools.numeric_truth and
++tools.vw_toolchain.ir_validator read-only; zero cross-imports to sibling tasks.
++
++Never claims test clearances imply real walkability; never masks local gap collapse via
++average area; never accepts mixed floors, non-coplanar inputs, or zeroed clearances as SAFE.
++"""
++
++from __future__ import annotations
++
++import hashlib
++import json
++import math
++import re
++from fractions import Fraction
++from itertools import combinations
++from pathlib import Path
++from time import perf_counter_ns, process_time_ns
++from typing import Any
++
++from tools.numeric_truth import decode as nt_decode
++from tools.numeric_truth import polygon as nt_polygon
++from tools.vw_toolchain.ir_validator import CITY_ROLE_SEM, validate_record_dir
++
++SCHEMA = "vw-494-opening-clearance-gate-v1"
++AUTHORITY = "OFFLINE_RESEARCH_READ_ONLY"
++
++
++class ClearanceError(ValueError):
++    """Structured rejection error with machine-readable code."""
++
++    def __init__(self, code: str, message: str) -> None:
++        self.code = code
++        super().__init__(f"[{code}] {message}")
++
++
++def _req(cond: bool, code: str, message: str) -> None:
++    if not cond:
++        raise ClearanceError(code, message)
++
++
++def _canon_bytes(obj: Any) -> bytes:
++    return json.dumps(obj, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
++
++
++def _sha256(data: bytes) -> str:
++    return hashlib.sha256(data).hexdigest()
++
++
++def _is_nonempty_str(v: Any) -> bool:
++    return type(v) is str and len(v) > 0 and v.strip() == v
++
++
++def _fmt_frac(q: Fraction) -> str:
++    return f"{q.numerator}/{q.denominator}" if q.denominator != 1 else str(q.numerator)
++
++
++def _to_frac(v: Any, field: str) -> Fraction:
++    if isinstance(v, Fraction):
++        return v
++    if type(v) is bool:
++        raise ClearanceError("INVALID_NUMBER", f"Boolean forbidden for {field}")
++    if type(v) is int:
++        r = nt_decode(v)
++        _req(r["status"] == "EXACT", "INVALID_NUMBER", f"Unrepresentable int for {field}")
++        return Fraction(r["numerator"], r["denominator"])
++    if type(v) is float:
++        _req(math.isfinite(v), "INVALID_NUMBER", f"Non-finite float for {field}: {v!r}")
++        r = nt_decode(v)
++        _req(r["status"] == "EXACT", "INVALID_NUMBER", f"Invalid float for {field}")
++        return Fraction(r["numerator"], r["denominator"])
++    if type(v) is str:
++        try:
++            return Fraction(v.strip())
++        except Exception as exc:
++            raise ClearanceError("INVALID_NUMBER", f"Malformed rational string for {field}: {v!r}") from exc
++    raise ClearanceError("INVALID_NUMBER", f"Unsupported numeric type {type(v).__name__} for {field}")
++
++
++def _parse_grid_h(raw: Any) -> Fraction:
++    _req(type(raw) is not bool, "INVALID_GRID_H", "Boolean forbidden for grid_h")
++    q = _to_frac(raw, "grid_h")
++    _req(q > 0, "INVALID_GRID_H", f"grid_h must be > 0, got {q}")
++    return q
++
++
++def _parse_pt(raw: Any, field: str) -> tuple[Fraction, Fraction]:
++    _req(type(raw) in (list, tuple) and len(raw) == 2, "INVALID_POINT", f"Expected 2D point for {field}")
++    return (_to_frac(raw[0], f"{field}[0]"), _to_frac(raw[1], f"{field}[1]"))
++
++
++def _snap_val(u: Fraction, h: Fraction, half: Fraction) -> Fraction:
++    return ((u + half) // h) * h
++
++
++def _snap_pt(p: tuple[Fraction, Fraction], h: Fraction, half: Fraction) -> tuple[Fraction, Fraction]:
++    return (_snap_val(p[0], h, half), _snap_val(p[1], h, half))
++
++
++def _orient(a: tuple[Fraction, Fraction], b: tuple[Fraction, Fraction], c: tuple[Fraction, Fraction]) -> Fraction:
++    return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
++
++
++def _signed_area2(pts: list[tuple[Fraction, Fraction]]) -> Fraction:
++    n = len(pts)
++    return sum(pts[i][0] * pts[(i + 1) % n][1] - pts[i][1] * pts[(i + 1) % n][0] for i in range(n))
++
++
++def _segs_intersect(
++    a: tuple[Fraction, Fraction],
++    b: tuple[Fraction, Fraction],
++    c: tuple[Fraction, Fraction],
++    d: tuple[Fraction, Fraction],
++) -> bool:
++    if (
++        max(a[0], b[0]) < min(c[0], d[0])
++        or max(c[0], d[0]) < min(a[0], b[0])
++        or max(a[1], b[1]) < min(c[1], d[1])
++        or max(c[1], d[1]) < min(a[1], b[1])
++    ):
++        return False
++    u, v = _orient(a, b, c), _orient(a, b, d)
++    w, t = _orient(c, d, a), _orient(c, d, b)
++    if (u > 0 and v > 0) or (u < 0 and v < 0) or (w > 0 and t > 0) or (w < 0 and t < 0):
++        return False
++    if u == v == w == t == 0:
++        return not (max(min(a, b), min(c, d)) > min(max(a, b), max(c, d)))
++    return True
++
++
++def _pt_seg_dist_sq(p: tuple[Fraction, Fraction], a: tuple[Fraction, Fraction], b: tuple[Fraction, Fraction]) -> Fraction:
++    dx, dy = b[0] - a[0], b[1] - a[1]
++    len_sq = dx * dx + dy * dy
++    if len_sq == 0:
++        ex, ey = p[0] - a[0], p[1] - a[1]
++        return ex * ex + ey * ey
++    num = (p[0] - a[0]) * dx + (p[1] - a[1]) * dy
++    if num <= 0:
++        ex, ey = p[0] - a[0], p[1] - a[1]
++        return ex * ex + ey * ey
++    if num >= len_sq:
++        ex, ey = p[0] - b[0], p[1] - b[1]
++        return ex * ex + ey * ey
++    t = num / len_sq
++    qx, qy = a[0] + t * dx, a[1] + t * dy
++    ex, ey = p[0] - qx, p[1] - qy
++    return ex * ex + ey * ey
++
++
++def _seg_seg_dist_sq(
++    a: tuple[Fraction, Fraction],
++    b: tuple[Fraction, Fraction],
++    c: tuple[Fraction, Fraction],
++    d: tuple[Fraction, Fraction],
++) -> Fraction:
++    if _segs_intersect(a, b, c, d):
++        return Fraction(0)
++    return min(
++        _pt_seg_dist_sq(a, c, d),
++        _pt_seg_dist_sq(b, c, d),
++        _pt_seg_dist_sq(c, a, b),
++        _pt_seg_dist_sq(d, a, b),
++    )
++
++
++def _locate_pt(pt: tuple[Fraction, Fraction], ring: list[tuple[Fraction, Fraction]]) -> str:
++    inside = False
++    n = len(ring)
++    for i in range(n):
++        a, b = ring[i], ring[(i + 1) % n]
++        s = _orient(a, b, pt)
++        if s == 0 and min(a, b) <= pt <= max(a, b):
++            return "BOUNDARY"
++        if (a[1] > pt[1]) != (b[1] > pt[1]) and (s > 0) == (a[1] < b[1]):
++            inside = not inside
++    return "INSIDE" if inside else "OUTSIDE"
++
++
++def _polygon_min_dist_sq(
++    p1: list[tuple[Fraction, Fraction]],
++    p2: list[tuple[Fraction, Fraction]],
++) -> tuple[Fraction, bool]:
++    """Exact minimum squared distance between two closed polygons + overlap/containment flag."""
++    if not p1 or not p2:
++        return (Fraction(0), True)
++    # Fast bbox check only skips containment when disjoint; exact edge dist always computed
++    e1 = [(p1[i], p1[(i + 1) % len(p1)]) for i in range(len(p1))]
++    e2 = [(p2[i], p2[(i + 1) % len(p2)]) for i in range(len(p2))]
++    # Check intersection first
++    for (a, b) in e1:
++        for (c, d) in e2:
++            if _segs_intersect(a, b, c, d):
++                return (Fraction(0), True)
++    # Check strict containment (nested polygon = distance 0, overlapping!)
++    if len(p2) >= 3 and _signed_area2(p2) != 0 and _locate_pt(p1[0], p2) != "OUTSIDE":
++        return (Fraction(0), True)
++    if len(p1) >= 3 and _signed_area2(p1) != 0 and _locate_pt(p2[0], p1) != "OUTSIDE":
++        return (Fraction(0), True)
++    best: Fraction | None = None
++    for (a, b) in e1:
++        for (c, d) in e2:
++            ds = _seg_seg_dist_sq(a, b, c, d)
++            if best is None or ds < best:
++                best = ds
++    return (best if best is not None else Fraction(0), False)
++
++
++def _check_ring_simple(pts: list[tuple[Fraction, Fraction]]) -> str:
++    if len(pts) < 3:
++        return "COLLAPSED"
++    if len(set(pts)) != len(pts):
++        return "REPEATED_VERTEX"
++    edges = [(pts[i], pts[(i + 1) % len(pts)]) for i in range(len(pts))]
++    for (i, (a, b)), (j, (c, d)) in combinations(enumerate(edges), 2):
++        adj = (j == i + 1) or (i == 0 and j == len(pts) - 1)
++        if _segs_intersect(a, b, c, d):
++            if not adj:
++                return "SELF_INTERSECTING"
++            # Adjacent edges must only meet at shared vertex (no collinear foldback)
++            other = d if j == i + 1 else c
++            if _orient(a, b, other) == 0:
++                if (j == i + 1 and min(a, b) <= d <= max(a, b)) or (i == 0 and j == len(pts) - 1 and min(a, b) <= c <= max(a, b)):
++                    return "SELF_COLLINEAR_OVERLAP"
++    if _signed_area2(pts) == 0:
++        return "ZERO_AREA"
++    return "SIMPLE"
++
++
++def _normalize_contract(raw: dict[str, Any] | None) -> dict[str, Any]:
++    defaults = {
++        "min_dim_ratio": Fraction(3, 4),
++        "min_area_ratio": Fraction(3, 4),
++        "min_clearance_ratio": Fraction(3, 4),
++        "min_safe_clearance": Fraction(0),
++        "check_z_thickness": True,
++        "require_same_floor": True,
++        "require_coplanar": True,
++    }
++    if raw is None:
++        return defaults
++    _req(isinstance(raw, dict), "INVALID_CONTRACT", "contract must be dict")
++    c = dict(defaults)
++    for k in ("min_dim_ratio", "min_area_ratio", "min_clearance_ratio", "min_safe_clearance"):
++        if k in raw:
++            q = _to_frac(raw[k], f"contract.{k}")
++            _req(q >= 0, "INVALID_CONTRACT", f"contract.{k} must be >= 0")
++            if k.endswith("_ratio"):
++                _req(q <= 1, "INVALID_CONTRACT", f"contract.{k} must be <= 1")
++            c[k] = q
++    for k in ("check_z_thickness", "require_same_floor", "require_coplanar"):
++        if k in raw:
++            _req(type(raw[k]) is bool, "INVALID_CONTRACT", f"contract.{k} must be bool")
++            c[k] = raw[k]
++    return c
++
++
++def _serialize_contract(c: dict[str, Any]) -> dict[str, Any]:
++    return {
++        "min_dim_ratio": _fmt_frac(c["min_dim_ratio"]),
++        "min_area_ratio": _fmt_frac(c["min_area_ratio"]),
++        "min_clearance_ratio": _fmt_frac(c["min_clearance_ratio"]),
++        "min_safe_clearance": _fmt_frac(c["min_safe_clearance"]),
++        "check_z_thickness": c["check_z_thickness"],
++        "require_same_floor": c["require_same_floor"],
++        "require_coplanar": c["require_coplanar"],
++    }
++
++
++def _normalize_member(raw: Any, idx: int) -> dict[str, Any]:
++    _req(isinstance(raw, dict), "INVALID_MEMBER", f"member {idx} must be dict")
++    mid = raw.get("member_id")
++    _req(_is_nonempty_str(mid), "INVALID_MEMBER", f"member {idx} missing member_id")
++    bid = raw.get("building_id")
++    _req(_is_nonempty_str(bid), "INVALID_MEMBER", f"member {mid} missing building_id")
++    floor_id = raw.get("floor_id")
++    _req(_is_nonempty_str(floor_id), "INVALID_MEMBER", f"member {mid} missing floor_id")
++    plane_id = raw.get("plane_id")
++    _req(_is_nonempty_str(plane_id), "INVALID_MEMBER", f"member {mid} missing plane_id")
++    plane_basis = raw.get("plane_basis", "local_xy")
++    _req(_is_nonempty_str(plane_basis), "INVALID_MEMBER", f"member {mid} missing plane_basis")
++    role = raw.get("role", "cladding")
++    _req(_is_nonempty_str(role), "INVALID_MEMBER", f"member {mid} missing role")
++    sem_id = raw.get("sem_id", CITY_ROLE_SEM.get(role, 0))
++    _req(type(sem_id) is int and sem_id >= 0, "INVALID_MEMBER", f"member {mid} invalid sem_id")
++    if role in CITY_ROLE_SEM:
++        _req(sem_id == CITY_ROLE_SEM[role], "INVALID_MEMBER", f"member {mid} role/sem mismatch")
++    origin = _parse_pt(raw.get("origin"), f"{mid}.origin")
++    yaw = _to_frac(raw.get("yaw"), f"{mid}.yaw")
++    zr = raw.get("z_range")
++    _req(type(zr) in (list, tuple) and len(zr) == 2, "INVALID_MEMBER", f"member {mid} invalid z_range")
++    z0, z1 = _to_frac(zr[0], f"{mid}.z_range[0]"), _to_frac(zr[1], f"{mid}.z_range[1]")
++    _req(z0 < z1, "INVALID_MEMBER", f"member {mid} non-positive z thickness")
++    closed = raw.get("closed", True)
++    _req(type(closed) is bool, "INVALID_MEMBER", f"member {mid} closed must be bool")
++    curved = raw.get("curved", False)
++    _req(type(curved) is bool, "INVALID_MEMBER", f"member {mid} curved must be bool")
++    skewed = raw.get("is_3d_skewed", False)
++    _req(type(skewed) is bool, "INVALID_MEMBER", f"member {mid} is_3d_skewed must be bool")
++    poly_raw = raw.get("poly")
++    _req(isinstance(poly_raw, list) and len(poly_raw) >= 3, "INVALID_MEMBER", f"member {mid} poly needs >= 3 verts")
++    poly = [_parse_pt(p, f"{mid}.poly[{k}]") for k, p in enumerate(poly_raw)]
++    src_sha = raw.get("source_bundle_sha256")
++    if src_sha is not None:
++        _req(
++            type(src_sha) is str and len(src_sha) == 64 and all(c in "0123456789abcdef" for c in src_sha),
++            "FORGED_SOURCE_BUNDLE",
++            f"member {mid} bad source_bundle_sha256",
++        )
++    return {
++        "member_id": mid,
++        "building_id": bid,
++        "floor_id": floor_id,
++        "plane_id": plane_id,
++        "plane_basis": plane_basis,
++        "role": role,
++        "sem_id": sem_id,
++        "origin": origin,
++        "yaw": yaw,
++        "z_range": (z0, z1),
++        "closed": closed,
++        "curved": curved,
++        "is_3d_skewed": skewed,
++        "poly": poly,
++        "source_bundle_sha256": src_sha,
++    }
++
++
++def _normalize_openings(raw_openings: list[dict[str, Any]] | None, valid_ids: set[str]) -> list[dict[str, Any]]:
++    if raw_openings is None:
++        return []
++    _req(isinstance(raw_openings, list), "INVALID_OPENING", "openings must be list or None")
++    seen: set[str] = set()
++    out: list[dict[str, Any]] = []
++    for i, o in enumerate(raw_openings):
++        _req(isinstance(o, dict), "INVALID_OPENING", f"opening {i} must be dict")
++        oid = o.get("opening_id")
++        _req(_is_nonempty_str(oid) and oid not in seen, "INVALID_OPENING", f"invalid/dup opening_id {oid!r}")
++        seen.add(oid)
++        ma, mb = o.get("member_a"), o.get("member_b")
++        _req(ma in valid_ids and mb in valid_ids and ma != mb, "FORGED_OPENING", f"opening {oid} references invalid members")
++        min_clr = _to_frac(o.get("min_safe_clearance", 0), f"{oid}.min_safe_clearance")
++        _req(min_clr >= 0, "INVALID_OPENING", f"opening {oid} negative min_safe_clearance")
++        kind = o.get("kind", "gap")
++        _req(_is_nonempty_str(kind), "INVALID_OPENING", f"opening {oid} invalid kind")
++        out.append({
++            "opening_id": oid,
++            "kind": kind,
++            "member_a": ma,
++            "member_b": mb,
++            "min_safe_clearance": min_clr,
++        })
++    return sorted(out, key=lambda x: x["opening_id"])
++
++
++def _infer_floor_id(member_id: str) -> str:
++    m = re.search(r"/(gf|f\d+)(?:/|$)", member_id)
++    return m.group(1) if m else "core_or_roof"
++
++
++def extract_floor_members(
++    record_dir: Path | str,
++    *,
++    repo_root: Path | str,
++    face_prefix: str = "main/f1/front/",
++    narrow_max_m: str | None = None,
++    verify_generator: bool = True,
++) -> tuple[list[dict[str, Any]], dict[str, Any]]:
++    """Extract validated coplanar single-floor members from a real R3 Unified Building Record."""
++    rec, _bufs, _vs = validate_record_dir(record_dir, repo_root=repo_root, verify_generator=verify_generator)
++    bid = rec["building_id"]
++    src_sha = rec["source_bundle_sha256"]
++    prefix = f"{bid}/{face_prefix}"
++    max_q = Fraction(narrow_max_m) if narrow_max_m is not None else None
++    plane_id = f"{bid}/{face_prefix.rstrip('/')}"
++    members: list[dict[str, Any]] = []
++    for m in rec["members"]:
++        if not m["member_id"].startswith(prefix):
++            continue
++        sg = m["source_geometry"]
++        poly = sg["poly"]
++        xs = [p[0] for p in poly]
++        ys = [p[1] for p in poly]
++        w = max(xs) - min(xs)
++        ht = max(ys) - min(ys)
++        d = sg["z"][1] - sg["z"][0]
++        if max_q is not None and _to_frac(min(w, ht, d), "dim") > max_q:
++            continue
++        members.append({
++            "member_id": m["member_id"],
++            "building_id": bid,
++            "floor_id": _infer_floor_id(m["member_id"]),
++            "plane_id": plane_id,
++            "plane_basis": "local_xy",
++            "role": m["role"],
++            "sem_id": m["sem_id"],
++            "origin": list(sg["origin"]),
++            "yaw": sg["yaw"],
++            "z_range": list(sg["z"]),
++            "closed": True,
++            "curved": False,
++            "is_3d_skewed": False,
++            "poly": [[p[0], p[1]] for p in poly],
++            "source_bundle_sha256": src_sha,
++        })
++    _req(len(members) > 0, "EMPTY_INPUT", f"No members match prefix {prefix!r}")
++    return members, {
++        "building_id": bid,
++        "seed": rec["seed"],
++        "archetype": rec["archetype"],
++        "plane_id": plane_id,
++        "member_count": len(members),
++        "source_bundle_sha256": src_sha,
++    }
++
++
++def extract_narrow_members_by_floor(
++    record_dir: Path | str,
++    *,
++    repo_root: Path | str,
++    narrow_max_m: str = "0.1",
++    verify_generator: bool = True,
++) -> tuple[dict[str, list[dict[str, Any]]], dict[str, Any]]:
++    """Extract ALL real narrow members (min(w,h,d) <= narrow_max_m) grouped by (floor_id, face)."""
++    rec, _bufs, _vs = validate_record_dir(record_dir, repo_root=repo_root, verify_generator=verify_generator)
++    bid = rec["building_id"]
++    src_sha = rec["source_bundle_sha256"]
++    max_q = Fraction(narrow_max_m)
++    groups: dict[str, list[dict[str, Any]]] = {}
++    total_narrow = 0
++    for m in rec["members"]:
++        sg = m["source_geometry"]
++        poly = sg["poly"]
++        xs = [_to_frac(p[0], "x") for p in poly]
++        ys = [_to_frac(p[1], "y") for p in poly]
++        w = max(xs) - min(xs)
++        ht = max(ys) - min(ys)
++        d = _to_frac(sg["z"][1], "z1") - _to_frac(sg["z"][0], "z0")
++        if min(w, ht, d) > max_q:
++            continue
++        parts = m["member_id"].split("/")
++        floor_id = _infer_floor_id(m["member_id"])
++        face = parts[3] if len(parts) > 3 and parts[1] in ("main", "setback") else (parts[2] if len(parts) > 2 else "misc")
++        plane_id = f"{bid}/{floor_id}/{face}"
++        groups.setdefault(plane_id, []).append({
++            "member_id": m["member_id"],
++            "building_id": bid,
++            "floor_id": floor_id,
++            "plane_id": plane_id,
++            "plane_basis": "local_xy",
++            "role": m["role"],
++            "sem_id": m["sem_id"],
++            "origin": list(sg["origin"]),
++            "yaw": sg["yaw"],
++            "z_range": list(sg["z"]),
++            "closed": True,
++            "curved": False,
++            "is_3d_skewed": False,
++            "poly": [[p[0], p[1]] for p in poly],
++            "source_bundle_sha256": src_sha,
++        })
++        total_narrow += 1
++    return groups, {
++        "building_id": bid,
++        "seed": rec["seed"],
++        "archetype": rec["archetype"],
++        "total_members": len(rec["members"]),
++        "narrow_members": total_narrow,
++        "group_count": len(groups),
++        "narrow_max_m": narrow_max_m,
++        "source_bundle_sha256": src_sha,
++    }
++
++
++def evaluate_clearance_gate(
++    raw_members: list[dict[str, Any]],
++    grid_h: Any,
++    *,
++    openings: list[dict[str, Any]] | None = None,
++    contract: dict[str, Any] | None = None,
++    source_meta: dict[str, Any] | None = None,
++) -> dict[str, Any]:
++    """Evaluate exact per-member, per-opening, and domain-homogeneity clearance gate."""
++    c0, w0 = process_time_ns(), perf_counter_ns()
++    _req(isinstance(raw_members, list) and len(raw_members) > 0, "EMPTY_INPUT", "members must be non-empty")
++    h = _parse_grid_h(grid_h)
++    half = h / 2
++    ct = _normalize_contract(contract)
++
++    members = [_normalize_member(m, i) for i, m in enumerate(raw_members)]
++    seen_ids: set[str] = set()
++    for m in members:
++        _req(m["member_id"] not in seen_ids, "DUPLICATE_MEMBER", f"Duplicate member_id {m['member_id']!r}")
++        seen_ids.add(m["member_id"])
++    members.sort(key=lambda m: m["member_id"])
++    ops = _normalize_openings(openings, seen_ids)
++
++    unsupported_reasons: list[dict[str, str]] = []
++    violations: list[dict[str, str]] = []
++
++    # 1. Domain homogeneity & coplanarity gate (NEVER accept mixed floor / plane / skewed / curved!)
++    ref = members[0]
++    for m in members:
++        if m["curved"]:
++            unsupported_reasons.append({"code": "CURVED_UNSUPPORTED", "member_id": m["member_id"], "detail": "curved geometry outside 2D planar domain"})
++        if m["is_3d_skewed"]:
++            unsupported_reasons.append({"code": "NON_COPLANAR", "member_id": m["member_id"], "detail": "3D skewed member outside 2D planar domain"})
++        if m["building_id"] != ref["building_id"]:
++            unsupported_reasons.append({"code": "MIXED_BUILDING", "member_id": m["member_id"], "detail": f"{m['building_id']} != {ref['building_id']}"})
++        if ct["require_same_floor"] and m["floor_id"] != ref["floor_id"]:
++            unsupported_reasons.append({"code": "MIXED_FLOOR", "member_id": m["member_id"], "detail": f"{m['floor_id']} != {ref['floor_id']}"})
++        if ct["require_coplanar"] and (
++            m["plane_id"] != ref["plane_id"]
++            or m["plane_basis"] != ref["plane_basis"]
++            or m["origin"] != ref["origin"]
++            or m["yaw"] != ref["yaw"]
++        ):
++            unsupported_reasons.append({"code": "NON_COPLANAR", "member_id": m["member_id"], "detail": f"plane/origin/yaw mismatch vs {ref['member_id']}"})
++        if not m["closed"]:
++            violations.append({"code": "OPEN_RING", "target": m["member_id"], "detail": "member contour is not closed"})
++
++    # 2. Per-member exact evaluation (no area averaging!)
++    member_reports: list[dict[str, Any]] = []
++    pre_polys: dict[str, list[tuple[Fraction, Fraction]]] = {}
++    post_polys: dict[str, list[tuple[Fraction, Fraction]]] = {}
++    member_by_id: dict[str, dict[str, Any]] = {}
++    global_max_linf = Fraction(0)
++    global_max_l2_sq = Fraction(0)
++
++    for m in members:
++        mid = m["member_id"]
++        member_by_id[mid] = m
++        pts0 = m["poly"]
++        pts1 = [_snap_pt(p, h, half) for p in pts0]
++        # Deduplicate consecutive identical vertices for post-snap ring simplicity evaluation
++        pts1_ring: list[tuple[Fraction, Fraction]] = []
++        for p in pts1:
++            if not pts1_ring or pts1_ring[-1] != p:
++                pts1_ring.append(p)
++        if len(pts1_ring) > 1 and pts1_ring[0] == pts1_ring[-1]:
++            pts1_ring.pop()
++
++        pre_polys[mid] = pts0
++        post_polys[mid] = pts1_ring
++
++        pre_simple = _check_ring_simple(pts0) if m["closed"] else "OPEN"
++        if pre_simple == "SIMPLE" and all(float(p[0]) == p[0] and float(p[1]) == p[1] for p in pts0):
++            nt_r = nt_polygon([[[float(p[0]), float(p[1])] for p in pts0]])
++            if nt_r["status"] != "VALID":
++                pre_simple = f"NT_{nt_r.get('reason', nt_r['status'])}"
++        if m["closed"] and pre_simple != "SIMPLE":
++            violations.append({"code": "RING_INVALID", "target": mid, "detail": f"pre ring status={pre_simple}"})
++
++        post_simple = _check_ring_simple(pts1_ring) if m["closed"] else "OPEN"
++
++        pre_area2 = _signed_area2(pts0) if len(pts0) >= 3 else Fraction(0)
++        post_area2 = _signed_area2(pts1_ring) if len(pts1_ring) >= 3 else Fraction(0)
++        pre_wind = (pre_area2 > 0) - (pre_area2 < 0)
++        post_wind = (post_area2 > 0) - (post_area2 < 0)
++
++        xs0, ys0 = [p[0] for p in pts0], [p[1] for p in pts0]
++        xs1, ys1 = [p[0] for p in pts1], [p[1] for p in pts1]
++        pre_w, pre_h = max(xs0) - min(xs0), max(ys0) - min(ys0)
++        post_w, post_h = max(xs1) - min(xs1), max(ys1) - min(ys1)
++        pre_z = m["z_range"][1] - m["z_range"][0]
++        post_z = _snap_val(m["z_range"][1], h, half) - _snap_val(m["z_range"][0], h, half)
++
++        max_linf = Fraction(0)
++        max_l2_sq = Fraction(0)
++        for p0, p1 in zip(pts0, pts1):
++            ex, ey = abs(p1[0] - p0[0]), abs(p1[1] - p0[1])
++            li = max(ex, ey)
++            l2 = ex * ex + ey * ey
++            if li > max_linf:
++                max_linf = li
++            if l2 > max_l2_sq:
++                max_l2_sq = l2
++        if max_linf > global_max_linf:
++            global_max_linf = max_linf
++        if max_l2_sq > global_max_l2_sq:
++            global_max_l2_sq = max_l2_sq
++
++        m_viol: list[str] = []
++        if post_w == 0 or post_h == 0 or post_area2 == 0 or post_simple == "COLLAPSED" or post_simple == "ZERO_AREA":
++            m_viol.append("MEMBER_COLLAPSED")
++        elif m["closed"] and post_simple != "SIMPLE":
++            m_viol.append(f"POST_RING_{post_simple}")
++        if pre_w > 0 and post_w < pre_w * ct["min_dim_ratio"]:
++            m_viol.append("WIDTH_VIOLATION")
++        if pre_h > 0 and post_h < pre_h * ct["min_dim_ratio"]:
++            m_viol.append("HEIGHT_VIOLATION")
++        if ct["check_z_thickness"]:
++            if post_z == 0:
++                m_viol.append("Z_THICKNESS_COLLAPSED")
++            elif pre_z > 0 and post_z < pre_z * ct["min_dim_ratio"]:
++                m_viol.append("Z_THICKNESS_VIOLATION")
++        if abs(pre_area2) > 0 and abs(post_area2) < abs(pre_area2) * ct["min_area_ratio"]:
++            m_viol.append("AREA_VIOLATION")
++        if pre_wind != 0 and post_wind != 0 and pre_wind != post_wind:
++            m_viol.append("WINDING_FLIPPED")
++        if max_linf > half or max_l2_sq > (h * h) / 2:
++            m_viol.append("DISPLACEMENT_BOUND_EXCEEDED")
++
++        for code in m_viol:
++            violations.append({"code": code, "target": mid, "detail": f"w:{float(pre_w):.4f}->{float(post_w):.4f} h:{float(pre_h):.4f}->{float(post_h):.4f} z:{float(pre_z):.4f}->{float(post_z):.4f}"})
++
++        member_reports.append({
++            "member_id": mid,
++            "building_id": m["building_id"],
++            "floor_id": m["floor_id"],
++            "plane_id": m["plane_id"],
++            "role": m["role"],
++            "sem_id": m["sem_id"],
++            "closed": m["closed"],
++            "pre_simple_status": pre_simple,
++            "post_simple_status": post_simple,
++            "pre_bbox_wh": [_fmt_frac(pre_w), _fmt_frac(pre_h)],
++            "post_bbox_wh": [_fmt_frac(post_w), _fmt_frac(post_h)],
++            "pre_z_thickness": _fmt_frac(pre_z),
++            "post_z_thickness": _fmt_frac(post_z),
++            "pre_area2": _fmt_frac(pre_area2),
++            "post_area2": _fmt_frac(post_area2),
++            "pre_winding": pre_wind,
++            "post_winding": post_wind,
++            "max_linf": _fmt_frac(max_linf),
++            "max_l2_sq": _fmt_frac(max_l2_sq),
++            "violations": sorted(m_viol),
++            "safe": len(m_viol) == 0 and m["closed"] and pre_simple == "SIMPLE",
++        })
++
++    # 3. Exact pairwise clearance & opening check across ALL disjoint member pairs
++    opening_map = {(min(o["member_a"], o["member_b"]), max(o["member_a"], o["member_b"])): o for o in ops}
++    clearance_checks: list[dict[str, Any]] = []
++    min_safe_sq = ct["min_safe_clearance"] * ct["min_safe_clearance"]
++    clr_ratio_sq = ct["min_clearance_ratio"] * ct["min_clearance_ratio"]
++
++    for m1, m2 in combinations(members, 2):
++        id1, id2 = m1["member_id"], m2["member_id"]
++        pre_dsq, pre_overlap = _polygon_min_dist_sq(pre_polys[id1], pre_polys[id2])
++        op = opening_map.get((id1, id2))
++        if pre_overlap and op is None:
++            continue
++        post_dsq, post_overlap = _polygon_min_dist_sq(post_polys[id1], post_polys[id2])
++        pair_viols: list[str] = []
++        if not pre_overlap and pre_dsq > 0:
++            if post_overlap or post_dsq == 0:
++                pair_viols.append("CLEARANCE_COLLAPSED")
++            else:
++                if post_dsq < pre_dsq * clr_ratio_sq:
++                    pair_viols.append("CLEARANCE_SHRUNK")
++                if min_safe_sq > 0 and post_dsq < min_safe_sq:
++                    pair_viols.append("CLEARANCE_BELOW_THRESHOLD")
++        if op is not None:
++            op_min_sq = op["min_safe_clearance"] * op["min_safe_clearance"]
++            if pre_overlap or pre_dsq == 0:
++                pair_viols.append("OPENING_INVALID_PRE")
++            elif op_min_sq > 0 and post_dsq < op_min_sq:
++                pair_viols.append("OPENING_CLEARANCE_VIOLATION")
++
++        for code in pair_viols:
++            violations.append({
++                "code": code,
++                "target": op["opening_id"] if op else f"{id1}|{id2}",
++                "detail": f"dist_sq: {_fmt_frac(pre_dsq)} -> {_fmt_frac(post_dsq)} (post_overlap={post_overlap})",
++            })
++
++        clearance_checks.append({
++            "pair": [id1, id2],
++            "opening_id": op["opening_id"] if op else None,
++            "kind": op["kind"] if op else "adjacent_gap",
++            "pre_overlap": pre_overlap,
++            "post_overlap": post_overlap,
++            "pre_dist_sq": _fmt_frac(pre_dsq),
++            "post_dist_sq": _fmt_frac(post_dsq),
++            "violations": sorted(pair_viols),
++            "safe": len(pair_viols) == 0,
++        })
++
++    if unsupported_reasons:
++        verdict = "UNSUPPORTED_DOMAIN"
++    elif violations:
++        verdict = "UNSAFE"
++    else:
++        verdict = "SAFE"
++
++    facts = {
++        "grid_h": _fmt_frac(h),
++        "contract": _serialize_contract(ct),
++        "member_ids": [m["member_id"] for m in members],
++        "opening_ids": [o["opening_id"] for o in ops],
++        "verdict": verdict,
++        "walkable_claim": False,
++        "unsupported_reasons": unsupported_reasons,
++        "violations": violations,
++        "global_max_linf": _fmt_frac(global_max_linf),
++        "global_max_l2_sq": _fmt_frac(global_max_l2_sq),
++        "safe_member_count": sum(1 for r in member_reports if r["safe"]),
++        "unsafe_member_count": sum(1 for r in member_reports if not r["safe"]),
++        "clearance_pair_count": len(clearance_checks),
++        "collapsed_clearance_count": sum(1 for c in clearance_checks if "CLEARANCE_COLLAPSED" in c["violations"]),
++        "members": member_reports,
++        "clearances": clearance_checks,
++    }
++    fb = _canon_bytes(facts)
++    return {
++        "schema": SCHEMA,
++        "authority": AUTHORITY,
++        "may_write_authoritative": False,
++        "walkable_claim": False,
++        "source_meta": source_meta or {},
++        "facts_bytes": len(fb),
++        "facts_sha256": _sha256(fb),
++        "facts": facts,
++        "timing": {
++            "cpu_ms": round((process_time_ns() - c0) / 1e6, 3),
++            "wall_ms": round((perf_counter_ns() - w0) / 1e6, 3),
++        },
++        "wait_input": {
++            "display_mesh": "WAIT_INPUT",
++            "native_gpu": "WAIT_INPUT",
++            "gameplay_multiplayer": "WAIT_INPUT",
++            "physical_walkability": "WAIT_INPUT",
++        },
++    }
++
++
++def select_safe_grid_h(
++    raw_members: list[dict[str, Any]],
++    candidate_hs: list[Any],
++    *,
++    openings: list[dict[str, Any]] | None = None,
++    contract: dict[str, Any] | None = None,
++) -> dict[str, Any]:
++    """Sweep candidate h scales descending and pick largest SAFE h, or KEEP_ORIGINAL."""
++    parsed = sorted([(_parse_grid_h(h), str(h)) for h in candidate_hs], key=lambda x: x[0], reverse=True)
++    _req(len(parsed) > 0, "EMPTY_INPUT", "candidate_hs must be non-empty")
++    trials = []
++    chosen = "KEEP_ORIGINAL"
++    for h_q, _raw in parsed:
++        rep = evaluate_clearance_gate(raw_members, h_q, openings=openings, contract=contract)
++        f = rep["facts"]
++        trials.append({
++            "grid_h": f["grid_h"],
++            "verdict": f["verdict"],
++            "safe_members": f["safe_member_count"],
++            "unsafe_members": f["unsafe_member_count"],
++            "collapsed_clearances": f["collapsed_clearance_count"],
++            "violation_count": len(f["violations"]),
++            "facts_sha256": rep["facts_sha256"],
++        })
++        if chosen == "KEEP_ORIGINAL" and f["verdict"] == "SAFE":
++            chosen = f["grid_h"]
++    return {"recommended_h": chosen, "trials": trials}
++
++
++def verify_clearance_gate(
++    raw_members: list[dict[str, Any]],
++    report: dict[str, Any],
++    *,
++    openings: list[dict[str, Any]] | None = None,
++    contract: dict[str, Any] | None = None,
++    expected_source_bundle_sha256: str | None = None,
++) -> dict[str, Any]:
++    """Independently recompute exact clearance gate and reject forged SAFE/metrics/domains."""
++    _req(isinstance(report, dict), "INVALID_REPORT", "report must be dict")
++    _req(report.get("schema") == SCHEMA, "INVALID_SCHEMA", "schema mismatch")
++    _req(report.get("authority") == AUTHORITY, "INVALID_AUTHORITY", "authority mismatch")
++    _req(report.get("may_write_authoritative") is False, "AUTHORITY_WRITEBACK_FORBIDDEN", "may_write_authoritative must be False")
++    _req(report.get("walkable_claim") is False, "WALKABLE_CLAIM_FORBIDDEN", "walkable_claim must be False")
++
++    if expected_source_bundle_sha256 is not None:
++        _req(isinstance(raw_members, list) and len(raw_members) > 0, "EMPTY_INPUT", "members must be non-empty")
++        for m in raw_members:
++            _req(
++                isinstance(m, dict) and m.get("source_bundle_sha256") == expected_source_bundle_sha256,
++                "FORGED_SOURCE_BUNDLE",
++                "member source_bundle_sha256 mismatch",
++            )
++
++    facts = report.get("facts")
++    _req(isinstance(facts, dict), "INVALID_REPORT", "missing facts")
++    _req(facts.get("walkable_claim") is False, "WALKABLE_CLAIM_FORBIDDEN", "facts.walkable_claim must be False")
++    h = _parse_grid_h(facts.get("grid_h"))
++
++    recomp = evaluate_clearance_gate(raw_members, h, openings=openings, contract=contract)
++    exp = recomp["facts"]
++
++    # Explicit, actionable failure codes for forged SAFE verdicts
++    rep_verdict = facts.get("verdict")
++    exp_verdict = exp["verdict"]
++    if rep_verdict != exp_verdict:
++        if exp_verdict == "UNSUPPORTED_DOMAIN":
++            first_code = exp["unsupported_reasons"][0]["code"] if exp["unsupported_reasons"] else "UNSUPPORTED_DOMAIN"
++            raise ClearanceError(first_code, f"Forged verdict {rep_verdict!r} on UNSUPPORTED_DOMAIN ({first_code})")
++        if exp_verdict == "UNSAFE":
++            first_code = exp["violations"][0]["code"] if exp["violations"] else "UNSAFE"
++            raise ClearanceError(first_code, f"Forged verdict {rep_verdict!r} on UNSAFE ({first_code})")
++        raise ClearanceError("FORGED_VERDICT", f"Verdict mismatch: {rep_verdict!r} != {exp_verdict!r}")
++
++    _req(facts.get("contract") == exp["contract"], "FORGED_CONTRACT", "contract mismatch")
++    _req(facts.get("member_ids") == exp["member_ids"], "FORGED_MEMBER_LIST", "member_ids mismatch")
++    _req(facts.get("opening_ids") == exp["opening_ids"], "FORGED_OPENING", "opening_ids mismatch")
++    _req(facts.get("unsupported_reasons") == exp["unsupported_reasons"], "FORGED_DOMAIN_CHECK", "unsupported_reasons mismatch")
++    _req(facts.get("violations") == exp["violations"], "FORGED_VIOLATIONS", "violations mismatch")
++    _req(facts.get("members") == exp["members"], "FORGED_MEMBER_METRICS", "members metrics mismatch")
++    _req(facts.get("clearances") == exp["clearances"], "FORGED_CLEARANCE_METRICS", "clearances metrics mismatch")
++    _req(facts.get("global_max_linf") == exp["global_max_linf"], "FORGED_DEVIATION", "global_max_linf mismatch")
++    _req(facts.get("global_max_l2_sq") == exp["global_max_l2_sq"], "FORGED_DEVIATION", "global_max_l2_sq mismatch")
++    _req(facts == exp, "FORGED_REPORT", "facts mismatch against exact recomputation")
++
++    fb = _canon_bytes(facts)
++    _req(report.get("facts_sha256") == _sha256(fb) and report.get("facts_bytes") == len(fb), "FORGED_DIGEST", "facts digest mismatch")
++
++    return {
++        "status": "PASS",
++        "verified_verdict": exp_verdict,
++        "safe_members": exp["safe_member_count"],
++        "unsafe_members": exp["unsafe_member_count"],
++        "clearance_pairs": exp["clearance_pair_count"],
++        "collapsed_clearances": exp["collapsed_clearance_count"],
++        "violation_count": len(exp["violations"]),
++        "unsupported_reason_count": len(exp["unsupported_reasons"]),
++        "facts_sha256": _sha256(fb),
++    }

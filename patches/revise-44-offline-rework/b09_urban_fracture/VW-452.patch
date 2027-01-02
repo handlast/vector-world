@@ -1,0 +1,1801 @@
+diff --git a/docs/research/VW-452-URBAN-COMPONENTS.md b/docs/research/VW-452-URBAN-COMPONENTS.md
+new file mode 100644
+index 0000000..d84b312
+--- /dev/null
++++ b/docs/research/VW-452-URBAN-COMPONENTS.md
+@@ -0,0 +1,44 @@
++# VW-452｜都市真实构件材质与游戏碎片显示数据合同（REVISE 返工替换补丁）
++
++- **状态**：`OFFLINE_PREP`（仅离线只读显示数据合同与真实 R3 源校验；生产接入、原生 GPU、浏览器像素与实时物理破坏均为 `WAIT_INPUT`）
++- **固定基线**：`handlast/vector-world` `9b03fe4767bcee809bf2a7d79878bca23d84a215`
++- **补丁说明**：历史邮件 `.patch` 附件不在当前工作区，本交付为基于基线 `9b03fe4767bcee809bf2a7d79878bca23d84a215` 的干净、独立、自包含替换离线补丁，仅新增 `tools/vw_urban_components_452/`、`tests/test_vw_urban_components_452.py`、`docs/research/VW-452-URBAN-COMPONENTS.md`，零跨包依赖，零修改现有文件或 `world_game.py`。
++
++## 1. 返工修复对照（12月25日 20:04 复验意见）
++
++| 20:04 指出的缺陷 | 本次替换补丁阻断机制 | 对应测试 |
++| --- | --- | --- |
++| 未读取或验证 `position`/`normal`/`aCol`/`aUv`/`aSem`/`index`/`triangle_member` | 直接复用基线 R3 `tools.vw_toolchain.ir_validator.validate_record_dir(..., verify_generator=True)` 校验全部 7 个二进制缓冲与真实生成器逐项绑定；`extract_member_surface_data` 逐构件提取并绑定全部 7 缓冲原始切片 SHA256、法线单位长与绕序、`aCol ∈ [0,1]`、`aSem.x` 语义、`triangle_member` 归属与 `index` 边界 | `test_01`, `test_05`, `test_07` |
++| 伪成员 ID 可通过 | 必须存在于已验证 R3 `record["members"]`，否则抛 `UNKNOWN_MEMBER_ID` | `test_03` |
++| 非法色值 / NaN albedo 可通过 | 严格有限类型检查（排除 `NaN`/`Inf`/`bool`）、`[0,1]` 范围检查及与真实 R3 `aCol` 逐通道比对（容差 `1e-5`） | `test_04`, `test_07` |
++| 假 LOD / 假 role / tier 混充 role | 禁用 `macro`/`detail` 作材质角色，校验 `CITY_ROLE_SEM` 与 `CUT_SURFACE_SPECS`，并严格核对与 R3 构件真实 `role`/`lod_tier` 一致 | `test_03` |
++| 不同 `world_id` / `scene_revision` 通过 | 读取与构建合同时均强制核对 `world_id`/`scene_revision`/`building_id`/`seed`/`source_bundle_sha256` | `test_04` |
++| 无真实几何或伪 UV/法线/index | 拒绝空几何、长度不匹配、UV/法线/index 漂移以及磁盘重签后的非法 `index=UINT32_MAX` | `test_05`, `test_07` |
++| 重复同一来源未区分输出身份 | 同一 `(world_id, scene_revision, building_id, member_id, cut_id, shard_index)` 重复请求直接拒为 `DUPLICATE_SOURCE_ENTRY`；同一源构件主动拆分为多碎片时生成包含源切片哈希与 `(cut_id, shard_index)` 的全局唯一 `output_surface_id` 并拒绝输出 ID 碰撞 | `test_01`, `test_06`, `test_07` |
++| 切面错误套玻璃纹 / LOD 旧图形残留 / 权威反写 | 内部切面使用独立虚构游戏语义命名空间（`100+`），保留 `glass→cut_glass_edge`、`concrete→cut_concrete`、`metal→cut_metal` 映射；禁止 `allows_exterior_glass_pattern=True` 或玻璃外立面纹理 token；强制 `lod_show_original_when_fractured=False`、`authority="DISPLAY_ONLY"`、`may_write_authoritative=False` | `test_01`, `test_06` |
++
++## 2. 真实源数据与 CPU 实测（离线单栋 R3 `nw_01`）
++
++- 复用的基线系统：`tools/vw_toolchain/capture_building.mjs`、`tools/vw_toolchain/ir_validator.py`（未改动；对照 `docs/VW_SINGLE_BUILDING_TOOLCHAIN.md` 与 `web/tw-buildings/city/palette.mjs`）。
++- 环境：Node `v22.23.5`、Python `3.12.16`（纯 CPU 离线测量，单位 `ms`，非 GPU / 帧率指标）。
++- `source_bundle_sha256`：`2f1341e4ac6e6bbb15a0a94b0d62c11138b11c6f1fd08bdb3ab033ec548a7bb0`
++- `seed=11` `nw_01`：387 构件 / 9288 顶点 / 4644 三角形 / 7 缓冲共 `631584` B / `record.json` `697900` B（SHA256 `3bb9c72c22e633b39abfba5e4626b2fdffb0bf48bab9dfd6eb56386a08991b0c`）。
++- `seed=17` `nw_01`：578 构件 / 13872 顶点 / 6936 三角形 / 7 缓冲共 `943296` B / `record.json` `1041319` B（SHA256 `c4de17d0e8e51fbad7f1da771a8acc64611fca6b77ad0d8af3d4489d72b4f410`）。
++- 实测 `seed=11` 选件（3 类核心材质 × 2 反向碎片 = 6 个唯一输出面）：
++  - `glass`：`nw_01/main/f1/front/win0` → `cut_glass_edge`（`cut_sem_id=103`）
++  - `concrete`：`nw_01/roof/penthouse` → `cut_concrete`（`cut_sem_id=100`）
++  - `metal`：`nw_01/gf/front/canopy` → `cut_metal`（`cut_sem_id=102`）
++  - 原始三角形：`72`；生成切面三角形：`12`；合同 SHA256：`559d75efe9f39bd5ae6cecec813d8936549331079bc4f911c7c96c22a9931426`；合同构建 `wall_ms=9.675 ms`、`cpu_ms=9.515 ms`；刚体显示变换/复位往返误差 `≤ 1e-9 m`。
++  - 缓冲字节明细（`seed=11`）：`position` `111456`、`normal` `111456`、`aCol` `111456`、`aUv` `74304`、`aSem` `148608`、`index` `55728`、`triangle_member` `18576`。
++
++## 3. 复跑命令
++
++```sh
++python3 -B -m tools.vw_urban_components_452
++python3 -B -m unittest tests/test_vw_urban_components_452.py -v
++```
++
++## 4. 边界、未验证项与回退
++
++- **未验证（`WAIT_INPUT`）**：`native_gpu_render`、`browser_webgl2_pixels`、`production_world_game_integration`、`live_physics_fracture`。切面仅为虚构游戏内部材质显示数据，不代表真实结构破坏或物理碎片模拟。
++- **回退**：直接删除 `tools/vw_urban_components_452/`、`tests/test_vw_urban_components_452.py`、`docs/research/VW-452-URBAN-COMPONENTS.md` 即可 100% 回到基线 `9b03fe4767bcee809bf2a7d79878bca23d84a215`。
+diff --git a/tests/test_vw_urban_components_452.py b/tests/test_vw_urban_components_452.py
+new file mode 100644
+index 0000000..ea1308c
+--- /dev/null
++++ b/tests/test_vw_urban_components_452.py
+@@ -0,0 +1,320 @@
++"""Comprehensive positive + fail-closed negative test suite for VW-452."""
++
++from __future__ import annotations
++
++import copy
++import hashlib
++import json
++import math
++import shutil
++import struct
++import tempfile
++import unittest
++from pathlib import Path
++
++from tools.vw_urban_components_452 import (
++    CUT_SURFACE_SPECS,
++    REQUIRED_CORE_ROLES,
++    ContractError,
++    apply_display_transform,
++    build_fracture_display_contract,
++    capture_r3_building,
++    extract_member_surface_data,
++    load_verified_r3_record,
++    reset_display_transform,
++    run_vw452_acceptance,
++    validate_fracture_display_contract,
++)
++
++REPO_ROOT = Path(__file__).resolve().parents[1]
++
++
++def _make_req(record: dict, member: dict, *, cut_id: str = "cut_01", shard_index: int = 0) -> dict:
++    return {
++        "world_id": record["world_id"],
++        "scene_revision": record["scene_revision"],
++        "building_id": record["building_id"],
++        "source_bundle_sha256": record["source_bundle_sha256"],
++        "member_id": member["member_id"],
++        "role": member["role"],
++        "lod_tier": member["lod_tier"],
++        "albedo_linear": list(member["albedo_linear"]),
++        "cut_id": cut_id,
++        "shard_index": shard_index,
++        "cut_axis": "extrude_z",
++        "cut_t": 0.5,
++    }
++
++
++def _first_by_role(record: dict, role: str) -> dict:
++    for m in record["members"]:
++        if m["role"] == role:
++            return m
++    raise AssertionError(f"Role {role} not found")
++
++
++class TestVW452RenderMaterialFractureContract(unittest.TestCase):
++    @classmethod
++    def setUpClass(cls) -> None:
++        cls._td = tempfile.TemporaryDirectory(prefix="vw452_test_")
++        cls.base_dir = Path(cls._td.name)
++        cls.r11_dir = cls.base_dir / "s11"
++        cls.r17_dir = cls.base_dir / "s17"
++        cls.cap11 = capture_r3_building(repo_root=REPO_ROOT, out_dir=cls.r11_dir, seed=11, building_id="nw_01")
++        cls.cap17 = capture_r3_building(repo_root=REPO_ROOT, out_dir=cls.r17_dir, seed=17, building_id="nw_01")
++        cls.rec11, cls.buf11, cls.sum11 = load_verified_r3_record(
++            cls.r11_dir, repo_root=REPO_ROOT, expected_world_id="tw-city-tokyo",
++            expected_scene_revision=1, expected_building_id="nw_01", expected_seed=11,
++        )
++        cls.rec17, cls.buf17, cls.sum17 = load_verified_r3_record(
++            cls.r17_dir, repo_root=REPO_ROOT, expected_world_id="tw-city-tokyo",
++            expected_scene_revision=1, expected_building_id="nw_01", expected_seed=17,
++        )
++        cls.glass_m = _first_by_role(cls.rec11, "glass")
++        cls.concrete_m = _first_by_role(cls.rec11, "concrete")
++        cls.metal_m = _first_by_role(cls.rec11, "metal")
++
++    @classmethod
++    def tearDownClass(cls) -> None:
++        cls._td.cleanup()
++
++    def _assert_contract_error(self, fn, expected_codes: tuple[str, ...]) -> None:
++        with self.assertRaises(ContractError) as ctx:
++            fn()
++        self.assertIn(ctx.exception.code, expected_codes, f"Unexpected error: {ctx.exception}")
++
++    def test_01_core_mappings_and_two_seed_real_r3_pass(self) -> None:
++        self.assertEqual(CUT_SURFACE_SPECS["glass"]["cut_role"], "cut_glass_edge")
++        self.assertEqual(CUT_SURFACE_SPECS["concrete"]["cut_role"], "cut_concrete")
++        self.assertEqual(CUT_SURFACE_SPECS["metal"]["cut_role"], "cut_metal")
++        self.assertEqual(self.sum11["member_count"], 387)
++        self.assertEqual(self.sum11["triangle_count"], 4644)
++        self.assertEqual(self.sum11["total_binary_bytes"], 631584)
++        self.assertEqual(self.sum17["member_count"], 578)
++        self.assertEqual(self.sum17["triangle_count"], 6936)
++
++        reqs = []
++        for m in (self.glass_m, self.concrete_m, self.metal_m):
++            reqs.append(_make_req(self.rec11, m, cut_id="mid", shard_index=0))
++            reqs.append(_make_req(self.rec11, m, cut_id="mid", shard_index=1))
++        contract = build_fracture_display_contract(self.rec11, self.buf11, reqs)
++        val = validate_fracture_display_contract(contract, self.rec11, self.buf11)
++        self.assertTrue(val["valid"])
++        self.assertEqual(val["entry_count"], 6)
++        self.assertEqual(val["unique_output_ids"], 6)
++        self.assertEqual(val["roles_seen"], sorted(REQUIRED_CORE_ROLES))
++        self.assertEqual(val["cut_roles_seen"], ["cut_concrete", "cut_glass_edge", "cut_metal"])
++        self.assertEqual(contract["authority"], "DISPLAY_ONLY")
++        self.assertFalse(contract["may_write_authoritative"])
++        for entry in contract["entries"]:
++            self.assertFalse(entry["cut_faces"]["allows_exterior_glass_pattern"])
++            self.assertGreaterEqual(entry["cut_faces"]["cut_sem_id"], 100)
++            self.assertTrue(entry["transform_reset_check"]["ok"])
++
++        # Confirm opposing shard cut normals point in opposite directions.
++        e0, e1 = contract["entries"][0]["cut_faces"], contract["entries"][1]["cut_faces"]
++        n0, n1 = e0["normals"][0], e1["normals"][0]
++        dot = n0[0] * n1[0] + n0[1] * n1[1] + n0[2] * n1[2]
++        self.assertAlmostEqual(dot, -1.0, places=6)
++
++    def test_02_vertical_cut_axis_and_transform_reset(self) -> None:
++        surf = extract_member_surface_data(self.rec17, self.buf17, _first_by_role(self.rec17, "concrete")["member_id"])
++        tx = apply_display_transform(surf, translation=(3.5, -1.2, 4.0), yaw_rad=0.72)
++        self.assertNotEqual(tx["positions"], surf["positions"])
++        rst = reset_display_transform(tx, surf)
++        self.assertTrue(rst["ok"])
++        self.assertLessEqual(rst["max_pos_err_m"], 1e-9)
++
++        req = _make_req(self.rec17, _first_by_role(self.rec17, "concrete"))
++        req["cut_axis"] = "vertical_y"
++        c = build_fracture_display_contract(self.rec17, self.buf17, [req])
++        v = validate_fracture_display_contract(c, self.rec17, self.buf17)
++        self.assertTrue(v["valid"])
++
++    def test_03_reject_fake_member_id_and_wrong_role_and_lod(self) -> None:
++        # Fake member ID
++        bad_id = _make_req(self.rec11, self.glass_m)
++        bad_id["member_id"] = "nw_01/fake/ghost_wall"
++        self._assert_contract_error(
++            lambda: build_fracture_display_contract(self.rec11, self.buf11, [bad_id]),
++            ("UNKNOWN_MEMBER_ID",),
++        )
++        # Wrong role (concrete masquerading as glass)
++        bad_role = _make_req(self.rec11, self.glass_m)
++        bad_role["role"] = "concrete"
++        self._assert_contract_error(
++            lambda: build_fracture_display_contract(self.rec11, self.buf11, [bad_role]),
++            ("ROLE_MISMATCH",),
++        )
++        # LOD tier confused as material role
++        tier_role = _make_req(self.rec11, self.glass_m)
++        tier_role["role"] = "macro"
++        self._assert_contract_error(
++            lambda: build_fracture_display_contract(self.rec11, self.buf11, [tier_role]),
++            ("INVALID_MATERIAL_ROLE",),
++        )
++        # Unknown material role
++        unk_role = _make_req(self.rec11, self.metal_m)
++        unk_role["role"] = "unobtainium"
++        self._assert_contract_error(
++            lambda: build_fracture_display_contract(self.rec11, self.buf11, [unk_role]),
++            ("INVALID_MATERIAL_ROLE",),
++        )
++        # Fake LOD tier
++        other_lod = "detail" if self.glass_m["lod_tier"] == "macro" else "macro"
++        bad_lod = _make_req(self.rec11, self.glass_m)
++        bad_lod["lod_tier"] = other_lod
++        self._assert_contract_error(
++            lambda: build_fracture_display_contract(self.rec11, self.buf11, [bad_lod]),
++            ("LOD_TIER_MISMATCH",),
++        )
++
++    def test_04_reject_nan_and_illegal_albedo_and_wrong_world_revision(self) -> None:
++        for bad_alb in (
++            [math.nan, 0.2, 0.2],
++            [math.inf, 0.2, 0.2],
++            [-0.1, 0.2, 0.2],
++            [1.5, 0.2, 0.2],
++            [0.9, 0.9, 0.9],
++        ):
++            r = _make_req(self.rec11, self.glass_m)
++            r["albedo_linear"] = bad_alb
++            self._assert_contract_error(
++                lambda r=r: build_fracture_display_contract(self.rec11, self.buf11, [r]),
++                ("INVALID_ALBEDO", "ALBEDO_BUFFER_MISMATCH"),
++            )
++        # Wrong world_id
++        bw = _make_req(self.rec11, self.glass_m)
++        bw["world_id"] = "other-city"
++        self._assert_contract_error(
++            lambda: build_fracture_display_contract(self.rec11, self.buf11, [bw]),
++            ("WORLD_MISMATCH",),
++        )
++        # Wrong scene_revision
++        br = _make_req(self.rec11, self.glass_m)
++        br["scene_revision"] = 99
++        self._assert_contract_error(
++            lambda: build_fracture_display_contract(self.rec11, self.buf11, [br]),
++            ("REVISION_MISMATCH",),
++        )
++        # Expected world/revision mismatch on loader
++        self._assert_contract_error(
++            lambda: load_verified_r3_record(self.r11_dir, repo_root=REPO_ROOT, expected_world_id="wrong"),
++            ("WORLD_MISMATCH",),
++        )
++        self._assert_contract_error(
++            lambda: load_verified_r3_record(self.r11_dir, repo_root=REPO_ROOT, expected_scene_revision=2),
++            ("REVISION_MISMATCH",),
++        )
++
++    def test_05_reject_forged_uv_normal_index_and_missing_geometry(self) -> None:
++        src = extract_member_surface_data(self.rec11, self.buf11, self.glass_m["member_id"])
++        # Forged UV
++        r_uv = _make_req(self.rec11, self.glass_m)
++        r_uv["aUv"] = copy.deepcopy(src["aUv"])
++        r_uv["aUv"][0][0] += 0.25
++        self._assert_contract_error(
++            lambda: build_fracture_display_contract(self.rec11, self.buf11, [r_uv]),
++            ("BUFFER_ATTRIBUTE_MISMATCH",),
++        )
++        # Forged normal
++        r_n = _make_req(self.rec11, self.glass_m)
++        r_n["normals"] = copy.deepcopy(src["normals"])
++        r_n["normals"][0] = [0.0, 1.0, 0.0] if abs(src["normals"][0][1]) < 0.5 else [1.0, 0.0, 0.0]
++        self._assert_contract_error(
++            lambda: build_fracture_display_contract(self.rec11, self.buf11, [r_n]),
++            ("BUFFER_ATTRIBUTE_MISMATCH",),
++        )
++        # Forged index (out of range / swapped)
++        r_idx = _make_req(self.rec11, self.glass_m)
++        r_idx["index"] = list(src["index"])
++        r_idx["index"][0] = 0xFFFFFFFF
++        self._assert_contract_error(
++            lambda: build_fracture_display_contract(self.rec11, self.buf11, [r_idx]),
++            ("INVALID_INDEX",),
++        )
++        # Missing / empty geometry
++        r_empty = _make_req(self.rec11, self.glass_m)
++        r_empty["positions"] = []
++        self._assert_contract_error(
++            lambda: build_fracture_display_contract(self.rec11, self.buf11, [r_empty]),
++            ("GEOMETRY_MISSING",),
++        )
++
++    def test_06_reject_duplicate_source_glass_cut_texture_stale_lod_writeback(self) -> None:
++        r0 = _make_req(self.rec11, self.glass_m, cut_id="same", shard_index=0)
++        # Duplicate identical source request without distinct shard/cut identity
++        self._assert_contract_error(
++            lambda: build_fracture_display_contract(self.rec11, self.buf11, [r0, copy.deepcopy(r0)]),
++            ("DUPLICATE_SOURCE_ENTRY",),
++        )
++        # Cut face mistakenly wearing exterior glass texture
++        r_tex = _make_req(self.rec11, self.glass_m)
++        r_tex["allows_exterior_glass_pattern"] = True
++        self._assert_contract_error(
++            lambda: build_fracture_display_contract(self.rec11, self.buf11, [r_tex]),
++            ("CUT_FACE_GLASS_TEXTURE_FORBIDDEN",),
++        )
++        r_tex2 = _make_req(self.rec11, self.concrete_m)
++        r_tex2["cut_texture_mode"] = "exterior_glass_curtain_sheet"
++        self._assert_contract_error(
++            lambda: build_fracture_display_contract(self.rec11, self.buf11, [r_tex2]),
++            ("CUT_FACE_GLASS_TEXTURE_FORBIDDEN",),
++        )
++        # Stale LOD graphic still visible when fractured
++        r_lod = _make_req(self.rec11, self.glass_m)
++        r_lod["lod_show_original_when_fractured"] = True
++        self._assert_contract_error(
++            lambda: build_fracture_display_contract(self.rec11, self.buf11, [r_lod]),
++            ("STALE_LOD_GRAPHIC_FORBIDDEN",),
++        )
++        # Authority writeback attempt
++        r_auth = _make_req(self.rec11, self.glass_m)
++        r_auth["may_write_authoritative"] = True
++        self._assert_contract_error(
++            lambda: build_fracture_display_contract(self.rec11, self.buf11, [r_auth]),
++            ("AUTHORITY_WRITEBACK_FORBIDDEN",),
++        )
++
++    def test_07_reject_resigned_disk_buffer_tamper_and_tampered_contract_output(self) -> None:
++        # Copy s11 and tamper with binary normal + re-sign SHA256 in record.json!
++        tamper_dir = self.base_dir / "s11_tamper_idx"
++        shutil.copytree(self.r11_dir, tamper_dir)
++        rec = json.loads((tamper_dir / "record.json").read_text(encoding="utf-8"))
++        idx_path = tamper_dir / rec["buffers"]["index"]["path"]
++        raw = bytearray(idx_path.read_bytes())
++        struct.pack_into("<I", raw, 0, 0xFFFFFFFF)
++        idx_path.write_bytes(raw)
++        rec["buffers"]["index"]["sha256"] = hashlib.sha256(raw).hexdigest()
++        (tamper_dir / "record.json").write_text(json.dumps(rec, indent=2) + "\n", encoding="utf-8")
++        self._assert_contract_error(
++            lambda: load_verified_r3_record(tamper_dir, repo_root=REPO_ROOT),
++            ("INDEX_OUT_OF_RANGE",),
++        )
++
++        # Tamper emitted contract output directly (duplicate output_surface_id & cut UV NaN).
++        req0 = _make_req(self.rec11, self.glass_m, cut_id="c", shard_index=0)
++        req1 = _make_req(self.rec11, self.glass_m, cut_id="c", shard_index=1)
++        valid_c = build_fracture_display_contract(self.rec11, self.buf11, [req0, req1])
++        dup_c = copy.deepcopy(valid_c)
++        dup_c["entries"][1]["output_surface_id"] = dup_c["entries"][0]["output_surface_id"]
++        self._assert_contract_error(
++            lambda: validate_fracture_display_contract(dup_c, self.rec11, self.buf11),
++            ("DUPLICATE_OUTPUT_IDENTITY",),
++        )
++        nan_c = copy.deepcopy(valid_c)
++        nan_c["entries"][0]["cut_faces"]["aUv"][0][0] = math.nan
++        self._assert_contract_error(
++            lambda: validate_fracture_display_contract(nan_c, self.rec11, self.buf11),
++            ("INVALID_UV",),
++        )
++
++    def test_08_default_acceptance_cli_helper(self) -> None:
++        res = run_vw452_acceptance(repo_root=REPO_ROOT, seed=11, building_id="nw_01")
++        self.assertEqual(res["status"], "OFFLINE_PREP_PASS")
++        self.assertEqual(res["wait_input"]["native_gpu_render"], "WAIT_INPUT")
++        self.assertEqual(res["wait_input"]["production_world_game_integration"], "WAIT_INPUT")
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/tools/vw_urban_components_452/__init__.py b/tools/vw_urban_components_452/__init__.py
+new file mode 100644
+index 0000000..d465f81
+--- /dev/null
++++ b/tools/vw_urban_components_452/__init__.py
+@@ -0,0 +1,33 @@
++"""VW-452: Urban real-component material & fictional fracture display data contract.
++
++Offline read-only research package built strictly on baseline `tools/vw_toolchain/` (R3).
++Never mutates authoritative geometry, collision, destruction, or `world_game.py`.
++"""
++
++from .contract import (
++    CUT_SURFACE_SPECS,
++    REQUIRED_CORE_ROLES,
++    ContractError,
++    apply_display_transform,
++    build_fracture_display_contract,
++    capture_r3_building,
++    extract_member_surface_data,
++    load_verified_r3_record,
++    reset_display_transform,
++    run_vw452_acceptance,
++    validate_fracture_display_contract,
++)
++
++__all__ = [
++    "CUT_SURFACE_SPECS",
++    "REQUIRED_CORE_ROLES",
++    "ContractError",
++    "apply_display_transform",
++    "build_fracture_display_contract",
++    "capture_r3_building",
++    "extract_member_surface_data",
++    "load_verified_r3_record",
++    "reset_display_transform",
++    "run_vw452_acceptance",
++    "validate_fracture_display_contract",
++]
+diff --git a/tools/vw_urban_components_452/__main__.py b/tools/vw_urban_components_452/__main__.py
+new file mode 100644
+index 0000000..9f7bd35
+--- /dev/null
++++ b/tools/vw_urban_components_452/__main__.py
+@@ -0,0 +1,22 @@
++"""CLI entrypoint for VW-452 offline render-material fracture display contract."""
++
++from __future__ import annotations
++
++import argparse
++import json
++
++from .contract import run_vw452_acceptance
++
++
++def main() -> int:
++    ap = argparse.ArgumentParser(description="VW-452 offline material/fracture display contract")
++    ap.add_argument("--seed", type=int, default=11)
++    ap.add_argument("--building-id", default="nw_01")
++    args = ap.parse_args()
++    result = run_vw452_acceptance(seed=args.seed, building_id=args.building_id)
++    print(json.dumps(result, indent=2, ensure_ascii=False))
++    return 0
++
++
++if __name__ == "__main__":
++    raise SystemExit(main())
+diff --git a/tools/vw_urban_components_452/contract.py b/tools/vw_urban_components_452/contract.py
+new file mode 100644
+index 0000000..a24678c
+--- /dev/null
++++ b/tools/vw_urban_components_452/contract.py
+@@ -0,0 +1,1352 @@
++"""Strict render-material and fictional cut-surface display contract for VW-452.
++
++Design principles (addressing the Dec 25 20:04 independent review):
++1. Reuses baseline R3 `tools.vw_toolchain.ir_validator.validate_record_dir` with full
++   independent generator binding (`planDistrict` + `generateBuilding`) and ALL 7 binary
++   buffers (`position`, `normal`, `aCol`, `aUv`, `aSem`, `index`, `triangle_member`).
++2. Preserves the validated exterior-to-interior mapping table (e.g., `glass` ->
++   `cut_glass_edge`, `concrete` -> `cut_concrete`, `metal` -> `cut_metal`) using a
++   distinct fictional game interior semantic namespace (100+) so cut faces can NEVER
++   masquerade as exterior glass textures or mutate authoritative exterior roles.
++3. Extracts and cryptographically binds per-member raw slices across all 7 buffers,
++   validating finite float32 attributes, albedo range, unit normals, world-meter UVs,
++   valid uint32 indices, `triangle_member` ownership, `lod_tier`, `role`, `world_id`,
++   `scene_revision`, and `building_id`.
++4. Guarantees globally unique output surface identities across multi-shard splits of
++   the same source member and rejects un-keyed duplicate source requests.
++5. Strictly read-only `DISPLAY_ONLY` contract (`may_write_authoritative=False`).
++   Native GPU, browser WebGL2 pixels, production integration, and live physics remain
++   explicitly marked `WAIT_INPUT`.
++"""
++
++from __future__ import annotations
++
++import hashlib
++import json
++import math
++import struct
++import subprocess
++import tempfile
++from pathlib import Path
++from time import perf_counter_ns, process_time_ns
++from typing import Any
++
++from tools.vw_toolchain.adapters.base import canonical_json_bytes, detect_node_binary, sha256_bytes
++from tools.vw_toolchain.ir_validator import (
++    CITY_ROLE_SEM,
++    LoadedBuffers,
++    ValidationError,
++    validate_record_dir,
++)
++
++CONTRACT_SCHEMA = "vw-452-render-material-fracture-contract-v2"
++CONTRACT_VERSION = 2
++REPO_ROOT_DEFAULT = Path(__file__).resolve().parents[2]
++REQUIRED_CORE_ROLES: tuple[str, ...] = ("glass", "concrete", "metal")
++REQUIRED_BUFFER_NAMES: tuple[str, ...] = (
++    "position",
++    "normal",
++    "aCol",
++    "aUv",
++    "aSem",
++    "index",
++    "triangle_member",
++)
++
++# Fictional game interior cut-surface contract table (display-only; never physical mechanics).
++# Preserves exact core mappings: glass -> cut_glass_edge, concrete -> cut_concrete, metal -> cut_metal.
++CUT_SURFACE_SPECS: dict[str, dict[str, Any]] = {
++    "glass": {
++        "cut_role": "cut_glass_edge",
++        "cut_sem_id": 103,
++        "cut_texture_mode": "fictional_frosted_edge_bevel",
++        "allows_exterior_glass_pattern": False,
++        "cut_roughness": 0.18,
++        "cut_albedo_linear": (0.72, 0.88, 0.92),
++    },
++    "storefront": {
++        "cut_role": "cut_glass_edge",
++        "cut_sem_id": 103,
++        "cut_texture_mode": "fictional_frosted_edge_bevel",
++        "allows_exterior_glass_pattern": False,
++        "cut_roughness": 0.20,
++        "cut_albedo_linear": (0.70, 0.86, 0.90),
++    },
++    "concrete": {
++        "cut_role": "cut_concrete",
++        "cut_sem_id": 100,
++        "cut_texture_mode": "fictional_matte_aggregate_core",
++        "allows_exterior_glass_pattern": False,
++        "cut_roughness": 0.92,
++        "cut_albedo_linear": (0.55, 0.54, 0.52),
++    },
++    "precast": {
++        "cut_role": "cut_concrete",
++        "cut_sem_id": 100,
++        "cut_texture_mode": "fictional_matte_aggregate_core",
++        "allows_exterior_glass_pattern": False,
++        "cut_roughness": 0.90,
++        "cut_albedo_linear": (0.57, 0.56, 0.53),
++    },
++    "parapet": {
++        "cut_role": "cut_concrete",
++        "cut_sem_id": 100,
++        "cut_texture_mode": "fictional_matte_aggregate_core",
++        "allows_exterior_glass_pattern": False,
++        "cut_roughness": 0.91,
++        "cut_albedo_linear": (0.53, 0.52, 0.50),
++    },
++    "metal": {
++        "cut_role": "cut_metal",
++        "cut_sem_id": 102,
++        "cut_texture_mode": "fictional_brushed_section_band",
++        "allows_exterior_glass_pattern": False,
++        "cut_roughness": 0.34,
++        "cut_albedo_linear": (0.68, 0.70, 0.73),
++    },
++    "mullion": {
++        "cut_role": "cut_metal",
++        "cut_sem_id": 102,
++        "cut_texture_mode": "fictional_brushed_section_band",
++        "allows_exterior_glass_pattern": False,
++        "cut_roughness": 0.32,
++        "cut_albedo_linear": (0.66, 0.68, 0.71),
++    },
++    "railing": {
++        "cut_role": "cut_metal",
++        "cut_sem_id": 102,
++        "cut_texture_mode": "fictional_brushed_section_band",
++        "allows_exterior_glass_pattern": False,
++        "cut_roughness": 0.36,
++        "cut_albedo_linear": (0.65, 0.67, 0.70),
++    },
++    "hvac": {
++        "cut_role": "cut_metal",
++        "cut_sem_id": 102,
++        "cut_texture_mode": "fictional_brushed_section_band",
++        "allows_exterior_glass_pattern": False,
++        "cut_roughness": 0.38,
++        "cut_albedo_linear": (0.62, 0.64, 0.67),
++    },
++    "frame": {
++        "cut_role": "cut_metal",
++        "cut_sem_id": 102,
++        "cut_texture_mode": "fictional_brushed_section_band",
++        "allows_exterior_glass_pattern": False,
++        "cut_roughness": 0.34,
++        "cut_albedo_linear": (0.64, 0.66, 0.69),
++    },
++    "cladding": {
++        "cut_role": "cut_cladding_core",
++        "cut_sem_id": 101,
++        "cut_texture_mode": "fictional_panel_backing_core",
++        "allows_exterior_glass_pattern": False,
++        "cut_roughness": 0.84,
++        "cut_albedo_linear": (0.50, 0.49, 0.48),
++    },
++    "tile": {
++        "cut_role": "cut_cladding_core",
++        "cut_sem_id": 101,
++        "cut_texture_mode": "fictional_ceramic_bisque_core",
++        "allows_exterior_glass_pattern": False,
++        "cut_roughness": 0.86,
++        "cut_albedo_linear": (0.58, 0.56, 0.52),
++    },
++    "stone": {
++        "cut_role": "cut_stone_core",
++        "cut_sem_id": 101,
++        "cut_texture_mode": "fictional_granular_stone_core",
++        "allows_exterior_glass_pattern": False,
++        "cut_roughness": 0.88,
++        "cut_albedo_linear": (0.54, 0.53, 0.50),
++    },
++    "spandrel": {
++        "cut_role": "cut_spandrel_core",
++        "cut_sem_id": 104,
++        "cut_texture_mode": "fictional_insulated_panel_core",
++        "allows_exterior_glass_pattern": False,
++        "cut_roughness": 0.80,
++        "cut_albedo_linear": (0.35, 0.37, 0.40),
++    },
++    "asphalt": {
++        "cut_role": "cut_asphalt_core",
++        "cut_sem_id": 105,
++        "cut_texture_mode": "fictional_dark_aggregate_core",
++        "allows_exterior_glass_pattern": False,
++        "cut_roughness": 0.95,
++        "cut_albedo_linear": (0.18, 0.18, 0.19),
++    },
++    "sidewalk": {
++        "cut_role": "cut_concrete",
++        "cut_sem_id": 100,
++        "cut_texture_mode": "fictional_matte_aggregate_core",
++        "allows_exterior_glass_pattern": False,
++        "cut_roughness": 0.92,
++        "cut_albedo_linear": (0.52, 0.51, 0.49),
++    },
++    "curb": {
++        "cut_role": "cut_concrete",
++        "cut_sem_id": 100,
++        "cut_texture_mode": "fictional_matte_aggregate_core",
++        "allows_exterior_glass_pattern": False,
++        "cut_roughness": 0.92,
++        "cut_albedo_linear": (0.52, 0.51, 0.49),
++    },
++    "tactile": {
++        "cut_role": "cut_tactile_core",
++        "cut_sem_id": 107,
++        "cut_texture_mode": "fictional_polymer_tile_core",
++        "allows_exterior_glass_pattern": False,
++        "cut_roughness": 0.78,
++        "cut_albedo_linear": (0.60, 0.50, 0.22),
++    },
++    "paint": {
++        "cut_role": "cut_paint_substrate",
++        "cut_sem_id": 108,
++        "cut_texture_mode": "fictional_matte_substrate",
++        "allows_exterior_glass_pattern": False,
++        "cut_roughness": 0.85,
++        "cut_albedo_linear": (0.55, 0.55, 0.55),
++    },
++    "awning": {
++        "cut_role": "cut_awning_edge",
++        "cut_sem_id": 109,
++        "cut_texture_mode": "fictional_composite_seam",
++        "allows_exterior_glass_pattern": False,
++        "cut_roughness": 0.82,
++        "cut_albedo_linear": (0.42, 0.40, 0.39),
++    },
++    "sign": {
++        "cut_role": "cut_sign_housing",
++        "cut_sem_id": 110,
++        "cut_texture_mode": "fictional_matte_housing_core",
++        "allows_exterior_glass_pattern": False,
++        "cut_roughness": 0.65,
++        "cut_albedo_linear": (0.30, 0.32, 0.35),
++    },
++    "vending_face": {
++        "cut_role": "cut_sign_housing",
++        "cut_sem_id": 110,
++        "cut_texture_mode": "fictional_matte_housing_core",
++        "allows_exterior_glass_pattern": False,
++        "cut_roughness": 0.65,
++        "cut_albedo_linear": (0.30, 0.32, 0.35),
++    },
++    "beacon": {
++        "cut_role": "cut_lamp_housing",
++        "cut_sem_id": 111,
++        "cut_texture_mode": "fictional_matte_housing_core",
++        "allows_exterior_glass_pattern": False,
++        "cut_roughness": 0.58,
++        "cut_albedo_linear": (0.36, 0.36, 0.38),
++    },
++    "lamp": {
++        "cut_role": "cut_lamp_housing",
++        "cut_sem_id": 111,
++        "cut_texture_mode": "fictional_matte_housing_core",
++        "allows_exterior_glass_pattern": False,
++        "cut_roughness": 0.58,
++        "cut_albedo_linear": (0.36, 0.36, 0.38),
++    },
++    "roof": {
++        "cut_role": "cut_roof_deck",
++        "cut_sem_id": 112,
++        "cut_texture_mode": "fictional_membrane_deck_core",
++        "allows_exterior_glass_pattern": False,
++        "cut_roughness": 0.90,
++        "cut_albedo_linear": (0.44, 0.45, 0.46),
++    },
++    "wood": {
++        "cut_role": "cut_wood_grain",
++        "cut_sem_id": 113,
++        "cut_texture_mode": "fictional_end_grain_core",
++        "allows_exterior_glass_pattern": False,
++        "cut_roughness": 0.80,
++        "cut_albedo_linear": (0.50, 0.36, 0.24),
++    },
++    "bark": {
++        "cut_role": "cut_wood_grain",
++        "cut_sem_id": 114,
++        "cut_texture_mode": "fictional_end_grain_core",
++        "allows_exterior_glass_pattern": False,
++        "cut_roughness": 0.88,
++        "cut_albedo_linear": (0.44, 0.32, 0.21),
++    },
++    "vehicle": {
++        "cut_role": "cut_metal",
++        "cut_sem_id": 102,
++        "cut_texture_mode": "fictional_brushed_section_band",
++        "allows_exterior_glass_pattern": False,
++        "cut_roughness": 0.40,
++        "cut_albedo_linear": (0.60, 0.62, 0.65),
++    },
++}
++
++_EXTERIOR_GLASS_TEXTURE_TOKENS = (
++    "exterior_glass",
++    "window_curtain",
++    "curtain_glass",
++    "facade_glass_uv",
++    "glass_reflection_sheet",
++)
++
++
++class ContractError(ValueError):
++    """Structured fail-closed error for VW-452 contract checks."""
++
++    def __init__(self, code: str, message: str, *, member_id: str | None = None):
++        self.code = code
++        self.member_id = member_id
++        suffix = f" [member={member_id}]" if member_id else ""
++        super().__init__(f"{code}: {message}{suffix}")
++
++
++def _req(cond: bool, code: str, message: str, *, member_id: str | None = None) -> None:
++    if not cond:
++        raise ContractError(code, message, member_id=member_id)
++
++
++def _is_strict_int(v: Any) -> bool:
++    return type(v) is int
++
++
++def _is_strict_num(v: Any) -> bool:
++    return type(v) in (int, float) and math.isfinite(v)
++
++
++def _is_nonempty_str(v: Any) -> bool:
++    return type(v) is str and len(v) > 0 and v == v.strip()
++
++
++def _dot(a: tuple[float, float, float], b: tuple[float, float, float]) -> float:
++    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
++
++
++def _cross(a: tuple[float, float, float], b: tuple[float, float, float]) -> tuple[float, float, float]:
++    return (
++        a[1] * b[2] - a[2] * b[1],
++        a[2] * b[0] - a[0] * b[2],
++        a[0] * b[1] - a[1] * b[0],
++    )
++
++
++def _norm3(v: tuple[float, float, float]) -> float:
++    return math.hypot(v[0], v[1], v[2])
++
++
++def _normalize3(v: tuple[float, float, float], code: str = "INVALID_NORMAL") -> tuple[float, float, float]:
++    length = _norm3(v)
++    _req(math.isfinite(length) and length > 1e-9, code, f"Zero or non-finite normal vector: {v!r}")
++    return (v[0] / length, v[1] / length, v[2] / length)
++
++
++def lookup_cut_surface_spec(role: str) -> dict[str, Any]:
++    """Return a copy of the validated fictional cut-surface spec for a real CITY_ROLE_SEM role."""
++    _req(_is_nonempty_str(role), "INVALID_MATERIAL_ROLE", f"Material role must be non-empty string, got {role!r}")
++    _req(role not in ("macro", "detail"), "INVALID_MATERIAL_ROLE", f"LOD tier {role!r} cannot be used as material role")
++    _req(role in CITY_ROLE_SEM and role in CUT_SURFACE_SPECS, "INVALID_MATERIAL_ROLE", f"Unknown material role: {role!r}")
++    spec = CUT_SURFACE_SPECS[role]
++    return {
++        "exterior_role": role,
++        "exterior_sem_id": CITY_ROLE_SEM[role],
++        "cut_role": spec["cut_role"],
++        "cut_sem_id": spec["cut_sem_id"],
++        "cut_texture_mode": spec["cut_texture_mode"],
++        "allows_exterior_glass_pattern": bool(spec["allows_exterior_glass_pattern"]),
++        "cut_roughness": float(spec["cut_roughness"]),
++        "cut_albedo_linear": [float(x) for x in spec["cut_albedo_linear"]],
++    }
++
++
++def capture_r3_building(
++    *,
++    repo_root: Path | str = REPO_ROOT_DEFAULT,
++    out_dir: Path | str,
++    seed: int = 11,
++    count: int = 1,
++    building_id: str = "nw_01",
++    world_id: str = "tw-city-tokyo",
++    scene_revision: int = 1,
++    node_bin: str | None = None,
++) -> dict[str, Any]:
++    """Execute the baseline R3 capture script (`capture_building.mjs`) into `out_dir`."""
++    repo = Path(repo_root).resolve()
++    target = Path(out_dir).resolve()
++    target.mkdir(parents=True, exist_ok=True)
++    if node_bin is None:
++        node_bin, _ = detect_node_binary()
++    script = repo / "tools" / "vw_toolchain" / "capture_building.mjs"
++    _req(script.is_file(), "MISSING_R3_CAPTURE_SCRIPT", f"Missing {script}")
++    cmd = [
++        node_bin,
++        str(script),
++        "--repo-root", str(repo),
++        "--out-dir", str(target),
++        "--seed", str(seed),
++        "--count", str(count),
++        "--building-id", str(building_id),
++        "--scene-revision", str(scene_revision),
++        "--world-id", str(world_id),
++    ]
++    proc = subprocess.run(cmd, cwd=repo, capture_output=True, text=True, timeout=60.0)
++    _req(proc.returncode == 0, "R3_CAPTURE_FAILED", proc.stderr.strip() or f"exit {proc.returncode}")
++    return json.loads(proc.stdout)
++
++
++def load_verified_r3_record(
++    record_dir: Path | str,
++    *,
++    repo_root: Path | str = REPO_ROOT_DEFAULT,
++    expected_world_id: str | None = None,
++    expected_scene_revision: int | None = None,
++    expected_building_id: str | None = None,
++    expected_seed: int | None = None,
++    node_bin: str | None = None,
++    verify_generator: bool = True,
++) -> tuple[dict[str, Any], LoadedBuffers, dict[str, Any]]:
++    """Run full R3 verification (source files, generator binding, all 7 binary buffers)."""
++    try:
++        record, buffers, summary = validate_record_dir(
++            record_dir,
++            repo_root=repo_root,
++            node_bin=node_bin,
++            verify_generator=verify_generator,
++        )
++    except ValidationError as exc:
++        raise ContractError(exc.code, str(exc), member_id=exc.member_id) from exc
++
++    _req(set(buffers.digests.keys()) == set(REQUIRED_BUFFER_NAMES), "MISSING_BINARY_BUFFER",
++         f"Expected all 7 buffers {REQUIRED_BUFFER_NAMES}, got {sorted(buffers.digests.keys())}")
++    if expected_world_id is not None:
++        _req(record["world_id"] == expected_world_id, "WORLD_MISMATCH",
++             f"record world_id {record['world_id']!r} != expected {expected_world_id!r}")
++    if expected_scene_revision is not None:
++        _req(_is_strict_int(expected_scene_revision) and record["scene_revision"] == expected_scene_revision,
++             "REVISION_MISMATCH",
++             f"record scene_revision {record['scene_revision']!r} != expected {expected_scene_revision!r}")
++    if expected_building_id is not None:
++        _req(record["building_id"] == expected_building_id, "BUILDING_MISMATCH",
++             f"record building_id {record['building_id']!r} != expected {expected_building_id!r}")
++    if expected_seed is not None:
++        _req(_is_strict_int(expected_seed) and record["seed"] == expected_seed, "SEED_MISMATCH",
++             f"record seed {record['seed']!r} != expected {expected_seed!r}")
++    return record, buffers, summary
++
++
++def _pack_f32(vals: list[float]) -> bytes:
++    return struct.pack(f"<{len(vals)}f", *vals) if vals else b""
++
++
++def _pack_u32(vals: list[int]) -> bytes:
++    return struct.pack(f"<{len(vals)}I", *vals) if vals else b""
++
++
++def _verify_buffers_intact(buffers: LoadedBuffers) -> None:
++    """Ensure the 7 authoritative read-only LoadedBuffers were never mutated."""
++    _req(set(buffers.digests.keys()) == set(REQUIRED_BUFFER_NAMES), "MISSING_BINARY_BUFFER",
++         "LoadedBuffers missing required buffer digest entry")
++    for name in REQUIRED_BUFFER_NAMES:
++        arr = getattr(buffers, name)
++        raw = arr.tobytes()
++        _req(len(raw) == buffers.byte_sizes[name], "AUTHORITATIVE_BUFFER_MUTATED",
++             f"Buffer {name} byte size mutated ({len(raw)} != {buffers.byte_sizes[name]})")
++        _req(sha256_bytes(raw) == buffers.digests[name], "AUTHORITATIVE_BUFFER_MUTATED",
++             f"Buffer {name} SHA256 mutated after verification")
++
++
++def extract_member_surface_data(
++    record: dict[str, Any],
++    buffers: LoadedBuffers,
++    member_id: str,
++) -> dict[str, Any]:
++    """Extract and cryptographically bind one member's real data across ALL 7 binary buffers."""
++    _req(_is_nonempty_str(member_id), "INVALID_MEMBER_ID", f"Invalid member_id: {member_id!r}")
++    member_lookup = {m["member_id"]: m for m in record.get("members", [])}
++    _req(member_id in member_lookup, "UNKNOWN_MEMBER_ID",
++         f"Member {member_id!r} does not exist in verified R3 building {record.get('building_id')!r}",
++         member_id=member_id)
++    m = member_lookup[member_id]
++    m_idx = m["member_index"]
++    gs, ge = m["global_index_range"]
++    ts, te = m["triangle_range"]
++    vertex_count = len(buffers.position) // 3
++    tri_count = len(buffers.index) // 3
++
++    _req(0 <= gs < ge <= len(buffers.index) and (ge - gs) % 3 == 0,
++         "INVALID_INDEX_RANGE", f"Invalid global_index_range [{gs}, {ge})", member_id=member_id)
++    _req(0 <= ts < te <= tri_count and ts == gs // 3 and te == ge // 3,
++         "INVALID_TRIANGLE_RANGE", f"Invalid triangle_range [{ts}, {te})", member_id=member_id)
++
++    tri_member_slice: list[int] = []
++    local_indices: list[int] = []
++    global_to_local: dict[int, int] = {}
++    ordered_global_verts: list[int] = []
++
++    for tri in range(ts, te):
++        owner = int(buffers.triangle_member[tri])
++        _req(owner == m_idx, "TRIANGLE_MEMBER_MISMATCH",
++             f"triangle_member[{tri}]={owner} != member_index={m_idx}", member_id=member_id)
++        tri_member_slice.append(owner)
++        for k in range(3):
++            gv = int(buffers.index[tri * 3 + k])
++            _req(0 <= gv < vertex_count, "INDEX_OUT_OF_RANGE",
++                 f"index[{tri * 3 + k}]={gv} out of range [0, {vertex_count})", member_id=member_id)
++            if gv not in global_to_local:
++                global_to_local[gv] = len(ordered_global_verts)
++                ordered_global_verts.append(gv)
++            local_indices.append(global_to_local[gv])
++
++    positions: list[list[float]] = []
++    normals: list[list[float]] = []
++    acols: list[list[float]] = []
++    auvs: list[list[float]] = []
++    asems: list[list[float]] = []
++
++    flat_pos: list[float] = []
++    flat_nor: list[float] = []
++    flat_col: list[float] = []
++    flat_uv: list[float] = []
++    flat_sem: list[float] = []
++
++    lo = [math.inf, math.inf, math.inf]
++    hi = [-math.inf, -math.inf, -math.inf]
++    expected_sem = CITY_ROLE_SEM[m["role"]]
++
++    for gv in ordered_global_verts:
++        px, py, pz = float(buffers.position[gv * 3]), float(buffers.position[gv * 3 + 1]), float(buffers.position[gv * 3 + 2])
++        nx, ny, nz = float(buffers.normal[gv * 3]), float(buffers.normal[gv * 3 + 1]), float(buffers.normal[gv * 3 + 2])
++        cr, cg, cb = float(buffers.aCol[gv * 3]), float(buffers.aCol[gv * 3 + 1]), float(buffers.aCol[gv * 3 + 2])
++        u, v = float(buffers.aUv[gv * 2]), float(buffers.aUv[gv * 2 + 1])
++        sx, sy, sz, sw = (
++            float(buffers.aSem[gv * 4]),
++            float(buffers.aSem[gv * 4 + 1]),
++            float(buffers.aSem[gv * 4 + 2]),
++            float(buffers.aSem[gv * 4 + 3]),
++        )
++        for val, lbl in (
++            (px, "position.x"), (py, "position.y"), (pz, "position.z"),
++            (nx, "normal.x"), (ny, "normal.y"), (nz, "normal.z"),
++            (cr, "aCol.r"), (cg, "aCol.g"), (cb, "aCol.b"),
++            (u, "aUv.u"), (v, "aUv.v"),
++            (sx, "aSem.x"), (sy, "aSem.y"), (sz, "aSem.z"), (sw, "aSem.w"),
++        ):
++            _req(math.isfinite(val), "NONFINITE_BUFFER_VALUE", f"Non-finite {lbl} at global vertex {gv}", member_id=member_id)
++
++        nlen = math.hypot(nx, ny, nz)
++        _req(abs(nlen - 1.0) <= 1e-3, "INVALID_NORMAL",
++             f"Non-unit normal at vertex {gv}: |n|={nlen}", member_id=member_id)
++        for ch_val in (cr, cg, cb):
++            _req(0.0 <= ch_val <= 1.0, "INVALID_ALBEDO",
++                 f"Out-of-range aCol value {ch_val} at vertex {gv}", member_id=member_id)
++        _req(abs(sx - expected_sem) <= 1e-6, "ASEM_ROLE_MISMATCH",
++             f"aSem.x={sx} != expected sem {expected_sem} for role={m['role']}", member_id=member_id)
++
++        for ax, val in enumerate((px, py, pz)):
++            if val < lo[ax]:
++                lo[ax] = val
++            if val > hi[ax]:
++                hi[ax] = val
++
++        positions.append([px, py, pz])
++        normals.append([nx, ny, nz])
++        acols.append([cr, cg, cb])
++        auvs.append([u, v])
++        asems.append([sx, sy, sz, sw])
++        flat_pos.extend((px, py, pz))
++        flat_nor.extend((nx, ny, nz))
++        flat_col.extend((cr, cg, cb))
++        flat_uv.extend((u, v))
++        flat_sem.extend((sx, sy, sz, sw))
++
++    # Hash ALL 7 per-member buffer slices cleanly.
++    slice_digests = {
++        "position": sha256_bytes(_pack_f32(flat_pos)),
++        "normal": sha256_bytes(_pack_f32(flat_nor)),
++        "aCol": sha256_bytes(_pack_f32(flat_col)),
++        "aUv": sha256_bytes(_pack_f32(flat_uv)),
++        "aSem": sha256_bytes(_pack_f32(flat_sem)),
++        "index": sha256_bytes(_pack_u32(local_indices)),
++        "triangle_member": sha256_bytes(_pack_u32(tri_member_slice)),
++    }
++    combined = hashlib.sha256()
++    for name in REQUIRED_BUFFER_NAMES:
++        combined.update(f"{name}:{slice_digests[name]}\n".encode("ascii"))
++
++    # Verify non-degenerate triangles and outward winding consistency.
++    area_m2 = 0.0
++    for t_i in range(0, len(local_indices), 3):
++        a, b, c = local_indices[t_i], local_indices[t_i + 1], local_indices[t_i + 2]
++        pa, pb, pc = positions[a], positions[b], positions[c]
++        e1 = (pb[0] - pa[0], pb[1] - pa[1], pb[2] - pa[2])
++        e2 = (pc[0] - pa[0], pc[1] - pa[1], pc[2] - pa[2])
++        cn = _cross(e1, e2)
++        cn_len = _norm3(cn)
++        _req(cn_len > 1e-10, "DEGENERATE_TRIANGLE", f"Degenerate triangle {t_i // 3}", member_id=member_id)
++        fn = (cn[0] / cn_len, cn[1] / cn_len, cn[2] / cn_len)
++        for lv in (a, b, c):
++            nv = tuple(normals[lv])
++            _req(_dot(fn, nv) >= 0.999, "NORMAL_WINDING_MISMATCH",
++                 f"Normal {nv} disagrees with face normal {fn}", member_id=member_id)
++        area_m2 += 0.5 * cn_len
++
++    return {
++        "world_id": record["world_id"],
++        "scene_revision": record["scene_revision"],
++        "seed": record["seed"],
++        "building_id": record["building_id"],
++        "source_bundle_sha256": record["source_bundle_sha256"],
++        "member_id": member_id,
++        "member_index": m_idx,
++        "role": m["role"],
++        "sem_id": m["sem_id"],
++        "lod_tier": m["lod_tier"],
++        "color_hex": m["color_hex"],
++        "albedo_linear": [float(x) for x in m["albedo_linear"]],
++        "global_vertex_indices": ordered_global_verts,
++        "global_index_range": [gs, ge],
++        "triangle_range": [ts, te],
++        "vertex_count": len(ordered_global_verts),
++        "triangle_count": len(local_indices) // 3,
++        "surface_area_m2": area_m2,
++        "aabb_lo": lo,
++        "aabb_hi": hi,
++        "positions": positions,
++        "normals": normals,
++        "aCol": acols,
++        "aUv": auvs,
++        "aSem": asems,
++        "index": local_indices,
++        "triangle_member": tri_member_slice,
++        "buffer_slice_sha256": slice_digests,
++        "member_buffer_sha256": combined.hexdigest(),
++        "source_geometry": json.loads(json.dumps(m["source_geometry"])),
++    }
++
++
++def apply_display_transform(
++    surface: dict[str, Any],
++    *,
++    translation: tuple[float, float, float] = (0.0, 0.0, 0.0),
++    yaw_rad: float = 0.0,
++) -> dict[str, Any]:
++    """Pure read-only rigid display transform preserving UV, aCol, aSem, index, and member_id."""
++    _req(len(translation) == 3 and all(_is_strict_num(x) for x in translation),
++         "INVALID_TRANSFORM", f"Invalid translation: {translation!r}")
++    _req(_is_strict_num(yaw_rad), "INVALID_TRANSFORM", f"Invalid yaw_rad: {yaw_rad!r}")
++    tx, ty, tz = float(translation[0]), float(translation[1]), float(translation[2])
++    co, si = math.cos(float(yaw_rad)), math.sin(float(yaw_rad))
++    new_pos = []
++    new_nor = []
++    for px, py, pz in surface["positions"]:
++        new_pos.append([co * px + si * pz + tx, py + ty, -si * px + co * pz + tz])
++    for nx, ny, nz in surface["normals"]:
++        rn = _normalize3((co * nx + si * nz, ny, -si * nx + co * nz))
++        new_nor.append([rn[0], rn[1], rn[2]])
++    return {
++        "member_id": surface["member_id"],
++        "member_buffer_sha256": surface["member_buffer_sha256"],
++        "role": surface["role"],
++        "lod_tier": surface["lod_tier"],
++        "translation": [tx, ty, tz],
++        "yaw_rad": float(yaw_rad),
++        "positions": new_pos,
++        "normals": new_nor,
++        "aCol": [list(c) for c in surface["aCol"]],
++        "aUv": [list(u) for u in surface["aUv"]],
++        "aSem": [list(s) for s in surface["aSem"]],
++        "index": list(surface["index"]),
++        "triangle_member": list(surface["triangle_member"]),
++        "authority": "DISPLAY_ONLY",
++        "may_write_authoritative": False,
++    }
++
++
++def reset_display_transform(transformed: dict[str, Any], original: dict[str, Any]) -> dict[str, Any]:
++    """Invert rigid display transform and verify exact round-trip against original surface."""
++    _req(transformed.get("member_id") == original["member_id"], "MEMBER_MISMATCH",
++         "Transform reset member_id mismatch")
++    _req(transformed.get("member_buffer_sha256") == original["member_buffer_sha256"], "SOURCE_HASH_MISMATCH",
++         "Transform reset buffer provenance mismatch")
++    tx, ty, tz = transformed["translation"]
++    yaw = transformed["yaw_rad"]
++    co, si = math.cos(-yaw), math.sin(-yaw)
++
++    max_pos_err = 0.0
++    max_nor_err = 0.0
++    restored_pos = []
++    restored_nor = []
++    for (px, py, pz), op in zip(transformed["positions"], original["positions"]):
++        dx, dy, dz = px - tx, py - ty, pz - tz
++        rp = [co * dx + si * dz, dy, -si * dx + co * dz]
++        err = math.dist(rp, op)
++        if err > max_pos_err:
++            max_pos_err = err
++        restored_pos.append(rp)
++    for (nx, ny, nz), on in zip(transformed["normals"], original["normals"]):
++        rn = _normalize3((co * nx + si * nz, ny, -si * nx + co * nz))
++        err = math.dist(rn, on)
++        if err > max_nor_err:
++            max_nor_err = err
++        restored_nor.append(list(rn))
++
++    _req(max_pos_err <= 1e-9, "TRANSFORM_RESET_ERROR", f"Position round-trip error {max_pos_err}")
++    _req(max_nor_err <= 1e-9, "TRANSFORM_RESET_ERROR", f"Normal round-trip error {max_nor_err}")
++    _req(transformed["aCol"] == original["aCol"], "TRANSFORM_ATTR_DRIFT", "aCol drifted across transform")
++    _req(transformed["aUv"] == original["aUv"], "TRANSFORM_ATTR_DRIFT", "aUv drifted across transform")
++    _req(transformed["aSem"] == original["aSem"], "TRANSFORM_ATTR_DRIFT", "aSem drifted across transform")
++    _req(transformed["index"] == original["index"], "TRANSFORM_ATTR_DRIFT", "index drifted across transform")
++    _req(transformed["triangle_member"] == original["triangle_member"], "TRANSFORM_ATTR_DRIFT", "triangle_member drifted")
++    return {
++        "ok": True,
++        "member_id": original["member_id"],
++        "max_pos_err_m": max_pos_err,
++        "max_normal_err": max_nor_err,
++        "positions_restored_count": len(restored_pos),
++    }
++
++
++def _prism_world_corners(sg: dict[str, Any]) -> tuple[list[tuple[float, float, float]], list[tuple[float, float, float]], tuple[float, float, float]]:
++    """Compute bottom/top ring world vertices and axis-z unit direction of an extruded prism."""
++    origin = sg["origin"]
++    yaw = float(sg["yaw"])
++    poly = sg["poly"]
++    z0, z1 = float(sg["z"][0]), float(sg["z"][1])
++    co, si = math.cos(yaw), math.sin(yaw)
++    ox, oz = float(origin[0]), float(origin[1])
++
++    def to_w(ax: float, ay: float, az: float) -> tuple[float, float, float]:
++        return (ox + co * ax + si * az, ay, oz - si * ax + co * az)
++
++    ring_a = [to_w(float(x), float(y), z0) for x, y in poly]
++    ring_b = [to_w(float(x), float(y), z1) for x, y in poly]
++    axis_z = _normalize3((si, 0.0, co), "INVALID_PRISM_AXIS")
++    return ring_a, ring_b, axis_z
++
++
++def _build_fictional_cut_face(
++    source_surface: dict[str, Any],
++    *,
++    cut_spec: dict[str, Any],
++    cut_axis: str,
++    cut_t: float,
++    shard_index: int,
++    normal_sign: int,
++    output_surface_id: str,
++) -> dict[str, Any]:
++    """Generate a real planar cross-section display face inside the member's 3D prism."""
++    _req(cut_axis in ("extrude_z", "vertical_y"), "INVALID_CUT_AXIS",
++         f"Unsupported cut_axis {cut_axis!r} (expected 'extrude_z' or 'vertical_y')",
++         member_id=source_surface["member_id"])
++    _req(_is_strict_num(cut_t) and 0.1 <= float(cut_t) <= 0.9, "INVALID_CUT_T",
++         f"cut_t must be finite in [0.1, 0.9], got {cut_t!r}", member_id=source_surface["member_id"])
++    _req(normal_sign in (1, -1), "INVALID_CUT_SIGN", f"normal_sign must be +/-1, got {normal_sign!r}")
++
++    sg = source_surface["source_geometry"]
++    t = float(cut_t)
++    ring_a, ring_b, axis_z = _prism_world_corners(sg)
++
++    if cut_axis == "extrude_z":
++        # Planar slice at z = z0 + t*(z1 - z0): preserves exact polygon shape!
++        poly_pts = [
++            (
++                ring_a[i][0] + t * (ring_b[i][0] - ring_a[i][0]),
++                ring_a[i][1] + t * (ring_b[i][1] - ring_a[i][1]),
++                ring_a[i][2] + t * (ring_b[i][2] - ring_a[i][2]),
++            )
++            for i in range(len(ring_a))
++        ]
++        # Compute polygon winding normal.
++        e1 = (poly_pts[1][0] - poly_pts[0][0], poly_pts[1][1] - poly_pts[0][1], poly_pts[1][2] - poly_pts[0][2])
++        e2 = (poly_pts[2][0] - poly_pts[0][0], poly_pts[2][1] - poly_pts[0][1], poly_pts[2][2] - poly_pts[0][2])
++        base_n = _normalize3(_cross(e1, e2), "DEGENERATE_CUT_FACE")
++        # Align base_n with axis_z first, then flip by normal_sign.
++        if _dot(base_n, axis_z) < 0.0:
++            poly_pts.reverse()
++            base_n = (-base_n[0], -base_n[1], -base_n[2])
++        if normal_sign < 0:
++            poly_pts.reverse()
++            cut_n = (-base_n[0], -base_n[1], -base_n[2])
++        else:
++            cut_n = base_n
++    else:
++        # Horizontal cut plane y = y_lo + t*(y_hi - y_lo) over the prism's world footprint (4-gon AABB slice).
++        lo = source_surface["aabb_lo"]
++        hi = source_surface["aabb_hi"]
++        y_cut = lo[1] + t * (hi[1] - lo[1])
++        poly_pts = [
++            (lo[0], y_cut, lo[2]),
++            (hi[0], y_cut, lo[2]),
++            (hi[0], y_cut, hi[2]),
++            (lo[0], y_cut, hi[2]),
++        ]
++        # CCW viewed from +Y gives normal (0, -1, 0) in Y-up right-handed; flip to match normal_sign.
++        if normal_sign > 0:
++            poly_pts.reverse()
++            cut_n = (0.0, 1.0, 0.0)
++        else:
++            cut_n = (0.0, -1.0, 0.0)
++
++    # World-meter planar UV basis orthogonal to cut_n.
++    if abs(cut_n[1]) > 0.9:
++        u_dir = (1.0, 0.0, 0.0)
++        v_dir = (0.0, 0.0, 1.0)
++    else:
++        h = math.hypot(cut_n[0], cut_n[2])
++        u_dir = (cut_n[2] / h, 0.0, -cut_n[0] / h)
++        v_dir = _normalize3(_cross(cut_n, u_dir))
++        if v_dir[1] < 0.0:
++            v_dir = (-v_dir[0], -v_dir[1], -v_dir[2])
++
++    positions = [[p[0], p[1], p[2]] for p in poly_pts]
++    normals = [[cut_n[0], cut_n[1], cut_n[2]] for _ in poly_pts]
++    auvs = [[_dot(p, u_dir), _dot(p, v_dir)] for p in poly_pts]
++    acols = [list(cut_spec["cut_albedo_linear"]) for _ in poly_pts]
++    # aSem = (cut_sem_id, deterministic_seed01, 0.0, 0.0)
++    seed_h = int(hashlib.sha256(output_surface_id.encode("utf-8")).hexdigest()[:8], 16) / 4294967296.0
++    asems = [[float(cut_spec["cut_sem_id"]), seed_h, 0.0, 0.0] for _ in poly_pts]
++    indices: list[int] = []
++    area_m2 = 0.0
++    for j in range(1, len(poly_pts) - 1):
++        indices.extend((0, j, j + 1))
++        e1 = (poly_pts[j][0] - poly_pts[0][0], poly_pts[j][1] - poly_pts[0][1], poly_pts[j][2] - poly_pts[0][2])
++        e2 = (poly_pts[j + 1][0] - poly_pts[0][0], poly_pts[j + 1][1] - poly_pts[0][1], poly_pts[j + 1][2] - poly_pts[0][2])
++        area_m2 += 0.5 * _norm3(_cross(e1, e2))
++
++    _req(area_m2 > 1e-8, "DEGENERATE_CUT_FACE", "Generated cut face has zero area", member_id=source_surface["member_id"])
++
++    return {
++        "surface_kind": "INTERIOR_CUT_FACE",
++        "is_interior_cut": True,
++        "output_surface_id": output_surface_id,
++        "parent_member_id": source_surface["member_id"],
++        "parent_exterior_role": source_surface["role"],
++        "shard_index": shard_index,
++        "cut_axis": cut_axis,
++        "cut_t": t,
++        "normal_sign": normal_sign,
++        "cut_role": cut_spec["cut_role"],
++        "cut_sem_id": cut_spec["cut_sem_id"],
++        "cut_texture_mode": cut_spec["cut_texture_mode"],
++        "allows_exterior_glass_pattern": False,
++        "cut_roughness": cut_spec["cut_roughness"],
++        "area_m2": area_m2,
++        "positions": positions,
++        "normals": normals,
++        "aCol": acols,
++        "aUv": auvs,
++        "aSem": asems,
++        "index": indices,
++        "authority": "DISPLAY_ONLY",
++        "may_write_authoritative": False,
++    }
++
++
++def _check_cut_texture_allowed(texture_mode: Any, allows_glass_flag: Any, member_id: str) -> None:
++    _req(allows_glass_flag is False, "CUT_FACE_GLASS_TEXTURE_FORBIDDEN",
++         "Interior cut face cannot set allows_exterior_glass_pattern=True", member_id=member_id)
++    _req(_is_nonempty_str(texture_mode), "INVALID_CUT_TEXTURE_MODE",
++         f"Invalid cut_texture_mode: {texture_mode!r}", member_id=member_id)
++    low = texture_mode.lower()
++    for tok in _EXTERIOR_GLASS_TEXTURE_TOKENS:
++        _req(tok not in low, "CUT_FACE_GLASS_TEXTURE_FORBIDDEN",
++             f"Cut face texture mode {texture_mode!r} unlawfully uses exterior glass token {tok!r}",
++             member_id=member_id)
++
++
++def _derive_unique_output_id(
++    *,
++    world_id: str,
++    scene_revision: int,
++    seed: int,
++    building_id: str,
++    member_id: str,
++    cut_id: str,
++    shard_index: int,
++    member_buffer_sha256: str,
++) -> str:
++    tag = hashlib.sha256(
++        f"{world_id}|{scene_revision}|{seed}|{building_id}|{member_id}|{cut_id}|{shard_index}|{member_buffer_sha256}".encode("utf-8")
++    ).hexdigest()[:12]
++    return f"dispfrac:{world_id}:rev{scene_revision}:s{seed}:{member_id}:{cut_id}:sh{shard_index}:{tag}"
++
++
++def _validate_request_against_member(req_item: dict[str, Any], record: dict[str, Any], source_surface: dict[str, Any]) -> None:
++    _req(isinstance(req_item, dict), "INVALID_REQUEST", "Request entry must be a dict")
++    mid = req_item.get("member_id")
++    _req(mid == source_surface["member_id"], "UNKNOWN_MEMBER_ID", f"member_id mismatch: {mid!r}")
++    _req(req_item.get("world_id") == record["world_id"], "WORLD_MISMATCH",
++         f"Request world_id {req_item.get('world_id')!r} != {record['world_id']!r}", member_id=mid)
++    _req(_is_strict_int(req_item.get("scene_revision")) and req_item["scene_revision"] == record["scene_revision"],
++         "REVISION_MISMATCH",
++         f"Request scene_revision {req_item.get('scene_revision')!r} != {record['scene_revision']!r}", member_id=mid)
++    _req(req_item.get("building_id") == record["building_id"], "BUILDING_MISMATCH",
++         f"Request building_id {req_item.get('building_id')!r} != {record['building_id']!r}", member_id=mid)
++    if "source_bundle_sha256" in req_item:
++        _req(req_item["source_bundle_sha256"] == record["source_bundle_sha256"], "SOURCE_HASH_MISMATCH",
++             "Request source_bundle_sha256 disagrees with verified R3 record", member_id=mid)
++
++    # Role & LOD tier checks (block fake role, tier-as-role, wrong LOD!)
++    req_role = req_item.get("role")
++    lookup_cut_surface_spec(req_role)
++    _req(req_role == source_surface["role"], "ROLE_MISMATCH",
++         f"Request role {req_role!r} != R3 member role {source_surface['role']!r}", member_id=mid)
++
++    req_lod = req_item.get("lod_tier")
++    _req(req_lod in ("macro", "detail"), "INVALID_LOD_TIER", f"Invalid lod_tier: {req_lod!r}", member_id=mid)
++    _req(req_lod == source_surface["lod_tier"], "LOD_TIER_MISMATCH",
++         f"Request lod_tier {req_lod!r} != R3 member lod_tier {source_surface['lod_tier']!r}", member_id=mid)
++
++    # Albedo checks (block NaN, Inf, negative, >1, or mismatch against real R3 aCol!)
++    if "albedo_linear" in req_item:
++        alb = req_item["albedo_linear"]
++        _req(isinstance(alb, (list, tuple)) and len(alb) == 3 and all(_is_strict_num(c) for c in alb),
++             "INVALID_ALBEDO", f"Non-finite or malformed albedo_linear: {alb!r}", member_id=mid)
++        for ch in range(3):
++            fv = float(alb[ch])
++            _req(0.0 <= fv <= 1.0, "INVALID_ALBEDO", f"albedo_linear[{ch}]={fv} out of [0,1]", member_id=mid)
++            _req(abs(fv - source_surface["albedo_linear"][ch]) <= 1e-5, "ALBEDO_BUFFER_MISMATCH",
++                 f"Request albedo_linear[{ch}]={fv} != real R3 aCol {source_surface['albedo_linear'][ch]}",
++                 member_id=mid)
++
++    # Optional caller-supplied attribute checks (block forged UV/normal/index/geometry!)
++    for attr in ("positions", "normals", "aCol", "aUv", "aSem", "index", "triangle_member"):
++        if attr in req_item:
++            supplied = req_item[attr]
++            _req(isinstance(supplied, list) and len(supplied) > 0, "GEOMETRY_MISSING",
++                 f"Supplied {attr} must be non-empty list", member_id=mid)
++            actual = source_surface[attr]
++            _req(len(supplied) == len(actual), "BUFFER_ATTRIBUTE_MISMATCH",
++                 f"Supplied {attr} length {len(supplied)} != real R3 length {len(actual)}", member_id=mid)
++            if attr in ("index", "triangle_member"):
++                _req(all(_is_strict_int(x) for x in supplied) and supplied == actual,
++                     "INVALID_INDEX" if attr == "index" else "TRIANGLE_MEMBER_MISMATCH",
++                     f"Supplied {attr} disagrees with real R3 binary buffer", member_id=mid)
++            else:
++                for vi, (sv, av) in enumerate(zip(supplied, actual)):
++                    _req(isinstance(sv, (list, tuple)) and len(sv) == len(av) and all(_is_strict_num(x) for x in sv),
++                         "NONFINITE_BUFFER_VALUE", f"Invalid or non-finite {attr}[{vi}]", member_id=mid)
++                    _req(all(abs(float(x) - float(y)) <= 1e-5 for x, y in zip(sv, av)),
++                         "BUFFER_ATTRIBUTE_MISMATCH", f"Supplied {attr}[{vi}] disagrees with real R3 buffer",
++                         member_id=mid)
++
++    # Optional caller-supplied cut metadata checks (block exterior glass texture on cut face & stale LOD!)
++    expected_spec = lookup_cut_surface_spec(req_role)
++    if "cut_role" in req_item:
++        _req(req_item["cut_role"] == expected_spec["cut_role"], "CUT_ROLE_MISMATCH",
++             f"Requested cut_role {req_item['cut_role']!r} != {expected_spec['cut_role']!r}", member_id=mid)
++    _check_cut_texture_allowed(
++        req_item.get("cut_texture_mode", expected_spec["cut_texture_mode"]),
++        req_item.get("allows_exterior_glass_pattern", False),
++        mid,
++    )
++    _req(req_item.get("lod_show_original_when_fractured", False) is False,
++         "STALE_LOD_GRAPHIC_FORBIDDEN",
++         "Fractured member must suppress un-fractured LOD graphic", member_id=mid)
++    _req(req_item.get("may_write_authoritative", False) is False,
++         "AUTHORITY_WRITEBACK_FORBIDDEN",
++         "Display fracture contract may never write authoritative state", member_id=mid)
++    if "authority" in req_item:
++        _req(req_item["authority"] == "DISPLAY_ONLY", "AUTHORITY_WRITEBACK_FORBIDDEN",
++             f"Expected authority='DISPLAY_ONLY', got {req_item['authority']!r}", member_id=mid)
++
++
++def build_fracture_display_contract(
++    record: dict[str, Any],
++    buffers: LoadedBuffers,
++    requests: list[dict[str, Any]],
++) -> dict[str, Any]:
++    """Build a traceable, unique-identity display fracture contract from verified R3 buffers."""
++    c0, w0 = process_time_ns(), perf_counter_ns()
++    _verify_buffers_intact(buffers)
++    _req(isinstance(requests, list) and len(requests) > 0, "EMPTY_REQUESTS", "requests must be a non-empty list")
++
++    seen_source_cut_keys: set[tuple[str, int, str, str, int]] = set()
++    seen_output_ids: set[str] = set()
++    surface_cache: dict[str, dict[str, Any]] = {}
++    entries: list[dict[str, Any]] = []
++
++    for req_item in requests:
++        _req(isinstance(req_item, dict), "INVALID_REQUEST", "Request entry must be a dict")
++        mid = req_item.get("member_id")
++        if mid not in surface_cache:
++            surface_cache[mid] = extract_member_surface_data(record, buffers, mid)
++        src = surface_cache[mid]
++        _validate_request_against_member(req_item, record, src)
++
++        cut_id = req_item.get("cut_id")
++        shard_index = req_item.get("shard_index", 0)
++        _req(_is_nonempty_str(cut_id), "INVALID_CUT_ID", "cut_id must be a non-empty string", member_id=mid)
++        _req(_is_strict_int(shard_index) and shard_index >= 0, "INVALID_SHARD_INDEX",
++             f"shard_index must be non-negative int, got {shard_index!r}", member_id=mid)
++
++        dedupe_key = (record["world_id"], record["scene_revision"], record["building_id"], mid, cut_id, shard_index)
++        _req(dedupe_key not in seen_source_cut_keys, "DUPLICATE_SOURCE_ENTRY",
++             f"Duplicate source/cut/shard entry for {mid} (cut_id={cut_id}, shard_index={shard_index})",
++             member_id=mid)
++        seen_source_cut_keys.add(dedupe_key)
++
++        cut_axis = req_item.get("cut_axis", "extrude_z")
++        cut_t = req_item.get("cut_t", 0.5)
++        normal_sign = req_item.get("normal_sign", 1 if shard_index % 2 == 0 else -1)
++        cut_spec = lookup_cut_surface_spec(src["role"])
++
++        output_surface_id = _derive_unique_output_id(
++            world_id=record["world_id"],
++            scene_revision=record["scene_revision"],
++            seed=record["seed"],
++            building_id=record["building_id"],
++            member_id=mid,
++            cut_id=cut_id,
++            shard_index=shard_index,
++            member_buffer_sha256=src["member_buffer_sha256"],
++        )
++        _req(output_surface_id not in seen_output_ids, "DUPLICATE_OUTPUT_IDENTITY",
++             f"Output surface ID collision: {output_surface_id}", member_id=mid)
++        seen_output_ids.add(output_surface_id)
++
++        cut_face = _build_fictional_cut_face(
++            src,
++            cut_spec=cut_spec,
++            cut_axis=cut_axis,
++            cut_t=cut_t,
++            shard_index=shard_index,
++            normal_sign=normal_sign,
++            output_surface_id=output_surface_id,
++        )
++        transformed = apply_display_transform(src, translation=(1.25, 0.4, -0.75), yaw_rad=0.35)
++        reset_check = reset_display_transform(transformed, src)
++
++        entry = {
++            "output_surface_id": output_surface_id,
++            "source_key": {
++                "world_id": record["world_id"],
++                "scene_revision": record["scene_revision"],
++                "seed": record["seed"],
++                "building_id": record["building_id"],
++                "member_id": mid,
++                "cut_id": cut_id,
++                "shard_index": shard_index,
++            },
++            "provenance": {
++                "source_bundle_sha256": record["source_bundle_sha256"],
++                "member_buffer_sha256": src["member_buffer_sha256"],
++                "buffer_slice_sha256": src["buffer_slice_sha256"],
++                "lod_tier": src["lod_tier"],
++                "global_index_range": src["global_index_range"],
++                "triangle_range": src["triangle_range"],
++            },
++            "authority": "DISPLAY_ONLY",
++            "may_write_authoritative": False,
++            "lod_show_original_when_fractured": False,
++            "original_faces": {
++                "surface_kind": "EXTERIOR_ORIGINAL",
++                "is_interior_cut": False,
++                "role": src["role"],
++                "sem_id": src["sem_id"],
++                "lod_tier": src["lod_tier"],
++                "color_hex": src["color_hex"],
++                "albedo_linear": src["albedo_linear"],
++                "vertex_count": src["vertex_count"],
++                "triangle_count": src["triangle_count"],
++                "surface_area_m2": src["surface_area_m2"],
++                "positions": src["positions"],
++                "normals": src["normals"],
++                "aCol": src["aCol"],
++                "aUv": src["aUv"],
++                "aSem": src["aSem"],
++                "index": src["index"],
++                "triangle_member": src["triangle_member"],
++            },
++            "cut_faces": cut_face,
++            "transform_reset_check": reset_check,
++        }
++        entries.append(entry)
++
++    # Re-verify authoritative R3 buffers are completely untouched!
++    _verify_buffers_intact(buffers)
++
++    contract = {
++        "schema": CONTRACT_SCHEMA,
++        "schema_version": CONTRACT_VERSION,
++        "authority": "DISPLAY_ONLY",
++        "may_write_authoritative": False,
++        "target": {
++            "world_id": record["world_id"],
++            "scene_revision": record["scene_revision"],
++            "seed": record["seed"],
++            "district_count": record["district_count"],
++            "building_id": record["building_id"],
++        },
++        "source_bundle_sha256": record["source_bundle_sha256"],
++        "source_buffer_digests": dict(buffers.digests),
++        "source_buffer_bytes": dict(buffers.byte_sizes),
++        "material_mapping_table_version": "vw-452-cut-map-v2",
++        "entry_count": len(entries),
++        "unique_output_ids": len(seen_output_ids),
++        "entries": entries,
++        "cpu_timing_ms": {
++            "wall_ms": round((perf_counter_ns() - w0) / 1e6, 3),
++            "cpu_ms": round((process_time_ns() - c0) / 1e6, 3),
++        },
++        "wait_input": {
++            "native_gpu_render": "WAIT_INPUT",
++            "browser_webgl2_pixels": "WAIT_INPUT",
++            "production_world_game_integration": "WAIT_INPUT",
++            "live_physics_fracture": "WAIT_INPUT",
++        },
++    }
++    contract["contract_sha256"] = sha256_bytes(canonical_json_bytes(
++        {k: v for k, v in contract.items() if k != "cpu_timing_ms"}
++    ))
++    return contract
++
++
++def validate_fracture_display_contract(
++    contract: dict[str, Any],
++    record: dict[str, Any],
++    buffers: LoadedBuffers,
++) -> dict[str, Any]:
++    """Independently validate a VW-452 display fracture contract against real R3 record & 7 buffers."""
++    _verify_buffers_intact(buffers)
++    _req(isinstance(contract, dict), "INVALID_CONTRACT", "Contract must be a dict")
++    _req(contract.get("schema") == CONTRACT_SCHEMA, "INVALID_SCHEMA",
++         f"Unexpected schema {contract.get('schema')!r}")
++    _req(contract.get("authority") == "DISPLAY_ONLY", "AUTHORITY_WRITEBACK_FORBIDDEN",
++         f"Contract authority must be DISPLAY_ONLY, got {contract.get('authority')!r}")
++    _req(contract.get("may_write_authoritative") is False, "AUTHORITY_WRITEBACK_FORBIDDEN",
++         "Contract may_write_authoritative must be False")
++    _req(contract.get("source_bundle_sha256") == record["source_bundle_sha256"], "SOURCE_HASH_MISMATCH",
++         "Contract source_bundle_sha256 mismatch")
++    _req(contract.get("source_buffer_digests") == buffers.digests, "BUFFER_DIGEST_MISMATCH",
++         "Contract source_buffer_digests mismatch")
++    target = contract.get("target")
++    _req(isinstance(target, dict), "INVALID_TARGET", "Contract target missing")
++    _req(target.get("world_id") == record["world_id"], "WORLD_MISMATCH", "Contract world_id mismatch")
++    _req(target.get("scene_revision") == record["scene_revision"], "REVISION_MISMATCH", "Contract scene_revision mismatch")
++    _req(target.get("building_id") == record["building_id"], "BUILDING_MISMATCH", "Contract building_id mismatch")
++    _req(target.get("seed") == record["seed"], "SEED_MISMATCH", "Contract seed mismatch")
++
++    entries = contract.get("entries")
++    _req(isinstance(entries, list) and len(entries) > 0, "EMPTY_CONTRACT", "Contract entries must be non-empty")
++
++    seen_ids: set[str] = set()
++    seen_keys: set[tuple[Any, ...]] = set()
++    roles_seen: set[str] = set()
++    cut_roles_seen: set[str] = set()
++    total_orig_tris = 0
++    total_cut_tris = 0
++
++    for e in entries:
++        _req(isinstance(e, dict), "INVALID_ENTRY", "Entry must be dict")
++        oid = e.get("output_surface_id")
++        _req(_is_nonempty_str(oid), "INVALID_OUTPUT_IDENTITY", f"Malformed output_surface_id: {oid!r}")
++        _req(oid not in seen_ids, "DUPLICATE_OUTPUT_IDENTITY", f"Duplicate output_surface_id: {oid}")
++        seen_ids.add(oid)
++
++        _req(e.get("authority") == "DISPLAY_ONLY" and e.get("may_write_authoritative") is False,
++             "AUTHORITY_WRITEBACK_FORBIDDEN", f"Entry {oid} violates read-only authority")
++        _req(e.get("lod_show_original_when_fractured") is False, "STALE_LOD_GRAPHIC_FORBIDDEN",
++             f"Entry {oid} allows stale un-fractured LOD graphic")
++
++        sk = e.get("source_key")
++        _req(isinstance(sk, dict), "INVALID_SOURCE_KEY", f"Missing source_key on {oid}")
++        _req(sk.get("world_id") == record["world_id"], "WORLD_MISMATCH", "Entry world_id mismatch")
++        _req(sk.get("scene_revision") == record["scene_revision"], "REVISION_MISMATCH", "Entry scene_revision mismatch")
++        _req(sk.get("building_id") == record["building_id"], "BUILDING_MISMATCH", "Entry building_id mismatch")
++        _req(sk.get("seed") == record["seed"], "SEED_MISMATCH", "Entry seed mismatch")
++        mid = sk.get("member_id")
++        key_tuple = (sk.get("world_id"), sk.get("scene_revision"), sk.get("building_id"), mid, sk.get("cut_id"), sk.get("shard_index"))
++        _req(key_tuple not in seen_keys, "DUPLICATE_SOURCE_ENTRY", f"Duplicate source_key {key_tuple}")
++        seen_keys.add(key_tuple)
++
++        # Cross-check against real extracted R3 member data (all 7 buffers!).
++        src = extract_member_surface_data(record, buffers, mid)
++        prov = e.get("provenance")
++        _req(isinstance(prov, dict), "INVALID_PROVENANCE", f"Missing provenance on {oid}")
++        _req(prov.get("source_bundle_sha256") == record["source_bundle_sha256"], "SOURCE_HASH_MISMATCH", "Provenance source hash mismatch")
++        _req(prov.get("member_buffer_sha256") == src["member_buffer_sha256"], "BUFFER_DIGEST_MISMATCH", "Member buffer SHA256 mismatch")
++        _req(prov.get("buffer_slice_sha256") == src["buffer_slice_sha256"], "BUFFER_DIGEST_MISMATCH", "Buffer slice SHA256 mismatch")
++        _req(prov.get("lod_tier") == src["lod_tier"], "LOD_TIER_MISMATCH", "Provenance lod_tier mismatch")
++
++        # Validate exterior original face attributes match R3 binary buffers exactly.
++        orig = e.get("original_faces")
++        _req(isinstance(orig, dict), "GEOMETRY_MISSING", f"Missing original_faces on {oid}")
++        _req(orig.get("is_interior_cut") is False, "INVALID_SURFACE_KIND", "original_faces cannot be interior cut")
++        _req(orig.get("role") == src["role"], "ROLE_MISMATCH", "original_faces role mismatch")
++        _req(orig.get("sem_id") == src["sem_id"], "SEM_MISMATCH", "original_faces sem_id mismatch")
++        _req(orig.get("lod_tier") == src["lod_tier"], "LOD_TIER_MISMATCH", "original_faces lod_tier mismatch")
++        for attr in ("positions", "normals", "aCol", "aUv", "aSem", "index", "triangle_member"):
++            vals = orig.get(attr)
++            actual = src[attr]
++            _req(isinstance(vals, list) and len(vals) == len(actual), "BUFFER_ATTRIBUTE_MISMATCH",
++                 f"original_faces.{attr} length mismatch", member_id=mid)
++            if attr in ("index", "triangle_member"):
++                _req(all(_is_strict_int(x) for x in vals) and vals == actual,
++                     "INVALID_INDEX" if attr == "index" else "TRIANGLE_MEMBER_MISMATCH",
++                     f"original_faces.{attr} mismatch", member_id=mid)
++            else:
++                for vi, (sv, av) in enumerate(zip(vals, actual)):
++                    _req(isinstance(sv, list) and len(sv) == len(av) and all(_is_strict_num(x) for x in sv),
++                         "NONFINITE_BUFFER_VALUE", f"Invalid original_faces.{attr}[{vi}]", member_id=mid)
++                    _req(all(abs(float(x) - float(y)) <= 1e-6 for x, y in zip(sv, av)),
++                         "BUFFER_ATTRIBUTE_MISMATCH", f"original_faces.{attr}[{vi}] drifted from R3", member_id=mid)
++        total_orig_tris += len(orig["index"]) // 3
++        roles_seen.add(src["role"])
++
++        # Validate interior cut face independently.
++        cut = e.get("cut_faces")
++        _req(isinstance(cut, dict), "GEOMETRY_MISSING", f"Missing cut_faces on {oid}")
++        _req(cut.get("output_surface_id") == oid, "OUTPUT_ID_MISMATCH", "cut_faces output_surface_id mismatch")
++        _req(cut.get("parent_member_id") == mid, "MEMBER_MISMATCH", "cut_faces parent_member_id mismatch")
++        _req(cut.get("is_interior_cut") is True, "INVALID_SURFACE_KIND", "cut_faces must set is_interior_cut=True")
++        _req(cut.get("authority") == "DISPLAY_ONLY" and cut.get("may_write_authoritative") is False,
++             "AUTHORITY_WRITEBACK_FORBIDDEN", "cut_faces must be DISPLAY_ONLY")
++        exp_spec = lookup_cut_surface_spec(src["role"])
++        _req(cut.get("cut_role") == exp_spec["cut_role"], "CUT_ROLE_MISMATCH", "cut_faces cut_role mismatch")
++        _req(cut.get("cut_sem_id") == exp_spec["cut_sem_id"], "CUT_SEM_MISMATCH", "cut_faces cut_sem_id mismatch")
++        _req(cut.get("cut_sem_id") >= 100, "CUT_SEM_NAMESPACE_COLLISION", "cut_sem_id must stay in interior 100+ namespace")
++        _check_cut_texture_allowed(cut.get("cut_texture_mode"), cut.get("allows_exterior_glass_pattern"), mid)
++
++        c_pos = cut.get("positions")
++        c_nor = cut.get("normals")
++        c_col = cut.get("aCol")
++        c_uv = cut.get("aUv")
++        c_sem = cut.get("aSem")
++        c_idx = cut.get("index")
++        _req(isinstance(c_pos, list) and len(c_pos) >= 3, "GEOMETRY_MISSING", "cut_faces requires >=3 vertices")
++        nv = len(c_pos)
++        _req(isinstance(c_nor, list) and len(c_nor) == nv and isinstance(c_col, list) and len(c_col) == nv
++             and isinstance(c_uv, list) and len(c_uv) == nv and isinstance(c_sem, list) and len(c_sem) == nv,
++             "ATTRIBUTE_COUNT_MISMATCH", "cut_faces attribute counts mismatch")
++        _req(isinstance(c_idx, list) and len(c_idx) >= 3 and len(c_idx) % 3 == 0,
++             "INVALID_INDEX", "cut_faces index count must be positive multiple of 3")
++        for vi in range(nv):
++            _req(isinstance(c_pos[vi], list) and len(c_pos[vi]) == 3 and all(_is_strict_num(x) for x in c_pos[vi]),
++                 "NONFINITE_BUFFER_VALUE", f"Invalid cut position[{vi}]")
++            _req(isinstance(c_nor[vi], list) and len(c_nor[vi]) == 3 and all(_is_strict_num(x) for x in c_nor[vi]),
++                 "NONFINITE_BUFFER_VALUE", f"Invalid cut normal[{vi}]")
++            _req(abs(_norm3(tuple(c_nor[vi])) - 1.0) <= 1e-4, "INVALID_NORMAL", f"Non-unit cut normal[{vi}]")
++            _req(isinstance(c_col[vi], list) and len(c_col[vi]) == 3 and all(_is_strict_num(x) and 0.0 <= float(x) <= 1.0 for x in c_col[vi]),
++                 "INVALID_ALBEDO", f"Illegal cut albedo[{vi}]")
++            _req(isinstance(c_uv[vi], list) and len(c_uv[vi]) == 2 and all(_is_strict_num(x) for x in c_uv[vi]),
++                 "INVALID_UV", f"Illegal cut UV[{vi}]")
++            _req(isinstance(c_sem[vi], list) and len(c_sem[vi]) == 4 and all(_is_strict_num(x) for x in c_sem[vi])
++                 and abs(c_sem[vi][0] - exp_spec["cut_sem_id"]) <= 1e-6,
++                 "CUT_SEM_MISMATCH", f"Illegal cut aSem[{vi}]")
++        recomp_area = 0.0
++        for t_i in range(0, len(c_idx), 3):
++            i0, i1, i2 = c_idx[t_i], c_idx[t_i + 1], c_idx[t_i + 2]
++            _req(all(_is_strict_int(x) and 0 <= x < nv for x in (i0, i1, i2)),
++                 "INDEX_OUT_OF_RANGE", f"Cut face index out of range at tri {t_i // 3}")
++            p0, p1, p2 = c_pos[i0], c_pos[i1], c_pos[i2]
++            e1 = (p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2])
++            e2 = (p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2])
++            cn = _cross(e1, e2)
++            cn_len = _norm3(cn)
++            _req(cn_len > 1e-9, "DEGENERATE_CUT_FACE", f"Degenerate cut tri {t_i // 3}")
++            fn = (cn[0] / cn_len, cn[1] / cn_len, cn[2] / cn_len)
++            _req(_dot(fn, tuple(c_nor[i0])) >= 0.999, "INVALID_NORMAL", f"Cut face winding disagrees with normal")
++            recomp_area += 0.5 * cn_len
++        _req(abs(recomp_area - cut.get("area_m2", -1.0)) <= 1e-6, "CUT_AREA_MISMATCH",
++             f"Recomputed cut area {recomp_area} != declared {cut.get('area_m2')}")
++        total_cut_tris += len(c_idx) // 3
++        cut_roles_seen.add(cut["cut_role"])
++
++    # Verify contract SHA256 digest (excluding timing field).
++    expected_sha = sha256_bytes(canonical_json_bytes(
++        {k: v for k, v in contract.items() if k not in ("cpu_timing_ms", "contract_sha256")}
++    ))
++    _req(contract.get("contract_sha256") == expected_sha, "CONTRACT_HASH_MISMATCH",
++         "contract_sha256 disagrees with recomputed canonical digest")
++
++    return {
++        "valid": True,
++        "entry_count": len(entries),
++        "unique_output_ids": len(seen_ids),
++        "roles_seen": sorted(roles_seen),
++        "cut_roles_seen": sorted(cut_roles_seen),
++        "total_original_triangles": total_orig_tris,
++        "total_cut_triangles": total_cut_tris,
++        "contract_sha256": expected_sha,
++    }
++
++
++def select_core_role_members(record: dict[str, Any]) -> dict[str, dict[str, Any]]:
++    """Select one real member each for `glass`, `concrete`, and `metal` from an R3 record."""
++    selected: dict[str, dict[str, Any]] = {}
++    for m in record["members"]:
++        r = m["role"]
++        if r in REQUIRED_CORE_ROLES and r not in selected:
++            selected[r] = m
++    for r in REQUIRED_CORE_ROLES:
++        _req(r in selected, "MISSING_CORE_ROLE", f"R3 building {record['building_id']} missing required role {r!r}")
++    return selected
++
++
++def run_vw452_acceptance(
++    *,
++    repo_root: Path | str = REPO_ROOT_DEFAULT,
++    seed: int = 11,
++    building_id: str = "nw_01",
++    world_id: str = "tw-city-tokyo",
++    scene_revision: int = 1,
++) -> dict[str, Any]:
++    """Run full real R3 capture -> contract generation -> independent validation -> summary."""
++    with tempfile.TemporaryDirectory(prefix="vw452_") as td:
++        cap = capture_r3_building(
++            repo_root=repo_root,
++            out_dir=td,
++            seed=seed,
++            building_id=building_id,
++            world_id=world_id,
++            scene_revision=scene_revision,
++        )
++        record, buffers, r3_sum = load_verified_r3_record(
++            td,
++            repo_root=repo_root,
++            expected_world_id=world_id,
++            expected_scene_revision=scene_revision,
++            expected_building_id=building_id,
++            expected_seed=seed,
++            verify_generator=True,
++        )
++        chosen = select_core_role_members(record)
++        requests: list[dict[str, Any]] = []
++        for role in REQUIRED_CORE_ROLES:
++            m = chosen[role]
++            # Split each selected core member into two opposing shards to prove unique output identities!
++            for shard_idx, n_sign in ((0, 1), (1, -1)):
++                requests.append({
++                    "world_id": record["world_id"],
++                    "scene_revision": record["scene_revision"],
++                    "building_id": record["building_id"],
++                    "member_id": m["member_id"],
++                    "role": m["role"],
++                    "lod_tier": m["lod_tier"],
++                    "albedo_linear": m["albedo_linear"],
++                    "cut_id": "mid_split_v2",
++                    "shard_index": shard_idx,
++                    "cut_axis": "extrude_z",
++                    "cut_t": 0.5,
++                    "normal_sign": n_sign,
++                })
++        contract = build_fracture_display_contract(record, buffers, requests)
++        val = validate_fracture_display_contract(contract, record, buffers)
++        return {
++            "status": "OFFLINE_PREP_PASS",
++            "capture_summary": {
++                "record_bytes": cap["record_bytes"],
++                "record_sha256": cap["record_sha256"],
++                "source_bundle_sha256": cap["source_bundle_sha256"],
++                "member_count": r3_sum["member_count"],
++                "vertex_count": r3_sum["vertex_count"],
++                "triangle_count": r3_sum["triangle_count"],
++                "total_binary_bytes": r3_sum["total_binary_bytes"],
++                "buffer_bytes": r3_sum["buffer_bytes"],
++                "buffer_digests": r3_sum["buffer_digests"],
++            },
++            "selected_members": {r: chosen[r]["member_id"] for r in REQUIRED_CORE_ROLES},
++            "contract_validation": val,
++            "contract_cpu_timing_ms": contract["cpu_timing_ms"],
++            "wait_input": contract["wait_input"],
++        }

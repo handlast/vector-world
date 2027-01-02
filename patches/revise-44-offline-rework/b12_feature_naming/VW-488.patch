@@ -1,0 +1,1898 @@
+diff --git a/docs/research/VW-488-FEATURE-NAMING.md b/docs/research/VW-488-FEATURE-NAMING.md
+new file mode 100644
+index 0000000..b7b010b
+--- /dev/null
++++ b/docs/research/VW-488-FEATURE-NAMING.md
+@@ -0,0 +1,88 @@
++# VW-488｜持久参数特征身份与向量编译：真实参数面、边界和眼睛身份独立 A/B/A 验收（离线复工候选）
++
++状态：`OFFLINE_PREP_PASS`（仅离线候选补丁，禁止直接合入生产；GPU/浏览器/实机/联机均为 `WAIT_INPUT`）。
++固定产品基线：`9b03fe4767bcee809bf2a7d79878bca23d84a215`（`handlast/vector-world`），tree `0738805e6b949020a3b9575502c6ccff714609ed`。
++
++> **附件说明**：本环境未提供先前邮件中的 `.patch` 附件。本交付为基于上述固定基线 `9b03fe4767bcee809bf2a7d79878bca23d84a215` 独立重建的纯文本离线替代补丁（仅新增 `tools/vw_feature_naming_488/`、`tests/test_vw_feature_naming_488.py`、`docs/research/VW-488-FEATURE-NAMING.md`，零改动现有文件，零跨包引用、不依赖前七项候选回执）。
++
++## 1. 文献来源与范围边界
++
++- 借鉴来源：Rafael Bidarra, Paulos J. Nyirenda, Willem F. Bronsvoort (2005), *A Feature-Based Solution to the Persistent Naming Problem*, Computer-Aided Design and Applications 2(1–4):517–526，DOI `10.1080/16864360.2005.10738401`。仅借鉴参数特征面/有限边界身份与显式多义性处理；不复制论文代码图，不宣称引擎实现 CAD 内核。
++- 验证对象：以两栋真实建筑（`nw_01` 与 `ne_01`）与两个种子（`11`、`17`）及真实 `bakeSector` 单参数重烘（`origin_shift`、`yaw_rotate`、`poly_width`、`tri_reorder`、`remove_member`）执行真正独立的 `A1 → B → A2` 离线验证，覆盖逐成员参数面、有限边界边、重叠相邻成员、全部 7 份二进制缓冲与眼睛只读边界。
++
++## 2. 2026-12-25 REVISE 复验问题与修复
++
++原复验指出：“真实源仅获取一次，A2 重复同 parts；改 origin/yaw/poly 后完整 state 不变，negative 分支硬编码拒绝。”
++
++本次在 [capture.py](../../tools/vw_feature_naming_488/capture.py)、[rebake.mjs](../../tools/vw_feature_naming_488/rebake.mjs) 与 [reference_model.py](../../tools/vw_feature_naming_488/reference_model.py) 完成真实独立复验：
++
++1. **真正独立进程重抓 `A1` / `B` / `A2`**：`capture_building_independent` 每次通过独立 `subprocess.Popen` 启动基线 `capture_building.mjs` 写入独立目录，并记录 `pid`、`nonce` (UUIDv4)、`started_ns`/`completed_ns`，再用基线 `ir_validator.validate_record_dir(..., verify_generator=True)` 校验。`verify_a2_independence` 强制拒绝同目录、同 `record.json` inode/硬链接、重复 `nonce` 或相同 `(pid, started_ns)`。
++2. **完整状态摘要覆盖几何参数与全部 7 个缓冲**：`compute_full_state_digest` 纳入 `world_id`、`building_id`、`seed`、`source_bundle_sha256`、**全部 7 个二进制缓冲的 SHA-256**，以及每构件全部字段（`origin`、`yaw`、`poly`、`z`、`role`、`sem_id`、`color_hex`、`emis`、`room`、`seed_val`、`lod_tier`）。任何单参数改动均改变 `content_state_sha256` 与受影响的真实二进制缓冲（换种子 B 状态改变全部 7 缓冲；单构件平移/扩宽改变 `position`、`aUv`；旋转改变 `position`、`normal`、`aUv`；三角重排改变 `index`、`triangle_member`）。
++3. **动态多义性消失/重现（`A1 → B → A2`）**：真实 `nw_01` 含 2 个 `roof` 构件（`nw_01/roof/deck`、`nw_01/terrace/deck`），经 `rebake.mjs` 真实移除其一后 `UNIQUE`，在独立重抓 `A2` 后重新变为 `AMBIGUOUS`（且 `expected_member_id` 无法绕过）。
++4. **零硬编码反例**：所有 11 项反例均生成真实变异目录或跨世界/重排引用，经由与正向相同的校验函数执行拒绝。
++
++## 3. 真实调用链与基线源文件摘要
++
++调用链：`tools/vw_feature_naming_488/runner.py` → `capture.py`（独立子进程调用 `tools/vw_toolchain/capture_building.mjs` 与 `tools/vw_feature_naming_488/rebake.mjs` 调用基线 `planDistrict`/`generateBuilding`/`bakeSector`）→ `reference_model.py`（`load_capture` → `verify_source_bundle_on_disk` → `build_feature_reference` → `verify_aba_restoration` → `resolve_feature_selector` / `verify_exact_triangle_ref`）→ `eye_check.py`（Node.js 实调 `web/arena/typed_shape_eye.js`）。
++
++`source_bundle_sha256`（全部 8 份基线生成源文件）：`2f1341e4ac6e6bbb15a0a94b0d62c11138b11c6f1fd08bdb3ab033ec548a7bb0`。基线辅助文件 `web/arena/typed_shape_eye.js`（7,864 B，SHA-256 `cb2ad218c42ba828389378cd23ce047aaf92ddb9d21c62ac1ce2d1f3b162e070`）、`tools/vw_toolchain/capture_building.mjs`（17,359 B，`ea57cb88fc0f9b878740fe38c08e13c2c154a60d4a552bbc3e519d41429d565b`）、`tools/vw_toolchain/ir_validator.py`（64,501 B，`ef784d5a52b27ef01aadf52bbbdfa78e2289f3f0e03ab878f1d4875f47cd2683`）。
++
++## 4. 独立抓包、A/B/A 指标与反例结果
++
++运行环境：`Linux 6.18.65 x86_64`，`Intel(R) Xeon(R) CPU @ 2.30GHz`，`Python 3.12.16`，`Node v22.23.5`。
++
++| 独立抓包 | PID | Nonce | 构件 / 面 / 有限边 / 三角 | `record.json` 字节 / SHA-256 | 抓包 CPU / Wall ms |
++| --- | ---: | --- | --- | --- | --- |
++| `A1_nw_01_s11` | 77674 | `150d4e48-dd74-43ce-a1b4-c1ff8522ff2b` | 387 / 2322 / 4644 / 4644（14 roles, 8 sems） | 697,900 / `8f37aaa1...fcbf57` | 162.7 / 246.478 |
++| `B_nw_01_s17` | 77734 | `142c181a-dae5-47a8-9922-5cc5ba4d8f19` | 578 / 3468 / 6936 / 6936（14 roles, 8 sems） | 1,041,319 / `ce01339f...730918` | 219.575 / 316.157 |
++| `B_ne_01_s11` | 77768 | `d4b43f9a-2f6d-47a8-9877-8303c70b1b91` | 1081 / 6486 / 12972 / 12972（13 roles, 8 sems） | 1,942,365 / `1b8432e8...1c8f6a` | 285.926 / 334.608 |
++| `A2_nw_01_s11_fresh` | 77819 | `2305ff50-e884-44f0-8ae2-cfb428daa8a6` | 387 / 2322 / 4644 / 4644（14 roles, 8 sems） | 697,900 / `8f37aaa1...fcbf57` | 164.31 / 225.853 |
++
++完整 `record.json` SHA-256：
++- `A1_nw_01_s11` & `A2_nw_01_s11_fresh`：`8f37aaa137c4d87dae404bf966cb72201b25494fcf26ba347beab6ff2afcbf57`（`A1`、`A2` 为独立进程、目录、inode、nonce，内容逐字节复现；注：与 VW-486/487 的 `count=1` 抓包不同，VW-488 使用 `count=2` 以包含第二栋真实建筑 `ne_01`）。
++- `B_nw_01_s17`：`ce01339f08c5239ece289d8264ed2647534bb93075f9faae1cdbd2a9e0730918`
++- `B_ne_01_s11`：`1b8432e8b549d63fe28c6e2f3668f2433c7686ca3fbf7a49bf3638ef7b1c8f6a`
++
++`A1` / `A2` `content_state_sha256`：`53730826af03c7c0ff467d63e295fb7afe124723e23f77b5f35403dbfa6ca112`（`a1_a2_exact_match=true`）。
++
++| `B` 变异（目标 `nw_01/main/f1/front/win0`） | `B` `content_state_sha256` | 发生变化的真实缓冲 | 关键几何/拓扑变化 |
++| --- | --- | --- | --- |
++| `seed_swap`（11→17） | `86dfcdf8...99bf94` | **全部 7 份**（`aCol`, `aSem`, `aUv`, `index`, `normal`, `position`, `triangle_member`） | 构件 387→578，面 2322→3468 |
++| `origin_shift`（+0.5 m） | `821ae32a...8a75bc9` | `aUv`, `position` | 质心偏移 0.5 m；面积不变 9.403748；重叠构件 7→1 |
++| `yaw_rotate`（+0.08 rad） | `759816e7...8b27225` | `aUv`, `normal`, `position` | 质心偏移 0.722649 m；重叠构件 7→6 |
++| `poly_width`（+0.35 m） | `b0b7f759...f08becc9` | `aUv`, `position` | 面积 9.403748→10.254892；边长 3.866928→4.216928 |
++| `tri_reorder`（seed 4889） | `abfde623...9be192` | `index`, `triangle_member` | 质心/面积/边长全不变；旧三角引用失效 |
++
++注：`origin_shift`/`poly_width` 在物理与基线 `bakeSector` 语义下不改变法向、颜色、语义与索引，故仅 `position`/`aUv` 改变，未伪造无关缓冲变动；全部 7 份缓冲均参与 `content_state_sha256` 计算。
++
++**多义性迁移（`role=roof, face_name=cap:z1`）**：`A1` `AMBIGUOUS`（2 候选，`bypass_blocked=true`）→ `B_removed_second_roof` `UNIQUE`（`nw_01/terrace/deck#cap:z1`）→ `A2_restored` `AMBIGUOUS`（2 候选，`bypass_blocked=true`）。
++
++**反例矩阵（11 / 11 真实校验拒绝）**：
++- `deleted_face_real_buffers` → `MISSING_OR_EXTRA_TRIANGLES`（10 vs 12）
++- `same_face_different_material` → `MATERIAL_COLOR_MISMATCH`
++- `forged_source_bundle` → `FORGED_SOURCE_BUNDLE`
++- `cross_world_reference` → `CROSS_WORLD_REF`
++- `cross_building_reference` → `CROSS_BUILDING_REF`
++- `a2_reuses_a1_dir` / `a2_reuses_a1_nonce` → `A2_NOT_INDEPENDENT_CAPTURE`
++- `stale_exact_ref_after_reorder` → `STALE_EXACT_REF`
++- `exact_ref_wrong_triangle_after_reorder` → `EXACT_MEMBER_MISMATCH`（tri 194 变成 `vmul2_1`）
++- `nan_origin_in_record` → `NONFINITE_JSON`
++- `bool_sem_id_in_record` → `INVALID_TYPE_INT`
++
++**眼睛只读边界探针**：`batch="submitted"`，`pixels="unknown"`，`occlusion="unknown"`，`walkability="unknown"`，`fracture_owner=null`，`fracture_member=null`，`fracture_identity="frame-local"`。
++
++CLI 整包实测（`vw488_report.json`：16,154 B，SHA-256 `e9c4c7de4830f832a5d625c783d19d598823953ccd2a28f037caeac2cc59170e`）：`wall_ms = 20038.966`，`cpu_ms = 16834.456`。
++
++## 5. 复跑命令
++
++```sh
++python3 -B -m unittest -v tests/test_vw_feature_naming_488.py
++python3 -B -m tools.vw_feature_naming_488 --out-dir /tmp/vw488_out
++```
++
++## 6. 未完成门槛（WAIT_INPUT）
++
++- `live_browser_eye_capture`: `WAIT_INPUT`
++- `native_gpu_and_pixels`: `WAIT_INPUT`
++- `production_editor_integration`: `WAIT_INPUT`
++- `live_gameplay_and_multiplayer`: `WAIT_INPUT`
+diff --git a/tests/test_vw_feature_naming_488.py b/tests/test_vw_feature_naming_488.py
+new file mode 100644
+index 0000000..4260573
+--- /dev/null
++++ b/tests/test_vw_feature_naming_488.py
+@@ -0,0 +1,158 @@
++"""Unit and integration tests for VW-488 independent A1/B/A2 acceptance."""
++
++from __future__ import annotations
++
++import hashlib
++import json
++import shutil
++import tempfile
++import unittest
++from pathlib import Path
++
++from tools.vw_feature_naming_488.capture import (
++    capture_building_independent,
++    rebake_building_independent,
++)
++from tools.vw_feature_naming_488.eye_check import run_eye_boundary_check
++from tools.vw_feature_naming_488.reference_model import (
++    AcceptanceError,
++    build_feature_reference,
++    compute_full_state_digest,
++    load_capture,
++    resolve_feature_selector,
++    verify_a2_independence,
++    verify_aba_restoration,
++)
++from tools.vw_feature_naming_488.runner import REPO_ROOT_DEFAULT, run_suite
++
++
++class TestVW488FeatureNaming(unittest.TestCase):
++    @classmethod
++    def setUpClass(cls) -> None:
++        cls._td = tempfile.TemporaryDirectory(prefix="test_vw488_")
++        cls.tmp = Path(cls._td.name)
++        cls.a1_dir = cls.tmp / "A1"
++        cls.a2_dir = cls.tmp / "A2"
++        cls.ne_dir = cls.tmp / "NE01"
++        capture_building_independent(REPO_ROOT_DEFAULT, cls.a1_dir, seed=11, count=2, building_id="nw_01", scene_revision=1)
++        capture_building_independent(REPO_ROOT_DEFAULT, cls.a2_dir, seed=11, count=2, building_id="nw_01", scene_revision=1)
++        capture_building_independent(REPO_ROOT_DEFAULT, cls.ne_dir, seed=11, count=2, building_id="ne_01", scene_revision=1)
++        cls.cap_a1 = load_capture(cls.a1_dir)
++        cls.cap_a2 = load_capture(cls.a2_dir)
++        cls.cap_ne = load_capture(cls.ne_dir)
++        cls.ref_a1 = build_feature_reference(cls.cap_a1, repo_root=REPO_ROOT_DEFAULT)
++        cls.win_member = next(m["member_id"] for m in cls.cap_a1.record["members"] if m["role"] == "glass")
++
++    @classmethod
++    def tearDownClass(cls) -> None:
++        cls._td.cleanup()
++
++    def test_a1_a2_independent_captures_and_full_coverage(self) -> None:
++        indep = verify_a2_independence(self.cap_a1, self.cap_a2)
++        self.assertTrue(indep["independent"])
++        self.assertNotEqual(indep["a1_nonce"], indep["a2_nonce"])
++        self.assertNotEqual(indep["a1_dir"], indep["a2_dir"])
++        cov = self.ref_a1["coverage"]
++        self.assertGreater(cov["members_covered"], 100)
++        self.assertEqual(cov["faces_covered"], cov["members_covered"] * 6)
++        self.assertEqual(cov["finite_edges_covered"], cov["members_covered"] * 12)
++        self.assertEqual(cov["triangles_covered"], cov["members_covered"] * 12)
++
++    def test_origin_yaw_poly_width_edits_change_full_state_and_buffers(self) -> None:
++        base_sha = compute_full_state_digest(self.cap_a1)["content_state_sha256"]
++        for mode, delta, expected_bufs in (
++            ("origin_shift", 0.5, {"position", "aUv"}),
++            ("yaw_rotate", 0.08, {"position", "normal", "aUv"}),
++            ("poly_width", 0.35, {"position", "aUv"}),
++            ("tri_reorder", 0.0, {"index", "triangle_member"}),
++        ):
++            with self.subTest(mode=mode):
++                b_dir = self.tmp / f"B_{mode}"
++                rebake_building_independent(
++                    REPO_ROOT_DEFAULT, b_dir, seed=11, count=2, building_id="nw_01", scene_revision=2,
++                    mode=mode, target_member=self.win_member, delta=delta, shuffle_seed=4881,
++                )
++                cap_b = load_capture(b_dir)
++                b_sha = compute_full_state_digest(cap_b)["content_state_sha256"]
++                self.assertNotEqual(base_sha, b_sha)
++                aba = verify_aba_restoration(self.cap_a1, cap_b, self.cap_a2, repo_root=REPO_ROOT_DEFAULT)
++                self.assertTrue(aba["ok"])
++                self.assertTrue(expected_bufs.issubset(set(aba["b_changed_buffers"])))
++
++    def test_reject_a2_reusing_a1_and_copied_receipt(self) -> None:
++        with self.assertRaises(AcceptanceError) as ctx:
++            verify_a2_independence(self.cap_a1, load_capture(self.a1_dir))
++        self.assertEqual(ctx.exception.code, "A2_NOT_INDEPENDENT_CAPTURE")
++
++        dup_dir = self.tmp / "A2_dup_copy"
++        if dup_dir.exists():
++            shutil.rmtree(dup_dir)
++        shutil.copytree(self.a1_dir, dup_dir)
++        with self.assertRaises(AcceptanceError) as ctx:
++            verify_a2_independence(self.cap_a1, load_capture(dup_dir))
++        self.assertEqual(ctx.exception.code, "A2_NOT_INDEPENDENT_CAPTURE")
++
++    def test_reject_deleted_face_material_swap_forged_source_cross_world(self) -> None:
++        del_dir = self.tmp / "neg_del"
++        rebake_building_independent(
++            REPO_ROOT_DEFAULT, del_dir, seed=11, count=2, building_id="nw_01", scene_revision=1,
++            mode="delete_face", target_member=self.win_member,
++        )
++        with self.assertRaises(AcceptanceError) as ctx:
++            build_feature_reference(load_capture(del_dir), repo_root=REPO_ROOT_DEFAULT)
++        self.assertEqual(ctx.exception.code, "MISSING_OR_EXTRA_TRIANGLES")
++
++        forged_dir = self.tmp / "neg_forged"
++        if forged_dir.exists():
++            shutil.rmtree(forged_dir)
++        shutil.copytree(self.a1_dir, forged_dir)
++        rp = forged_dir / "record.json"
++        rec = json.loads(rp.read_text())
++        rec["source_bundle_sha256"] = "0" * 64
++        rb = (json.dumps(rec, indent=2) + "\n").encode()
++        rp.write_bytes(rb)
++        rcp = forged_dir / "capture_receipt.json"
++        rc = json.loads(rcp.read_text())
++        rc["record_sha256"] = hashlib.sha256(rb).hexdigest()
++        rcp.write_text(json.dumps(rc, indent=2) + "\n")
++        with self.assertRaises(AcceptanceError) as ctx:
++            build_feature_reference(load_capture(forged_dir), repo_root=REPO_ROOT_DEFAULT)
++        self.assertEqual(ctx.exception.code, "FORGED_SOURCE_BUNDLE")
++
++        with self.assertRaises(AcceptanceError) as ctx:
++            resolve_feature_selector(
++                self.ref_a1, world_id="alien", building_id="nw_01",
++                source_bundle_sha256=self.ref_a1["source_bundle_sha256"],
++                selector={"member_id": self.win_member},
++            )
++        self.assertEqual(ctx.exception.code, "CROSS_WORLD_REF")
++
++        ref_ne = build_feature_reference(self.cap_ne, repo_root=REPO_ROOT_DEFAULT)
++        with self.assertRaises(AcceptanceError) as ctx:
++            resolve_feature_selector(
++                ref_ne, world_id="tw-city-tokyo", building_id="nw_01",
++                source_bundle_sha256=ref_ne["source_bundle_sha256"],
++                selector={"member_id": self.win_member},
++            )
++        self.assertEqual(ctx.exception.code, "CROSS_BUILDING_REF")
++
++    def test_eye_boundary_honesty(self) -> None:
++        eye = run_eye_boundary_check(REPO_ROOT_DEFAULT)
++        self.assertEqual(eye["pixels"], "unknown")
++        self.assertEqual(eye["walkability"], "unknown")
++        self.assertIsNone(eye["fracture_owner"])
++        self.assertIsNone(eye["fracture_member"])
++        self.assertEqual(eye["fracture_identity"], "frame-local")
++
++    def test_full_runner_passes(self) -> None:
++        rep = run_suite(repo_root=REPO_ROOT_DEFAULT, out_dir=self.tmp / "runner_out")
++        self.assertEqual(rep["status"], "OFFLINE_PREP_PASS")
++        self.assertEqual(rep["negative_cases_rejected"], rep["negative_cases_total"])
++        self.assertGreaterEqual(rep["negative_cases_total"], 10)
++        self.assertEqual(rep["ambiguity_transition_aba"]["A1"]["status"], "AMBIGUOUS")
++        self.assertEqual(rep["ambiguity_transition_aba"]["B_removed_second_roof"]["status"], "UNIQUE")
++        self.assertEqual(rep["ambiguity_transition_aba"]["A2_restored"]["status"], "AMBIGUOUS")
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/tools/vw_feature_naming_488/__init__.py b/tools/vw_feature_naming_488/__init__.py
+new file mode 100644
+index 0000000..58e0de9
+--- /dev/null
++++ b/tools/vw_feature_naming_488/__init__.py
+@@ -0,0 +1,39 @@
++"""VW-488: Independent A1 -> B -> A2 parametric-face & finite-edge acceptance (offline read-only).
++
++Runs genuinely independent subprocess captures for A1, B (real seed/building AND real single-parameter
++origin/yaw/poly_width/triangle_reorder re-bakes via baseline bakeSector), and A2 (fresh separate
++capture directory and PID). Never hardcodes negative branch outcomes.
++"""
++
++from .capture import capture_building_independent, rebake_building_independent
++from .eye_check import run_eye_boundary_check
++from .reference_model import (
++    AcceptanceError,
++    LoadedCapture,
++    build_feature_reference,
++    compute_full_state_digest,
++    find_overlapping_members,
++    load_capture,
++    resolve_feature_selector,
++    verify_a2_independence,
++    verify_aba_restoration,
++    verify_exact_triangle_ref,
++    verify_source_bundle_on_disk,
++)
++
++__all__ = [
++    "AcceptanceError",
++    "LoadedCapture",
++    "build_feature_reference",
++    "capture_building_independent",
++    "compute_full_state_digest",
++    "find_overlapping_members",
++    "load_capture",
++    "rebake_building_independent",
++    "resolve_feature_selector",
++    "run_eye_boundary_check",
++    "verify_a2_independence",
++    "verify_aba_restoration",
++    "verify_exact_triangle_ref",
++    "verify_source_bundle_on_disk",
++]
+diff --git a/tools/vw_feature_naming_488/__main__.py b/tools/vw_feature_naming_488/__main__.py
+new file mode 100644
+index 0000000..f042fdc
+--- /dev/null
++++ b/tools/vw_feature_naming_488/__main__.py
+@@ -0,0 +1,6 @@
++"""Module entry point for `python3 -B -m tools.vw_feature_naming_488`."""
++
++from .runner import main
++
++if __name__ == "__main__":
++    raise SystemExit(main())
+diff --git a/tools/vw_feature_naming_488/capture.py b/tools/vw_feature_naming_488/capture.py
+new file mode 100644
+index 0000000..42d04b6
+--- /dev/null
++++ b/tools/vw_feature_naming_488/capture.py
+@@ -0,0 +1,120 @@
++"""Independent subprocess capture launchers for VW-488 (never reuses A1 parts or directories)."""
++
++from __future__ import annotations
++
++import json
++import subprocess
++import uuid
++from pathlib import Path
++from time import perf_counter_ns, time_ns
++from typing import Any
++
++from tools.vw_toolchain.adapters.base import detect_node_binary
++from tools.vw_toolchain.ir_validator import validate_record_dir
++
++
++def capture_building_independent(
++    repo_root: Path,
++    out_dir: Path,
++    *,
++    seed: int,
++    count: int,
++    building_id: str,
++    scene_revision: int,
++    world_id: str = "tw-city-tokyo",
++) -> dict[str, Any]:
++    """Run baseline `tools/vw_toolchain/capture_building.mjs` in a fresh subprocess and separate directory."""
++    node_bin, node_ver = detect_node_binary()
++    out_dir = out_dir.resolve()
++    out_dir.mkdir(parents=True, exist_ok=True)
++    cap_script = repo_root / "tools" / "vw_toolchain" / "capture_building.mjs"
++    cmd = [
++        node_bin,
++        str(cap_script),
++        "--repo-root", str(repo_root.resolve()),
++        "--out-dir", str(out_dir),
++        "--seed", str(seed),
++        "--count", str(count),
++        "--building-id", building_id,
++        "--scene-revision", str(scene_revision),
++        "--world-id", world_id,
++    ]
++    started_ns = time_ns()
++    w0 = perf_counter_ns()
++    proc = subprocess.Popen(cmd, cwd=repo_root, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
++    pid = proc.pid
++    stdout, stderr = proc.communicate(timeout=60)
++    wall_ms = round((perf_counter_ns() - w0) / 1e6, 3)
++    completed_ns = time_ns()
++    if proc.returncode != 0:
++        raise RuntimeError(f"capture_building.mjs failed (rc={proc.returncode}): {stderr or stdout}")
++    meta = json.loads(stdout)
++
++    # Validate immediately with baseline ir_validator (source hashes + generator binding + 7 buffers)
++    _rec, _bufs, val_summary = validate_record_dir(out_dir, repo_root=repo_root, node_bin=node_bin, verify_generator=True)
++
++    receipt = {
++        "schema": "vw-488-capture-receipt-v1",
++        "tool": "capture_building.mjs",
++        "mode": "baseline_capture",
++        "pid": pid,
++        "nonce": str(uuid.uuid4()),
++        "out_dir": str(out_dir),
++        "record_path": str((out_dir / "record.json").resolve()),
++        "record_bytes": meta["record_bytes"],
++        "record_sha256": meta["record_sha256"],
++        "source_bundle_sha256": meta["source_bundle_sha256"],
++        "buffer_sha256s": val_summary["buffer_digests"],
++        "buffer_bytes": val_summary["buffer_bytes"],
++        "started_ns": str(started_ns),
++        "completed_ns": str(completed_ns),
++        "wall_ms": wall_ms,
++        "cpu_ms": meta["cpu_ms"],
++        "node_version": node_ver,
++    }
++    (out_dir / "capture_receipt.json").write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
++    return receipt
++
++
++def rebake_building_independent(
++    repo_root: Path,
++    out_dir: Path,
++    *,
++    seed: int,
++    count: int,
++    building_id: str,
++    scene_revision: int,
++    mode: str,
++    target_member: str | None = None,
++    delta: float = 0.5,
++    shuffle_seed: int = 488,
++    swap_hex: int | None = None,
++    world_id: str = "tw-city-tokyo",
++) -> dict[str, Any]:
++    """Run real `rebake.mjs` (baseline bakeSector) in a fresh subprocess for B edits / negative fixtures."""
++    node_bin, _node_ver = detect_node_binary()
++    out_dir = out_dir.resolve()
++    out_dir.mkdir(parents=True, exist_ok=True)
++    script = Path(__file__).resolve().with_name("rebake.mjs")
++    cmd = [
++        node_bin,
++        str(script),
++        "--repo-root", str(repo_root.resolve()),
++        "--out-dir", str(out_dir),
++        "--seed", str(seed),
++        "--count", str(count),
++        "--building-id", building_id,
++        "--scene-revision", str(scene_revision),
++        "--world-id", world_id,
++        "--mode", mode,
++        "--delta", str(delta),
++        "--shuffle-seed", str(shuffle_seed),
++    ]
++    if target_member is not None:
++        cmd.extend(["--target-member", target_member])
++    if swap_hex is not None:
++        cmd.extend(["--swap-hex", str(swap_hex)])
++    proc = subprocess.run(cmd, cwd=repo_root, capture_output=True, text=True, timeout=60)
++    if proc.returncode != 0:
++        raise RuntimeError(f"rebake.mjs ({mode}) failed: {proc.stderr or proc.stdout}")
++    return json.loads(proc.stdout)
+diff --git a/tools/vw_feature_naming_488/eye_check.py b/tools/vw_feature_naming_488/eye_check.py
+new file mode 100644
+index 0000000..f8bd493
+--- /dev/null
++++ b/tools/vw_feature_naming_488/eye_check.py
+@@ -0,0 +1,68 @@
++"""Read-only eye boundary check invoking baseline `web/arena/typed_shape_eye.js`."""
++
++from __future__ import annotations
++
++import json
++import subprocess
++from pathlib import Path
++from typing import Any
++
++from tools.vw_toolchain.adapters.base import detect_node_binary
++
++_JS = r"""
++import { resolve } from 'node:path';
++import { pathToFileURL } from 'node:url';
++const [repoRoot] = process.argv.slice(1);
++const { makeShapeEye, readBatch } = await import(pathToFileURL(resolve(repoRoot, 'web/arena/typed_shape_eye.js')).href);
++const attr = (rows) => Object.fromEntries(['getX', 'getY', 'getZ', 'getW'].map((k, j) => [k, (i) => rows[i][j]]));
++const fMesh = {
++  material: { uniforms: { uMaxScale: { value: 1 } } },
++  geometry: {
++    drawRange: { start: 0, count: 3 },
++    attributes: {
++      position: { ...attr([[0, 0, 0], [0.5, 0, 0], [0, 0.5, 0]]), count: 3 },
++      instancePos: attr([[0, 0, 0], [0, 0, 0], [0, 0, 0]]),
++      instanceColorScale: attr([[0, 0, 0, 1], [0, 0, 0, 1], [0, 0, 0, 1]]),
++    },
++  },
++};
++const frac = readBatch(fMesh, 'fracture', {}, {});
++const rows = [['nw_01', 'nw_01/core/main', 0, 2, 0, 4, 4, 4, 0, 1, 1]];
++const bMesh = {
++  geometry: {
++    instanceCount: 1,
++    attributes: {
++      instancePos: attr([[0, 2, 0]]),
++      instanceBox: attr([[4, 4, 4, 0]]),
++      instanceMaterial: attr([[1]]),
++    },
++  },
++  material: { uniforms: {} },
++  onAfterRender() {},
++};
++const eye = makeShapeEye({ boxBatch: { meshes: [{ mesh: bMesh }] }, boxRows: rows, envLayer: {} });
++const cam = { position: { toArray: () => [10, 5, 10] }, quaternion: { toArray: () => [0, 0, 0, 1] }, fov: 50, aspect: 16 / 9 };
++const p = eye.capture({ kind: 'box', maxItems: 8 });
++eye.begin('s', cam); bMesh.onAfterRender(null, null, cam); eye.end(true);
++const frame = eye.read(await p);
++process.stdout.write(JSON.stringify({
++  batch: frame.batch,
++  pixels: frame.pixels,
++  occlusion: frame.occlusion,
++  walkability: frame.walkability,
++  claim: frame.claim,
++  fracture_owner: frac.records[0].owner,
++  fracture_member: frac.records[0].member,
++  fracture_identity: frac.records[0].identity,
++}));
++"""
++
++
++def run_eye_boundary_check(repo_root: Path) -> dict[str, Any]:
++    node_bin, node_ver = detect_node_binary()
++    proc = subprocess.run([node_bin, "--input-type=module", "-e", _JS, str(repo_root.resolve())], cwd=repo_root, capture_output=True, text=True, timeout=30)
++    if proc.returncode != 0:
++        raise RuntimeError(f"eye boundary check failed: {proc.stderr or proc.stdout}")
++    out = json.loads(proc.stdout)
++    out["node_version"] = node_ver
++    return out
+diff --git a/tools/vw_feature_naming_488/rebake.mjs b/tools/vw_feature_naming_488/rebake.mjs
+new file mode 100644
+index 0000000..12af703
+--- /dev/null
++++ b/tools/vw_feature_naming_488/rebake.mjs
+@@ -0,0 +1,367 @@
++// Independent real Three.js bakeSector re-bake script for VW-488 B-state geometric edits
++// and real mutated negative counterexamples (origin shift, yaw rotate, poly width edit,
++// triangle reorder, deleted face, same-face material swap). Offline CPU only.
++
++import { createHash, randomUUID } from 'node:crypto';
++import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
++import * as moduleNs from 'node:module';
++import { join, resolve } from 'node:path';
++import { performance } from 'node:perf_hooks';
++import { pathToFileURL } from 'node:url';
++
++const SOURCE_FILES = [
++  'web/tw-buildings/city/district.mjs',
++  'web/tw-buildings/city/grammar.mjs',
++  'web/tw-buildings/city/bake.mjs',
++  'web/tw-buildings/city/palette.mjs',
++  'web/tw-buildings/finish/rng.mjs',
++  'web/tw-buildings/finish/palette.mjs',
++  'web/vendor/three/build/three.module.min.js',
++  'web/vendor/three/build/three.core.min.js',
++];
++
++function parseArgs(argv) {
++  const args = {
++    repoRoot: '.',
++    outDir: null,
++    seed: 11,
++    count: 2,
++    buildingId: 'nw_01',
++    sceneRevision: 2,
++    worldId: 'tw-city-tokyo',
++    mode: 'baseline',
++    targetMember: null,
++    delta: 0.5,
++    shuffleSeed: 488,
++    swapHex: null,
++  };
++  for (let i = 0; i < argv.length; i++) {
++    const k = argv[i];
++    const v = argv[i + 1];
++    if (k === '--repo-root') { args.repoRoot = v; i++; }
++    else if (k === '--out-dir') { args.outDir = v; i++; }
++    else if (k === '--seed') { args.seed = Number(v); i++; }
++    else if (k === '--count') { args.count = Number(v); i++; }
++    else if (k === '--building-id') { args.buildingId = v; i++; }
++    else if (k === '--scene-revision') { args.sceneRevision = Number(v); i++; }
++    else if (k === '--world-id') { args.worldId = v; i++; }
++    else if (k === '--mode') { args.mode = v; i++; }
++    else if (k === '--target-member') { args.targetMember = v; i++; }
++    else if (k === '--delta') { args.delta = Number(v); i++; }
++    else if (k === '--shuffle-seed') { args.shuffleSeed = Number(v); i++; }
++    else if (k === '--swap-hex') { args.swapHex = Number(v); i++; }
++    else throw new Error(`unknown arg: ${k}`);
++  }
++  if (!args.outDir) throw new Error('missing --out-dir');
++  return args;
++}
++
++function sha256Bytes(buf) {
++  return createHash('sha256').update(buf).digest('hex');
++}
++
++function gitBlobSha1(buf) {
++  return createHash('sha1').update(`blob ${buf.byteLength}\0`).update(buf).digest('hex');
++}
++
++function asUint8View(ta) {
++  return new Uint8Array(ta.buffer, ta.byteOffset, ta.byteLength);
++}
++
++function mulberry32(a) {
++  return () => {
++    a |= 0; a = (a + 0x6d2b79f5) | 0;
++    let t = Math.imul(a ^ (a >>> 15), 1 | a);
++    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
++    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
++  };
++}
++
++async function main() {
++  const args = parseArgs(process.argv.slice(2));
++  const root = resolve(args.repoRoot);
++  const outDir = resolve(args.outDir);
++  mkdirSync(join(outDir, 'buffers'), { recursive: true });
++
++  const startedNs = process.hrtime.bigint().toString();
++  const wall0 = performance.now();
++  const cpu0 = process.cpuUsage();
++
++  const sourceFiles = [];
++  const bundleHash = createHash('sha256');
++  for (const relPath of SOURCE_FILES) {
++    const bytes = readFileSync(resolve(root, relPath));
++    const sha256 = sha256Bytes(bytes);
++    sourceFiles.push({ path: relPath, bytes: bytes.byteLength, sha256, git_blob_sha1: gitBlobSha1(bytes) });
++    bundleHash.update(`${relPath}\0${bytes.byteLength}\0${sha256}\n`);
++  }
++  const sourceBundleSha256 = bundleHash.digest('hex');
++
++  if (typeof moduleNs.registerHooks === 'function') {
++    const threeUrl = pathToFileURL(resolve(root, 'web/vendor/three/build/three.module.min.js')).href;
++    moduleNs.registerHooks({
++      resolve(specifier, context, next) {
++        if (specifier === 'three') return { url: threeUrl, format: 'module', shortCircuit: true };
++        return next(specifier, context);
++      },
++    });
++  }
++
++  const imp = (rel) => import(pathToFileURL(resolve(root, rel)).href);
++  const { planDistrict } = await imp('web/tw-buildings/city/district.mjs');
++  const { generateBuilding } = await imp('web/tw-buildings/city/grammar.mjs');
++  const { bakeSector } = await imp('web/tw-buildings/city/bake.mjs');
++  const { CITY_ROLE_SEM } = await imp('web/tw-buildings/city/palette.mjs');
++
++  const district = planDistrict(args.seed, args.count);
++  const lot = district.lots.find((l) => l.id === args.buildingId);
++  if (!lot) throw new Error(`building ${args.buildingId} not found`);
++  const building = generateBuilding(lot, args.seed);
++
++  // Clone parts so edits never touch any shared object
++  const parts = building.parts.map((p) => ({
++    ...p,
++    origin: [p.origin[0], p.origin[1]],
++    poly: p.poly.map((pt) => [pt[0], pt[1]]),
++    z: [p.z[0], p.z[1]],
++  }));
++
++  let targetIdx = 0;
++  if (args.targetMember) {
++    targetIdx = parts.findIndex((p) => p.id === args.targetMember);
++    if (targetIdx < 0) throw new Error(`target member ${args.targetMember} not found`);
++  }
++
++  const editSummary = { mode: args.mode, target_member: parts[targetIdx].id, target_index: targetIdx };
++  if (args.mode === 'origin_shift') {
++    parts[targetIdx].origin = [parts[targetIdx].origin[0] + args.delta, parts[targetIdx].origin[1]];
++    editSummary.delta_origin_x = args.delta;
++  } else if (args.mode === 'yaw_rotate') {
++    parts[targetIdx].yaw = parts[targetIdx].yaw + args.delta;
++    editSummary.delta_yaw_rad = args.delta;
++  } else if (args.mode === 'poly_width') {
++    const poly = parts[targetIdx].poly;
++    const xs = poly.map((pt) => pt[0]);
++    const maxX = Math.max(...xs);
++    parts[targetIdx].poly = poly.map(([x, y]) => (Math.abs(x - maxX) < 1e-6 ? [x + args.delta, y] : [x, y]));
++    editSummary.delta_poly_width_m = args.delta;
++  } else if (args.mode === 'material_swap') {
++    const oldColor = parts[targetIdx].color;
++    parts[targetIdx].color = args.swapHex !== null ? args.swapHex : (oldColor ^ 0x404040) & 0xffffff;
++    editSummary.old_color_hex = oldColor;
++    editSummary.new_color_hex = parts[targetIdx].color;
++  } else if (args.mode === 'remove_member') {
++    editSummary.removed_member_id = parts[targetIdx].id;
++    parts.splice(targetIdx, 1);
++  } else if (args.mode !== 'baseline' && args.mode !== 'tri_reorder' && args.mode !== 'delete_face') {
++    throw new Error(`unsupported mode: ${args.mode}`);
++  }
++
++  const baked = bakeSector(parts, { keyColors: building.paletteColors, owner: lot.id });
++  try {
++    const geom = baked.geometry;
++    const posArr = geom.getAttribute('position').array;
++    const norArr = geom.getAttribute('normal').array;
++    const colArr = geom.getAttribute('aCol').array;
++    const uvArr = geom.getAttribute('aUv').array;
++    let semArr = geom.getAttribute('aSem').array;
++    const origIdxArr = geom.getIndex().array;
++    const macroCount = baked.lists.macro.length;
++    const totalTris = origIdxArr.length / 3;
++
++    const origTriMember = new Uint32Array(totalTris);
++    const members = [];
++    const roleCounts = {};
++    const semCounts = {};
++
++    for (let i = 0; i < parts.length; i++) {
++      const part = parts[i];
++      const range = baked.ranges[i];
++      const tierOffset = range.tier === 'macro' ? 0 : macroCount;
++      const gs = tierOffset + range.start;
++      const ge = tierOffset + range.end;
++      const lo = [Infinity, Infinity, Infinity];
++      const hi = [-Infinity, -Infinity, -Infinity];
++      let firstCol = null;
++      for (let j = gs; j < ge; j += 3) {
++        const triIdx = j / 3;
++        origTriMember[triIdx] = i;
++        for (let k = 0; k < 3; k++) {
++          const v = origIdxArr[j + k];
++          const po = v * 3;
++          for (let ax = 0; ax < 3; ax++) {
++            const val = posArr[po + ax];
++            if (val < lo[ax]) lo[ax] = val;
++            if (val > hi[ax]) hi[ax] = val;
++          }
++          if (firstCol === null) firstCol = [colArr[po], colArr[po + 1], colArr[po + 2]];
++        }
++      }
++      const semId = CITY_ROLE_SEM[part.role];
++      roleCounts[part.role] = (roleCounts[part.role] ?? 0) + 1;
++      semCounts[String(semId)] = (semCounts[String(semId)] ?? 0) + 1;
++      members.push({
++        member_index: i,
++        member_id: part.id,
++        building_id: lot.id,
++        world_id: args.worldId,
++        scene_revision: args.sceneRevision,
++        role: part.role,
++        sem_id: semId,
++        color_hex: part.color,
++        albedo_linear: firstCol,
++        emis: part.emis ?? 0,
++        room: part.room ?? 0,
++        seed_val: part.seedVal ?? null,
++        lod_tier: range.tier,
++        tier_local_index_range: [range.start, range.end],
++        global_index_range: [gs, ge],
++        triangle_range: [gs / 3, ge / 3],
++        triangle_count: (ge - gs) / 3,
++        source_geometry: {
++          origin: [part.origin[0], part.origin[1]],
++          yaw: part.yaw,
++          poly: part.poly.map((pt) => [pt[0], pt[1]]),
++          z: [part.z[0], part.z[1]],
++        },
++        baked_aabb: { lo, hi },
++      });
++    }
++
++    let finalIdxArr = new Uint32Array(origIdxArr);
++    let finalTriMember = new Uint32Array(origTriMember);
++    let triangleOrderPermuted = false;
++
++    if (args.mode === 'tri_reorder') {
++      const perm = Array.from({ length: totalTris }, (_, i) => i);
++      const rnd = mulberry32(args.shuffleSeed);
++      for (let i = perm.length - 1; i > 0; i--) {
++        const j = Math.floor(rnd() * (i + 1));
++        [perm[i], perm[j]] = [perm[j], perm[i]];
++      }
++      finalIdxArr = new Uint32Array(origIdxArr.length);
++      finalTriMember = new Uint32Array(totalTris);
++      for (let nt = 0; nt < totalTris; nt++) {
++        const ot = perm[nt];
++        finalIdxArr[nt * 3] = origIdxArr[ot * 3];
++        finalIdxArr[nt * 3 + 1] = origIdxArr[ot * 3 + 1];
++        finalIdxArr[nt * 3 + 2] = origIdxArr[ot * 3 + 2];
++        finalTriMember[nt] = origTriMember[ot];
++      }
++      triangleOrderPermuted = true;
++      editSummary.shuffle_seed = args.shuffleSeed;
++    } else if (args.mode === 'delete_face') {
++      // Remove first 2 triangles (cap:z0) of target member in real index + triangle_member buffers!
++      const [tr0] = members[targetIdx].triangle_range;
++      const drop = new Set([tr0, tr0 + 1]);
++      const keep = [];
++      for (let t = 0; t < totalTris; t++) if (!drop.has(t)) keep.push(t);
++      finalIdxArr = new Uint32Array(keep.length * 3);
++      finalTriMember = new Uint32Array(keep.length);
++      for (let nt = 0; nt < keep.length; nt++) {
++        const ot = keep[nt];
++        finalIdxArr[nt * 3] = origIdxArr[ot * 3];
++        finalIdxArr[nt * 3 + 1] = origIdxArr[ot * 3 + 1];
++        finalIdxArr[nt * 3 + 2] = origIdxArr[ot * 3 + 2];
++        finalTriMember[nt] = origTriMember[ot];
++      }
++      editSummary.deleted_triangles = [tr0, tr0 + 1];
++    }
++
++    const bufferSpecs = [
++      ['position', 'buffers/position.f32', 'float32', 3, posArr],
++      ['normal', 'buffers/normal.f32', 'float32', 3, norArr],
++      ['aCol', 'buffers/aCol.f32', 'float32', 3, colArr],
++      ['aUv', 'buffers/aUv.f32', 'float32', 2, uvArr],
++      ['aSem', 'buffers/aSem.f32', 'float32', 4, semArr],
++      ['index', 'buffers/index.u32', 'uint32', 1, finalIdxArr],
++      ['triangle_member', 'buffers/triangle_member.u32', 'uint32', 1, finalTriMember],
++    ];
++
++    const buffersMeta = {};
++    const bufSha = {};
++    for (const [name, relPath, dtype, itemSize, arr] of bufferSpecs) {
++      const view = asUint8View(arr);
++      writeFileSync(join(outDir, relPath), view);
++      const h = sha256Bytes(view);
++      bufSha[name] = h;
++      buffersMeta[name] = {
++        path: relPath, dtype, item_size: itemSize,
++        count: arr.length / itemSize, element_count: arr.length,
++        bytes: view.byteLength, sha256: h, endianness: 'little',
++      };
++    }
++
++    const record = {
++      schema: 'vw-unified-building-record-v1',
++      schema_version: 1,
++      stage: 'DisplayGeometry',
++      authoritative_source_stage: 'VectorMember',
++      authority: 'OFFLINE_PREP_DISPLAY_DERIVED',
++      may_write_authoritative: false,
++      world_id: args.worldId,
++      scene_revision: args.sceneRevision,
++      seed: args.seed,
++      district_count: args.count,
++      building_id: lot.id,
++      block: lot.block,
++      archetype: building.archetype,
++      units: 'meters',
++      coordinate_basis: 'Y_UP_RIGHT_HANDED',
++      endianness: 'little',
++      triangle_order_permuted: triangleOrderPermuted,
++      edit_summary: editSummary,
++      source_files: sourceFiles,
++      source_bundle_sha256: sourceBundleSha256,
++      palette_colors: building.paletteColors,
++      buffers: buffersMeta,
++      members,
++      geometry_summary: {
++        vertex_count: posArr.length / 3,
++        index_count: finalIdxArr.length,
++        triangle_count: finalTriMember.length,
++        member_count: members.length,
++        role_counts: roleCounts,
++        sem_counts: semCounts,
++      },
++    };
++
++    const recBytes = Buffer.from(JSON.stringify(record, null, 2) + '\n', 'utf8');
++    const recPath = join(outDir, 'record.json');
++    writeFileSync(recPath, recBytes);
++    const recSha = sha256Bytes(recBytes);
++
++    const wallMs = performance.now() - wall0;
++    const cpuDelta = process.cpuUsage(cpu0);
++    const cpuMs = (cpuDelta.user + cpuDelta.system) / 1000;
++    const completedNs = process.hrtime.bigint().toString();
++
++    const receipt = {
++      schema: 'vw-488-capture-receipt-v1',
++      tool: 'rebake.mjs',
++      mode: args.mode,
++      pid: process.pid,
++      nonce: randomUUID(),
++      out_dir: outDir,
++      record_path: recPath,
++      record_bytes: recBytes.byteLength,
++      record_sha256: recSha,
++      source_bundle_sha256: sourceBundleSha256,
++      buffer_sha256s: bufSha,
++      started_ns: startedNs,
++      completed_ns: completedNs,
++      wall_ms: wallMs,
++      cpu_ms: cpuMs,
++      node_version: process.version,
++    };
++    writeFileSync(join(outDir, 'capture_receipt.json'), JSON.stringify(receipt, null, 2) + '\n');
++    process.stdout.write(JSON.stringify(receipt) + '\n');
++  } finally {
++    baked.geometry.dispose();
++  }
++}
++
++main().catch((err) => {
++  process.stderr.write(`rebake_error: ${err?.stack || err}\n`);
++  process.exit(1);
++});
+diff --git a/tools/vw_feature_naming_488/reference_model.py b/tools/vw_feature_naming_488/reference_model.py
+new file mode 100644
+index 0000000..3a42230
+--- /dev/null
++++ b/tools/vw_feature_naming_488/reference_model.py
+@@ -0,0 +1,621 @@
++"""Independent parametric-face, finite-edge, full-state digest, and A1/B/A2 verifier for VW-488.
++
++Zero hardcoded negative rejections: every counterexample runs through the exact same
++verification functions as positive A1/B/A2 runs.
++"""
++
++from __future__ import annotations
++
++import array
++import hashlib
++import json
++import math
++import os
++import sys
++from collections import Counter
++from dataclasses import dataclass
++from pathlib import Path
++from typing import Any
++
++from tools.vw_toolchain.ir_validator import (
++    CITY_ROLE_SEM,
++    REQUIRED_SOURCE_FILES,
++    _cross,
++    _dot,
++    _expected_member_corners,
++    _face_basis,
++    _git_blob_sha1,
++    compute_building_key,
++    compute_unit_seed,
++    compute_urban_albedo,
++)
++
++Vec3 = tuple[float, float, float]
++
++EXPECTED_BUFFERS = {
++    "position": ("float32", 3, "f", 4),
++    "normal": ("float32", 3, "f", 4),
++    "aCol": ("float32", 3, "f", 4),
++    "aUv": ("float32", 2, "f", 4),
++    "aSem": ("float32", 4, "f", 4),
++    "index": ("uint32", 1, "I", 4),
++    "triangle_member": ("uint32", 1, "I", 4),
++}
++
++
++class AcceptanceError(ValueError):
++    """Fail-closed VW-488 verification error."""
++
++    def __init__(self, code: str, message: str, *, details: dict[str, Any] | None = None):
++        self.code = code
++        self.details = details or {}
++        super().__init__(f"{code}: {message}")
++
++
++def _req(cond: bool, code: str, message: str, *, details: dict[str, Any] | None = None) -> None:
++    if not cond:
++        raise AcceptanceError(code, message, details=details)
++
++
++def _strict_int(v: Any, name: str) -> int:
++    _req(not isinstance(v, bool) and type(v) is int, "INVALID_TYPE_INT", f"{name} must be strict int (not bool), got {v!r}")
++    return v
++
++
++def _strict_num(v: Any, name: str) -> float:
++    _req(not isinstance(v, bool) and type(v) in (int, float) and math.isfinite(float(v)),
++         "NONFINITE_OR_BOOL", f"{name} must be finite number, got {v!r}")
++    return float(v)
++
++
++def _sha256(data: bytes) -> str:
++    return hashlib.sha256(data).hexdigest()
++
++
++def _sub(a: Vec3, b: Vec3) -> Vec3:
++    return (a[0] - b[0], a[1] - b[1], a[2] - b[2])
++
++
++def _norm(v: Vec3) -> Vec3:
++    ln = math.hypot(*v)
++    _req(ln > 1e-12, "DEGENERATE_VECTOR", f"Zero-length vector {v}")
++    return (v[0] / ln, v[1] / ln, v[2] / ln)
++
++
++def _point_in_poly_2d(p: tuple[float, float], poly: list[tuple[float, float]], tol: float = 5e-4) -> bool:
++    n = len(poly)
++    for i in range(n):
++        a, b = poly[i], poly[(i + 1) % n]
++        abx, aby = b[0] - a[0], b[1] - a[1]
++        apx, apy = p[0] - a[0], p[1] - a[1]
++        l2 = abx * abx + aby * aby
++        if l2 <= tol * tol:
++            if math.hypot(apx, apy) <= tol:
++                return True
++            continue
++        t = (apx * abx + apy * aby) / l2
++        if -tol / math.sqrt(l2) <= t <= 1.0 + tol / math.sqrt(l2):
++            if abs(abx * apy - aby * apx) / math.sqrt(l2) <= tol:
++                return True
++    inside = False
++    px, py = p
++    for i in range(n):
++        x1, y1 = poly[i]
++        x2, y2 = poly[(i + 1) % n]
++        if (y1 > py) != (y2 > py):
++            if px < x1 + (py - y1) * (x2 - x1) / (y2 - y1):
++                inside = not inside
++    return inside
++
++
++@dataclass(frozen=True)
++class LoadedCapture:
++    cap_dir: Path
++    record_path: Path
++    record_bytes: bytes
++    record_sha256: str
++    record: dict[str, Any]
++    receipt: dict[str, Any]
++    buffers: dict[str, array.array]
++    buffer_sha256s: dict[str, str]
++    buffer_bytes: dict[str, int]
++
++
++def load_capture(cap_dir: Path | str) -> LoadedCapture:
++    """Load record.json, all 7 raw binary buffers, and capture_receipt.json with strict hash/finite checks."""
++    cdir = Path(cap_dir).resolve()
++    rec_path = cdir / "record.json"
++    _req(rec_path.is_file(), "MISSING_RECORD", f"Missing {rec_path}")
++    rec_bytes = rec_path.read_bytes()
++    rec_sha = _sha256(rec_bytes)
++    try:
++        record = json.loads(
++            rec_bytes.decode("utf-8"),
++            parse_constant=lambda c: (_ for _ in ()).throw(AcceptanceError("NONFINITE_JSON", f"Non-finite constant {c}")),
++        )
++    except AcceptanceError:
++        raise
++    except Exception as exc:
++        raise AcceptanceError("INVALID_JSON", f"Failed to parse record.json: {exc}") from exc
++
++    receipt_path = cdir / "capture_receipt.json"
++    _req(receipt_path.is_file(), "MISSING_RECEIPT", f"Missing {receipt_path}")
++    receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
++    _req(receipt.get("record_sha256") == rec_sha, "RECEIPT_HASH_MISMATCH",
++         f"Receipt record_sha256 disagrees with {rec_path}")
++
++    bmeta = record.get("buffers")
++    _req(isinstance(bmeta, dict) and set(bmeta.keys()) == set(EXPECTED_BUFFERS.keys()),
++         "INVALID_BUFFERS", "Record must include all 7 exact binary buffers")
++
++    bufs: dict[str, array.array] = {}
++    bsha: dict[str, str] = {}
++    bbytes: dict[str, int] = {}
++    for name, (exp_dt, exp_is, tc, ebytes) in EXPECTED_BUFFERS.items():
++        meta = bmeta[name]
++        _req(meta.get("dtype") == exp_dt and _strict_int(meta.get("item_size"), f"{name}.item_size") == exp_is,
++             "INVALID_BUFFER_META", f"Bad metadata for buffer {name}")
++        rel = Path(meta["path"])
++        _req(not rel.is_absolute() and ".." not in rel.parts, "INVALID_BUFFER_PATH", f"Unsafe path {rel}")
++        raw = (cdir / rel).read_bytes()
++        _req(len(raw) == _strict_int(meta.get("bytes"), f"{name}.bytes"), "BUFFER_SIZE_MISMATCH",
++             f"Buffer {name} size mismatch")
++        h = _sha256(raw)
++        _req(h == meta.get("sha256"), "BUFFER_HASH_MISMATCH", f"Buffer {name} sha256 mismatch")
++        arr = array.array(tc)
++        arr.frombytes(raw)
++        if sys.byteorder != "little":
++            arr.byteswap()
++        if tc == "f":
++            for i, fv in enumerate(arr):
++                _req(math.isfinite(fv), "NONFINITE_BUFFER", f"Buffer {name}[{i}] is non-finite")
++        _req(len(arr) == meta["count"] * exp_is and len(raw) == len(arr) * ebytes,
++             "BUFFER_LENGTH_MISMATCH", f"Buffer {name} element count mismatch")
++        bufs[name] = arr
++        bsha[name] = h
++        bbytes[name] = len(raw)
++
++    return LoadedCapture(
++        cap_dir=cdir,
++        record_path=rec_path,
++        record_bytes=rec_bytes,
++        record_sha256=rec_sha,
++        record=record,
++        receipt=receipt,
++        buffers=bufs,
++        buffer_sha256s=bsha,
++        buffer_bytes=bbytes,
++    )
++
++
++def verify_source_bundle_on_disk(cap: LoadedCapture, repo_root: Path) -> dict[str, Any]:
++    """Verify every baseline source file SHA256 + git blob SHA1 and recompute source_bundle_sha256."""
++    sfiles = cap.record.get("source_files")
++    _req(isinstance(sfiles, list) and len(sfiles) == len(REQUIRED_SOURCE_FILES),
++         "INVALID_SOURCE_BUNDLE", "Unexpected source_files list length")
++    seen: set[str] = set()
++    bundle = hashlib.sha256()
++    for entry in sfiles:
++        rel = entry.get("path")
++        _req(type(rel) is str and rel in REQUIRED_SOURCE_FILES and rel not in seen,
++             "INVALID_SOURCE_BUNDLE", f"Bad or duplicate source file path {rel!r}")
++        seen.add(rel)
++        raw = (repo_root.resolve() / rel).read_bytes()
++        sha = _sha256(raw)
++        blob = _git_blob_sha1(raw)
++        _req(len(raw) == entry.get("bytes") and sha == entry.get("sha256") and blob == entry.get("git_blob_sha1"),
++             "FORGED_SOURCE_BUNDLE", f"Source digest mismatch for {rel}")
++        bundle.update(f"{rel}\0{len(raw)}\0{sha}\n".encode("utf-8"))
++    recomputed = bundle.digest().hex()
++    _req(cap.record.get("source_bundle_sha256") == recomputed, "FORGED_SOURCE_BUNDLE",
++         f"source_bundle_sha256 mismatch: {cap.record.get('source_bundle_sha256')} != {recomputed}")
++    return {"verified": True, "source_bundle_sha256": recomputed, "file_count": len(seen)}
++
++
++def compute_full_state_digest(cap: LoadedCapture) -> dict[str, str]:
++    """Compute canonical full state digest covering origin, yaw, poly, z, materials, AND all 7 buffers!
++
++    Guarantees that ANY change to member origin, yaw, poly width, z, role, color, emis, room,
++    seed_val, lod_tier, source_bundle_sha256, OR ANY byte of ANY of the 7 binary buffers alters
++    `content_state_sha256`.
++    """
++    rec = cap.record
++    member_entries = []
++    for m in rec["members"]:
++        sg = m["source_geometry"]
++        origin = [_strict_num(v, "origin") for v in sg["origin"]]
++        yaw = _strict_num(sg["yaw"], "yaw")
++        poly = [[_strict_num(p[0], "poly.x"), _strict_num(p[1], "poly.y")] for p in sg["poly"]]
++        z = [_strict_num(v, "z") for v in sg["z"]]
++        member_entries.append({
++            "member_id": m["member_id"],
++            "member_index": _strict_int(m["member_index"], "member_index"),
++            "role": m["role"],
++            "sem_id": _strict_int(m["sem_id"], "sem_id"),
++            "color_hex": _strict_int(m["color_hex"], "color_hex"),
++            "emis": _strict_num(m["emis"], "emis"),
++            "room": _strict_num(m["room"], "room"),
++            "seed_val": None if m.get("seed_val") is None else _strict_num(m["seed_val"], "seed_val"),
++            "lod_tier": m["lod_tier"],
++            "origin": origin,
++            "yaw": yaw,
++            "poly": poly,
++            "z": z,
++        })
++
++    content_obj = {
++        "world_id": rec["world_id"],
++        "building_id": rec["building_id"],
++        "seed": _strict_int(rec["seed"], "seed"),
++        "source_bundle_sha256": rec["source_bundle_sha256"],
++        "buffer_sha256s": dict(sorted(cap.buffer_sha256s.items())),
++        "members": member_entries,
++    }
++    content_bytes = json.dumps(content_obj, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
++    content_sha = _sha256(content_bytes)
++
++    rev_obj = {
++        "scene_revision": _strict_int(rec["scene_revision"], "scene_revision"),
++        "content_state_sha256": content_sha,
++    }
++    full_sha = _sha256(json.dumps(rev_obj, sort_keys=True, separators=(",", ":")).encode("utf-8"))
++    return {
++        "content_state_sha256": content_sha,
++        "full_state_sha256": full_sha,
++    }
++
++
++def verify_a2_independence(cap_a1: LoadedCapture, cap_a2: LoadedCapture) -> dict[str, Any]:
++    """Fail closed if A2 reuses A1's directory, file inode, capture nonce, or same subprocess."""
++    _req(cap_a1.cap_dir != cap_a2.cap_dir, "A2_NOT_INDEPENDENT_CAPTURE",
++         f"A2 directory equals A1 directory: {cap_a2.cap_dir}")
++    _req(cap_a1.record_path != cap_a2.record_path, "A2_NOT_INDEPENDENT_CAPTURE",
++         "A2 record_path equals A1 record_path")
++    _req(not os.path.samefile(cap_a1.record_path, cap_a2.record_path), "A2_NOT_INDEPENDENT_CAPTURE",
++         "A2 record.json is same inode/hardlink as A1 record.json")
++    r1, r2 = cap_a1.receipt, cap_a2.receipt
++    _req(r1.get("nonce") and r2.get("nonce") and r1["nonce"] != r2["nonce"],
++         "A2_NOT_INDEPENDENT_CAPTURE", "A2 receipt nonce duplicates A1 receipt nonce")
++    _req(not (r1.get("pid") == r2.get("pid") and r1.get("started_ns") == r2.get("started_ns")),
++         "A2_NOT_INDEPENDENT_CAPTURE", "A2 receipt shares identical (pid, started_ns) with A1")
++    return {
++        "independent": True,
++        "a1_pid": r1.get("pid"),
++        "a2_pid": r2.get("pid"),
++        "a1_nonce": r1.get("nonce"),
++        "a2_nonce": r2.get("nonce"),
++        "a1_dir": str(cap_a1.cap_dir),
++        "a2_dir": str(cap_a2.cap_dir),
++    }
++
++
++def build_feature_reference(cap: LoadedCapture, *, repo_root: Path | None = None) -> dict[str, Any]:
++    """Independently build per-member parametric face + finite boundary edge + triangle map from 7 buffers."""
++    if repo_root is not None:
++        verify_source_bundle_on_disk(cap, repo_root)
++
++    rec = cap.record
++    bufs = cap.buffers
++    pos, nor, col, uv, sem, idx, tmem = (
++        bufs["position"], bufs["normal"], bufs["aCol"], bufs["aUv"], bufs["aSem"], bufs["index"], bufs["triangle_member"]
++    )
++    tri_count = len(idx) // 3
++    _req(len(idx) > 0 and len(idx) % 3 == 0 and len(tmem) == tri_count,
++         "INVALID_INDEX_BUFFER", "Index/triangle_member buffer mismatch")
++
++    bkey = compute_building_key(rec["palette_colors"])
++    members = rec["members"]
++    member_by_idx = {}
++    seen_ids: set[str] = set()
++    for i, m in enumerate(members):
++        mid = m["member_id"]
++        _req(mid not in seen_ids, "DUPLICATE_MEMBER_ID", f"Duplicate member_id {mid}")
++        seen_ids.add(mid)
++        _req(m.get("world_id") == rec["world_id"], "CROSS_WORLD_ERROR", f"Member {mid} world_id mismatch")
++        _req(m.get("building_id") == rec["building_id"] and mid.startswith(rec["building_id"] + "/"),
++             "CROSS_BUILDING_ERROR", f"Member {mid} building_id mismatch")
++        member_by_idx[i] = m
++
++    # Group ALL triangles directly from triangle_member.u32 (works even when triangle order is permuted!)
++    tris_by_member: dict[int, list[int]] = {i: [] for i in range(len(members))}
++    for t in range(tri_count):
++        mi = int(tmem[t])
++        _req(mi in member_by_idx, "BAD_TRIANGLE_MEMBER", f"triangle_member[{t}]={mi} invalid")
++        tris_by_member[mi].append(t)
++
++    faces_out: dict[str, dict[str, Any]] = {}
++    edges_out: dict[str, dict[str, Any]] = {}
++    tri_to_face: dict[int, dict[str, Any]] = {}
++    role_counts: Counter[str] = Counter()
++    sem_counts: Counter[str] = Counter()
++
++    for mi, m in enumerate(members):
++        mid = m["member_id"]
++        role = m["role"]
++        sem_id = _strict_int(m["sem_id"], f"{mid}.sem_id")
++        _req(sem_id == CITY_ROLE_SEM.get(role), "ROLE_SEM_MISMATCH", f"sem_id mismatch for {mid}")
++        expected_alb = compute_urban_albedo(role, _strict_int(m["color_hex"], f"{mid}.color_hex"), bkey)
++        seed01 = float(m["seed_val"]) if m.get("seed_val") is not None else compute_unit_seed(mid)
++        emis = float(m["emis"])
++        room = float(m["room"])
++
++        corners, _aabb, n, _cycles = _expected_member_corners(m["source_geometry"], mid)
++        face_defs: list[tuple[str, tuple[int, ...]]] = [
++            ("cap:z0", tuple(range(n - 1, -1, -1))),
++            ("cap:z1", tuple(range(n, 2 * n))),
++        ]
++        for s_i in range(n):
++            k = (s_i + 1) % n
++            face_defs.append((f"side:{s_i}", (s_i, k, n + k, n + s_i)))
++
++        fgeom = []
++        face_tris: dict[str, list[int]] = {fn: [] for fn, _ in face_defs}
++        face_normals: dict[str, Vec3] = {}
++        face_centroids: dict[str, Vec3] = {}
++        face_uv_bases: dict[str, tuple[Vec3, Vec3]] = {}
++        face_corners_map: dict[str, list[Vec3]] = {}
++
++        for fn, c_ids in face_defs:
++            fc = [corners[ci] for ci in c_ids]
++            nv = _norm(_cross(_sub(fc[1], fc[0]), _sub(fc[2], fc[0])))
++            u_ax = _norm(_sub(fc[1], fc[0]))
++            v_ax = _norm(_cross(nv, u_ax))
++            poly2 = [(_dot(_sub(p, fc[0]), u_ax), _dot(_sub(p, fc[0]), v_ax)) for p in fc]
++            uv_u, uv_v = _face_basis(nv, sem_id, fc)
++            fgeom.append((fn, fc[0], nv, u_ax, v_ax, poly2))
++            face_normals[fn] = nv
++            face_uv_bases[fn] = (uv_u, uv_v)
++            face_corners_map[fn] = fc
++            face_centroids[fn] = (
++                sum(p[0] for p in fc) / len(fc),
++                sum(p[1] for p in fc) / len(fc),
++                sum(p[2] for p in fc) / len(fc),
++            )
++
++        # Verify every triangle owned by this member: normal, position, aCol, aSem, aUv, face mapping
++        for t in tris_by_member[mi]:
++            i0, i1, i2 = int(idx[t * 3]), int(idx[t * 3 + 1]), int(idx[t * 3 + 2])
++            pts = [
++                (float(pos[vi * 3]), float(pos[vi * 3 + 1]), float(pos[vi * 3 + 2]))
++                for vi in (i0, i1, i2)
++            ]
++            gn = _norm(_cross(_sub(pts[1], pts[0]), _sub(pts[2], pts[0])))
++            matched = []
++            for fn, o_pt, fn_vec, u_ax, v_ax, poly2 in fgeom:
++                if _dot(gn, fn_vec) < 1.0 - 1e-4:
++                    continue
++                if all(abs(_dot(_sub(p, o_pt), fn_vec)) <= 5e-4 for p in pts):
++                    if all(_point_in_poly_2d((_dot(_sub(p, o_pt), u_ax), _dot(_sub(p, o_pt), v_ax)), poly2, tol=5e-4) for p in pts):
++                        matched.append(fn)
++            _req(len(matched) == 1, "FACE_MAPPING_FAILED", f"Triangle {t} of {mid} matched {matched}")
++            fname = matched[0]
++            fn_vec = face_normals[fname]
++            uv_u, uv_v = face_uv_bases[fname]
++
++            for vi, pt in zip((i0, i1, i2), pts):
++                nv = (float(nor[vi * 3]), float(nor[vi * 3 + 1]), float(nor[vi * 3 + 2]))
++                _req(math.dist(nv, fn_vec) <= 1e-3, "NORMAL_MISMATCH", f"Vertex {vi} normal mismatch on {mid}#{fname}")
++                cv = (float(col[vi * 3]), float(col[vi * 3 + 1]), float(col[vi * 3 + 2]))
++                _req(max(abs(cv[k] - expected_alb[k]) for k in range(3)) <= 1e-5,
++                     "MATERIAL_COLOR_MISMATCH", f"Vertex {vi} aCol mismatch on {mid}#{fname}")
++                _req(abs(sem[vi * 4] - sem_id) <= 1e-6 and abs(sem[vi * 4 + 1] - seed01) <= 1e-6
++                     and abs(sem[vi * 4 + 2] - emis) <= 1e-5 and abs(sem[vi * 4 + 3] - room) <= 1e-5,
++                     "MATERIAL_SEM_MISMATCH", f"Vertex {vi} aSem mismatch on {mid}#{fname}")
++                eu, ev = _dot(pt, uv_u), _dot(pt, uv_v)
++                _req(max(abs(uv[vi * 2] - eu), abs(uv[vi * 2 + 1] - ev)) <= 5e-4,
++                     "UV_MISMATCH", f"Vertex {vi} aUv mismatch on {mid}#{fname}")
++
++            face_tris[fname].append(t)
++            tri_to_face[t] = {
++                "triangle_index": t,
++                "member_id": mid,
++                "member_index": mi,
++                "face_name": fname,
++                "centroid": [(pts[0][k] + pts[1][k] + pts[2][k]) / 3.0 for k in range(3)],
++                "normal": list(fn_vec),
++                "role": role,
++                "sem_id": sem_id,
++            }
++
++        # Enforce complete face bijection (rejects deleted faces!)
++        expected_tris = 4 * n - 4
++        _req(len(tris_by_member[mi]) == expected_tris, "MISSING_OR_EXTRA_TRIANGLES",
++             f"Member {mid} has {len(tris_by_member[mi])} triangles, expected {expected_tris}")
++        for fn, fts in face_tris.items():
++            _req(len(fts) >= 1, "DELETED_FACE", f"Member {mid} face {fn} has 0 triangles")
++            fkey = f"{mid}#{fn}"
++            fc = face_corners_map[fn]
++            # Exact face area via corner fan
++            area = 0.0
++            for j in range(1, len(fc) - 1):
++                area += 0.5 * math.hypot(*_cross(_sub(fc[j], fc[0]), _sub(fc[j + 1], fc[0])))
++            faces_out[fkey] = {
++                "world_id": rec["world_id"],
++                "building_id": rec["building_id"],
++                "member_id": mid,
++                "member_index": mi,
++                "face_name": fn,
++                "role": role,
++                "sem_id": sem_id,
++                "color_hex": m["color_hex"],
++                "normal": list(face_normals[fn]),
++                "centroid": list(face_centroids[fn]),
++                "area": area,
++                "triangle_indices": sorted(fts),
++            }
++
++        # Build finite boundary edges (3*n per extruded prism: cap_z0, cap_z1, vertical)
++        for i in range(n):
++            k = (i + 1) % n
++            edge_specs = [
++                (f"edge:cap_z0:{i}", corners[i], corners[k], ("cap:z0", f"side:{i}")),
++                (f"edge:cap_z1:{i}", corners[n + i], corners[n + k], ("cap:z1", f"side:{i}")),
++                (f"edge:vertical:{i}", corners[i], corners[n + i], (f"side:{(i - 1) % n}", f"side:{i}")),
++            ]
++            for ename, pa, pb, inc_faces in edge_specs:
++                length = math.dist(pa, pb)
++                _req(length > 1e-5, "DEGENERATE_EDGE", f"Zero-length edge {mid}#{ename}")
++                edges_out[f"{mid}#{ename}"] = {
++                    "member_id": mid,
++                    "edge_name": ename,
++                    "p_start": list(pa),
++                    "p_end": list(pb),
++                    "length_m": length,
++                    "incident_faces": list(inc_faces),
++                }
++
++        role_counts[role] += 1
++        sem_counts[str(sem_id)] += 1
++
++    _req(len(tri_to_face) == tri_count, "INCOMPLETE_COVERAGE", "Not all triangles mapped")
++    digests = compute_full_state_digest(cap)
++    return {
++        "world_id": rec["world_id"],
++        "building_id": rec["building_id"],
++        "scene_revision": rec["scene_revision"],
++        "seed": rec["seed"],
++        "source_bundle_sha256": rec["source_bundle_sha256"],
++        "content_state_sha256": digests["content_state_sha256"],
++        "full_state_sha256": digests["full_state_sha256"],
++        "buffer_sha256s": cap.buffer_sha256s,
++        "buffer_bytes": cap.buffer_bytes,
++        "coverage": {
++            "members_covered": len(members),
++            "faces_covered": len(faces_out),
++            "finite_edges_covered": len(edges_out),
++            "triangles_covered": len(tri_to_face),
++            "distinct_roles": len(role_counts),
++            "distinct_sems": len(sem_counts),
++            "role_counts": dict(role_counts),
++            "sem_counts": dict(sem_counts),
++        },
++        "faces": faces_out,
++        "edges": edges_out,
++        "triangles": tri_to_face,
++    }
++
++
++def find_overlapping_members(cap: LoadedCapture, target_member_id: str, *, pad: float = 0.01) -> list[str]:
++    """Identify real adjacent/overlapping member AABBs for a given member."""
++    target = next((m for m in cap.record["members"] if m["member_id"] == target_member_id), None)
++    _req(target is not None, "MEMBER_NOT_FOUND", f"Target member {target_member_id} not found")
++    tlo, thi = target["baked_aabb"]["lo"], target["baked_aabb"]["hi"]
++    hits = []
++    for m in cap.record["members"]:
++        if m["member_id"] == target_member_id:
++            continue
++        mlo, mhi = m["baked_aabb"]["lo"], m["baked_aabb"]["hi"]
++        if all(tlo[k] - pad <= mhi[k] and thi[k] + pad >= mlo[k] for k in range(3)):
++            hits.append(m["member_id"])
++    return hits
++
++
++def resolve_feature_selector(
++    ref_model: dict[str, Any],
++    *,
++    world_id: str,
++    building_id: str,
++    source_bundle_sha256: str,
++    selector: dict[str, Any],
++    expected_member_id: str | None = None,
++) -> dict[str, Any]:
++    """Dynamic ambiguity-aware selector resolver (never lets expected_member_id bypass ambiguity)."""
++    _req(world_id == ref_model["world_id"], "CROSS_WORLD_REF",
++         f"world_id {world_id!r} != {ref_model['world_id']!r}")
++    _req(building_id == ref_model["building_id"], "CROSS_BUILDING_REF",
++         f"building_id {building_id!r} != {ref_model['building_id']!r}")
++    _req(source_bundle_sha256 == ref_model["source_bundle_sha256"], "FORGED_SOURCE_BUNDLE",
++         "source_bundle_sha256 mismatch")
++    matches = []
++    for fkey, face in ref_model["faces"].items():
++        if "member_id" in selector and face["member_id"] != selector["member_id"]:
++            continue
++        if "role" in selector and face["role"] != selector["role"]:
++            continue
++        if "face_name" in selector and face["face_name"] != selector["face_name"]:
++            continue
++        if "color_hex" in selector and face["color_hex"] != selector["color_hex"]:
++            continue
++        matches.append(fkey)
++    if len(matches) == 0:
++        return {"status": "UNRESOLVED", "matches": [], "bypass_blocked": False}
++    if len(matches) > 1:
++        return {
++            "status": "AMBIGUOUS",
++            "candidate_count": len(matches),
++            "matches": sorted(matches)[:12],
++            "bypass_blocked": expected_member_id is not None,
++        }
++    return {"status": "UNIQUE", "match": matches[0], "matches": matches, "bypass_blocked": False}
++
++
++def verify_exact_triangle_ref(
++    ref_model: dict[str, Any],
++    *,
++    world_id: str,
++    building_id: str,
++    scene_revision: int,
++    triangle_index: int,
++    member_id: str,
++    face_name: str,
++    anchor_point: list[float],
++    tol: float = 5e-4,
++) -> dict[str, Any]:
++    """Validate an ephemeral frame-local exact triangle reference against a reference model."""
++    _req(world_id == ref_model["world_id"], "CROSS_WORLD_REF", "world_id mismatch")
++    _req(building_id == ref_model["building_id"], "CROSS_BUILDING_REF", "building_id mismatch")
++    _req(_strict_int(scene_revision, "scene_revision") == ref_model["scene_revision"],
++         "STALE_EXACT_REF", f"scene_revision {scene_revision} != {ref_model['scene_revision']}")
++    t_idx = _strict_int(triangle_index, "triangle_index")
++    _req(t_idx in ref_model["triangles"], "TRIANGLE_OUT_OF_RANGE", f"triangle {t_idx} missing")
++    tinfo = ref_model["triangles"][t_idx]
++    _req(tinfo["member_id"] == member_id, "EXACT_MEMBER_MISMATCH",
++         f"triangle {t_idx} belongs to {tinfo['member_id']}, not {member_id}")
++    _req(tinfo["face_name"] == face_name, "EXACT_FACE_MISMATCH",
++         f"triangle {t_idx} belongs to {tinfo['face_name']}, not {face_name}")
++    ap = [_strict_num(v, "anchor_point") for v in anchor_point]
++    dist = math.dist(ap, tinfo["centroid"])
++    _req(dist <= tol, "EXACT_ANCHOR_DRIFT", f"anchor drifted {dist:.6g}m > {tol}m")
++    return {"ok": True, "triangle_index": t_idx, "member_id": member_id, "face_name": face_name, "dist_m": dist}
++
++
++def verify_aba_restoration(
++    cap_a1: LoadedCapture,
++    cap_b: LoadedCapture,
++    cap_a2: LoadedCapture,
++    *,
++    repo_root: Path,
++) -> dict[str, Any]:
++    """Real independent A1 -> B -> A2 verification (no reused parts, no hardcoded rejects)."""
++    indep = verify_a2_independence(cap_a1, cap_a2)
++    ref_a1 = build_feature_reference(cap_a1, repo_root=repo_root)
++    ref_b = build_feature_reference(cap_b, repo_root=repo_root)
++    ref_a2 = build_feature_reference(cap_a2, repo_root=repo_root)
++
++    _req(ref_a1["content_state_sha256"] != ref_b["content_state_sha256"], "B_STATE_IDENTICAL_TO_A1",
++         "B state did not differ from A1 in full content digest!")
++    _req(ref_a1["content_state_sha256"] == ref_a2["content_state_sha256"], "A2_DRIFT_FROM_A1",
++         "A2 content_state_sha256 differs from A1")
++    _req(ref_a1["buffer_sha256s"] == ref_a2["buffer_sha256s"], "A2_BUFFER_DRIFT",
++         "A2 binary buffers differ from A1")
++    _req(set(ref_a1["faces"].keys()) == set(ref_a2["faces"].keys()), "A2_FACE_DRIFT",
++         "A2 face set differs from A1")
++    _req(set(ref_a1["edges"].keys()) == set(ref_a2["edges"].keys()), "A2_EDGE_DRIFT",
++         "A2 finite edge set differs from A1")
++
++    changed_buffers = sorted(
++        k for k in ref_a1["buffer_sha256s"]
++        if ref_a1["buffer_sha256s"][k] != ref_b["buffer_sha256s"][k]
++    )
++    return {
++        "ok": True,
++        "independence": indep,
++        "a1_content_sha256": ref_a1["content_state_sha256"],
++        "b_content_sha256": ref_b["content_state_sha256"],
++        "a2_content_sha256": ref_a2["content_state_sha256"],
++        "b_changed_buffers": changed_buffers,
++        "a1_coverage": ref_a1["coverage"],
++        "b_coverage": ref_b["coverage"],
++        "a2_coverage": ref_a2["coverage"],
++        "a1_a2_exact_match": True,
++    }
+diff --git a/tools/vw_feature_naming_488/runner.py b/tools/vw_feature_naming_488/runner.py
+new file mode 100644
+index 0000000..2e11491
+--- /dev/null
++++ b/tools/vw_feature_naming_488/runner.py
+@@ -0,0 +1,377 @@
++"""CLI runner for VW-488 independent A1/B/A2 parametric-face & finite-edge acceptance."""
++
++from __future__ import annotations
++
++import argparse
++import copy
++import hashlib
++import json
++import math
++import shutil
++import tempfile
++from pathlib import Path
++from time import perf_counter_ns, process_time_ns
++from typing import Any
++
++from tools.vw_toolchain.adapters.base import sha256_bytes
++
++from .capture import capture_building_independent, rebake_building_independent
++from .eye_check import run_eye_boundary_check
++from .reference_model import (
++    AcceptanceError,
++    build_feature_reference,
++    compute_full_state_digest,
++    find_overlapping_members,
++    load_capture,
++    resolve_feature_selector,
++    verify_a2_independence,
++    verify_aba_restoration,
++    verify_exact_triangle_ref,
++)
++
++REPO_ROOT_DEFAULT = Path(__file__).resolve().parents[2]
++
++
++def _expect_reject(name: str, fn) -> dict[str, Any]:
++    try:
++        fn()
++    except AcceptanceError as exc:
++        return {"case": name, "rejected": True, "error_code": exc.code, "reason": str(exc)}
++    except Exception as exc:
++        return {"case": name, "rejected": False, "unexpected_error": f"{type(exc).__name__}: {exc}"}
++    return {"case": name, "rejected": False, "error_code": None, "reason": "UNEXPECTED_ACCEPT"}
++
++
++def _copy_and_resign_capture(src_dir: Path, dst_dir: Path, mutate_fn) -> Path:
++    """Copy a real capture dir, apply a real data/buffer mutation, and re-sign hashes to test deep checks."""
++    if dst_dir.exists():
++        shutil.rmtree(dst_dir)
++    shutil.copytree(src_dir, dst_dir)
++    rec_path = dst_dir / "record.json"
++    rec = json.loads(rec_path.read_text(encoding="utf-8"))
++    mutate_fn(dst_dir, rec)
++    rec_bytes = (json.dumps(rec, indent=2) + "\n").encode("utf-8")
++    rec_path.write_bytes(rec_bytes)
++    receipt_path = dst_dir / "capture_receipt.json"
++    receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
++    receipt["record_sha256"] = hashlib.sha256(rec_bytes).hexdigest()
++    receipt["record_bytes"] = len(rec_bytes)
++    receipt_path.write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
++    return dst_dir
++
++
++def _run_param_edit_aba(
++    repo_root: Path,
++    work_dir: Path,
++    cap_a1,
++    ref_a1: dict[str, Any],
++    cap_a2,
++    *,
++    mode: str,
++    target_member: str,
++    delta: float,
++    shuffle_seed: int = 488,
++) -> dict[str, Any]:
++    b_dir = work_dir / f"B_{mode}"
++    rebake_building_independent(
++        repo_root,
++        b_dir,
++        seed=11,
++        count=2,
++        building_id="nw_01",
++        scene_revision=2,
++        mode=mode,
++        target_member=target_member,
++        delta=delta,
++        shuffle_seed=shuffle_seed,
++    )
++    cap_b = load_capture(b_dir)
++    aba = verify_aba_restoration(cap_a1, cap_b, cap_a2, repo_root=repo_root)
++    ref_b = build_feature_reference(cap_b, repo_root=repo_root)
++
++    overlaps_a1 = find_overlapping_members(cap_a1, target_member)
++    overlaps_b = find_overlapping_members(cap_b, target_member)
++
++    f_key = f"{target_member}#cap:z1"
++    fa1 = ref_a1["faces"][f_key]
++    fb = ref_b["faces"][f_key]
++    e_key = f"{target_member}#edge:cap_z1:0"
++    ea1 = ref_a1["edges"][e_key]
++    eb = ref_b["edges"][e_key]
++
++    return {
++        "mode": mode,
++        "target_member": target_member,
++        "delta": delta,
++        "a1_content_sha256": aba["a1_content_sha256"],
++        "b_content_sha256": aba["b_content_sha256"],
++        "a2_content_sha256": aba["a2_content_sha256"],
++        "b_changed_buffers": aba["b_changed_buffers"],
++        "a1_a2_exact_match": aba["a1_a2_exact_match"],
++        "face_area_a1": round(fa1["area"], 6),
++        "face_area_b": round(fb["area"], 6),
++        "face_centroid_shift_m": round(math.dist(fa1["centroid"], fb["centroid"]), 6),
++        "edge_len_a1": round(ea1["length_m"], 6),
++        "edge_len_b": round(eb["length_m"], 6),
++        "overlapping_members_a1_count": len(overlaps_a1),
++        "overlapping_members_b_count": len(overlaps_b),
++        "ref_b": ref_b,
++        "cap_b": cap_b,
++    }
++
++
++def run_suite(*, repo_root: Path = REPO_ROOT_DEFAULT, out_dir: Path) -> dict[str, Any]:
++    wall0 = perf_counter_ns()
++    cpu0 = process_time_ns()
++    out_dir = out_dir.resolve()
++    caps_dir = out_dir / "captures"
++    caps_dir.mkdir(parents=True, exist_ok=True)
++
++    # 1. Truly independent subprocess captures: A1 (nw_01 s=11), B_seed17 (nw_01 s=17),
++    #    second real building (ne_01 s=11), and FRESH independent A2 (nw_01 s=11)!
++    a1_dir = caps_dir / "A1_nw_01_s11"
++    b_s17_dir = caps_dir / "B_nw_01_s17"
++    b_ne01_dir = caps_dir / "B_ne_01_s11"
++    a2_dir = caps_dir / "A2_nw_01_s11_fresh"
++
++    rc_a1 = capture_building_independent(repo_root, a1_dir, seed=11, count=2, building_id="nw_01", scene_revision=1)
++    rc_s17 = capture_building_independent(repo_root, b_s17_dir, seed=17, count=2, building_id="nw_01", scene_revision=2)
++    rc_ne01 = capture_building_independent(repo_root, b_ne01_dir, seed=11, count=2, building_id="ne_01", scene_revision=1)
++    rc_a2 = capture_building_independent(repo_root, a2_dir, seed=11, count=2, building_id="nw_01", scene_revision=1)
++
++    cap_a1 = load_capture(a1_dir)
++    cap_s17 = load_capture(b_s17_dir)
++    cap_ne01 = load_capture(b_ne01_dir)
++    cap_a2 = load_capture(a2_dir)
++
++    ref_a1 = build_feature_reference(cap_a1, repo_root=repo_root)
++    ref_ne01 = build_feature_reference(cap_ne01, repo_root=repo_root)
++    ref_a2 = build_feature_reference(cap_a2, repo_root=repo_root)
++
++    aba_seed = verify_aba_restoration(cap_a1, cap_s17, cap_a2, repo_root=repo_root)
++    assert aba_seed["ok"] is True
++
++    # Pick a real window/roof target member for single-parameter geometric edits
++    win_member = next(m["member_id"] for m in cap_a1.record["members"] if m["role"] == "glass")
++
++    # 2. Real single-parameter geometric edits via baseline bakeSector + triangle reorder
++    edit_origin = _run_param_edit_aba(repo_root, caps_dir, cap_a1, ref_a1, cap_a2, mode="origin_shift", target_member=win_member, delta=0.5)
++    edit_yaw = _run_param_edit_aba(repo_root, caps_dir, cap_a1, ref_a1, cap_a2, mode="yaw_rotate", target_member=win_member, delta=0.08)
++    edit_poly = _run_param_edit_aba(repo_root, caps_dir, cap_a1, ref_a1, cap_a2, mode="poly_width", target_member=win_member, delta=0.35)
++    edit_reord = _run_param_edit_aba(repo_root, caps_dir, cap_a1, ref_a1, cap_a2, mode="tri_reorder", target_member=win_member, delta=0.0, shuffle_seed=4889)
++
++    assert "position" in edit_origin["b_changed_buffers"] and "aUv" in edit_origin["b_changed_buffers"]
++    assert "position" in edit_yaw["b_changed_buffers"] and "normal" in edit_yaw["b_changed_buffers"] and "aUv" in edit_yaw["b_changed_buffers"]
++    assert "position" in edit_poly["b_changed_buffers"] and "aUv" in edit_poly["b_changed_buffers"]
++    assert edit_poly["face_area_a1"] != edit_poly["face_area_b"] and edit_poly["edge_len_a1"] != edit_poly["edge_len_b"]
++    assert "index" in edit_reord["b_changed_buffers"] and "triangle_member" in edit_reord["b_changed_buffers"]
++    assert edit_reord["face_area_a1"] == edit_reord["face_area_b"]
++
++    # 3. Ambiguity vanishes in B and reappears in fresh A2 (dynamic real re-bake, e.g. 2 roof members!)
++    roof_members = [m["member_id"] for m in cap_a1.record["members"] if m["role"] == "roof"]
++    assert len(roof_members) == 2, f"Expected 2 roof members on nw_01, got {roof_members}"
++    b_unamb_dir = caps_dir / "B_remove_second_roof"
++    rebake_building_independent(
++        repo_root, b_unamb_dir, seed=11, count=2, building_id="nw_01", scene_revision=2,
++        mode="remove_member", target_member=roof_members[1], delta=0.0,
++    )
++    cap_unamb = load_capture(b_unamb_dir)
++    ref_unamb = build_feature_reference(cap_unamb, repo_root=repo_root)
++
++    amb_a1 = resolve_feature_selector(
++        ref_a1, world_id="tw-city-tokyo", building_id="nw_01", source_bundle_sha256=ref_a1["source_bundle_sha256"],
++        selector={"role": "roof", "face_name": "cap:z1"}, expected_member_id=roof_members[0],
++    )
++    amb_b = resolve_feature_selector(
++        ref_unamb, world_id="tw-city-tokyo", building_id="nw_01", source_bundle_sha256=ref_unamb["source_bundle_sha256"],
++        selector={"role": "roof", "face_name": "cap:z1"}, expected_member_id=roof_members[0],
++    )
++    amb_a2 = resolve_feature_selector(
++        ref_a2, world_id="tw-city-tokyo", building_id="nw_01", source_bundle_sha256=ref_a2["source_bundle_sha256"],
++        selector={"role": "roof", "face_name": "cap:z1"}, expected_member_id=roof_members[0],
++    )
++    assert amb_a1["status"] == "AMBIGUOUS" and amb_a1["bypass_blocked"] is True
++    assert amb_b["status"] == "UNIQUE" and amb_b["match"] == f"{roof_members[0]}#cap:z1"
++    assert amb_a2["status"] == "AMBIGUOUS" and amb_a2["bypass_blocked"] is True
++
++    # 4. Real negative counterexamples — ALL executed through real validators (ZERO hardcoded rejects!)
++    neg_dir = out_dir / "negatives"
++    neg_dir.mkdir(parents=True, exist_ok=True)
++    neg_cases: list[dict[str, Any]] = []
++
++    # 4a) Real deleted face in binary index/triangle_member buffers
++    del_dir = neg_dir / "deleted_face"
++    rebake_building_independent(repo_root, del_dir, seed=11, count=2, building_id="nw_01", scene_revision=1, mode="delete_face", target_member=win_member)
++    neg_cases.append(_expect_reject("deleted_face_real_buffers", lambda: build_feature_reference(load_capture(del_dir), repo_root=repo_root)))
++
++    # 4b) Same face geometry, swapped material color in aCol.f32 (re-signed buffer hash!)
++    def _mut_acol(d: Path, rec: dict[str, Any]) -> None:
++        import array
++        p = d / "buffers" / "aCol.f32"
++        arr = array.array("f")
++        arr.frombytes(p.read_bytes())
++        arr[0] = min(0.95, arr[0] + 0.3)
++        raw = arr.tobytes()
++        p.write_bytes(raw)
++        rec["buffers"]["aCol"]["sha256"] = hashlib.sha256(raw).hexdigest()
++    mat_dir = _copy_and_resign_capture(a1_dir, neg_dir / "same_face_diff_material", _mut_acol)
++    neg_cases.append(_expect_reject("same_face_different_material", lambda: build_feature_reference(load_capture(mat_dir), repo_root=repo_root)))
++
++    # 4c) Forged source bundle hash
++    forged_dir = _copy_and_resign_capture(a1_dir, neg_dir / "forged_source", lambda _d, r: r.__setitem__("source_bundle_sha256", "deadbeef" * 8))
++    neg_cases.append(_expect_reject("forged_source_bundle", lambda: build_feature_reference(load_capture(forged_dir), repo_root=repo_root)))
++
++    # 4d) Cross-world reference
++    neg_cases.append(_expect_reject(
++        "cross_world_reference",
++        lambda: resolve_feature_selector(ref_a1, world_id="other-world", building_id="nw_01", source_bundle_sha256=ref_a1["source_bundle_sha256"], selector={"member_id": win_member, "face_name": "cap:z1"}),
++    ))
++
++    # 4e) Cross-building reference (nw_01 ref evaluated against real ne_01 capture)
++    neg_cases.append(_expect_reject(
++        "cross_building_reference",
++        lambda: resolve_feature_selector(ref_ne01, world_id="tw-city-tokyo", building_id="nw_01", source_bundle_sha256=ref_ne01["source_bundle_sha256"], selector={"member_id": win_member, "face_name": "cap:z1"}),
++    ))
++
++    # 4f) A2 reusing A1 capture dir (must fail independence check!)
++    neg_cases.append(_expect_reject("a2_reuses_a1_dir", lambda: verify_a2_independence(cap_a1, load_capture(a1_dir))))
++
++    # 4g) A2 copied receipt with same nonce
++    dup_a2_dir = _copy_and_resign_capture(a1_dir, neg_dir / "a2_copied_receipt", lambda _d, _r: None)
++    neg_cases.append(_expect_reject("a2_reuses_a1_nonce", lambda: verify_a2_independence(cap_a1, load_capture(dup_a2_dir))))
++
++    # 4h) Stale exact triangle ref evaluated after real triangle_reorder edit
++    win_tri0 = ref_a1["faces"][f"{win_member}#cap:z1"]["triangle_indices"][0]
++    win_tri0_info = ref_a1["triangles"][win_tri0]
++    neg_cases.append(_expect_reject(
++        "stale_exact_ref_after_reorder",
++        lambda: verify_exact_triangle_ref(
++            edit_reord["ref_b"],
++            world_id="tw-city-tokyo",
++            building_id="nw_01",
++            scene_revision=1,
++            triangle_index=win_tri0,
++            member_id=win_tri0_info["member_id"],
++            face_name=win_tri0_info["face_name"],
++            anchor_point=win_tri0_info["centroid"],
++        ),
++    ))
++
++    # 4i) Same revision number spoof after real triangle reorder (check member/face mismatch!)
++    neg_cases.append(_expect_reject(
++        "exact_ref_wrong_triangle_after_reorder",
++        lambda: verify_exact_triangle_ref(
++            edit_reord["ref_b"],
++            world_id="tw-city-tokyo",
++            building_id="nw_01",
++            scene_revision=2,
++            triangle_index=win_tri0,
++            member_id=win_tri0_info["member_id"],
++            face_name=win_tri0_info["face_name"],
++            anchor_point=win_tri0_info["centroid"],
++        ),
++    ))
++
++    # 4j) NaN / bool injected into state digest input
++    def _mut_nan_origin(_d: Path, r: dict[str, Any]) -> None:
++        r["members"][0]["source_geometry"]["origin"][0] = float("nan")
++    bad_nan_dir = _copy_and_resign_capture(a1_dir, neg_dir / "nan_origin", _mut_nan_origin)
++    neg_cases.append(_expect_reject("nan_origin_in_record", lambda: load_capture(bad_nan_dir)))
++
++    def _mut_bool_sem(_d: Path, r: dict[str, Any]) -> None:
++        r["members"][0]["sem_id"] = True
++    bad_bool_dir = _copy_and_resign_capture(a1_dir, neg_dir / "bool_sem", _mut_bool_sem)
++    neg_cases.append(_expect_reject("bool_sem_id_in_record", lambda: compute_full_state_digest(load_capture(bad_bool_dir))))
++
++    # 5. Eye boundary honesty check invoking baseline web/arena/typed_shape_eye.js
++    eye_check = run_eye_boundary_check(repo_root)
++    assert eye_check["pixels"] == "unknown"
++    assert eye_check["walkability"] == "unknown"
++    assert eye_check["fracture_owner"] is None
++    assert eye_check["fracture_member"] is None
++    assert eye_check["fracture_identity"] == "frame-local"
++
++    rejected = sum(1 for c in neg_cases if c["rejected"])
++    wall_ms = round((perf_counter_ns() - wall0) / 1e6, 3)
++    cpu_ms = round((process_time_ns() - cpu0) / 1e6, 3)
++
++    def _strip_refs(d: dict[str, Any]) -> dict[str, Any]:
++        return {k: v for k, v in d.items() if k not in ("ref_b", "cap_b")}
++
++    report = {
++        "schema": "vw-488-feature-naming-report-v1",
++        "task": "VW-488",
++        "status": "OFFLINE_PREP_PASS" if rejected == len(neg_cases) else "FAIL",
++        "may_write_authoritative": False,
++        "independent_captures": {
++            "A1_nw_01_s11": {"pid": rc_a1["pid"], "nonce": rc_a1["nonce"], "record_sha256": rc_a1["record_sha256"], "record_bytes": rc_a1["record_bytes"], "buffer_sha256s": rc_a1["buffer_sha256s"], "buffer_bytes": rc_a1["buffer_bytes"], "source_bundle_sha256": rc_a1["source_bundle_sha256"], "capture_cpu_ms": rc_a1["cpu_ms"], "capture_wall_ms": rc_a1["wall_ms"], "coverage": ref_a1["coverage"]},
++            "B_nw_01_s17": {"pid": rc_s17["pid"], "nonce": rc_s17["nonce"], "record_sha256": rc_s17["record_sha256"], "record_bytes": rc_s17["record_bytes"], "capture_cpu_ms": rc_s17["cpu_ms"], "capture_wall_ms": rc_s17["wall_ms"]},
++            "B_ne_01_s11": {"pid": rc_ne01["pid"], "nonce": rc_ne01["nonce"], "record_sha256": rc_ne01["record_sha256"], "record_bytes": rc_ne01["record_bytes"], "buffer_sha256s": rc_ne01["buffer_sha256s"], "buffer_bytes": rc_ne01["buffer_bytes"], "capture_cpu_ms": rc_ne01["cpu_ms"], "capture_wall_ms": rc_ne01["wall_ms"], "coverage": ref_ne01["coverage"]},
++            "A2_nw_01_s11_fresh": {"pid": rc_a2["pid"], "nonce": rc_a2["nonce"], "record_sha256": rc_a2["record_sha256"], "record_bytes": rc_a2["record_bytes"], "buffer_sha256s": rc_a2["buffer_sha256s"], "capture_cpu_ms": rc_a2["cpu_ms"], "capture_wall_ms": rc_a2["wall_ms"], "coverage": ref_a2["coverage"]},
++        },
++        "aba_seed_swap": aba_seed,
++        "aba_param_edits": {
++            "origin_shift": _strip_refs(edit_origin),
++            "yaw_rotate": _strip_refs(edit_yaw),
++            "poly_width": _strip_refs(edit_poly),
++            "tri_reorder": _strip_refs(edit_reord),
++        },
++        "ambiguity_transition_aba": {
++            "role": "roof",
++            "face_name": "cap:z1",
++            "A1": amb_a1,
++            "B_removed_second_roof": amb_b,
++            "A2_restored": amb_a2,
++        },
++        "negative_cases_total": len(neg_cases),
++        "negative_cases_rejected": rejected,
++        "negative_cases": neg_cases,
++        "eye_boundary_check": eye_check,
++        "wall_ms": wall_ms,
++        "cpu_ms": cpu_ms,
++        "wait_input_boundaries": {
++            "live_browser_eye_capture": "WAIT_INPUT",
++            "native_gpu_and_pixels": "WAIT_INPUT",
++            "production_editor_integration": "WAIT_INPUT",
++            "live_gameplay_and_multiplayer": "WAIT_INPUT",
++        },
++    }
++    rbytes = (json.dumps(report, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
++    rpath = out_dir / "vw488_report.json"
++    rpath.write_bytes(rbytes)
++    report["report_path"] = str(rpath)
++    report["report_bytes"] = len(rbytes)
++    report["report_sha256"] = sha256_bytes(rbytes)
++    return report
++
++
++def main(argv: list[str] | None = None) -> int:
++    ap = argparse.ArgumentParser(description="Run VW-488 independent A1/B/A2 acceptance suite")
++    ap.add_argument("--repo-root", default=str(REPO_ROOT_DEFAULT))
++    ap.add_argument("--out-dir", default="")
++    args = ap.parse_args(argv)
++    if args.out_dir:
++        rep = run_suite(repo_root=Path(args.repo_root), out_dir=Path(args.out_dir))
++    else:
++        with tempfile.TemporaryDirectory(prefix="vw488_") as td:
++            rep = run_suite(repo_root=Path(args.repo_root), out_dir=Path(td))
++    print(json.dumps({
++        "task": rep["task"],
++        "status": rep["status"],
++        "a1_a2_seed_match": rep["aba_seed_swap"]["a1_a2_exact_match"],
++        "origin_changed_buffers": rep["aba_param_edits"]["origin_shift"]["b_changed_buffers"],
++        "yaw_changed_buffers": rep["aba_param_edits"]["yaw_rotate"]["b_changed_buffers"],
++        "poly_changed_buffers": rep["aba_param_edits"]["poly_width"]["b_changed_buffers"],
++        "tri_reorder_changed_buffers": rep["aba_param_edits"]["tri_reorder"]["b_changed_buffers"],
++        "negative_cases_total": rep["negative_cases_total"],
++        "negative_cases_rejected": rep["negative_cases_rejected"],
++        "wall_ms": rep["wall_ms"],
++        "cpu_ms": rep["cpu_ms"],
++        "report_bytes": rep["report_bytes"],
++        "report_sha256": rep["report_sha256"],
++    }, ensure_ascii=False))
++    return 0 if rep["status"] == "OFFLINE_PREP_PASS" else 1
++
++
++if __name__ == "__main__":
++    raise SystemExit(main())

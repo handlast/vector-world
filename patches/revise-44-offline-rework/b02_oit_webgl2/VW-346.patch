@@ -1,0 +1,2437 @@
+diff --git a/docs/research/VW-346-OIT-WEBGL2.md b/docs/research/VW-346-OIT-WEBGL2.md
+new file mode 100644
+index 0000000..f5728f4
+--- /dev/null
++++ b/docs/research/VW-346-OIT-WEBGL2.md
+@@ -0,0 +1,60 @@
++# VW-346：WebGL2 OIT 能力探测、pass 规划、显存预算与回退
++
++- **基线提交**：`7a505ccd74d3570e982eacd9a4bc7ee198f22bf1`（tree `7a696376d99f1b9769154c491538d8d9df3795bc`）
++- **修订说明**：当前环境未附带历史邮件 `.patch` 附件，因此本交付为基于基线 `7a505ccd74d3570e982eacd9a4bc7ee198f22bf1` 的**全新、自包含、纯文本替换离线补丁**（仅新增 `tools/vw_oit_webgl2_346/`、`tests/test_vw_oit_webgl2_346.{py,mjs}`、`docs/research/VW-346-OIT-WEBGL2.md`，零修改生产代码）。
++- **参考论文**：Morgan McGuire & Louis Bavoil (2013), *Weighted Blended Order-Independent Transparency*, JCGT 2(2):122–141, https://jcgt.org/published/0002/02/09/（出版方修订正文 https://jcgt.org/published/0002/02/09/paper-lowres.pdf ；未核实 DOI，不编造）。未复制论文源码、图像或全文。背景覆盖精确不代表透明颜色排序精确；本工具面向非折射透明显示研究，不承诺实战或性能收益。
++
++## 1. 仓库渲染现状核查（基于基线真实文件）
++
++- [`web/anime_arena.js`](../../web/anime_arena.js)：`EffectComposer` 主离屏目标采用 `THREE.WebGLRenderTarget(..., { type: THREE.HalfFloatType, samples: 2 })`（L501–L507），场景中大量特效使用 `transparent: true`、`depthWrite: false`（含 `AdditiveBlending` 与常规混合）。
++- [`web/vector_renderer.js`](../../web/vector_renderer.js)：建筑填充与描边材质均 `depthWrite: true, depthTest: true`（L879、L896）；玻璃色在建筑表面着色路径绘制，而非 alpha-blended 多层透明窗。
++- [`web/arena/triple_pillar_vfx.js`](../../web/arena/triple_pillar_vfx.js)：`ShaderMaterial` 使用 `transparent: true, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true`。
++- [`web/arena/combat_callout_billboards.js`](../../web/arena/combat_callout_billboards.js)：`SpriteMaterial` 使用 `transparent: true, depthWrite: false, renderOrder: 20`。
++- [`web/tw-buildings/finish/perf.mjs`](../../web/tw-buildings/finish/perf.mjs)：已有 `UploadMeter` 与 `FramePerf`（使用 `EXT_disjoint_timer_query_webgl2`），**实测发现的字节计量偏差**：`UploadMeter` 对 `data === null` 的 `texImage2D` 调用按 `w * h * 4` 估算（L11），会低估 `RGBA16F`（8 B/px）、`RGBA32F`（16 B/px）并高估 `R8`（1 B/px）。本探针的 `ResourceTracker` 改用精确内部格式字节表统计显存分配/释放，并与 CPU 提交字节明确区分。
++- [`web/tw-buildings/city/app.mjs`](../../web/tw-buildings/city/app.mjs) 与 [`web/tw-buildings/city/shaders.mjs`](../../web/tw-buildings/city/shaders.mjs)：已用 `WEBGL_debug_renderer_info` 读取 renderer；建筑玻璃通过不透明 `glassMat` 表现室内层次，不依赖 OIT。
++
++## 2. Pass 规划规则（不把扩展存在当作可用结果）
++
++WBOIT 需要 5 个累加/透射通道（`accum.rgb = ∑ c_i·α_i·w_i`，`accum.a = ∑ α_i·w_i`，`reveal = ∏(1 − α_i)`），故单 pass MRT 独立混合必须具备 `OES_draw_buffers_indexed`：
++
++1. `SINGLE_PASS_MRT_INDEXED`：真实 WebGL2 上下文 + `MAX_DRAW_BUFFERS >= 2` + `MAX_COLOR_ATTACHMENTS >= 2` + 2 个唯一且已分配的附件 + `OES_draw_buffers_indexed` + `EXT_float_blend` + 真实 `checkFramebufferStatus === 0x8CD5` + 真实每附件独立 `blendFunciOES`（附件 0 `(ONE, ONE)`、附件 1 `(ZERO, ONE_MINUS_SRC_COLOR)`）渲染与读回误差校验通过。
++2. `TWO_PASS_WBOIT`：无 `OES_draw_buffers_indexed` 或 MRT 独立混合未通过，但单附件浮点 FBO 完整、`(ONE, ONE)` 累加读回与 `(ZERO, ONE_MINUS_SRC_COLOR)` 透射读回均通过。
++3. `SORTED_FALLBACK`：任何前提缺失、扩展/FBO/读回失败、上下文丢失、伪造字段或无受信任实时会话时强制保守回退，保持原有序透明输出路径。
++
++## 3. 返工阻断门槛与已修复漏洞（覆盖三轮 REVISE）
++
++| 复核轮次问题 | 修复机制（`probe_core.mjs` + `evaluator.py`） |
++| --- | --- |
++| 纯 Python 自报 `RTX 4090` / 伪 GL / 伪 context / 自填 `live_gl_verified` | 引入进程内一次性 `LiveProbeSession`（32 字节内存随机 HMAC 密钥 + fresh `nonce` + `context_id` + `baseline_commit` + `readback.sha256` + `two_pass_reveal_sha256`）；无会话且无非法字段返回 `WAIT_INPUT` / `SORTED_FALLBACK` / `active=False`；自报 `live_gl_verified` 或 `hardware_gpu_verified` 直接 `REJECTED`。 |
++| 空/空白 `renderer`、字符串 `"false"`、`float_blend=false` | 严格 `type(v) is bool`（Python）/ `typeof v === 'boolean'`（JS）校验；空/空白 renderer 拒绝；`ext_float_blend` 必须严格为 `true`。 |
++| 超大 MRT（`999`）、`0` attachments、`[None, None]`、重复附件 slot / `texture_id` / 对象引用 | 严格限制 MRT/附件上限 `<= 32`；顶层 `attachments` 与 `mrt_probe.attachments` 均拒绝空表、`null`、重复槽位、重复纹理 ID、重复对象引用、未分配或字节不匹配。 |
++| `context_lost = 1` / `0` / `"true"` / `true` | 严格布尔检查拒绝非 bool；`context_lost === true` 立即回退。 |
++| 缺 FBO 状态/非 `0x8CD5`、缺读回、`NaN`/`Inf` 数值、全零/错误数学读回 | 独立复核探针双四边形累加真值 `(0.46, 0.28, 0.50, 1.60)`（FP16 容差 `0.01`，FP32 容差 `0.001`）与透射真值 `0.30`（容差 `0.01`），校验 64 位 SHA-256 与尺寸。 |
++| 缺资源统计或显存泄漏、非有限/负/bool 预算参数 | 强制校验 `resources.pre_loss` 全部计数字段为非负严格整数且 `live_bytes == 0`、`live_textures == 0`、`live_fbos == 0`、`allocated_bytes == freed_bytes`；VRAM/带宽公式拒绝 `bool`/`NaN`/`Inf`/负数/非法 MSAA。 |
++| 软件渲染器（SwiftShader/Subzero/WARP/llvmpipe）伪装实机 GPU | 正则识别软件渲染器；实测宣称硬件直接 `REJECTED`；即使实时 Chromium 探针全部通过，也仅标 `DISPLAY_ONLY_SOFTWARE_VERIFIED`（`active=False`，`hardware_gpu_verified=False`，`native_gpu_status=WAIT_INPUT`）。 |
++
++## 4. 三层验收状态（严格分开记录）
++
++### 4.1 离线确定性验证（OFFLINE）
++- 命令行验证：`python3 -B -m unittest tests/test_vw_oit_webgl2_346.py -v` 与 `node --test tests/test_vw_oit_webgl2_346.mjs`（覆盖全部正反例、HMAC 篡改与 VRAM/带宽公式）。
++
++### 4.2 显示预览 / 软件 WebGL2 探针（DISPLAY_ONLY — 非实机 GPU）
++- 实测命令：`python3 -B tools/vw_oit_webgl2_346/run_probe.py --mode browser-probe`
++- 实际渲染器：`ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)`（WebGL 2.0 / GLSL ES 3.00）
++- 关键实测结果：
++  - `MAX_DRAW_BUFFERS = 6`，`MAX_COLOR_ATTACHMENTS = 6`
++  - 扩展：`EXT_color_buffer_float = true`，`EXT_color_buffer_half_float = true`，`EXT_float_blend = true`，`OES_texture_float_linear = true`，`OES_texture_half_float_linear = false`，`OES_draw_buffers_indexed = true`，`EXT_disjoint_timer_query_webgl2 = true`
++  - `RGBA16F` 完整 FBO (`36053`) + 真实 `HALF_FLOAT` 读回：`[0.4599609375, 0.280029296875, 0.5, 1.599609375]`（`gl_error = 0`）
++  - `RGBA32F` 完整 FBO (`36053`) + 真实 `FLOAT` 读回：`[0.46000000834465027, 0.2800000011920929, 0.5, 1.600000023841858]`（`gl_error = 0`）
++  - 单 pass MRT (`RGBA16F + RGBA8` + `OES_draw_buffers_indexed` `blendFunciOES`)：accum `[0.4599609375, 0.280029296875, 0.5, 1.599609375]`，reveal `[0.30196078431372547, ...]`（`77/255 ≈ 0.302`），`gl_error = 0`
++  - 双 pass 透射读回：`[0.30196078431372547, ...]`
++  - Resize 生命周期（`64x64 → 96x48`）：旧 `32768 B` 精确释放，新 `36864 B` 重建完整 FBO；最终清理 `allocated_bytes = 233472`，`freed_bytes = 233472`，`live_bytes = 0`，`peak_bytes = 69632`，`live_textures/fbos/programs/vaos = 0`
++  - `WEBGL_lose_context`：`context_loss_event_fired = true`，`context_restored_event_fired = true`，`context_loss_fallback_ok = true`，`context_restored_ok = true`
++  - 耗时拆分：`cpu_submit_ms = 136.8 ms`（软件 WebGL2 含首次 shader 编译）；`gpu_ms = WAIT_INPUT`（SwiftShader 无效作为实机 GPU 计时）
++  - 解析带宽/显存估算（非实测 GPU 带宽）：
++    - `1280×720` (`RGBA16F + RGBA8`, `samples=1`, `overdraw=2.5`, 复用深度)：额外显存 `11,059,200 B`（`10.55 MiB`），理论最小每帧带宽 `92,160,000 B/frame`
++    - `1920×1080` (`RGBA16F + RGBA8`, `samples=1`, `overdraw=2.5`, 复用深度)：额外显存 `24,883,200 B`（`23.73 MiB`），理论最小每帧带宽 `207,360,000 B/frame`
++  - 当传 `--require-hardware` 时，严格返回 `WAIT_INPUT` / `SORTED_FALLBACK` / `active=False`。
++
++### 4.3 实机硬件 GPU 与实战运行（WAIT_INPUT）
++- Windows / 桌面独立 GPU（D3D11/ANGLE 或 Vulkan）真实 WebGL2 能力探测、硬件 GPU timer (`EXT_disjoint_timer_query_webgl2`) 与实战帧时间：**WAIT_INPUT**（当前沙盒无实机 GPU）。
+diff --git a/tests/test_vw_oit_webgl2_346.mjs b/tests/test_vw_oit_webgl2_346.mjs
+new file mode 100644
+index 0000000..7bc1ee1
+--- /dev/null
++++ b/tests/test_vw_oit_webgl2_346.mjs
+@@ -0,0 +1,157 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++
++import {
++  BASELINE_COMMIT,
++  GL_FRAMEBUFFER_COMPLETE,
++  computeVramAndBandwidthBudget,
++  halfToFloat,
++  isSoftwareRenderer,
++  validateAttachments,
++  validateCapabilitySnapshot,
++} from '../tools/vw_oit_webgl2_346/probe_core.mjs';
++
++function makeCandidate() {
++  return {
++    baseline_commit: BASELINE_COMMIT,
++    context_id: 'fake_ctx',
++    nonce: '0123456789abcdef0123456789abcdef',
++    has_webgl2_context: true,
++    renderer: 'NVIDIA GeForce RTX 4090',
++    version: 'WebGL 2.0 (OpenGL ES 3.0)',
++    context_lost: false,
++    max_draw_buffers: 8,
++    max_color_attachments: 8,
++    ext_color_buffer_float: true,
++    ext_color_buffer_half_float: true,
++    ext_float_blend: true,
++    oes_draw_buffers_indexed: true,
++    fbo_status: GL_FRAMEBUFFER_COMPLETE,
++    fbo_complete: true,
++    blend_readback_ok: true,
++    mrt_indexed_blend_ok: true,
++    same_context_bound: true,
++    attachments: [
++      { slot: 0, texture_id: 't0', internal_format: 'RGBA16F', width: 64, height: 64, allocated: true },
++      { slot: 1, texture_id: 't1', internal_format: 'RGBA8', width: 64, height: 64, allocated: true },
++    ],
++    readback: {
++      format: 'RGBA16F',
++      rgba: [0.46, 0.28, 0.5, 1.6],
++      sha256: 'a'.repeat(64),
++    },
++  };
++}
++
++test('halfToFloat decodes zero, normal, and negative values accurately', () => {
++  assert.equal(halfToFloat(0x0000), 0);
++  assert.equal(halfToFloat(0x3c00), 1.0);
++  assert.equal(halfToFloat(0x3800), 0.5);
++  assert.equal(halfToFloat(0xc000), -2.0);
++  assert.ok(Number.isNaN(halfToFloat(0x7e00)));
++  assert.equal(halfToFloat(0x7c00), Infinity);
++});
++
++test('isSoftwareRenderer catches SwiftShader, Subzero, WARP, llvmpipe', () => {
++  assert.equal(isSoftwareRenderer('ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero)))'), true);
++  assert.equal(isSoftwareRenderer('Microsoft Basic Render Driver (WARP)'), true);
++  assert.equal(isSoftwareRenderer('llvmpipe'), true);
++  assert.equal(isSoftwareRenderer('NVIDIA GeForce RTX 4080'), false);
++  assert.equal(isSoftwareRenderer(''), false);
++});
++
++test('computeVramAndBandwidthBudget validates formulas and rejects invalid values', () => {
++  const ok = computeVramAndBandwidthBudget({
++    width: 1280,
++    height: 720,
++    accumFormat: 'RGBA16F',
++    revealFormat: 'R8',
++    reuseOpaqueDepth: true,
++    samples: 1,
++    overdraw: 2.0,
++    passMode: 'SINGLE_PASS_MRT_INDEXED',
++  });
++  assert.equal(ok.ok, true);
++  assert.equal(ok.accum_bytes, 1280 * 720 * 8);
++  assert.equal(ok.reveal_bytes, 1280 * 720 * 1);
++  assert.equal(ok.total_extra_vram_bytes, 1280 * 720 * 9);
++  assert.equal(ok.scope, 'ANALYTIC_ESTIMATE_NOT_MEASURED_GPU_BANDWIDTH');
++
++  for (const bad of [
++    null,
++    { width: 0, height: 720 },
++    { width: 1280, height: -1 },
++    { width: true, height: 720 },
++    { width: 1280, height: 720, overdraw: NaN },
++    { width: 1280, height: 720, overdraw: Infinity },
++    { width: 1280, height: 720, samples: 6 },
++    { width: 1280, height: 720, reuseOpaqueDepth: 'false' },
++  ]) {
++    assert.equal(computeVramAndBandwidthBudget(bad).ok, false);
++  }
++});
++
++test('validateAttachments rejects empty, [null,null], duplicate slot/id/ref', () => {
++  assert.equal(validateAttachments([], 8).ok, false);
++  assert.equal(validateAttachments([null, null], 8).ok, false);
++  assert.equal(
++    validateAttachments(
++      [
++        { slot: 0, texture_id: 'a', internal_format: 'RGBA16F', width: 8, height: 8, allocated: true },
++        { slot: 0, texture_id: 'b', internal_format: 'RGBA8', width: 8, height: 8, allocated: true },
++      ],
++      8,
++    ).ok,
++    false,
++  );
++  assert.equal(
++    validateAttachments(
++      [
++        { slot: 0, texture_id: 'dup', internal_format: 'RGBA16F', width: 8, height: 8, allocated: true },
++        { slot: 1, texture_id: 'dup', internal_format: 'RGBA8', width: 8, height: 8, allocated: true },
++      ],
++      8,
++    ).ok,
++    false,
++  );
++  const shared = { slot: 0, texture_id: 's', internal_format: 'RGBA16F', width: 8, height: 8, allocated: true };
++  assert.equal(validateAttachments([shared, shared], 8).ok, false);
++});
++
++test('validateCapabilitySnapshot fails closed without live WebGL2RenderingContext binding', () => {
++  const c = makeCandidate();
++  const wait = validateCapabilitySnapshot(c, null);
++  assert.equal(wait.status, 'WAIT_INPUT');
++  assert.equal(wait.active, false);
++  assert.equal(wait.mode, 'SORTED_FALLBACK');
++
++  const fakeGl = { isContextLost: () => false };
++  const rej = validateCapabilitySnapshot(c, { gl: fakeGl, context_id: c.context_id, nonce: c.nonce });
++  assert.equal(rej.status, 'REJECTED');
++  assert.equal(rej.active, false);
++  assert.equal(rej.mode, 'SORTED_FALLBACK');
++});
++
++test('validateCapabilitySnapshot rejects all forged capability variants', () => {
++  const muts = [
++    (d) => { d.live_gl_verified = true; },
++    (d) => { d.renderer = '   '; },
++    (d) => { d.ext_float_blend = false; },
++    (d) => { d.ext_float_blend = 'false'; },
++    (d) => { d.max_draw_buffers = 999; },
++    (d) => { d.attachments = [null, null]; },
++    (d) => { d.context_lost = 1; },
++    (d) => { d.context_lost = 'true'; },
++    (d) => { d.readback.rgba = [NaN, 0.28, 0.5, 1.6]; },
++    (d) => { d.readback.rgba = [0.0, 0.0, 0.0, 0.0]; },
++    (d) => { d.renderer = 'ANGLE (SwiftShader)'; d.hardware_gpu_verified = true; },
++  ];
++  for (const mutate of muts) {
++    const d = makeCandidate();
++    mutate(d);
++    const res = validateCapabilitySnapshot(d, null);
++    assert.equal(res.status, 'REJECTED');
++    assert.equal(res.active, false);
++    assert.equal(res.mode, 'SORTED_FALLBACK');
++  }
++});
+diff --git a/tests/test_vw_oit_webgl2_346.py b/tests/test_vw_oit_webgl2_346.py
+new file mode 100644
+index 0000000..0523377
+--- /dev/null
++++ b/tests/test_vw_oit_webgl2_346.py
+@@ -0,0 +1,356 @@
++"""Tests for VW-346: WebGL2 OIT capability probe, strict validation, and VRAM budget."""
++
++from __future__ import annotations
++
++import copy
++import math
++import unittest
++
++from tools.vw_oit_webgl2_346.evaluator import (
++    BASELINE_COMMIT,
++    EXPECTED_PROBE_ACCUM,
++    EXPECTED_PROBE_REVEAL,
++    GL_FRAMEBUFFER_COMPLETE,
++    LiveProbeSession,
++    compute_vram_and_bandwidth_budget,
++    evaluate_probe_payload,
++    is_software_renderer,
++    select_pass_plan,
++)
++from tools.vw_oit_webgl2_346.run_probe import run_browser_probe
++
++
++def _valid_like_self_reported_dict() -> dict:
++    """Syntactically clean payload claiming RTX 4090, with NO live browser session."""
++    return {
++        "baseline_commit": BASELINE_COMMIT,
++        "context_id": "fake_ctx_001",
++        "nonce": "0123456789abcdef0123456789abcdef",
++        "has_webgl2_context": True,
++        "live_gl_verified": True,
++        "hardware_gpu_verified": True,
++        "runtime_tier": "NATIVE_HARDWARE_GPU",
++        "renderer": "NVIDIA GeForce RTX 4090",
++        "vendor": "NVIDIA Corporation",
++        "version": "WebGL 2.0 (OpenGL ES 3.0)",
++        "glsl": "WebGL GLSL ES 3.00",
++        "is_software_renderer": False,
++        "context_lost": False,
++        "max_draw_buffers": 8,
++        "max_color_attachments": 8,
++        "ext_color_buffer_float": True,
++        "ext_color_buffer_half_float": True,
++        "ext_float_blend": True,
++        "oes_draw_buffers_indexed": True,
++        "fbo_status": GL_FRAMEBUFFER_COMPLETE,
++        "fbo_complete": True,
++        "blend_readback_ok": True,
++        "mrt_indexed_blend_ok": True,
++        "two_pass_reveal_ok": True,
++        "two_pass_reveal_rgba": [EXPECTED_PROBE_REVEAL] * 4,
++        "two_pass_reveal_sha256": "a" * 64,
++        "same_context_bound": True,
++        "resize_rebuilt_ok": True,
++        "context_loss_tested": True,
++        "context_loss_fallback_ok": True,
++        "attachments": [
++            {
++                "slot": 0,
++                "texture_id": "tex_accum_0",
++                "internal_format": "RGBA16F",
++                "width": 64,
++                "height": 64,
++                "allocated": True,
++                "bytes": 64 * 64 * 8,
++            },
++            {
++                "slot": 1,
++                "texture_id": "tex_reveal_1",
++                "internal_format": "RGBA8",
++                "width": 64,
++                "height": 64,
++                "allocated": True,
++                "bytes": 64 * 64 * 4,
++            },
++        ],
++        "readback": {
++            "format": "RGBA16F",
++            "read_type": "HALF_FLOAT",
++            "rgba": list(EXPECTED_PROBE_ACCUM),
++            "sha256": "b" * 64,
++            "width": 64,
++            "height": 64,
++        },
++        "mrt_probe": {
++            "attempted": True,
++            "fbo_complete": True,
++            "blend_readback_ok": True,
++            "attachments": [
++                {
++                    "slot": 0,
++                    "texture_id": "tex_accum_0",
++                    "internal_format": "RGBA16F",
++                    "width": 64,
++                    "height": 64,
++                    "allocated": True,
++                    "bytes": 64 * 64 * 8,
++                },
++                {
++                    "slot": 1,
++                    "texture_id": "tex_reveal_1",
++                    "internal_format": "RGBA8",
++                    "width": 64,
++                    "height": 64,
++                    "allocated": True,
++                    "bytes": 64 * 64 * 4,
++                },
++            ],
++            "accum_rgba": list(EXPECTED_PROBE_ACCUM),
++            "reveal_rgba": [EXPECTED_PROBE_REVEAL] * 4,
++        },
++        "resources": {
++            "pre_loss": {
++                "allocated_bytes": 49152,
++                "freed_bytes": 49152,
++                "live_bytes": 0,
++                "peak_bytes": 49152,
++                "live_textures": 0,
++                "live_fbos": 0,
++                "live_programs": 0,
++                "live_vaos": 0,
++            }
++        },
++    }
++
++
++class TestVw346AdversarialRejection(unittest.TestCase):
++    def test_pure_python_self_reported_rtx_cannot_activate(self) -> None:
++        raw = _valid_like_self_reported_dict()
++        res = evaluate_probe_payload(raw)
++        self.assertEqual(res["status"], "REJECTED")
++        self.assertFalse(res["active"])
++        self.assertFalse(res["live_gl_verified"])
++        self.assertFalse(res["hardware_gpu_verified"])
++        self.assertEqual(res["mode"], "SORTED_FALLBACK")
++        self.assertEqual(res["native_gpu_status"], "WAIT_INPUT")
++        self.assertIn("SELF_REPORTED_LIVE_GL_VERIFIED_REJECTED", res["reasons"])
++        self.assertIn("SELF_REPORTED_HARDWARE_CLAIM_REJECTED", res["reasons"])
++
++    def test_clean_dict_without_live_session_returns_wait_input(self) -> None:
++        raw = _valid_like_self_reported_dict()
++        raw.pop("live_gl_verified")
++        raw.pop("hardware_gpu_verified")
++        raw.pop("runtime_tier")
++        res = evaluate_probe_payload(raw)
++        self.assertEqual(res["status"], "WAIT_INPUT")
++        self.assertFalse(res["active"])
++        self.assertEqual(res["mode"], "SORTED_FALLBACK")
++        self.assertIn("NO_TRUSTED_LIVE_WEBGL2_SESSION", res["reasons"])
++
++    def test_all_round_1_2_3_forged_fields_rejected(self) -> None:
++        cases: list[tuple[str, dict]] = []
++
++        def add_mut(name: str, fn) -> None:
++            d = _valid_like_self_reported_dict()
++            d.pop("live_gl_verified")
++            d.pop("hardware_gpu_verified")
++            d.pop("runtime_tier")
++            fn(d)
++            cases.append((name, d))
++
++        add_mut("empty_renderer", lambda d: d.__setitem__("renderer", ""))
++        add_mut("whitespace_renderer", lambda d: d.__setitem__("renderer", "   "))
++        add_mut("float_blend_false", lambda d: d.__setitem__("ext_float_blend", False))
++        add_mut("float_blend_str_false", lambda d: d.__setitem__("ext_float_blend", "false"))
++        add_mut("oversized_mrt_999", lambda d: d.__setitem__("max_draw_buffers", 999))
++        add_mut("oversized_ca_999", lambda d: d.__setitem__("max_color_attachments", 999))
++        add_mut("zero_attachments", lambda d: d.__setitem__("attachments", []))
++        add_mut("none_none_attachments", lambda d: d.__setitem__("attachments", [None, None]))
++        add_mut(
++            "duplicate_attachment_slot",
++            lambda d: d["attachments"][1].__setitem__("slot", 0),
++        )
++        add_mut(
++            "duplicate_attachment_tex_id",
++            lambda d: d["attachments"][1].__setitem__("texture_id", "tex_accum_0"),
++        )
++        add_mut(
++            "duplicate_attachment_object_ref",
++            lambda d: d.__setitem__("attachments", [d["attachments"][0], d["attachments"][0]]),
++        )
++        add_mut(
++            "mrt_probe_none_none",
++            lambda d: d["mrt_probe"].__setitem__("attachments", [None, None]),
++        )
++        add_mut("context_lost_int_1", lambda d: d.__setitem__("context_lost", 1))
++        add_mut("context_lost_int_0", lambda d: d.__setitem__("context_lost", 0))
++        add_mut("context_lost_str_true", lambda d: d.__setitem__("context_lost", "true"))
++        add_mut("context_lost_true", lambda d: d.__setitem__("context_lost", True))
++        add_mut("missing_fbo_status", lambda d: d.pop("fbo_status"))
++        add_mut("incomplete_fbo", lambda d: d.__setitem__("fbo_status", 0x8CD6))
++        add_mut("missing_readback", lambda d: d.pop("readback"))
++        add_mut("nan_readback", lambda d: d["readback"].__setitem__("rgba", [math.nan, 0.28, 0.5, 1.6]))
++        add_mut("inf_readback", lambda d: d["readback"].__setitem__("rgba", [math.inf, 0.28, 0.5, 1.6]))
++        add_mut("bad_accum_math", lambda d: d["readback"].__setitem__("rgba", [0.0, 0.0, 0.0, 0.0]))
++        add_mut("missing_reveal_on_two_pass", lambda d: d.pop("two_pass_reveal_rgba"))
++        add_mut("wrong_reveal_math", lambda d: d.__setitem__("two_pass_reveal_rgba", [0.9, 0.9, 0.9, 0.9]))
++        add_mut("resource_leak", lambda d: d["resources"]["pre_loss"].__setitem__("live_bytes", 128))
++        add_mut("missing_resources", lambda d: d.pop("resources"))
++        add_mut("bool_as_max_draw_buffers", lambda d: d.__setitem__("max_draw_buffers", True))
++        add_mut("software_claimed_hardware", lambda d: (
++            d.__setitem__("renderer", "ANGLE (SwiftShader)"),
++            d.__setitem__("hardware_gpu_verified", True),
++        ))
++        add_mut("bad_baseline", lambda d: d.__setitem__("baseline_commit", "0" * 40))
++
++        for name, payload in cases:
++            with self.subTest(case=name):
++                res = evaluate_probe_payload(payload)
++                self.assertEqual(res["status"], "REJECTED", f"{name} should be REJECTED, got {res}")
++                self.assertFalse(res["active"])
++                self.assertFalse(res["live_gl_verified"])
++                self.assertEqual(res["mode"], "SORTED_FALLBACK")
++
++    def test_forged_session_attestation_rejected(self) -> None:
++        raw = _valid_like_self_reported_dict()
++        raw.pop("live_gl_verified")
++        raw.pop("hardware_gpu_verified")
++        raw.pop("runtime_tier")
++        session = LiveProbeSession()
++        raw["nonce"] = session.nonce
++        fake_att = {
++            "origin": "playwright_chromium_webgl2",
++            "session_nonce": session.nonce,
++            "context_id": raw["context_id"],
++            "baseline_commit": BASELINE_COMMIT,
++            "mac": "f" * 64,
++        }
++        res = evaluate_probe_payload(raw, session=session, attestation=fake_att)
++        self.assertEqual(res["status"], "REJECTED")
++        self.assertFalse(res["active"])
++        self.assertEqual(res["mode"], "SORTED_FALLBACK")
++
++    def test_seal_refuses_non_browser_payload(self) -> None:
++        session = LiveProbeSession()
++        raw = _valid_like_self_reported_dict()
++        raw["nonce"] = session.nonce
++        with self.assertRaises(ValueError):
++            session.seal_browser_result(raw, from_playwright_browser=False)
++
++    def test_non_object_inputs_do_not_crash(self) -> None:
++        for bad in (None, "hello", 123, True, [], [None]):
++            res = evaluate_probe_payload(bad)
++            self.assertEqual(res["status"], "REJECTED")
++            self.assertEqual(res["mode"], "SORTED_FALLBACK")
++            self.assertFalse(res["active"])
++
++    def test_software_renderer_detection(self) -> None:
++        self.assertTrue(is_software_renderer("ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero)))"))
++        self.assertTrue(is_software_renderer("Microsoft Basic Render Driver (WARP)"))
++        self.assertTrue(is_software_renderer("llvmpipe (LLVM 17.0.6, 256 bits)"))
++        self.assertFalse(is_software_renderer("NVIDIA GeForce RTX 4070"))
++        self.assertFalse(is_software_renderer(""))
++
++    def test_vram_bandwidth_budget_validation_and_formulas(self) -> None:
++        ok = compute_vram_and_bandwidth_budget({
++            "width": 1920,
++            "height": 1080,
++            "accum_format": "RGBA16F",
++            "reveal_format": "RGBA8",
++            "reuse_opaque_depth": True,
++            "samples": 1,
++            "overdraw": 2.5,
++            "pass_mode": "SINGLE_PASS_MRT_INDEXED",
++        })
++        self.assertTrue(ok["ok"])
++        self.assertEqual(ok["accum_bytes"], 1920 * 1080 * 8)
++        self.assertEqual(ok["reveal_bytes"], 1920 * 1080 * 4)
++        self.assertEqual(ok["total_extra_vram_bytes"], 1920 * 1080 * 12)
++        self.assertEqual(ok["scope"], "ANALYTIC_ESTIMATE_NOT_MEASURED_GPU_BANDWIDTH")
++
++        for bad in (
++            None,
++            {"width": 0, "height": 1080},
++            {"width": -1280, "height": 720},
++            {"width": True, "height": 720},
++            {"width": 1280, "height": 720, "overdraw": math.nan},
++            {"width": 1280, "height": 720, "overdraw": math.inf},
++            {"width": 1280, "height": 720, "overdraw": -1.0},
++            {"width": 1280, "height": 720, "samples": 3},
++            {"width": 1280, "height": 720, "reuse_opaque_depth": "true"},
++            {"width": 1280, "height": 720, "accum_format": "FAKE_FMT"},
++        ):
++            with self.subTest(bad_budget=bad):
++                self.assertFalse(compute_vram_and_bandwidth_budget(bad)["ok"])
++
++    def test_select_pass_plan_fails_closed(self) -> None:
++        self.assertEqual(select_pass_plan({"status": "REJECTED", "mode": "SINGLE_PASS_MRT_INDEXED"}), "SORTED_FALLBACK")
++        self.assertEqual(select_pass_plan({"status": "WAIT_INPUT", "mode": "TWO_PASS_WBOIT"}), "SORTED_FALLBACK")
++        self.assertEqual(
++            select_pass_plan({"status": "DISPLAY_ONLY_SOFTWARE_VERIFIED", "mode": "SINGLE_PASS_MRT_INDEXED"}),
++            "SINGLE_PASS_MRT_INDEXED",
++        )
++
++
++class TestVw346RealChromiumWebGL2Probe(unittest.TestCase):
++    def test_live_chromium_swiftshader_probe_display_only_never_hardware(self) -> None:
++        result = run_browser_probe(require_hardware=False)
++        if result.get("status") == "WAIT_INPUT" and any(
++            "PLAYWRIGHT_UNAVAILABLE" in r for r in result.get("reasons", [])
++        ):
++            self.skipTest("Playwright unavailable in this environment")
++
++        self.assertTrue(result["ok"], f"Live probe failed: {result}")
++        verdict = result["verdict"]
++        payload = result["probe_payload"]
++
++        self.assertEqual(verdict["status"], "DISPLAY_ONLY_SOFTWARE_VERIFIED")
++        self.assertEqual(verdict["runtime_tier"], "SOFTWARE_WEBGL2")
++        self.assertTrue(verdict["live_gl_verified"])
++        self.assertTrue(verdict["software_probe_passed"])
++        self.assertFalse(verdict["active"])
++        self.assertFalse(verdict["hardware_gpu_verified"])
++        self.assertEqual(verdict["native_gpu_status"], "WAIT_INPUT")
++        self.assertEqual(verdict["live_playtest_status"], "WAIT_INPUT")
++
++        self.assertTrue(payload["fbo_complete"])
++        self.assertEqual(payload["fbo_status"], GL_FRAMEBUFFER_COMPLETE)
++        self.assertTrue(payload["blend_readback_ok"])
++        self.assertTrue(payload["resize_rebuilt_ok"])
++        self.assertTrue(payload["context_loss_fallback_ok"])
++        self.assertEqual(payload["resources"]["pre_loss"]["live_bytes"], 0)
++        self.assertEqual(payload["resources"]["pre_loss"]["live_textures"], 0)
++        self.assertEqual(payload["resources"]["pre_loss"]["live_fbos"], 0)
++        self.assertEqual(
++            payload["resources"]["pre_loss"]["allocated_bytes"],
++            payload["resources"]["pre_loss"]["freed_bytes"],
++        )
++
++        # Detached tampered payload without live session fails closed to WAIT_INPUT
++        tampered = copy.deepcopy(payload)
++        tampered["renderer"] = "NVIDIA GeForce RTX 4090"
++        res_detached = evaluate_probe_payload(tampered)
++        self.assertEqual(res_detached["status"], "WAIT_INPUT")
++        self.assertFalse(res_detached["active"])
++        self.assertEqual(res_detached["mode"], "SORTED_FALLBACK")
++
++        # Tampering with an attested payload breaks HMAC verification -> REJECTED
++        sess = LiveProbeSession()
++        p_bound = copy.deepcopy(payload)
++        p_bound["nonce"] = sess.nonce
++        att = sess.seal_browser_result(p_bound, from_playwright_browser=True)
++        p_bound["renderer"] = "NVIDIA GeForce RTX 4090"
++        res_bad = evaluate_probe_payload(p_bound, session=sess, attestation=att)
++        self.assertEqual(res_bad["status"], "REJECTED")
++        self.assertIn("ATTESTATION_MAC_MISMATCH", res_bad["reasons"])
++        self.assertFalse(res_bad["active"])
++
++        # require_hardware=True strictly returns WAIT_INPUT on SwiftShader
++        hw_req = run_browser_probe(require_hardware=True)
++        self.assertEqual(hw_req["verdict"]["status"], "WAIT_INPUT")
++        self.assertEqual(hw_req["verdict"]["mode"], "SORTED_FALLBACK")
++        self.assertFalse(hw_req["verdict"]["active"])
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/tools/vw_oit_webgl2_346/__init__.py b/tools/vw_oit_webgl2_346/__init__.py
+new file mode 100644
+index 0000000..a85cb6c
+--- /dev/null
++++ b/tools/vw_oit_webgl2_346/__init__.py
+@@ -0,0 +1,21 @@
++"""VW-346: Standalone WebGL2 OIT capability probe, pass planner, and budget validator."""
++
++from .evaluator import (
++    BASELINE_COMMIT,
++    PASS_MODES,
++    LiveProbeSession,
++    compute_vram_and_bandwidth_budget,
++    evaluate_probe_payload,
++    is_software_renderer,
++    select_pass_plan,
++)
++
++__all__ = [
++    "BASELINE_COMMIT",
++    "PASS_MODES",
++    "LiveProbeSession",
++    "compute_vram_and_bandwidth_budget",
++    "evaluate_probe_payload",
++    "is_software_renderer",
++    "select_pass_plan",
++]
+diff --git a/tools/vw_oit_webgl2_346/evaluator.py b/tools/vw_oit_webgl2_346/evaluator.py
+new file mode 100644
+index 0000000..8b720ac
+--- /dev/null
++++ b/tools/vw_oit_webgl2_346/evaluator.py
+@@ -0,0 +1,581 @@
++"""VW-346: Strict Python validator, cryptographic live-probe session verifier,
++pass planner, and analytic VRAM/bandwidth calculator.
++
++Key security invariant:
++  Plain JSON dicts or self-reported fields (e.g. ``renderer="RTX 4090"``,
++  ``live_gl_verified=True``, ``fbo_status=36053``) can NEVER activate WBOIT.
++  Only an in-process ``LiveProbeSession`` attestation minted after executing
++  the real browser WebGL2 probe with a fresh nonce AND independently passing
++  every GL/FBO/MRT/blend/readback/resize/loss check can validate a live probe;
++  even then, software renderers (SwiftShader, llvmpipe, WARP, Subzero) are
++  strictly classified as DISPLAY_ONLY_SOFTWARE_VERIFIED with native GPU =
++  WAIT_INPUT.
++"""
++
++from __future__ import annotations
++
++import hashlib
++import hmac
++import math
++import re
++import secrets
++from typing import Any
++
++BASELINE_COMMIT = "7a505ccd74d3570e982eacd9a4bc7ee198f22bf1"
++GL_FRAMEBUFFER_COMPLETE = 0x8CD5  # 36053
++MAX_REASONABLE_MRT_LIMIT = 32
++MAX_REASONABLE_DIMENSION = 16384
++
++PASS_MODES = (
++    "SINGLE_PASS_MRT_INDEXED",
++    "TWO_PASS_WBOIT",
++    "SORTED_FALLBACK",
++)
++
++INTERNAL_FORMAT_BPP: dict[str, int] = {
++    "RGBA32F": 16,
++    "RGBA16F": 8,
++    "RG32F": 8,
++    "RG16F": 4,
++    "R32F": 4,
++    "R16F": 2,
++    "R11F_G11F_B10F": 4,
++    "RGBA8": 4,
++    "R8": 1,
++    "DEPTH_COMPONENT24": 4,
++    "DEPTH24_STENCIL8": 4,
++    "DEPTH_COMPONENT16": 2,
++    "DEPTH_COMPONENT32F": 4,
++}
++
++# Expected probe accumulation/revealage math for the two hardcoded probe quads:
++# Layer 0: straight=(0.40,0.10,0.20), a=0.50, w=2.0 -> accum0=(0.40,0.10,0.20,1.00)
++# Layer 1: straight=(0.10,0.30,0.50), a=0.40, w=1.5 -> accum1=(0.06,0.18,0.30,0.60)
++EXPECTED_PROBE_ACCUM = (0.46, 0.28, 0.50, 1.60)
++EXPECTED_PROBE_REVEAL = 0.30
++
++_SOFTWARE_RENDERER_RE = re.compile(
++    r"(swiftshader|subzero|llvmpipe|softpipe|lavapipe|warp|"
++    r"microsoft basic render driver|mesa offscreen|software renderer|"
++    r"angle.*software)",
++    re.IGNORECASE,
++)
++_SHA256_RE = re.compile(r"^[0-9a-f]{64}$", re.IGNORECASE)
++_WEBGL2_VERSION_RE = re.compile(r"WebGL\s*2\.0", re.IGNORECASE)
++
++# Process-local registry of issued attestations minted ONLY by LiveProbeSession
++# after receiving real browser probe output bound to a fresh session nonce.
++_MIN_NONCE_LEN = 16
++
++
++def _is_strict_bool(v: Any) -> bool:
++    return type(v) is bool
++
++
++def _is_strict_int(v: Any) -> bool:
++    return type(v) is int
++
++
++def _is_strict_num(v: Any) -> bool:
++    return type(v) in (int, float) and math.isfinite(v)
++
++
++def is_software_renderer(renderer: Any) -> bool:
++    if not isinstance(renderer, str) or not renderer.strip():
++        return False
++    return bool(_SOFTWARE_RENDERER_RE.search(renderer))
++
++
++def _binding_digest(secret: bytes, payload: dict[str, Any]) -> str:
++    readback = payload.get("readback") if isinstance(payload.get("readback"), dict) else {}
++    msg = "|".join(
++        [
++            str(payload.get("baseline_commit", "")),
++            str(payload.get("context_id", "")),
++            str(payload.get("nonce", "")),
++            str(payload.get("renderer", "")),
++            str(payload.get("fbo_status", "")),
++            str(readback.get("sha256", "")),
++            str(payload.get("two_pass_reveal_sha256", "")),
++        ]
++    ).encode("utf-8")
++    return hmac.new(secret, msg, hashlib.sha256).hexdigest()
++
++
++class LiveProbeSession:
++    """Ephemeral in-process session binding one real WebGL2 browser probe run.
++
++    Cannot be reconstructed from an arbitrary JSON dict because the HMAC key
++    lives only in memory for this session instance.
++    """
++
++    def __init__(self, baseline_commit: str = BASELINE_COMMIT) -> None:
++        self._secret = secrets.token_bytes(32)
++        self.nonce = secrets.token_hex(16)
++        self.baseline_commit = baseline_commit
++        self._consumed = False
++        self._bound_context_id: str | None = None
++
++    def seal_browser_result(self, payload: dict[str, Any], *, from_playwright_browser: bool) -> dict[str, Any]:
++        """Seal an actual browser-returned probe dict into a one-shot attestation."""
++        if not from_playwright_browser:
++            raise ValueError("Refusing to seal non-browser probe payload")
++        if self._consumed:
++            raise ValueError("LiveProbeSession already consumed")
++        if not isinstance(payload, dict):
++            raise ValueError("Browser payload must be a dict")
++        if payload.get("nonce") != self.nonce:
++            raise ValueError("Browser payload nonce mismatch")
++        cid = payload.get("context_id")
++        if not isinstance(cid, str) or not cid.strip():
++            raise ValueError("Missing browser context_id")
++        self._consumed = True
++        self._bound_context_id = cid
++        return {
++            "session_nonce": self.nonce,
++            "context_id": cid,
++            "baseline_commit": self.baseline_commit,
++            "mac": _binding_digest(self._secret, payload),
++            "origin": "playwright_chromium_webgl2",
++        }
++
++    def verify_attestation(self, payload: dict[str, Any], attestation: Any) -> tuple[bool, list[str]]:
++        if not isinstance(attestation, dict):
++            return False, ["ATTESTATION_MISSING_OR_INVALID"]
++        if not self._consumed or self._bound_context_id is None:
++            return False, ["SESSION_NOT_SEALED_BY_BROWSER"]
++        if attestation.get("origin") != "playwright_chromium_webgl2":
++            return False, ["ATTESTATION_INVALID_ORIGIN"]
++        if attestation.get("session_nonce") != self.nonce or payload.get("nonce") != self.nonce:
++            return False, ["NONCE_MISMATCH"]
++        if attestation.get("context_id") != self._bound_context_id or payload.get("context_id") != self._bound_context_id:
++            return False, ["CONTEXT_ID_MISMATCH"]
++        if attestation.get("baseline_commit") != self.baseline_commit:
++            return False, ["BASELINE_MISMATCH"]
++        expected_mac = _binding_digest(self._secret, payload)
++        got_mac = attestation.get("mac")
++        if not isinstance(got_mac, str) or not hmac.compare_digest(expected_mac, got_mac):
++            return False, ["ATTESTATION_MAC_MISMATCH"]
++        return True, []
++
++
++def compute_vram_and_bandwidth_budget(params: Any) -> dict[str, Any]:
++    errors: list[str] = []
++    if not isinstance(params, dict):
++        return {"ok": False, "errors": ["BUDGET_PARAMS_NOT_OBJECT"]}
++
++    width = params.get("width")
++    height = params.get("height")
++    accum_fmt = params.get("accum_format", "RGBA16F")
++    reveal_fmt = params.get("reveal_format", "R8")
++    depth_fmt = params.get("depth_format", "DEPTH_COMPONENT24")
++    reuse_depth = params.get("reuse_opaque_depth", True)
++    samples = params.get("samples", 1)
++    overdraw = params.get("overdraw", 2.0)
++    pass_mode = params.get("pass_mode", "SINGLE_PASS_MRT_INDEXED")
++
++    if not _is_strict_int(width) or width <= 0 or width > MAX_REASONABLE_DIMENSION:
++        errors.append("INVALID_WIDTH")
++    if not _is_strict_int(height) or height <= 0 or height > MAX_REASONABLE_DIMENSION:
++        errors.append("INVALID_HEIGHT")
++    if not isinstance(accum_fmt, str) or accum_fmt not in INTERNAL_FORMAT_BPP:
++        errors.append("INVALID_ACCUM_FORMAT")
++    if not isinstance(reveal_fmt, str) or reveal_fmt not in INTERNAL_FORMAT_BPP:
++        errors.append("INVALID_REVEAL_FORMAT")
++    if not _is_strict_bool(reuse_depth):
++        errors.append("INVALID_REUSE_OPAQUE_DEPTH_BOOL")
++    if _is_strict_bool(reuse_depth) and not reuse_depth:
++        if not isinstance(depth_fmt, str) or depth_fmt not in INTERNAL_FORMAT_BPP:
++            errors.append("INVALID_DEPTH_FORMAT")
++    if not _is_strict_int(samples) or samples < 1 or samples > 16 or (samples & (samples - 1)) != 0:
++        errors.append("INVALID_SAMPLES")
++    if not _is_strict_num(overdraw) or overdraw < 0.0 or overdraw > 256.0:
++        errors.append("INVALID_OVERDRAW")
++    if not isinstance(pass_mode, str) or pass_mode not in PASS_MODES:
++        errors.append("INVALID_PASS_MODE")
++
++    if errors:
++        return {"ok": False, "errors": errors}
++
++    px = width * height
++    accum_bpp = INTERNAL_FORMAT_BPP[accum_fmt]
++    reveal_bpp = INTERNAL_FORMAT_BPP[reveal_fmt]
++    depth_bpp = 0 if reuse_depth else INTERNAL_FORMAT_BPP[depth_fmt]
++    main_color_bpp = INTERNAL_FORMAT_BPP["RGBA16F"]
++
++    accum_bytes = px * accum_bpp * samples
++    reveal_bytes = px * reveal_bpp * samples
++    depth_bytes = px * depth_bpp * samples
++    resolve_bytes = px * (accum_bpp + reveal_bpp) if samples > 1 else 0
++    total_extra_vram_bytes = accum_bytes + reveal_bytes + depth_bytes + resolve_bytes
++
++    clear_bytes = px * (accum_bpp + reveal_bpp) * samples
++    accum_blend_bytes = px * overdraw * accum_bpp * 2 * samples
++    reveal_blend_bytes = px * overdraw * reveal_bpp * 2 * samples
++    resolve_traffic = px * (accum_bpp + reveal_bpp) * (samples + 1) if samples > 1 else 0
++    composite_bytes = px * (accum_bpp + reveal_bpp + main_color_bpp * 2)
++    extra_depth_traffic = 0 if reuse_depth else px * depth_bpp * samples
++
++    if pass_mode == "SORTED_FALLBACK":
++        bw_bytes = px * overdraw * main_color_bpp * 2
++        geometry_passes = 1
++    elif pass_mode == "TWO_PASS_WBOIT":
++        bw_bytes = clear_bytes + accum_blend_bytes + reveal_blend_bytes + resolve_traffic + composite_bytes + extra_depth_traffic
++        geometry_passes = 2
++    else:
++        bw_bytes = clear_bytes + accum_blend_bytes + reveal_blend_bytes + resolve_traffic + composite_bytes + extra_depth_traffic
++        geometry_passes = 1
++
++    return {
++        "ok": True,
++        "scope": "ANALYTIC_ESTIMATE_NOT_MEASURED_GPU_BANDWIDTH",
++        "width": width,
++        "height": height,
++        "samples": samples,
++        "overdraw": float(overdraw),
++        "pass_mode": pass_mode,
++        "geometry_passes": geometry_passes,
++        "accum_format": accum_fmt,
++        "reveal_format": reveal_fmt,
++        "accum_bytes": accum_bytes,
++        "reveal_bytes": reveal_bytes,
++        "depth_bytes": depth_bytes,
++        "resolve_bytes": resolve_bytes,
++        "total_extra_vram_bytes": total_extra_vram_bytes,
++        "analytic_min_bandwidth_bytes_per_frame": round(bw_bytes),
++    }
++
++
++def _validate_attachments(attachments: Any, max_color_attachments: int) -> tuple[bool, list[str], int]:
++    errors: list[str] = []
++    if not isinstance(attachments, list):
++        return False, ["ATTACHMENTS_NOT_LIST"], 0
++    if len(attachments) == 0:
++        return False, ["ATTACHMENTS_EMPTY"], 0
++
++    seen_slots: set[int] = set()
++    seen_ids: set[str] = set()
++    seen_obj_ids: set[int] = set()
++
++    for idx, att in enumerate(attachments):
++        if not isinstance(att, dict):
++            errors.append(f"ATTACHMENT_{idx}_NOT_OBJECT")
++            continue
++        oid = id(att)
++        if oid in seen_obj_ids:
++            errors.append(f"ATTACHMENT_{idx}_DUPLICATE_OBJECT_REF")
++        seen_obj_ids.add(oid)
++
++        slot = att.get("slot")
++        if not _is_strict_int(slot) or slot < 0 or slot >= max_color_attachments:
++            errors.append(f"ATTACHMENT_{idx}_INVALID_SLOT")
++        elif slot in seen_slots:
++            errors.append(f"ATTACHMENT_{idx}_DUPLICATE_SLOT")
++        else:
++            seen_slots.add(slot)
++
++        tid = att.get("texture_id")
++        if not isinstance(tid, str) or not tid.strip():
++            errors.append(f"ATTACHMENT_{idx}_INVALID_TEXTURE_ID")
++        elif tid.strip() in seen_ids:
++            errors.append(f"ATTACHMENT_{idx}_DUPLICATE_TEXTURE_ID")
++        else:
++            seen_ids.add(tid.strip())
++
++        fmt = att.get("internal_format")
++        if not isinstance(fmt, str) or fmt not in INTERNAL_FORMAT_BPP:
++            errors.append(f"ATTACHMENT_{idx}_INVALID_FORMAT")
++
++        w = att.get("width")
++        h = att.get("height")
++        if not _is_strict_int(w) or w <= 0 or w > MAX_REASONABLE_DIMENSION:
++            errors.append(f"ATTACHMENT_{idx}_INVALID_WIDTH")
++        if not _is_strict_int(h) or h <= 0 or h > MAX_REASONABLE_DIMENSION:
++            errors.append(f"ATTACHMENT_{idx}_INVALID_HEIGHT")
++
++        allocated = att.get("allocated")
++        if not _is_strict_bool(allocated) or not allocated:
++            errors.append(f"ATTACHMENT_{idx}_NOT_ALLOCATED")
++
++        if "bytes" in att:
++            b = att["bytes"]
++            if not _is_strict_int(b) or b <= 0:
++                errors.append(f"ATTACHMENT_{idx}_INVALID_BYTES")
++            elif isinstance(fmt, str) and fmt in INTERNAL_FORMAT_BPP and _is_strict_int(w) and _is_strict_int(h):
++                if w > 0 and h > 0 and b != w * h * INTERNAL_FORMAT_BPP[fmt]:
++                    errors.append(f"ATTACHMENT_{idx}_BYTES_MISMATCH")
++
++    return len(errors) == 0, errors, len(attachments)
++
++
++def select_pass_plan(verified_result: dict[str, Any]) -> str:
++    if not isinstance(verified_result, dict):
++        return "SORTED_FALLBACK"
++    if verified_result.get("status") not in ("DISPLAY_ONLY_SOFTWARE_VERIFIED", "LIVE_WEBGL2_VERIFIED"):
++        return "SORTED_FALLBACK"
++    mode = verified_result.get("mode")
++    return mode if mode in PASS_MODES else "SORTED_FALLBACK"
++
++
++def evaluate_probe_payload(
++    payload: Any,
++    *,
++    session: LiveProbeSession | None = None,
++    attestation: dict[str, Any] | None = None,
++    expected_baseline: str = BASELINE_COMMIT,
++    require_hardware: bool = False,
++) -> dict[str, Any]:
++    """Strictly validate a WebGL2 capability probe payload.
++
++    Always fails closed to ``SORTED_FALLBACK`` with ``active=False`` on any
++    missing live attestation, forged field, invalid type, software-as-hardware
++    spoof, incomplete FBO, missing/corrupt readback, or context loss.
++    """
++    reasons: list[str] = []
++
++    def _reject(status: str, extra: list[str] | None = None) -> dict[str, Any]:
++        all_reasons = list(reasons)
++        if extra:
++            all_reasons.extend(extra)
++        return {
++            "status": status,
++            "mode": "SORTED_FALLBACK",
++            "active": False,
++            "software_probe_passed": False,
++            "live_gl_verified": False,
++            "hardware_gpu_verified": False,
++            "native_gpu_status": "WAIT_INPUT",
++            "live_playtest_status": "WAIT_INPUT",
++            "runtime_tier": "UNVERIFIED",
++            "baseline_commit": expected_baseline,
++            "reasons": all_reasons,
++        }
++
++    if not isinstance(payload, dict):
++        return _reject("REJECTED", ["PAYLOAD_NOT_OBJECT"])
++
++    if payload.get("baseline_commit") != expected_baseline:
++        reasons.append("BASELINE_COMMIT_MISMATCH")
++
++    renderer = payload.get("renderer")
++    if not isinstance(renderer, str) or not renderer.strip():
++        reasons.append("EMPTY_OR_INVALID_RENDERER")
++
++    version = payload.get("version")
++    if not isinstance(version, str) or not _WEBGL2_VERSION_RE.search(version):
++        reasons.append("NOT_WEBGL2_VERSION")
++
++    context_lost = payload.get("context_lost")
++    if not _is_strict_bool(context_lost):
++        reasons.append("CONTEXT_LOST_NOT_STRICT_BOOL")
++    elif context_lost:
++        reasons.append("CONTEXT_LOST_ACTIVE")
++
++    bool_fields = (
++        "has_webgl2_context",
++        "ext_color_buffer_float",
++        "ext_color_buffer_half_float",
++        "ext_float_blend",
++        "oes_draw_buffers_indexed",
++        "fbo_complete",
++        "blend_readback_ok",
++        "same_context_bound",
++    )
++    for k in bool_fields:
++        if k not in payload or not _is_strict_bool(payload[k]):
++            reasons.append(f"MISSING_OR_NON_BOOL_{k.upper()}")
++
++    for opt_k in ("mrt_indexed_blend_ok", "two_pass_reveal_ok", "resize_rebuilt_ok", "context_loss_fallback_ok", "is_software_renderer"):
++        if opt_k in payload and not _is_strict_bool(payload[opt_k]):
++            reasons.append(f"NON_BOOL_{opt_k.upper()}")
++
++    if payload.get("has_webgl2_context") is not True:
++        reasons.append("NO_WEBGL2_CONTEXT")
++    if payload.get("ext_float_blend") is not True:
++        reasons.append("FLOAT_BLEND_UNAVAILABLE")
++    if payload.get("fbo_complete") is not True:
++        reasons.append("FBO_COMPLETE_FLAG_FALSE")
++    if payload.get("blend_readback_ok") is not True:
++        reasons.append("BLEND_READBACK_FLAG_FALSE")
++    if payload.get("same_context_bound") is not True:
++        reasons.append("CONTEXT_NOT_BOUND")
++
++    # Extension existence alone does not suffice, and neither float ext means impossible.
++    if payload.get("ext_color_buffer_float") is not True and payload.get("ext_color_buffer_half_float") is not True:
++        reasons.append("NO_FLOAT_OR_HALF_FLOAT_COLOR_BUFFER_EXT")
++
++    max_db = payload.get("max_draw_buffers")
++    max_ca = payload.get("max_color_attachments")
++    if not _is_strict_int(max_db) or max_db < 1 or max_db > MAX_REASONABLE_MRT_LIMIT:
++        reasons.append("INVALID_MAX_DRAW_BUFFERS")
++    if not _is_strict_int(max_ca) or max_ca < 1 or max_ca > MAX_REASONABLE_MRT_LIMIT:
++        reasons.append("INVALID_MAX_COLOR_ATTACHMENTS")
++
++    fbo_status = payload.get("fbo_status")
++    if not _is_strict_int(fbo_status) or fbo_status != GL_FRAMEBUFFER_COMPLETE:
++        reasons.append("FBO_NOT_COMPLETE")
++
++    # Validate attachments (reject empty, None, duplicates, wrong slots, bad formats/bytes)
++    cap_ca = max_ca if (_is_strict_int(max_ca) and 1 <= max_ca <= MAX_REASONABLE_MRT_LIMIT) else 0
++    att_ok, att_errs, att_count = _validate_attachments(payload.get("attachments"), cap_ca)
++    if not att_ok:
++        reasons.extend(att_errs)
++
++    # Independent mathematical check of readback pixels (accum & revealage)
++    readback = payload.get("readback")
++    rb_fmt = None
++    if not isinstance(readback, dict):
++        reasons.append("READBACK_MISSING")
++    else:
++        rb_fmt = readback.get("format")
++        if rb_fmt not in ("RGBA16F", "RGBA32F"):
++            reasons.append("READBACK_INVALID_FORMAT")
++        rgba = readback.get("rgba")
++        if not isinstance(rgba, list) or len(rgba) != 4 or not all(_is_strict_num(x) for x in rgba):
++            reasons.append("READBACK_RGBA_INVALID_OR_NON_FINITE")
++        else:
++            tol = 0.01 if rb_fmt == "RGBA16F" else 0.001
++            if any(abs(rgba[i] - EXPECTED_PROBE_ACCUM[i]) > tol for i in range(4)):
++                reasons.append("READBACK_ACCUM_MATH_MISMATCH")
++        sha = readback.get("sha256")
++        if not isinstance(sha, str) or not _SHA256_RE.match(sha):
++            reasons.append("READBACK_SHA256_INVALID")
++        rw, rh = readback.get("width"), readback.get("height")
++        if not _is_strict_int(rw) or not _is_strict_int(rh) or rw <= 0 or rh <= 0:
++            reasons.append("READBACK_DIMENSIONS_INVALID")
++
++    # Validate two-pass revealage readback independently when flagged or present
++    if payload.get("two_pass_reveal_ok") is True or "two_pass_reveal_rgba" in payload:
++        rev_rgba = payload.get("two_pass_reveal_rgba")
++        if not isinstance(rev_rgba, list) or len(rev_rgba) != 4 or not all(_is_strict_num(x) for x in rev_rgba):
++            reasons.append("REVEAL_READBACK_INVALID")
++        elif abs(rev_rgba[0] - EXPECTED_PROBE_REVEAL) > 0.01:
++            reasons.append("REVEAL_MATH_MISMATCH")
++        rev_sha = payload.get("two_pass_reveal_sha256")
++        if not isinstance(rev_sha, str) or not _SHA256_RE.match(rev_sha):
++            reasons.append("REVEAL_SHA256_INVALID")
++
++    # Validate mrt_probe attachments when attempted
++    mrt_probe_raw = payload.get("mrt_probe")
++    if isinstance(mrt_probe_raw, dict) and mrt_probe_raw.get("attempted") is True:
++        m_ok, m_errs, _ = _validate_attachments(mrt_probe_raw.get("attachments"), cap_ca)
++        if not m_ok:
++            reasons.extend(f"MRT_{e}" for e in m_errs)
++
++    # Validate resource accounting (required, no leaks before context loss, non-negative ints, no bools)
++    resources = payload.get("resources")
++    if not isinstance(resources, dict) or not isinstance(resources.get("pre_loss"), dict):
++        reasons.append("RESOURCES_PRE_LOSS_MISSING")
++    else:
++        pre = resources["pre_loss"]
++        for rk in ("allocated_bytes", "freed_bytes", "live_bytes", "peak_bytes", "live_textures", "live_fbos", "live_programs", "live_vaos"):
++            val = pre.get(rk)
++            if not _is_strict_int(val) or val < 0:
++                reasons.append(f"RESOURCE_{rk.upper()}_INVALID")
++        if _is_strict_int(pre.get("live_bytes")) and pre["live_bytes"] != 0:
++            reasons.append("RESOURCE_LEAK_LIVE_BYTES")
++        if _is_strict_int(pre.get("live_textures")) and pre["live_textures"] != 0:
++            reasons.append("RESOURCE_LEAK_TEXTURES")
++        if _is_strict_int(pre.get("live_fbos")) and pre["live_fbos"] != 0:
++            reasons.append("RESOURCE_LEAK_FBOS")
++        if _is_strict_int(pre.get("allocated_bytes")) and _is_strict_int(pre.get("freed_bytes")):
++            if pre["allocated_bytes"] != pre["freed_bytes"]:
++                reasons.append("RESOURCE_ALLOC_FREE_MISMATCH")
++
++    # Check spoofed self-reported hardware claims
++    sw = is_software_renderer(renderer)
++    if payload.get("hardware_gpu_verified") is True or payload.get("runtime_tier") == "NATIVE_HARDWARE_GPU":
++        if sw:
++            reasons.append("SPOOFED_HARDWARE_CLAIMED_ON_SOFTWARE_RENDERER")
++        elif session is None or attestation is None:
++            reasons.append("SELF_REPORTED_HARDWARE_CLAIM_REJECTED")
++
++    if payload.get("live_gl_verified") is True and (session is None or attestation is None):
++        reasons.append("SELF_REPORTED_LIVE_GL_VERIFIED_REJECTED")
++
++    # Check session attestation (mandatory! pure Python dicts NEVER activate!)
++    if session is None or attestation is None:
++        return _reject("REJECTED" if reasons else "WAIT_INPUT", ["NO_TRUSTED_LIVE_WEBGL2_SESSION"])
++
++    att_ok_sig, att_errs_sig = session.verify_attestation(payload, attestation)
++    if not att_ok_sig:
++        return _reject("REJECTED", att_errs_sig)
++
++    # Reject any remaining validation failure
++    if reasons:
++        return _reject("REJECTED")
++
++    # Verify resize & context-loss results when reported by live probe
++    if payload.get("resize_rebuilt_ok") is not True:
++        return _reject("REJECTED", ["RESIZE_REBUILD_NOT_VERIFIED"])
++    if payload.get("context_loss_tested") is True and payload.get("context_loss_fallback_ok") is not True:
++        return _reject("REJECTED", ["CONTEXT_LOSS_FALLBACK_NOT_VERIFIED"])
++
++    mrt_probe = payload.get("mrt_probe")
++    mrt_ok = False
++    if (
++        isinstance(mrt_probe, dict)
++        and payload.get("oes_draw_buffers_indexed") is True
++        and payload.get("mrt_indexed_blend_ok") is True
++        and _is_strict_int(max_db)
++        and max_db >= 2
++        and _is_strict_int(max_ca)
++        and max_ca >= 2
++        and att_count >= 2
++        and mrt_probe.get("fbo_complete") is True
++        and mrt_probe.get("blend_readback_ok") is True
++    ):
++        m_acc = mrt_probe.get("accum_rgba")
++        m_rev = mrt_probe.get("reveal_rgba")
++        tol_m = 0.01 if rb_fmt == "RGBA16F" else 0.001
++        if (
++            isinstance(m_acc, list)
++            and len(m_acc) == 4
++            and all(_is_strict_num(x) for x in m_acc)
++            and all(abs(m_acc[i] - EXPECTED_PROBE_ACCUM[i]) <= tol_m for i in range(4))
++            and isinstance(m_rev, list)
++            and len(m_rev) == 4
++            and all(_is_strict_num(x) for x in m_rev)
++            and abs(m_rev[0] - EXPECTED_PROBE_REVEAL) <= 0.01
++        ):
++            mrt_ok = True
++
++    two_pass_ok = payload.get("two_pass_reveal_ok") is True
++    if mrt_ok:
++        mode = "SINGLE_PASS_MRT_INDEXED"
++    elif two_pass_ok:
++        mode = "TWO_PASS_WBOIT"
++    else:
++        return _reject("REJECTED", ["NEITHER_MRT_NOR_TWO_PASS_VERIFIED"])
++
++    if sw:
++        return {
++            "status": "WAIT_INPUT" if require_hardware else "DISPLAY_ONLY_SOFTWARE_VERIFIED",
++            "mode": "SORTED_FALLBACK" if require_hardware else mode,
++            "recommended_plan_on_software_probe": mode,
++            "active": False,  # Software WebGL2 must NEVER activate native hardware claims
++            "software_probe_passed": True,
++            "live_gl_verified": True,
++            "hardware_gpu_verified": False,
++            "native_gpu_status": "WAIT_INPUT",
++            "live_playtest_status": "WAIT_INPUT",
++            "runtime_tier": "SOFTWARE_WEBGL2",
++            "renderer": renderer,
++            "baseline_commit": expected_baseline,
++            "reasons": ["SOFTWARE_RENDERER_DISPLAY_ONLY_NATIVE_GPU_WAIT_INPUT"],
++        }
++
++    return {
++        "status": "LIVE_WEBGL2_VERIFIED",
++        "mode": mode,
++        "active": True,
++        "software_probe_passed": False,
++        "live_gl_verified": True,
++        "hardware_gpu_verified": True,
++        "native_gpu_status": "LIVE_PROBE_ONLY_PLAYTEST_WAIT_INPUT",
++        "live_playtest_status": "WAIT_INPUT",
++        "runtime_tier": "HARDWARE_WEBGL2_CANDIDATE",
++        "renderer": renderer,
++        "baseline_commit": expected_baseline,
++        "reasons": [],
++    }
+diff --git a/tools/vw_oit_webgl2_346/probe_core.mjs b/tools/vw_oit_webgl2_346/probe_core.mjs
+new file mode 100644
+index 0000000..9e7d4be
+--- /dev/null
++++ b/tools/vw_oit_webgl2_346/probe_core.mjs
+@@ -0,0 +1,1003 @@
++// VW-346: Original WebGL2 WBOIT capability probe, strict validator, pass planner,
++// resource byte tracker, and analytic VRAM/bandwidth estimator.
++// Baseline: 7a505ccd74d3570e982eacd9a4bc7ee198f22bf1
++// Reference: McGuire & Bavoil (2013), Weighted Blended OIT, JCGT 2(2):122-141.
++// No production files modified; zero paper source/images copied.
++
++export const BASELINE_COMMIT = "7a505ccd74d3570e982eacd9a4bc7ee198f22bf1";
++export const GL_FRAMEBUFFER_COMPLETE = 0x8cd5; // 36053
++export const MAX_REASONABLE_MRT_LIMIT = 32;
++export const MAX_REASONABLE_DIMENSION = 16384;
++
++export const INTERNAL_FORMAT_BPP = Object.freeze({
++  RGBA32F: 16,
++  RGBA16F: 8,
++  RG32F: 8,
++  RG16F: 4,
++  R32F: 4,
++  R16F: 2,
++  R11F_G11F_B10F: 4,
++  RGBA8: 4,
++  R8: 1,
++  DEPTH_COMPONENT24: 4,
++  DEPTH24_STENCIL8: 4,
++  DEPTH_COMPONENT16: 2,
++  DEPTH_COMPONENT32F: 4,
++});
++
++const SOFTWARE_RENDERER_RE =
++  /(swiftshader|subzero|llvmpipe|softpipe|lavapipe|warp|microsoft basic render driver|mesa offscreen|software renderer|angle.*software)/i;
++
++const KNOWN_PASS_MODES = Object.freeze([
++  "SINGLE_PASS_MRT_INDEXED",
++  "TWO_PASS_WBOIT",
++  "SORTED_FALLBACK",
++]);
++
++function isPlainObject(v) {
++  return v !== null && typeof v === "object" && !Array.isArray(v);
++}
++
++function isStrictBool(v) {
++  return typeof v === "boolean";
++}
++
++function isStrictFiniteInt(v) {
++  return typeof v === "number" && Number.isFinite(v) && Number.isInteger(v);
++}
++
++function isStrictFiniteNum(v) {
++  return typeof v === "number" && Number.isFinite(v);
++}
++
++export function isSoftwareRenderer(renderer) {
++  if (typeof renderer !== "string" || renderer.trim().length === 0) return false;
++  return SOFTWARE_RENDERER_RE.test(renderer);
++}
++
++export function halfToFloat(h) {
++  const s = (h & 0x8000) >> 15;
++  const e = (h & 0x7c00) >> 10;
++  const f = h & 0x03ff;
++  let val;
++  if (e === 0) {
++    val = f === 0 ? 0 : Math.pow(2, -14) * (f / 1024);
++  } else if (e === 31) {
++    val = f === 0 ? Infinity : NaN;
++  } else {
++    val = Math.pow(2, e - 15) * (1 + f / 1024);
++  }
++  return s ? -val : val;
++}
++
++export function computeVramAndBandwidthBudget(params) {
++  const errors = [];
++  if (!isPlainObject(params)) {
++    return { ok: false, errors: ["BUDGET_PARAMS_NOT_OBJECT"] };
++  }
++  const {
++    width,
++    height,
++    accumFormat = "RGBA16F",
++    revealFormat = "R8",
++    depthFormat = "DEPTH_COMPONENT24",
++    reuseOpaqueDepth = true,
++    samples = 1,
++    overdraw = 2.0,
++    passMode = "SINGLE_PASS_MRT_INDEXED",
++  } = params;
++
++  if (!isStrictFiniteInt(width) || width <= 0 || width > MAX_REASONABLE_DIMENSION) {
++    errors.push("INVALID_WIDTH");
++  }
++  if (!isStrictFiniteInt(height) || height <= 0 || height > MAX_REASONABLE_DIMENSION) {
++    errors.push("INVALID_HEIGHT");
++  }
++  if (!Object.hasOwn(INTERNAL_FORMAT_BPP, accumFormat)) {
++    errors.push("INVALID_ACCUM_FORMAT");
++  }
++  if (!Object.hasOwn(INTERNAL_FORMAT_BPP, revealFormat)) {
++    errors.push("INVALID_REVEAL_FORMAT");
++  }
++  if (!isStrictBool(reuseOpaqueDepth)) {
++    errors.push("INVALID_REUSE_OPAQUE_DEPTH_BOOL");
++  }
++  if (!reuseOpaqueDepth && !Object.hasOwn(INTERNAL_FORMAT_BPP, depthFormat)) {
++    errors.push("INVALID_DEPTH_FORMAT");
++  }
++  if (!isStrictFiniteInt(samples) || samples < 1 || samples > 16 || (samples & (samples - 1)) !== 0) {
++    errors.push("INVALID_SAMPLES");
++  }
++  if (!isStrictFiniteNum(overdraw) || overdraw < 0 || overdraw > 256) {
++    errors.push("INVALID_OVERDRAW");
++  }
++  if (!KNOWN_PASS_MODES.includes(passMode)) {
++    errors.push("INVALID_PASS_MODE");
++  }
++
++  if (errors.length > 0) {
++    return { ok: false, errors };
++  }
++
++  const px = width * height;
++  const accumBpp = INTERNAL_FORMAT_BPP[accumFormat];
++  const revealBpp = INTERNAL_FORMAT_BPP[revealFormat];
++  const depthBpp = reuseOpaqueDepth ? 0 : INTERNAL_FORMAT_BPP[depthFormat];
++  const mainColorBpp = INTERNAL_FORMAT_BPP.RGBA16F; // web/anime_arena.js uses HalfFloatType EffectComposer RT
++
++  const accumBytes = px * accumBpp * samples;
++  const revealBytes = px * revealBpp * samples;
++  const depthBytes = px * depthBpp * samples;
++  const resolveBytes = samples > 1 ? px * (accumBpp + revealBpp) : 0;
++  const totalExtraVramBytes = accumBytes + revealBytes + depthBytes + resolveBytes;
++
++  // Analytic minimum theoretical bandwidth (bytes/frame) assuming read-modify-write blending.
++  // Clearly distinct from measured GPU memory traffic and CPU UploadMeter bytes.
++  const clearBytes = px * (accumBpp + revealBpp) * samples;
++  const accumBlendBytes = px * overdraw * accumBpp * 2 * samples;
++  const revealBlendBytes = px * overdraw * revealBpp * 2 * samples;
++  const resolveTrafficBytes = samples > 1 ? px * (accumBpp + revealBpp) * (samples + 1) : 0;
++  const compositeBytes = px * (accumBpp + revealBpp + mainColorBpp * 2);
++
++  let extraDepthTraffic = 0;
++  if (!reuseOpaqueDepth) {
++    extraDepthTraffic = px * depthBpp * samples; // initial clear/copy
++  }
++  let analyticMinBandwidthBytes = 0;
++  let geometryPasses = 1;
++  if (passMode === "SORTED_FALLBACK") {
++    analyticMinBandwidthBytes = px * overdraw * mainColorBpp * 2;
++    geometryPasses = 1;
++  } else if (passMode === "TWO_PASS_WBOIT") {
++    analyticMinBandwidthBytes =
++      clearBytes + accumBlendBytes + revealBlendBytes + resolveTrafficBytes + compositeBytes + extraDepthTraffic;
++    geometryPasses = 2;
++  } else {
++    analyticMinBandwidthBytes =
++      clearBytes + accumBlendBytes + revealBlendBytes + resolveTrafficBytes + compositeBytes + extraDepthTraffic;
++    geometryPasses = 1;
++  }
++
++  return {
++    ok: true,
++    scope: "ANALYTIC_ESTIMATE_NOT_MEASURED_GPU_BANDWIDTH",
++    width,
++    height,
++    samples,
++    overdraw,
++    pass_mode: passMode,
++    geometry_passes: geometryPasses,
++    accum_format: accumFormat,
++    reveal_format: revealFormat,
++    accum_bytes: accumBytes,
++    reveal_bytes: revealBytes,
++    depth_bytes: depthBytes,
++    resolve_bytes: resolveBytes,
++    total_extra_vram_bytes: totalExtraVramBytes,
++    analytic_min_bandwidth_bytes_per_frame: Math.round(analyticMinBandwidthBytes),
++    note: "web/tw-buildings/finish/perf.mjs UploadMeter estimates null texImage2D as w*h*4, which miscounts RGBA16F (8 B/px), RGBA32F (16 B/px), and R8 (1 B/px).",
++  };
++}
++
++export function validateAttachments(attachments, maxColorAttachments) {
++  const errors = [];
++  if (!Array.isArray(attachments)) {
++    return { ok: false, errors: ["ATTACHMENTS_NOT_ARRAY"] };
++  }
++  if (attachments.length === 0) {
++    return { ok: false, errors: ["ATTACHMENTS_EMPTY"] };
++  }
++  const seenSlots = new Set();
++  const seenIds = new Set();
++  const seenRefs = new Set();
++
++  for (let i = 0; i < attachments.length; i++) {
++    const att = attachments[i];
++    if (!isPlainObject(att)) {
++      errors.push(`ATTACHMENT_${i}_NOT_OBJECT`);
++      continue;
++    }
++    if (seenRefs.has(att)) {
++      errors.push(`ATTACHMENT_${i}_DUPLICATE_OBJECT_REF`);
++    }
++    seenRefs.add(att);
++
++    if (!isStrictFiniteInt(att.slot) || att.slot < 0 || att.slot >= maxColorAttachments) {
++      errors.push(`ATTACHMENT_${i}_INVALID_SLOT`);
++    } else if (seenSlots.has(att.slot)) {
++      errors.push(`ATTACHMENT_${i}_DUPLICATE_SLOT`);
++    } else {
++      seenSlots.add(att.slot);
++    }
++
++    if (typeof att.texture_id !== "string" || att.texture_id.trim().length === 0) {
++      errors.push(`ATTACHMENT_${i}_INVALID_TEXTURE_ID`);
++    } else if (seenIds.has(att.texture_id.trim())) {
++      errors.push(`ATTACHMENT_${i}_DUPLICATE_TEXTURE_ID`);
++    } else {
++      seenIds.add(att.texture_id.trim());
++    }
++
++    if (typeof att.internal_format !== "string" || !Object.hasOwn(INTERNAL_FORMAT_BPP, att.internal_format)) {
++      errors.push(`ATTACHMENT_${i}_INVALID_FORMAT`);
++    }
++    if (!isStrictFiniteInt(att.width) || att.width <= 0 || att.width > MAX_REASONABLE_DIMENSION) {
++      errors.push(`ATTACHMENT_${i}_INVALID_WIDTH`);
++    }
++    if (!isStrictFiniteInt(att.height) || att.height <= 0 || att.height > MAX_REASONABLE_DIMENSION) {
++      errors.push(`ATTACHMENT_${i}_INVALID_HEIGHT`);
++    }
++    if (!isStrictBool(att.allocated) || !att.allocated) {
++      errors.push(`ATTACHMENT_${i}_NOT_ALLOCATED`);
++    }
++  }
++
++  return { ok: errors.length === 0, errors, count: attachments.length };
++}
++
++export function validateCapabilitySnapshot(raw, liveContextBinding = null) {
++  const reasons = [];
++  const fallback = (status, extraReasons = []) => ({
++    status,
++    mode: "SORTED_FALLBACK",
++    active: false,
++    live_gl_verified: false,
++    hardware_gpu_verified: false,
++    native_gpu_status: "WAIT_INPUT",
++    runtime_tier: "UNVERIFIED",
++    reasons: [...reasons, ...extraReasons],
++  });
++
++  if (!isPlainObject(raw)) {
++    return fallback("REJECTED", ["PAYLOAD_NOT_OBJECT"]);
++  }
++
++  if (typeof raw.renderer !== "string" || raw.renderer.trim().length === 0) {
++    reasons.push("EMPTY_OR_INVALID_RENDERER");
++  }
++  if (typeof raw.version !== "string" || !/WebGL\s*2\.0/i.test(raw.version)) {
++    reasons.push("NOT_WEBGL2_VERSION");
++  }
++  if (!isStrictBool(raw.context_lost)) {
++    reasons.push("CONTEXT_LOST_NOT_STRICT_BOOL");
++  } else if (raw.context_lost === true) {
++    reasons.push("CONTEXT_LOST_ACTIVE");
++  }
++
++  for (const key of [
++    "has_webgl2_context",
++    "ext_color_buffer_float",
++    "ext_color_buffer_half_float",
++    "ext_float_blend",
++    "oes_draw_buffers_indexed",
++    "fbo_complete",
++    "blend_readback_ok",
++    "same_context_bound",
++    "resize_rebuilt_ok",
++    "context_loss_fallback_ok",
++  ]) {
++    if (Object.hasOwn(raw, key) && !isStrictBool(raw[key])) {
++      reasons.push(`NON_BOOL_FIELD_${key.toUpperCase()}`);
++    }
++  }
++
++  if (!isStrictFiniteInt(raw.max_draw_buffers) || raw.max_draw_buffers < 1 || raw.max_draw_buffers > MAX_REASONABLE_MRT_LIMIT) {
++    reasons.push("INVALID_MAX_DRAW_BUFFERS");
++  }
++  if (
++    !isStrictFiniteInt(raw.max_color_attachments) ||
++    raw.max_color_attachments < 1 ||
++    raw.max_color_attachments > MAX_REASONABLE_MRT_LIMIT
++  ) {
++    reasons.push("INVALID_MAX_COLOR_ATTACHMENTS");
++  }
++  if (raw.fbo_status !== GL_FRAMEBUFFER_COMPLETE || !isStrictFiniteInt(raw.fbo_status)) {
++    reasons.push("FBO_NOT_COMPLETE");
++  }
++  if (raw.ext_float_blend !== true) {
++    reasons.push("FLOAT_BLEND_UNAVAILABLE");
++  }
++  if (raw.fbo_complete !== true) {
++    reasons.push("FBO_COMPLETE_FLAG_FALSE");
++  }
++  if (raw.blend_readback_ok !== true) {
++    reasons.push("BLEND_READBACK_NOT_VERIFIED");
++  }
++  if (raw.same_context_bound !== true) {
++    reasons.push("CONTEXT_BINDING_MISSING");
++  }
++
++  const maxAttach = isStrictFiniteInt(raw.max_color_attachments)
++    ? Math.min(raw.max_color_attachments, MAX_REASONABLE_MRT_LIMIT)
++    : 0;
++  const attCheck = validateAttachments(raw.attachments, maxAttach);
++  if (!attCheck.ok) {
++    reasons.push(...attCheck.errors);
++  }
++
++  if (!isPlainObject(raw.readback) || !Array.isArray(raw.readback.rgba) || raw.readback.rgba.length !== 4) {
++    reasons.push("READBACK_MISSING_OR_INVALID");
++  } else {
++    const expAccum = [0.46, 0.28, 0.5, 1.6];
++    const tolAccum = raw.readback.format === "RGBA32F" ? 0.001 : 0.01;
++    for (let i = 0; i < 4; i++) {
++      if (!isStrictFiniteNum(raw.readback.rgba[i])) {
++        reasons.push("READBACK_NON_FINITE");
++        break;
++      }
++      if (Math.abs(raw.readback.rgba[i] - expAccum[i]) > tolAccum) {
++        reasons.push("READBACK_ACCUM_MATH_MISMATCH");
++        break;
++      }
++    }
++    if (typeof raw.readback.sha256 !== "string" || !/^[0-9a-f]{64}$/i.test(raw.readback.sha256)) {
++      reasons.push("READBACK_SHA256_INVALID");
++    }
++  }
++
++  if (Object.hasOwn(raw, "mrt_indexed_blend_ok") && !isStrictBool(raw.mrt_indexed_blend_ok)) {
++    reasons.push("NON_BOOL_MRT_INDEXED_BLEND_OK");
++  }
++  if (isPlainObject(raw.mrt_probe) && raw.mrt_probe.attempted === true) {
++    const mrtAttCheck = validateAttachments(raw.mrt_probe.attachments, maxAttach);
++    if (!mrtAttCheck.ok) {
++      reasons.push(...mrtAttCheck.errors.map((e) => `MRT_${e}`));
++    }
++  }
++  if (raw.live_gl_verified === true && !liveContextBinding) {
++    reasons.push("SELF_REPORTED_LIVE_GL_VERIFIED_WITHOUT_LIVE_CONTEXT");
++  }
++
++  // Self-reported claim rejection if no live in-process WebGL2 context binding exists.
++  const isSoftware = isSoftwareRenderer(raw.renderer);
++  if (raw.hardware_gpu_verified === true || raw.claimed_tier === "NATIVE_HARDWARE_GPU") {
++    if (isSoftware) {
++      reasons.push("SPOOFED_HARDWARE_CLAIMED_ON_SOFTWARE_RENDERER");
++    } else if (!liveContextBinding) {
++      reasons.push("SELF_REPORTED_HARDWARE_WITHOUT_LIVE_CONTEXT");
++    }
++  }
++
++  if (!liveContextBinding || !isPlainObject(liveContextBinding)) {
++    return fallback(
++      reasons.length > 0 ? "REJECTED" : "WAIT_INPUT",
++      reasons.length > 0 ? ["NO_LIVE_WEBGL2_CONTEXT_BINDING"] : ["NO_LIVE_WEBGL2_CONTEXT_BINDING"]
++    );
++  }
++
++  const gl = liveContextBinding.gl;
++  const hasRealWebGL2 =
++    typeof WebGL2RenderingContext !== "undefined" &&
++    gl instanceof WebGL2RenderingContext &&
++    !gl.isContextLost();
++  if (!hasRealWebGL2) {
++    return fallback("REJECTED", ["BINDING_NOT_REAL_LIVE_WEBGL2_CONTEXT"]);
++  }
++  if (liveContextBinding.context_id !== raw.context_id || typeof raw.context_id !== "string" || !raw.context_id) {
++    return fallback("REJECTED", ["CONTEXT_ID_MISMATCH"]);
++  }
++  if (liveContextBinding.nonce !== raw.nonce || typeof raw.nonce !== "string" || raw.nonce.length < 16) {
++    return fallback("REJECTED", ["NONCE_MISMATCH"]);
++  }
++  if (reasons.length > 0) {
++    return fallback("REJECTED", []);
++  }
++
++  const canSinglePassMrt =
++    raw.max_draw_buffers >= 2 &&
++    raw.max_color_attachments >= 2 &&
++    raw.oes_draw_buffers_indexed === true &&
++    attCheck.count >= 2 &&
++    raw.mrt_indexed_blend_ok === true;
++
++  const mode = canSinglePassMrt ? "SINGLE_PASS_MRT_INDEXED" : "TWO_PASS_WBOIT";
++  return {
++    status: isSoftware ? "DISPLAY_ONLY_SOFTWARE_VERIFIED" : "LIVE_WEBGL2_VERIFIED",
++    mode,
++    active: !isSoftware, // software WebGL2 never flips hardware-active true
++    software_probe_passed: true,
++    live_gl_verified: true,
++    hardware_gpu_verified: !isSoftware,
++    native_gpu_status: isSoftware ? "WAIT_INPUT" : "UNCONFIRMED_SINGLE_PROBE",
++    runtime_tier: isSoftware ? "SOFTWARE_WEBGL2" : "HARDWARE_WEBGL2_CANDIDATE",
++    reasons: isSoftware ? ["SOFTWARE_RENDERER_DISPLAY_ONLY"] : [],
++  };
++}
++
++class ResourceTracker {
++  constructor(gl) {
++    this.gl = gl;
++    this.textures = new Map();
++    this.fbos = new Set();
++    this.buffers = new Set();
++    this.programs = new Set();
++    this.vaos = new Set();
++    this.allocatedBytes = 0;
++    this.freedBytes = 0;
++    this.peakBytes = 0;
++    this.seq = 0;
++  }
++
++  _bumpPeak() {
++    const live = this.liveBytes();
++    if (live > this.peakBytes) this.peakBytes = live;
++  }
++
++  liveBytes() {
++    let total = 0;
++    for (const meta of this.textures.values()) total += meta.bytes;
++    return total;
++  }
++
++  createTexture2D(internalFormatEnum, formatName, width, height, srcFormat, srcType) {
++    const gl = this.gl;
++    const tex = gl.createTexture();
++    if (!tex) return null;
++    const id = `tex_${++this.seq}_${formatName}_${width}x${height}`;
++    gl.bindTexture(gl.TEXTURE_2D, tex);
++    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
++    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
++    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
++    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
++    gl.texImage2D(gl.TEXTURE_2D, 0, internalFormatEnum, width, height, 0, srcFormat, srcType, null);
++    gl.bindTexture(gl.TEXTURE_2D, null);
++    const bytes = width * height * INTERNAL_FORMAT_BPP[formatName];
++    this.textures.set(tex, { id, internal_format: formatName, width, height, bytes });
++    this.allocatedBytes += bytes;
++    this._bumpPeak();
++    return { tex, id, bytes };
++  }
++
++  deleteTexture(tex) {
++    if (!tex) return;
++    const meta = this.textures.get(tex);
++    if (meta) {
++      this.freedBytes += meta.bytes;
++      this.textures.delete(tex);
++    }
++    this.gl.deleteTexture(tex);
++  }
++
++  createFbo() {
++    const fbo = this.gl.createFramebuffer();
++    if (fbo) this.fbos.add(fbo);
++    return fbo;
++  }
++
++  deleteFbo(fbo) {
++    if (!fbo) return;
++    this.fbos.delete(fbo);
++    this.gl.deleteFramebuffer(fbo);
++  }
++
++  createVao() {
++    const vao = this.gl.createVertexArray();
++    if (vao) this.vaos.add(vao);
++    return vao;
++  }
++
++  deleteVao(vao) {
++    if (!vao) return;
++    this.vaos.delete(vao);
++    this.gl.deleteVertexArray(vao);
++  }
++
++  createProgram(vsSrc, fsSrc) {
++    const gl = this.gl;
++    const compile = (type, src) => {
++      const sh = gl.createShader(type);
++      gl.shaderSource(sh, src);
++      gl.compileShader(sh);
++      if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
++        const log = gl.getShaderInfoLog(sh) || "shader compile error";
++        gl.deleteShader(sh);
++        throw new Error(log);
++      }
++      return sh;
++    };
++    const vs = compile(gl.VERTEX_SHADER, vsSrc);
++    const fs = compile(gl.FRAGMENT_SHADER, fsSrc);
++    const prog = gl.createProgram();
++    gl.attachShader(prog, vs);
++    gl.attachShader(prog, fs);
++    gl.linkProgram(prog);
++    gl.deleteShader(vs);
++    gl.deleteShader(fs);
++    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
++      const log = gl.getProgramInfoLog(prog) || "program link error";
++      gl.deleteProgram(prog);
++      throw new Error(log);
++    }
++    this.programs.add(prog);
++    return prog;
++  }
++
++  deleteProgram(prog) {
++    if (!prog) return;
++    this.programs.delete(prog);
++    this.gl.deleteProgram(prog);
++  }
++
++  markLost() {
++    // On WebGL context loss, GPU handles are invalid; account for reclaimed GPU memory.
++    this.freedBytes += this.liveBytes();
++    this.textures.clear();
++    this.fbos.clear();
++    this.buffers.clear();
++    this.programs.clear();
++    this.vaos.clear();
++  }
++
++  snapshot() {
++    return {
++      allocated_bytes: this.allocatedBytes,
++      freed_bytes: this.freedBytes,
++      live_bytes: this.liveBytes(),
++      peak_bytes: this.peakBytes,
++      live_textures: this.textures.size,
++      live_fbos: this.fbos.size,
++      live_programs: this.programs.size,
++      live_vaos: this.vaos.size,
++    };
++  }
++}
++
++async function sha256HexBytes(uint8) {
++  const digest = await crypto.subtle.digest("SHA-256", uint8);
++  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
++}
++
++function readTopLeftPixelAsFloat(gl, formatName, width, height) {
++  if (formatName === "RGBA32F") {
++    const buf = new Float32Array(width * height * 4);
++    gl.readPixels(0, 0, width, height, gl.RGBA, gl.FLOAT, buf);
++    return {
++      rgba: [buf[0], buf[1], buf[2], buf[3]],
++      bytes: new Uint8Array(buf.buffer.slice(0, width * height * 16)),
++      readType: "FLOAT",
++    };
++  }
++  if (formatName === "RGBA16F") {
++    const readType = gl.getParameter(gl.IMPLEMENTATION_COLOR_READ_TYPE);
++    if (readType === gl.FLOAT) {
++      const buf = new Float32Array(width * height * 4);
++      gl.readPixels(0, 0, width, height, gl.RGBA, gl.FLOAT, buf);
++      return {
++        rgba: [buf[0], buf[1], buf[2], buf[3]],
++        bytes: new Uint8Array(buf.buffer.slice(0, width * height * 16)),
++        readType: "FLOAT",
++      };
++    }
++    const buf = new Uint16Array(width * height * 4);
++    gl.readPixels(0, 0, width, height, gl.RGBA, gl.HALF_FLOAT, buf);
++    return {
++      rgba: [halfToFloat(buf[0]), halfToFloat(buf[1]), halfToFloat(buf[2]), halfToFloat(buf[3])],
++      bytes: new Uint8Array(buf.buffer.slice(0, width * height * 8)),
++      readType: "HALF_FLOAT",
++    };
++  }
++  const buf = new Uint8Array(width * height * 4);
++  gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, buf);
++  return {
++    rgba: [buf[0] / 255, buf[1] / 255, buf[2] / 255, buf[3] / 255],
++    bytes: buf,
++    readType: "UNSIGNED_BYTE",
++  };
++}
++
++const FULLSCREEN_VS = `#version 300 es
++precision highp float;
++const vec2 POS[3] = vec2[3](vec2(-1.0, -1.0), vec2(3.0, -1.0), vec2(-1.0, 3.0));
++void main() {
++  gl_Position = vec4(POS[gl_VertexID], 0.0, 1.0);
++}`;
++
++const CONST_ACCUM_FS = `#version 300 es
++precision highp float;
++uniform vec4 uColor;
++out vec4 fragColor;
++void main() {
++  fragColor = uColor;
++}`;
++
++const MRT_OIT_FS = `#version 300 es
++precision highp float;
++uniform vec4 uAccum;
++uniform vec4 uReveal;
++layout(location = 0) out vec4 oAccum;
++layout(location = 1) out vec4 oReveal;
++void main() {
++  oAccum = uAccum;
++  oReveal = uReveal;
++}`;
++
++export async function executeLiveWebGL2Probe(options = {}) {
++  const nonce = String(options.nonce || "");
++  if (nonce.length < 16) {
++    throw new Error("Live probe requires caller-provided nonce (>= 16 chars)");
++  }
++  const w0 = options.width || 64;
++  const h0 = options.height || 64;
++  const w1 = options.resizeWidth || 96;
++  const h1 = options.resizeHeight || 48;
++  const contextId = `vw346_${crypto.randomUUID()}`;
++
++  const canvas = options.canvas || document.createElement("canvas");
++  canvas.width = w0;
++  canvas.height = h0;
++
++  let lostEventFired = false;
++  let restoredEventFired = false;
++  canvas.addEventListener("webglcontextlost", (e) => {
++    e.preventDefault();
++    lostEventFired = true;
++  });
++  canvas.addEventListener("webglcontextrestored", () => {
++    restoredEventFired = true;
++  });
++
++  const tCpuStart = performance.now();
++  const gl = canvas.getContext("webgl2", {
++    antialias: false,
++    alpha: true,
++    premultipliedAlpha: false,
++    preserveDrawingBuffer: true,
++  });
++  if (!gl) {
++    return {
++      ok: false,
++      status: "WAIT_INPUT",
++      mode: "SORTED_FALLBACK",
++      baseline_commit: BASELINE_COMMIT,
++      context_id: contextId,
++      nonce,
++      has_webgl2_context: false,
++      reasons: ["WEBGL2_CONTEXT_UNAVAILABLE"],
++    };
++  }
++
++  const tracker = new ResourceTracker(gl);
++  const dbg = gl.getExtension("WEBGL_debug_renderer_info");
++  const renderer = String(
++    (dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER)) || ""
++  );
++  const vendor = String(
++    (dbg ? gl.getParameter(dbg.UNMASKED_VENDOR_WEBGL) : gl.getParameter(gl.VENDOR)) || ""
++  );
++  const version = String(gl.getParameter(gl.VERSION) || "");
++  const glsl = String(gl.getParameter(gl.SHADING_LANGUAGE_VERSION) || "");
++  const maxDrawBuffers = Number(gl.getParameter(gl.MAX_DRAW_BUFFERS));
++  const maxColorAttachments = Number(gl.getParameter(gl.MAX_COLOR_ATTACHMENTS));
++
++  const extColorFloat = !!gl.getExtension("EXT_color_buffer_float");
++  const extColorHalfFloat = !!gl.getExtension("EXT_color_buffer_half_float");
++  const extFloatBlend = !!gl.getExtension("EXT_float_blend");
++  const extFloatLinear = !!gl.getExtension("OES_texture_float_linear");
++  const extHalfLinear = !!gl.getExtension("OES_texture_half_float_linear");
++  const extIndexed = gl.getExtension("OES_draw_buffers_indexed");
++  const extTimer = gl.getExtension("EXT_disjoint_timer_query_webgl2");
++
++  // Clear GL error queue before real probe
++  while (gl.getError() !== gl.NO_ERROR) {}
++
++  // Known test layers (matching independent Python re-verification constants)
++  // Layer 0: [r=0.40, g=0.10, b=0.20, a=0.50] * w0=2.0 -> accum0=(0.40,0.10,0.20,1.00), reveal factor=(1-0.50)=0.50
++  // Layer 1: [r=0.10, g=0.30, b=0.50, a=0.40] * w1=1.5 -> accum1=(0.06,0.18,0.30,0.60), reveal factor=(1-0.40)=0.60
++  // Expected accum = (0.46, 0.28, 0.50, 1.60), expected reveal = 0.30
++  const layer0Accum = [0.4 * 0.5 * 2.0, 0.1 * 0.5 * 2.0, 0.2 * 0.5 * 2.0, 0.5 * 2.0];
++  const layer1Accum = [0.1 * 0.4 * 1.5, 0.3 * 0.4 * 1.5, 0.5 * 0.4 * 1.5, 0.4 * 1.5];
++  const layer0Alpha = 0.5;
++  const layer1Alpha = 0.4;
++
++  const progAccum = tracker.createProgram(FULLSCREEN_VS, CONST_ACCUM_FS);
++  const uColor = gl.getUniformLocation(progAccum, "uColor");
++  const progMrt = tracker.createProgram(FULLSCREEN_VS, MRT_OIT_FS);
++  const uAccumMrt = gl.getUniformLocation(progMrt, "uAccum");
++  const uRevealMrt = gl.getUniformLocation(progMrt, "uReveal");
++  const vao = tracker.createVao();
++  gl.bindVertexArray(vao);
++
++  const probeSingleFormat = async (formatName, formatEnum, srcFormat, srcType) => {
++    const texObj = tracker.createTexture2D(formatEnum, formatName, w0, h0, srcFormat, srcType);
++    const fbo = tracker.createFbo();
++    gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
++    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texObj.tex, 0);
++    gl.drawBuffers([gl.COLOR_ATTACHMENT0]);
++    const status = gl.checkFramebufferStatus(gl.FRAMEBUFFER);
++    let blendOk = false;
++    let glErr = gl.NO_ERROR;
++    let read = null;
++    if (status === gl.FRAMEBUFFER_COMPLETE) {
++      gl.viewport(0, 0, w0, h0);
++      gl.disable(gl.DEPTH_TEST);
++      gl.clearColor(0, 0, 0, 0);
++      gl.clear(gl.COLOR_BUFFER_BIT);
++      gl.enable(gl.BLEND);
++      gl.blendFunc(gl.ONE, gl.ONE);
++      gl.useProgram(progAccum);
++      gl.uniform4f(uColor, ...layer0Accum);
++      gl.drawArrays(gl.TRIANGLES, 0, 3);
++      gl.uniform4f(uColor, ...layer1Accum);
++      gl.drawArrays(gl.TRIANGLES, 0, 3);
++      gl.disable(gl.BLEND);
++      glErr = gl.getError();
++      read = readTopLeftPixelAsFloat(gl, formatName, w0, h0);
++      const exp = [0.46, 0.28, 0.5, 1.6];
++      const tol = formatName === "RGBA16F" ? 0.01 : 0.001;
++      blendOk =
++        glErr === gl.NO_ERROR &&
++        read.rgba.every((v, idx) => Number.isFinite(v) && Math.abs(v - exp[idx]) <= tol);
++    }
++    const sha256 = read ? await sha256HexBytes(read.bytes) : "";
++    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
++    tracker.deleteFbo(fbo);
++    tracker.deleteTexture(texObj.tex);
++    return {
++      format: formatName,
++      fbo_status: status,
++      fbo_complete: status === gl.FRAMEBUFFER_COMPLETE,
++      gl_error: glErr,
++      blend_readback_ok: blendOk,
++      read_type: read ? read.readType : "NONE",
++      rgba: read ? read.rgba : null,
++      sha256,
++      width: w0,
++      height: h0,
++      texture_id: texObj.id,
++      bytes: texObj.bytes,
++    };
++  };
++
++  const rgba16fProbe = await probeSingleFormat("RGBA16F", gl.RGBA16F, gl.RGBA, gl.HALF_FLOAT);
++  const rgba32fProbe = await probeSingleFormat("RGBA32F", gl.RGBA32F, gl.RGBA, gl.FLOAT);
++
++  // Real MRT + independent per-attachment blend probe (OES_draw_buffers_indexed)
++  let mrtProbe = {
++    attempted: false,
++    oes_draw_buffers_indexed: !!extIndexed,
++    fbo_status: 0,
++    fbo_complete: false,
++    gl_error: 0,
++    blend_readback_ok: false,
++    attachments: [],
++    accum_rgba: null,
++    reveal_rgba: null,
++    accum_sha256: "",
++    reveal_sha256: "",
++  };
++
++  const activeAccumFmt = rgba16fProbe.blend_readback_ok
++    ? { name: "RGBA16F", enumVal: gl.RGBA16F, srcType: gl.HALF_FLOAT }
++    : rgba32fProbe.blend_readback_ok
++      ? { name: "RGBA32F", enumVal: gl.RGBA32F, srcType: gl.FLOAT }
++      : null;
++
++  if (activeAccumFmt && maxDrawBuffers >= 2 && maxColorAttachments >= 2) {
++    mrtProbe.attempted = true;
++    const tAcc = tracker.createTexture2D(activeAccumFmt.enumVal, activeAccumFmt.name, w0, h0, gl.RGBA, activeAccumFmt.srcType);
++    const tRev = tracker.createTexture2D(gl.RGBA8, "RGBA8", w0, h0, gl.RGBA, gl.UNSIGNED_BYTE);
++    const fboMrt = tracker.createFbo();
++    gl.bindFramebuffer(gl.FRAMEBUFFER, fboMrt);
++    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tAcc.tex, 0);
++    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT1, gl.TEXTURE_2D, tRev.tex, 0);
++    gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]);
++    const st = gl.checkFramebufferStatus(gl.FRAMEBUFFER);
++    mrtProbe.fbo_status = st;
++    mrtProbe.fbo_complete = st === gl.FRAMEBUFFER_COMPLETE;
++    mrtProbe.attachments = [
++      { slot: 0, texture_id: tAcc.id, internal_format: activeAccumFmt.name, width: w0, height: h0, allocated: true, bytes: tAcc.bytes },
++      { slot: 1, texture_id: tRev.id, internal_format: "RGBA8", width: w0, height: h0, allocated: true, bytes: tRev.bytes },
++    ];
++
++    if (st === gl.FRAMEBUFFER_COMPLETE && extIndexed) {
++      gl.viewport(0, 0, w0, h0);
++      gl.clearBufferfv(gl.COLOR, 0, [0, 0, 0, 0]);
++      gl.clearBufferfv(gl.COLOR, 1, [1, 1, 1, 1]);
++      extIndexed.enableiOES(gl.BLEND, 0);
++      extIndexed.enableiOES(gl.BLEND, 1);
++      extIndexed.blendFunciOES(0, gl.ONE, gl.ONE);
++      extIndexed.blendFunciOES(1, gl.ZERO, gl.ONE_MINUS_SRC_COLOR);
++
++      gl.useProgram(progMrt);
++      gl.uniform4f(uAccumMrt, ...layer0Accum);
++      gl.uniform4f(uRevealMrt, layer0Alpha, layer0Alpha, layer0Alpha, layer0Alpha);
++      gl.drawArrays(gl.TRIANGLES, 0, 3);
++      gl.uniform4f(uAccumMrt, ...layer1Accum);
++      gl.uniform4f(uRevealMrt, layer1Alpha, layer1Alpha, layer1Alpha, layer1Alpha);
++      gl.drawArrays(gl.TRIANGLES, 0, 3);
++
++      extIndexed.disableiOES(gl.BLEND, 0);
++      extIndexed.disableiOES(gl.BLEND, 1);
++      mrtProbe.gl_error = gl.getError();
++
++      gl.readBuffer(gl.COLOR_ATTACHMENT0);
++      const rAcc = readTopLeftPixelAsFloat(gl, activeAccumFmt.name, w0, h0);
++      gl.readBuffer(gl.COLOR_ATTACHMENT1);
++      const rRev = readTopLeftPixelAsFloat(gl, "RGBA8", w0, h0);
++      gl.readBuffer(gl.COLOR_ATTACHMENT0);
++
++      mrtProbe.accum_rgba = rAcc.rgba;
++      mrtProbe.reveal_rgba = rRev.rgba;
++      mrtProbe.accum_sha256 = await sha256HexBytes(rAcc.bytes);
++      mrtProbe.reveal_sha256 = await sha256HexBytes(rRev.bytes);
++
++      const expAcc = [0.46, 0.28, 0.5, 1.6];
++      const tolAcc = activeAccumFmt.name === "RGBA16F" ? 0.01 : 0.001;
++      const accOk = rAcc.rgba.every((v, i) => Number.isFinite(v) && Math.abs(v - expAcc[i]) <= tolAcc);
++      const revOk = Math.abs(rRev.rgba[0] - 0.3) <= 0.01;
++      mrtProbe.blend_readback_ok = mrtProbe.gl_error === gl.NO_ERROR && accOk && revOk;
++    }
++
++    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
++    tracker.deleteFbo(fboMrt);
++    tracker.deleteTexture(tAcc.tex);
++    tracker.deleteTexture(tRev.tex);
++  }
++
++  // Real two-pass WBOIT revealage probe (works without OES_draw_buffers_indexed)
++  let twoPassRevealOk = false;
++  let twoPassRevealRgba = null;
++  let twoPassRevealSha = "";
++  if (activeAccumFmt) {
++    const tRev2 = tracker.createTexture2D(gl.RGBA8, "RGBA8", w0, h0, gl.RGBA, gl.UNSIGNED_BYTE);
++    const fboRev2 = tracker.createFbo();
++    gl.bindFramebuffer(gl.FRAMEBUFFER, fboRev2);
++    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tRev2.tex, 0);
++    gl.drawBuffers([gl.COLOR_ATTACHMENT0]);
++    if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE) {
++      gl.viewport(0, 0, w0, h0);
++      gl.clearColor(1, 1, 1, 1);
++      gl.clear(gl.COLOR_BUFFER_BIT);
++      gl.enable(gl.BLEND);
++      gl.blendFunc(gl.ZERO, gl.ONE_MINUS_SRC_COLOR);
++      gl.useProgram(progAccum);
++      gl.uniform4f(uColor, layer0Alpha, layer0Alpha, layer0Alpha, layer0Alpha);
++      gl.drawArrays(gl.TRIANGLES, 0, 3);
++      gl.uniform4f(uColor, layer1Alpha, layer1Alpha, layer1Alpha, layer1Alpha);
++      gl.drawArrays(gl.TRIANGLES, 0, 3);
++      gl.disable(gl.BLEND);
++      const r2 = readTopLeftPixelAsFloat(gl, "RGBA8", w0, h0);
++      twoPassRevealRgba = r2.rgba;
++      twoPassRevealSha = await sha256HexBytes(r2.bytes);
++      twoPassRevealOk = Math.abs(r2.rgba[0] - 0.3) <= 0.01 && gl.getError() === gl.NO_ERROR;
++    }
++    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
++    tracker.deleteFbo(fboRev2);
++    tracker.deleteTexture(tRev2.tex);
++  }
++
++  // Resize lifecycle test: allocate w0xh0 -> replace with w1xh1 -> verify freed old bytes
++  const beforeResize = tracker.snapshot();
++  let resizeRebuiltOk = false;
++  let resizeOldBytes = 0;
++  let resizeNewBytes = 0;
++  if (activeAccumFmt) {
++    const oldTex = tracker.createTexture2D(activeAccumFmt.enumVal, activeAccumFmt.name, w0, h0, gl.RGBA, activeAccumFmt.srcType);
++    resizeOldBytes = oldTex.bytes;
++    const fboR = tracker.createFbo();
++    gl.bindFramebuffer(gl.FRAMEBUFFER, fboR);
++    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, oldTex.tex, 0);
++    const s0 = gl.checkFramebufferStatus(gl.FRAMEBUFFER);
++
++    canvas.width = w1;
++    canvas.height = h1;
++    const newTex = tracker.createTexture2D(activeAccumFmt.enumVal, activeAccumFmt.name, w1, h1, gl.RGBA, activeAccumFmt.srcType);
++    resizeNewBytes = newTex.bytes;
++    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, newTex.tex, 0);
++    const s1 = gl.checkFramebufferStatus(gl.FRAMEBUFFER);
++    tracker.deleteTexture(oldTex.tex);
++    const midSnap = tracker.snapshot();
++    resizeRebuiltOk =
++      s0 === gl.FRAMEBUFFER_COMPLETE &&
++      s1 === gl.FRAMEBUFFER_COMPLETE &&
++      midSnap.live_bytes === resizeNewBytes &&
++      midSnap.freed_bytes - beforeResize.freed_bytes === resizeOldBytes;
++    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
++    tracker.deleteFbo(fboR);
++    tracker.deleteTexture(newTex.tex);
++  }
++
++  // Delete remaining probe objects before context-loss drill
++  gl.bindVertexArray(null);
++  tracker.deleteVao(vao);
++  tracker.deleteProgram(progAccum);
++  tracker.deleteProgram(progMrt);
++  const preLossSnap = tracker.snapshot();
++
++  const tCpuEnd = performance.now();
++  const cpuSubmitMs = Math.round((tCpuEnd - tCpuStart) * 1000) / 1000;
++
++  // Real WEBGL_lose_context loss -> fallback -> restore drill
++  let contextLossFallbackOk = false;
++  let contextRestoredOk = false;
++  const loseExt = gl.getExtension("WEBGL_lose_context");
++  if (loseExt) {
++    loseExt.loseContext();
++    await new Promise((r) => setTimeout(r, 50));
++    const isLost = gl.isContextLost();
++    if (isLost) {
++      tracker.markLost();
++      contextLossFallbackOk = true;
++    }
++    loseExt.restoreContext();
++    await new Promise((r) => setTimeout(r, 100));
++    contextRestoredOk = !gl.isContextLost();
++  }
++
++  const software = isSoftwareRenderer(renderer);
++  const primaryProbe = rgba16fProbe.blend_readback_ok ? rgba16fProbe : rgba32fProbe;
++  const payload = {
++    baseline_commit: BASELINE_COMMIT,
++    context_id: contextId,
++    nonce,
++    has_webgl2_context: true,
++    renderer,
++    vendor,
++    version,
++    glsl,
++    is_software_renderer: software,
++    context_lost: false,
++    max_draw_buffers: maxDrawBuffers,
++    max_color_attachments: maxColorAttachments,
++    ext_color_buffer_float: extColorFloat,
++    ext_color_buffer_half_float: extColorHalfFloat,
++    ext_float_blend: extFloatBlend,
++    oes_texture_float_linear: extFloatLinear,
++    oes_texture_half_float_linear: extHalfLinear,
++    oes_draw_buffers_indexed: !!extIndexed,
++    ext_disjoint_timer_query_webgl2: !!extTimer,
++    fbo_status: primaryProbe.fbo_status,
++    fbo_complete: primaryProbe.fbo_complete,
++    blend_readback_ok: primaryProbe.blend_readback_ok && twoPassRevealOk,
++    mrt_indexed_blend_ok: mrtProbe.blend_readback_ok,
++    two_pass_reveal_ok: twoPassRevealOk,
++    two_pass_reveal_rgba: twoPassRevealRgba,
++    two_pass_reveal_sha256: twoPassRevealSha,
++    same_context_bound: true,
++    resize_rebuilt_ok: resizeRebuiltOk,
++    resize_old_bytes: resizeOldBytes,
++    resize_new_bytes: resizeNewBytes,
++    context_loss_tested: !!loseExt,
++    context_loss_event_fired: lostEventFired,
++    context_restored_event_fired: restoredEventFired,
++    context_loss_fallback_ok: contextLossFallbackOk,
++    context_restored_ok: contextRestoredOk,
++    attachments: mrtProbe.attachments.length
++      ? mrtProbe.attachments
++      : [
++          {
++            slot: 0,
++            texture_id: primaryProbe.texture_id,
++            internal_format: primaryProbe.format,
++            width: w0,
++            height: h0,
++            allocated: true,
++            bytes: primaryProbe.bytes,
++          },
++        ],
++    readback: {
++      format: primaryProbe.format,
++      read_type: primaryProbe.read_type,
++      rgba: primaryProbe.rgba,
++      sha256: primaryProbe.sha256,
++      width: w0,
++      height: h0,
++    },
++    format_probes: {
++      RGBA16F: rgba16fProbe,
++      RGBA32F: rgba32fProbe,
++    },
++    mrt_probe: mrtProbe,
++    resources: {
++      pre_loss: preLossSnap,
++      post_loss: tracker.snapshot(),
++    },
++    timings: {
++      cpu_submit_ms: cpuSubmitMs,
++      gpu_ms: "WAIT_INPUT (software WebGL2 / disjoint timer not valid as native GPU time)",
++    },
++  };
++
++  payload.local_validation = validateCapabilitySnapshot(payload, { gl, context_id: contextId, nonce });
++  return payload;
++}
+diff --git a/tools/vw_oit_webgl2_346/run_probe.py b/tools/vw_oit_webgl2_346/run_probe.py
+new file mode 100644
+index 0000000..abe5144
+--- /dev/null
++++ b/tools/vw_oit_webgl2_346/run_probe.py
+@@ -0,0 +1,217 @@
++#!/usr/bin/env python3
++"""CLI runner for VW-346 WebGL2 OIT capability probe and budget estimator.
++
++Modes:
++  --mode browser-probe   Run a real Chromium WebGL2 probe via Playwright (if installed),
++                         bind output with LiveProbeSession HMAC + nonce, and validate.
++                         Software WebGL2 (SwiftShader) is honestly labeled DISPLAY_ONLY;
++                         native hardware GPU remains WAIT_INPUT.
++  --mode validate-json   Validate a standalone JSON payload strictly (no live session =>
++                         can never activate WBOIT; returns REJECTED or WAIT_INPUT).
++  --mode budget          Evaluate analytic VRAM/bandwidth formulas for a given config JSON.
++"""
++
++from __future__ import annotations
++
++import argparse
++import functools
++import http.server
++import json
++import pathlib
++import socketserver
++import sys
++import threading
++from typing import Any
++
++# Support running as either script or module
++_PKG_ROOT = pathlib.Path(__file__).resolve().parent.parent.parent
++if str(_PKG_ROOT) not in sys.path:
++    sys.path.insert(0, str(_PKG_ROOT))
++
++from tools.vw_oit_webgl2_346.evaluator import (  # noqa: E402
++    BASELINE_COMMIT,
++    LiveProbeSession,
++    compute_vram_and_bandwidth_budget,
++    evaluate_probe_payload,
++)
++
++_PROBE_HTML = """<!doctype html>
++<html lang="en">
++<head><meta charset="utf-8"><title>VW-346 WebGL2 Probe</title></head>
++<body>
++<canvas id="c" width="64" height="64"></canvas>
++<script type="module">
++  import { executeLiveWebGL2Probe } from './probe_core.mjs';
++  window.__runVw346Probe = async (opts) => executeLiveWebGL2Probe({
++    ...opts,
++    canvas: document.getElementById('c'),
++  });
++</script>
++</body>
++</html>
++"""
++
++
++class _QuietHandler(http.server.SimpleHTTPRequestHandler):
++    def do_GET(self) -> None:
++        if self.path in ("/", "/probe.html"):
++            body = _PROBE_HTML.encode("utf-8")
++            self.send_response(200)
++            self.send_header("Content-Type", "text/html; charset=utf-8")
++            self.send_header("Content-Length", str(len(body)))
++            self.end_headers()
++            self.wfile.write(body)
++            return
++        super().do_GET()
++
++    def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
++        return
++
++
++class _ReusableTCPServer(socketserver.TCPServer):
++    allow_reuse_address = True
++
++
++def run_browser_probe(*, require_hardware: bool = False, width: int = 64, height: int = 64) -> dict[str, Any]:
++    try:
++        from playwright.sync_api import sync_playwright
++    except Exception as exc:  # pragma: no cover - depends on environment
++        return {
++            "ok": False,
++            "status": "WAIT_INPUT",
++            "mode": "SORTED_FALLBACK",
++            "active": False,
++            "native_gpu_status": "WAIT_INPUT",
++            "reasons": [f"PLAYWRIGHT_UNAVAILABLE: {type(exc).__name__}"],
++            "baseline_commit": BASELINE_COMMIT,
++        }
++
++    tool_dir = pathlib.Path(__file__).resolve().parent
++    handler = functools.partial(_QuietHandler, directory=str(tool_dir))
++    session = LiveProbeSession(baseline_commit=BASELINE_COMMIT)
++
++    with _ReusableTCPServer(("127.0.0.1", 0), handler) as httpd:
++        port = httpd.server_address[1]
++        thread = threading.Thread(target=httpd.serve_forever, daemon=True)
++        thread.start()
++        try:
++            with sync_playwright() as p:
++                browser = p.chromium.launch(
++                    headless=True,
++                    args=[
++                        "--use-gl=angle",
++                        "--use-angle=swiftshader",
++                        "--enable-unsafe-swiftshader",
++                        "--ignore-gpu-blocklist",
++                    ],
++                )
++                try:
++                    page = browser.new_page()
++                    page.goto(f"http://127.0.0.1:{port}/probe.html", wait_until="load")
++                    page.wait_for_function("typeof window.__runVw346Probe === 'function'")
++                    raw_payload = page.evaluate(
++                        "(opts) => window.__runVw346Probe(opts)",
++                        {"nonce": session.nonce, "width": width, "height": height, "resizeWidth": width + 32, "resizeHeight": max(32, height - 16)},
++                    )
++                finally:
++                    browser.close()
++        finally:
++            httpd.shutdown()
++
++    if not isinstance(raw_payload, dict) or raw_payload.get("has_webgl2_context") is not True:
++        return {
++            "ok": False,
++            "status": "WAIT_INPUT",
++            "mode": "SORTED_FALLBACK",
++            "active": False,
++            "native_gpu_status": "WAIT_INPUT",
++            "raw_payload": raw_payload,
++            "reasons": ["WEBGL2_CONTEXT_NOT_ACQUIRED"],
++            "baseline_commit": BASELINE_COMMIT,
++        }
++
++    attestation = session.seal_browser_result(raw_payload, from_playwright_browser=True)
++    verdict = evaluate_probe_payload(
++        raw_payload,
++        session=session,
++        attestation=attestation,
++        expected_baseline=BASELINE_COMMIT,
++        require_hardware=require_hardware,
++    )
++    return {
++        "ok": verdict["software_probe_passed"] or verdict["active"],
++        "verdict": verdict,
++        "probe_payload": raw_payload,
++        "attestation_summary": {
++            "origin": attestation["origin"],
++            "context_id": attestation["context_id"],
++            "baseline_commit": attestation["baseline_commit"],
++            "session_nonce_prefix": attestation["session_nonce"][:8],
++        },
++        "vram_budget_1280x720_mrt": compute_vram_and_bandwidth_budget(
++            {
++                "width": 1280,
++                "height": 720,
++                "accum_format": "RGBA16F",
++                "reveal_format": "RGBA8",
++                "reuse_opaque_depth": True,
++                "samples": 1,
++                "overdraw": 2.5,
++                "pass_mode": verdict.get("recommended_plan_on_software_probe", verdict["mode"]),
++            }
++        ),
++        "vram_budget_1920x1080_mrt": compute_vram_and_bandwidth_budget(
++            {
++                "width": 1920,
++                "height": 1080,
++                "accum_format": "RGBA16F",
++                "reveal_format": "RGBA8",
++                "reuse_opaque_depth": True,
++                "samples": 1,
++                "overdraw": 2.5,
++                "pass_mode": verdict.get("recommended_plan_on_software_probe", verdict["mode"]),
++            }
++        ),
++    }
++
++
++def main(argv: list[str] | None = None) -> int:
++    ap = argparse.ArgumentParser(description="VW-346 WebGL2 OIT capability probe & budget tool")
++    ap.add_argument("--mode", choices=("browser-probe", "validate-json", "budget"), default="browser-probe")
++    ap.add_argument("--input", type=str, default="", help="JSON input file for validate-json / budget modes")
++    ap.add_argument("--output", type=str, default="", help="Optional JSON output file path")
++    ap.add_argument("--require-hardware", action="store_true")
++    ap.add_argument("--width", type=int, default=64)
++    ap.add_argument("--height", type=int, default=64)
++    args = ap.parse_args(argv)
++
++    if args.mode == "browser-probe":
++        result = run_browser_probe(require_hardware=args.require_hardware, width=args.width, height=args.height)
++    elif args.mode == "validate-json":
++        if not args.input:
++            result = evaluate_probe_payload(None)
++        else:
++            raw = json.loads(pathlib.Path(args.input).read_text(encoding="utf-8"))
++            result = evaluate_probe_payload(raw, require_hardware=args.require_hardware)
++    else:
++        raw = json.loads(pathlib.Path(args.input).read_text(encoding="utf-8")) if args.input else {
++            "width": 1920,
++            "height": 1080,
++            "accum_format": "RGBA16F",
++            "reveal_format": "RGBA8",
++            "reuse_opaque_depth": True,
++            "samples": 1,
++            "overdraw": 2.5,
++            "pass_mode": "SINGLE_PASS_MRT_INDEXED",
++        }
++        result = compute_vram_and_bandwidth_budget(raw)
++
++    text = json.dumps(result, indent=2, ensure_ascii=False) + "\n"
++    if args.output:
++        pathlib.Path(args.output).write_text(text, encoding="utf-8")
++    sys.stdout.write(text)
++    return 0
++
++
++if __name__ == "__main__":
++    raise SystemExit(main())

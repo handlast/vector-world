@@ -1,0 +1,2107 @@
+diff --git a/docs/research/VW-509-MESH-ARRANGEMENTS.md b/docs/research/VW-509-MESH-ARRANGEMENTS.md
+new file mode 100644
+index 0000000..8093f87
+--- /dev/null
++++ b/docs/research/VW-509-MESH-ARRANGEMENTS.md
+@@ -0,0 +1,41 @@
++# VW-509: Exact Offline Mesh-Arrangement Set-Operation Extraction
++
++- **Status**: REVISE rework complete (offline Prep/Display derived only; `may_write_authoritative = False`).
++- **Baseline**: `9b03fe4767bcee809bf2a7d79878bca23d84a215` (tree `0738805e6b949020a3b9575502c6ccff714609ed`).
++- **Patch Note**: Prior email `.patch` attachments are not present in this environment; this deliverable is a clean standalone replacement offline patch built directly from baseline `9b03fe4767bcee809bf2a7d79878bca23d84a215`.
++- **Source Inspiration**: Zhou, Grinspun, Zorin, Jacobson (2016), *Mesh Arrangements for Solid Geometry*, ACM TOG 35(4), Article 39 (ideas only; no paper code copied).
++- **Isolation**: Zero imports from sibling VW-511/VW-512 packages. Reuses baseline `tools/numeric_truth.decode` and `tools/vw_toolchain`.
++
++## Rework Addressing 2026-12-25 Independent Review
++Previous submission achieved small volume error (`4.10e-14`) but only `11/27` closed outputs (through-hole union/difference had 20 open edges).
++
++This rework replaces that with exact primitive-integer plane arrangement, internal-face cancellation, global T-junction vertex refinement, and positive-area triangulation using `Fraction` decoded strictly from IEEE-754 binary64 via `tools.numeric_truth.decode`.
++
++## Verified Offline Metrics
++- Real building capture: `nw_01` (`seed=11`, `district_count=30`, `record_bytes=697901`, `record_sha256=0ae490232976a602b988c7c81f633e75871db3b9be0d95d0657e931070403d50`, 387 members, 4644 triangles).
++- Pair boolean suite: **11 pairs × 3 ops = 33/33** closed watertight 2-manifold (`open_edges=0`, `non_manifold_edges=0`, `pinch_vertices=0`, `zero_area_triangles=0`, `duplicate_triangles=0`, `max_volume_error_f64=0.0`).
++- Through-hole piercing & coplanar flush-Z difference: `total_genus=1`, `euler_characteristic=0`, `has_tunnel_walls=True`, `tunnel_open_interior_edges=0`.
++- Three-member suite: **3/3** closed watertight 2-manifold with exact volume match and exact Euler characteristic `V - E + F = 2 - 2g`:
++  - `double_window_genus2`: g=2, χ=-2, exact volume match, `open_edges=0`, `output_bytes=32449`
++  - `framed_mullion_double_hole_genus2`: g=2, χ=-2, exact volume match, `open_edges=0`, `output_bytes=33757`
++  - `window_with_protruding_sill_genus1`: g=1, χ=0, exact volume match, `open_edges=0`, `output_bytes=53083`
++- Negative / unsupported guards:
++  - Edge-kissing non-manifold union → `WAIT_UNSUPPORTED_NON_MANIFOLD`
++  - Non-convex L-shape prism → `WAIT_UNSUPPORTED_SHAPE`
++  - `bool` / `NaN` / `Inf` / degenerate zero-thickness solid → `ArrangementError`
++  - `may_write_authoritative=True` → `ArrangementError`
++- Runtime: wall `6171.985 ms`, CPU `5641.413 ms`.
++
++## Note on Exact Binary64 Analytic Reference
++In `_build_three_member_suite`, expected analytic volumes are computed directly from the decoded binary64 solid bounds (`wall.volume_exact`, `_exact_aabb_overlap_vol`), matching `exact_csg` exact decoding without the ~`2.22e-17` IEEE-754 decimal literal gap (`0.2` vs `Fraction(1, 5)`).
++
++## Re-run Commands
++```bash
++python3 -m tools.vw_mesh_arrangements_509
++python3 -m unittest tests/test_vw_mesh_arrangements_509.py -v
++```
++
++## Boundaries (`WAIT_INPUT`)
++- `native_gpu_rendering`: `WAIT_INPUT` (offline CPU exact arrangement only).
++- `browser_webgl_display`: `WAIT_INPUT` (no browser/WebGL framebuffer readback).
++- `live_playtest_and_multiplayer`: `WAIT_INPUT` (no production engine integration).
+diff --git a/tests/test_vw_mesh_arrangements_509.py b/tests/test_vw_mesh_arrangements_509.py
+new file mode 100644
+index 0000000..f48c932
+--- /dev/null
++++ b/tests/test_vw_mesh_arrangements_509.py
+@@ -0,0 +1,170 @@
++"""Regression & proof tests for VW-509 offline exact mesh-arrangement CSG extraction."""
++
++from __future__ import annotations
++
++import math
++import unittest
++from fractions import Fraction
++from pathlib import Path
++
++from tools.vw_mesh_arrangements_509 import (
++    ArrangementError,
++    box_solid,
++    evaluate_boolean,
++    prism_from_member,
++    verify_mesh_topology,
++)
++from tools.vw_mesh_arrangements_509.runner import REPO_ROOT_DEFAULT, run_benchmark
++
++
++class TestVW509ExactMeshArrangements(unittest.TestCase):
++    def test_full_real_building_benchmark(self) -> None:
++        report = run_benchmark(REPO_ROOT_DEFAULT)
++        self.assertEqual(report["schema"], "vw-509-offline-report-v1")
++        self.assertFalse(report["may_write_authoritative"])
++        s = report["summary"]
++        self.assertEqual(s["pair_count"], 11)
++        self.assertEqual(s["pair_boolean_ops"], 33)
++        self.assertEqual(s["closed_manifold_ops"], 33)
++        self.assertTrue(s["all_pairs_closed"])
++        self.assertEqual(s["max_volume_error_f64"], 0.0)
++        self.assertEqual(s["three_member_cases"], 3)
++        self.assertTrue(s["three_member_all_closed"])
++        self.assertEqual(s["edge_kiss_union_status"], "WAIT_UNSUPPORTED_NON_MANIFOLD")
++        self.assertEqual(s["non_convex_rejection_code"], "WAIT_UNSUPPORTED_SHAPE")
++        self.assertTrue(all(w["status"] == "WAIT_INPUT" for w in report["wait_input"]))
++
++        for row in report["pair_results"]:
++            if row["pair_id"] in ("coplanar_flush_wings", "disjoint_annex") and row["op"] == "intersection":
++                self.assertEqual(row["status"], "PASS_EMPTY", f"{row['pair_id']}/{row['op']}")
++            else:
++                self.assertEqual(row["status"], "PASS", f"{row['pair_id']}/{row['op']}")
++            self.assertTrue(row["is_watertight_manifold"], f"{row['pair_id']}/{row['op']}")
++            self.assertEqual(row["open_edges"], 0, f"{row['pair_id']}/{row['op']}")
++            self.assertEqual(row["non_manifold_edges"], 0, f"{row['pair_id']}/{row['op']}")
++            self.assertEqual(row["pinch_vertices"], 0, f"{row['pair_id']}/{row['op']}")
++            self.assertEqual(row["zero_area_triangles"], 0, f"{row['pair_id']}/{row['op']}")
++            self.assertEqual(row["duplicate_triangles"], 0, f"{row['pair_id']}/{row['op']}")
++            self.assertTrue(row["euler_matches_genus"], f"{row['pair_id']}/{row['op']}")
++            if row["exact_volume_matches_analytic"] is not None:
++                self.assertTrue(row["exact_volume_matches_analytic"], f"{row['pair_id']}/{row['op']}")
++            if row["pair_id"] in ("through_hole_piercing", "through_hole_flush_z") and row["op"] == "difference":
++                self.assertEqual(row["total_genus"], 1, row["pair_id"])
++                self.assertEqual(row["euler_characteristic"], 0, row["pair_id"])
++                self.assertTrue(row["hole_coverage"]["has_tunnel_walls"], row["pair_id"])
++                self.assertEqual(row["hole_coverage"]["tunnel_open_interior_edges"], 0, row["pair_id"])
++
++        for row in report["three_member_results"]:
++            self.assertEqual(row["status"], "PASS", row["case_id"])
++            self.assertTrue(row["is_watertight_manifold"], row["case_id"])
++            self.assertEqual(row["open_edges"], 0, row["case_id"])
++            self.assertEqual(row["non_manifold_edges"], 0, row["case_id"])
++            self.assertEqual(row["total_genus"], row["expected_genus"], row["case_id"])
++            self.assertTrue(row["euler_matches_genus"], row["case_id"])
++            self.assertTrue(row["exact_volume_match"], row["case_id"])
++            self.assertTrue(row["hole_coverage"]["has_tunnel_walls"], row["case_id"])
++            self.assertEqual(row["hole_coverage"]["tunnel_open_interior_edges"], 0, row["case_id"])
++
++    def test_through_hole_all_three_ops_watertight_and_exact(self) -> None:
++        wall = box_solid("t/wall", (-4.0, 0.0, -0.5), (4.0, 6.0, 0.5), solid_index=0, role="cladding", sem_id=1)
++        win = box_solid("t/win", (-1.5, 1.5, -1.0), (1.5, 4.0, 1.0), solid_index=1, role="glass", sem_id=3)
++        expected = {
++            "union": Fraction(48) + Fraction(15) - Fraction(15, 2),
++            "intersection": Fraction(15, 2),
++            "difference": Fraction(48) - Fraction(15, 2),
++        }
++        for op, exp_vol in expected.items():
++            res = evaluate_boolean([wall, win], op)
++            self.assertEqual(res["status"], "PASS", op)
++            topo = res["topology"]
++            self.assertTrue(topo["is_watertight_manifold"], op)
++            self.assertEqual(topo["open_edges"], 0, op)
++            self.assertEqual(topo["non_manifold_edges"], 0, op)
++            num, den = topo["exact_signed_volume"].split("/")
++            self.assertEqual(Fraction(int(num), int(den)), exp_vol, op)
++            if op == "difference":
++                self.assertEqual(topo["total_genus"], 1)
++                self.assertEqual(topo["euler_characteristic"], 0)
++                self.assertTrue(res["hole_coverage"]["has_tunnel_walls"])
++                self.assertEqual(res["hole_coverage"]["tunnel_open_interior_edges"], 0)
++            else:
++                self.assertEqual(topo["total_genus"], 0)
++                self.assertEqual(topo["euler_characteristic"], 2)
++
++    def test_flush_through_hole_coplanar_difference(self) -> None:
++        wall = box_solid("f/wall", (0.0, 0.0, 0.0), (8.0, 6.0, 1.0), solid_index=0)
++        cut = box_solid("f/cut", (2.0, 1.0, 0.0), (6.0, 5.0, 1.0), solid_index=1)
++        res = evaluate_boolean([wall, cut], "difference")
++        topo = res["topology"]
++        self.assertEqual(res["status"], "PASS")
++        self.assertTrue(topo["is_watertight_manifold"])
++        self.assertEqual(topo["open_edges"], 0)
++        self.assertEqual(topo["non_manifold_edges"], 0)
++        self.assertEqual(topo["total_genus"], 1)
++        self.assertEqual(topo["euler_characteristic"], 0)
++        num, den = topo["exact_signed_volume"].split("/")
++        self.assertEqual(Fraction(int(num), int(den)), Fraction(32))
++
++    def test_nested_cavity_two_shells(self) -> None:
++        outer = box_solid("c/outer", (0.0, 0.0, 0.0), (6.0, 4.0, 6.0), solid_index=0)
++        inner = box_solid("c/inner", (1.0, 1.0, 1.0), (5.0, 3.0, 5.0), solid_index=1)
++        res = evaluate_boolean([outer, inner], "difference")
++        topo = res["topology"]
++        self.assertEqual(res["status"], "PASS")
++        self.assertTrue(topo["is_watertight_manifold"])
++        self.assertEqual(topo["component_count"], 2)
++        self.assertEqual(topo["euler_characteristic"], 4)
++        num, den = topo["exact_signed_volume"].split("/")
++        self.assertEqual(Fraction(int(num), int(den)), Fraction(144 - 32))
++
++    def test_determinism_same_sha256(self) -> None:
++        wall = box_solid("d/wall", (-3.0, 0.0, -0.5), (3.0, 4.0, 0.5), solid_index=0)
++        win = box_solid("d/win", (-1.0, 1.0, -1.0), (1.0, 3.0, 1.0), solid_index=1)
++        r1 = evaluate_boolean([wall, win], "difference")
++        r2 = evaluate_boolean([wall, win], "difference")
++        self.assertEqual(r1["output_sha256"], r2["output_sha256"])
++        self.assertEqual(r1["output_bytes"], r2["output_bytes"])
++
++    def test_reject_edge_kissing_non_manifold_pinch(self) -> None:
++        a = box_solid("nm/a", (0.0, 0.0, 0.0), (1.0, 1.0, 1.0), solid_index=0)
++        b = box_solid("nm/b", (1.0, 1.0, 0.0), (2.0, 2.0, 1.0), solid_index=1)
++        res = evaluate_boolean([a, b], "union")
++        self.assertEqual(res["status"], "WAIT_UNSUPPORTED_NON_MANIFOLD")
++
++    def test_reject_non_convex_polygon(self) -> None:
++        with self.assertRaises(ArrangementError) as ctx:
++            prism_from_member(
++                solid_id="bad/l_shape",
++                origin=(0.0, 0.0),
++                yaw=0.0,
++                poly=[(0.0, 0.0), (2.0, 0.0), (2.0, 1.0), (1.0, 1.0), (1.0, 2.0), (0.0, 2.0)],
++                z=(0.0, 1.0),
++            )
++        self.assertEqual(ctx.exception.code, "WAIT_UNSUPPORTED_SHAPE")
++
++    def test_reject_nan_inf_bool_and_degenerate(self) -> None:
++        for bad in (math.nan, math.inf, -math.inf, True):
++            with self.assertRaises((ArrangementError, TypeError, ValueError)):
++                box_solid("bad/coord", (0.0, 0.0, 0.0), (bad, 1.0, 1.0))  # type: ignore[arg-type]
++        with self.assertRaises(ArrangementError):
++            box_solid("bad/flat", (0.0, 0.0, 0.0), (1.0, 0.0, 1.0))
++
++    def test_reject_authoritative_write_flag(self) -> None:
++        a = box_solid("auth/a", (0.0, 0.0, 0.0), (1.0, 1.0, 1.0), solid_index=0)
++        b = box_solid("auth/b", (0.5, 0.0, 0.0), (1.5, 1.0, 1.0), solid_index=1)
++        with self.assertRaises(ArrangementError):
++            evaluate_boolean([a, b], "union", may_write_authoritative=True)
++
++    def test_verify_mesh_topology_detects_open_edge(self) -> None:
++        v = [
++            (Fraction(0), Fraction(0), Fraction(0)),
++            (Fraction(1), Fraction(0), Fraction(0)),
++            (Fraction(0), Fraction(1), Fraction(0)),
++        ]
++        topo = verify_mesh_topology(v, [(0, 1, 2)])
++        self.assertFalse(topo["is_watertight_manifold"])
++        self.assertEqual(topo["open_edges"], 3)
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/tools/vw_mesh_arrangements_509/__init__.py b/tools/vw_mesh_arrangements_509/__init__.py
+new file mode 100644
+index 0000000..ce3ed28
+--- /dev/null
++++ b/tools/vw_mesh_arrangements_509/__init__.py
+@@ -0,0 +1,40 @@
++"""Offline exact rational mesh-arrangement CSG extraction (VW-509).
++
++Standalone research package on baseline 9b03fe4767bcee809bf2a7d79878bca23d84a215.
++Borrows separation-of-intersection / arrangement cell classification ideas from
++Zhou et al. (2016), "Mesh Arrangements for Solid Geometry", ACM TOG 35(4), Art. 39.
++
++Scope:
++- Restricted closed convex polyhedra / extruded convex prisms (virtual architectural
++  members, door/window openings, corners, lintels, decks).
++- Exact binary64 -> rational decoding reusing `tools.numeric_truth.decode`.
++- Exact primitive-integer plane arrangement + internal-face cancellation + global
++  T-junction vertex refinement + positive-area triangulation.
++- Guaranteed watertight 2-manifold checking with explicit WAIT status for
++  non-manifold pinches and unsupported non-convex/degenerate inputs.
++- Derived Display/Prep observation only; never writes back to authoritative sources.
++"""
++
++from .exact_csg import (
++    ArrangementError,
++    ConvexSolid,
++    FaceProvenance,
++    InputFace,
++    Vec3Q,
++    box_solid,
++    evaluate_boolean,
++    prism_from_member,
++    verify_mesh_topology,
++)
++
++__all__ = [
++    "ArrangementError",
++    "ConvexSolid",
++    "FaceProvenance",
++    "InputFace",
++    "Vec3Q",
++    "box_solid",
++    "evaluate_boolean",
++    "prism_from_member",
++    "verify_mesh_topology",
++]
+diff --git a/tools/vw_mesh_arrangements_509/__main__.py b/tools/vw_mesh_arrangements_509/__main__.py
+new file mode 100644
+index 0000000..6285f20
+--- /dev/null
++++ b/tools/vw_mesh_arrangements_509/__main__.py
+@@ -0,0 +1,26 @@
++"""CLI entry point for VW-509 offline exact mesh-arrangement benchmark."""
++
++from __future__ import annotations
++
++import json
++import sys
++from pathlib import Path
++
++from .runner import REPO_ROOT_DEFAULT, run_benchmark
++
++
++def main() -> int:
++    repo_root = Path(sys.argv[1]) if len(sys.argv) > 1 else REPO_ROOT_DEFAULT
++    report = run_benchmark(repo_root)
++    sys.stdout.write(json.dumps(report, indent=2, ensure_ascii=False) + "\n")
++    ok = (
++        report["summary"]["all_pairs_closed"]
++        and report["summary"]["three_member_all_closed"]
++        and report["summary"]["edge_kiss_union_status"] == "WAIT_UNSUPPORTED_NON_MANIFOLD"
++        and report["summary"]["non_convex_rejection_code"] == "WAIT_UNSUPPORTED_SHAPE"
++    )
++    return 0 if ok else 1
++
++
++if __name__ == "__main__":
++    raise SystemExit(main())
+diff --git a/tools/vw_mesh_arrangements_509/exact_csg.py b/tools/vw_mesh_arrangements_509/exact_csg.py
+new file mode 100644
+index 0000000..8995279
+--- /dev/null
++++ b/tools/vw_mesh_arrangements_509/exact_csg.py
+@@ -0,0 +1,1318 @@
++"""Exact rational 3D convex plane-arrangement & watertight CSG extractor (VW-509).
++
++Algorithm overview:
++1. Validate every input coordinate strictly (finite binary64 or lossless int, no bool/NaN/Inf)
++   and decode to exact `Fraction` via `tools.numeric_truth.decode`.
++2. Build each closed convex solid as outward-oriented half-spaces with primitive integer
++   normals `(nx, ny, nz, d)` and exact face polygons carrying full provenance metadata.
++3. Deduplicate supporting planes canonically and subdivide an enclosing bounding cell into
++   exact convex cells, pruning only cells proven strictly outside ALL input solids
++   (valid for every bounded boolean op with `eval(0) == False`).
++4. Classify each non-empty convex cell by its exact rational centroid (guaranteed strictly
++   interior to every input solid's half-space arrangement), select kept cells according to
++   the boolean expression (`union`, `intersection`, `difference`, `sym_diff`, or 3-member AST),
++   and cancel opposite shared faces identically.
++5. Attach exact face provenance (including flipped cutter tunnel walls and coplanar source lists).
++6. Run global exact T-junction vertex insertion on surviving boundary edges so adjacent faces
++   share identical directed half-edges, then triangulate (centroid-fan for faces with collinear
++   split vertices; vertex-0 fan for strictly convex faces) with zero degenerate triangles.
++7. Independently verify closed 2-manifold topology, vertex-link manifoldness (pinch detection),
++   Euler characteristic `V - E + F = 2 - 2g` per component, shell winding/nesting, and exact
++   `Fraction` signed volume. Non-manifold true boolean results (e.g., edge/corner kiss)
++   explicitly return `WAIT_UNSUPPORTED_NON_MANIFOLD`.
++"""
++
++from __future__ import annotations
++
++import hashlib
++import json
++import math
++from collections import defaultdict
++from dataclasses import dataclass, field
++from fractions import Fraction
++from functools import reduce
++from math import gcd
++from typing import Any
++
++from tools.numeric_truth import decode as exact_decode
++
++Vec3Q = tuple[Fraction, Fraction, Fraction]
++PlaneKey = tuple[int, int, int, int]  # Primitive integer (nx, ny, nz, d) with first nonzero n > 0.
++
++
++class ArrangementError(ValueError):
++    """Raised on unsupported shape, invalid numeric input, or writeback violation."""
++
++    def __init__(self, code: str, message: str) -> None:
++        super().__init__(f"{code}: {message}")
++        self.code = code
++        self.message = message
++
++
++def _strict_fraction(value: Any, label: str = "value") -> Fraction:
++    """Decode finite binary64 or lossless int using baseline `tools.numeric_truth.decode`."""
++    if isinstance(value, Fraction):
++        return value
++    if type(value) is bool or type(value) not in (int, float):
++        raise ArrangementError("INVALID_NUMBER", f"{label}: expected finite float/int, got {type(value).__name__}")
++    if type(value) is float and not math.isfinite(value):
++        raise ArrangementError("NON_FINITE_NUMBER", f"{label}: {value!r}")
++    res = exact_decode(value)
++    if res.get("status") != "EXACT":
++        raise ArrangementError("INVALID_NUMBER", f"{label}: {res.get('reason', 'DECODE_FAILED')}")
++    return Fraction(int(res["numerator"]), int(res["denominator"]))
++
++
++def _strict_id(value: Any, label: str) -> str:
++    if type(value) is not str or not value or value.strip() != value:
++        raise ArrangementError("INVALID_ID", f"{label}: expected non-empty trimmed string, got {value!r}")
++    return value
++
++
++def _lcm(a: int, b: int) -> int:
++    return abs(a * b) // gcd(a, b) if a and b else 0
++
++
++def _gcd_list(vals: list[int]) -> int:
++    g = 0
++    for v in vals:
++        g = gcd(g, abs(v))
++    return g
++
++
++def _sub(a: Vec3Q, b: Vec3Q) -> Vec3Q:
++    return (a[0] - b[0], a[1] - b[1], a[2] - b[2])
++
++
++def _add(a: Vec3Q, b: Vec3Q) -> Vec3Q:
++    return (a[0] + b[0], a[1] + b[1], a[2] + b[2])
++
++
++def _scale(a: Vec3Q, s: Fraction) -> Vec3Q:
++    return (a[0] * s, a[1] * s, a[2] * s)
++
++
++def _dot(a: Vec3Q, b: Vec3Q) -> Fraction:
++    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
++
++
++def _cross(a: Vec3Q, b: Vec3Q) -> Vec3Q:
++    return (
++        a[1] * b[2] - a[2] * b[1],
++        a[2] * b[0] - a[0] * b[2],
++        a[0] * b[1] - a[1] * b[0],
++    )
++
++
++def _dot_ip(n: tuple[int, int, int], p: Vec3Q) -> Fraction:
++    return n[0] * p[0] + n[1] * p[1] + n[2] * p[2]
++
++
++def _canonical_plane(n: Vec3Q, d: Fraction) -> tuple[PlaneKey, int]:
++    """Return `(canonical_plane_key, sign)` where `sign * canonical_n == scaled n`."""
++    denoms = [n[0].denominator, n[1].denominator, n[2].denominator, d.denominator]
++    mult = reduce(_lcm, denoms, 1)
++    ints = [
++        int(n[0] * mult),
++        int(n[1] * mult),
++        int(n[2] * mult),
++        int(d * mult),
++    ]
++    if ints[0] == 0 and ints[1] == 0 and ints[2] == 0:
++        raise ArrangementError("DEGENERATE_PLANE", "Zero normal vector")
++    g = _gcd_list(ints)
++    if g > 1:
++        ints = [x // g for x in ints]
++    sign = 1
++    for c in ints[:3]:
++        if c != 0:
++            if c < 0:
++                sign = -1
++                ints = [-x for x in ints]
++            break
++    return (ints[0], ints[1], ints[2], ints[3]), sign
++
++
++def _dominant_drop_axis(n: tuple[int, int, int]) -> int:
++    ax = (abs(n[0]), abs(n[1]), abs(n[2]))
++    if ax[0] >= ax[1] and ax[0] >= ax[2]:
++        return 0
++    if ax[1] >= ax[2]:
++        return 1
++    return 2
++
++
++def _project_2d(p: Vec3Q, drop_axis: int) -> tuple[Fraction, Fraction]:
++    if drop_axis == 0:
++        return (p[1], p[2])
++    if drop_axis == 1:
++        return (p[0], p[2])
++    return (p[0], p[1])
++
++
++def _polygon_normal_cross(pts: list[Vec3Q]) -> Vec3Q:
++    """Newell's method exact rational normal vector (length = 2 * polygon area)."""
++    nx = Fraction(0)
++    ny = Fraction(0)
++    nz = Fraction(0)
++    m = len(pts)
++    for i in range(m):
++        a = pts[i]
++        b = pts[(i + 1) % m]
++        nx += (a[1] - b[1]) * (a[2] + b[2])
++        ny += (a[2] - b[2]) * (a[0] + b[0])
++        nz += (a[0] - b[0]) * (a[1] + b[1])
++    return (nx, ny, nz)
++
++
++def _point_on_polygon_2d_interior_or_boundary(
++    pt: Vec3Q, poly: list[Vec3Q], n_int: tuple[int, int, int]
++) -> bool:
++    """Exact test whether coplanar `pt` lies inside or on the boundary of convex polygon `poly`."""
++    drop = _dominant_drop_axis(n_int)
++    p2 = _project_2d(pt, drop)
++    r2 = [_project_2d(v, drop) for v in poly]
++    pos = False
++    neg = False
++    k = len(r2)
++    for i in range(k):
++        a = r2[i]
++        b = r2[(i + 1) % k]
++        o = (b[0] - a[0]) * (p2[1] - a[1]) - (b[1] - a[1]) * (p2[0] - a[0])
++        if o > 0:
++            pos = True
++        elif o < 0:
++            neg = True
++        if pos and neg:
++            return False
++    return True
++
++
++def _sort_ccw_coplanar(verts: list[Vec3Q], outward_n: tuple[int, int, int]) -> list[Vec3Q]:
++    """Sort unique coplanar vertices CCW around their centroid with respect to `outward_n`."""
++    unique = list(dict.fromkeys(verts))
++    if len(unique) < 3:
++        return []
++    k = len(unique)
++    cx = sum((v[0] for v in unique), Fraction(0)) / k
++    cy = sum((v[1] for v in unique), Fraction(0)) / k
++    cz = sum((v[2] for v in unique), Fraction(0)) / k
++    center = (cx, cy, cz)
++
++    # Pick exact tangent basis (u, v) on the plane so (u x v) . outward_n > 0.
++    ref = _sub(unique[0], center)
++    if ref == (Fraction(0), Fraction(0), Fraction(0)):
++        return []
++    n_q: Vec3Q = (Fraction(outward_n[0]), Fraction(outward_n[1]), Fraction(outward_n[2]))
++    u = ref
++    w = _cross(n_q, u)  # perpendicular to both n and u, (u x w) = n*(u.u) > 0
++
++    # Exact monotone polar key per quadrant (no floats or trig).
++    def exact_angle_key(p: Vec3Q) -> tuple[int, Fraction]:
++        d = _sub(p, center)
++        x = _dot(d, u)
++        y = _dot(d, w)
++        if y == 0 and x >= 0:
++            return (0, Fraction(0))
++        if x > 0 and y > 0:
++            return (0, y / x)
++        if x == 0 and y > 0:
++            return (1, Fraction(0))
++        if x < 0 and y > 0:
++            return (1, -x / y)
++        if y == 0 and x < 0:
++            return (2, Fraction(0))
++        if x < 0 and y < 0:
++            return (2, y / x)
++        if x == 0 and y < 0:
++            return (3, Fraction(0))
++        return (3, -x / y)
++
++    ordered = sorted(unique, key=exact_angle_key)
++    nc = _polygon_normal_cross(ordered)
++    if _dot_ip(outward_n, nc) < 0:
++        ordered.reverse()
++    return ordered
++
++
++def _poly_centroid(poly: list[Vec3Q]) -> Vec3Q:
++    k = len(poly)
++    return (
++        sum((p[0] for p in poly), Fraction(0)) / k,
++        sum((p[1] for p in poly), Fraction(0)) / k,
++        sum((p[2] for p in poly), Fraction(0)) / k,
++    )
++
++
++def _exact_signed_volume(tris: list[tuple[Vec3Q, Vec3Q, Vec3Q]]) -> Fraction:
++    total = Fraction(0)
++    for a, b, c in tris:
++        total += _dot(a, _cross(b, c))
++    return total / 6
++
++
++def _vec3_float(v: Vec3Q) -> list[float]:
++    return [float(v[0]), float(v[1]), float(v[2])]
++
++
++def _vec3_key_str(v: Vec3Q) -> str:
++    return f"{v[0].numerator}/{v[0].denominator},{v[1].numerator}/{v[1].denominator},{v[2].numerator}/{v[2].denominator}"
++
++
++def _canonical_json_bytes(obj: Any) -> bytes:
++    return json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode("utf-8")
++
++
++@dataclass(frozen=True)
++class InputFace:
++    solid_id: str
++    solid_index: int
++    face_id: str
++    role: str
++    sem_id: int
++    color_hex: str
++    building_id: str
++    plane: PlaneKey
++    side: int  # +1 if outward normal == +plane.n, -1 if outward normal == -plane.n
++    vertices: tuple[Vec3Q, ...]
++
++
++@dataclass(frozen=True)
++class FaceProvenance:
++    solid_id: str
++    face_id: str
++    role: str
++    sem_id: int
++    color_hex: str
++    building_id: str
++    orientation_flipped: bool
++    source_kind: str  # "BOUNDARY_FACE" or "CUTTER_TUNNEL_WALL"
++
++
++@dataclass(frozen=True)
++class ConvexSolid:
++    solid_id: str
++    role: str
++    sem_id: int
++    color_hex: str
++    building_id: str
++    world_id: str
++    scene_revision: int
++    faces: tuple[InputFace, ...]
++    aabb_lo: Vec3Q
++    aabb_hi: Vec3Q
++    volume_exact: Fraction
++    yaw_mode: str = "AXIS_ALIGNED"
++    yaw_approx_rad_error: float = 0.0
++    source_member_meta: dict[str, Any] = field(default_factory=dict)
++
++    def contains_strict(self, p: Vec3Q) -> int:
++        """Return +1 strictly inside, 0 on boundary, -1 strictly outside."""
++        on_boundary = False
++        for f in self.faces:
++            nx, ny, nz, d = f.plane
++            val = _dot_ip((nx, ny, nz), p) - d
++            signed = val * f.side
++            if signed > 0:
++                return -1
++            if signed == 0:
++                on_boundary = True
++        return 0 if on_boundary else 1
++
++    def plane_side_tests(self) -> list[tuple[PlaneKey, int]]:
++        return [(f.plane, f.side) for f in self.faces]
++
++
++def _quarter_turn_or_rational_cs(yaw_f: float) -> tuple[Fraction, Fraction, str, float]:
++    """Return exact orthonormal `(cos, sin)` in Q without 6.12e-17 quarter-turn drift."""
++    half_pi = math.pi / 2.0
++    for k in range(-4, 5):
++        if yaw_f == k * half_pi:
++            cs_table = [
++                (Fraction(1), Fraction(0)),
++                (Fraction(0), Fraction(1)),
++                (Fraction(-1), Fraction(0)),
++                (Fraction(0), Fraction(-1)),
++            ]
++            c, s = cs_table[k % 4]
++            return c, s, "EXACT_QUARTER_TURN", 0.0
++
++    # Reduce yaw = k*(pi/2) + rem with |rem| <= pi/4 so |tan(rem/2)| <= 0.415.
++    k = round(yaw_f / half_pi)
++    rem = yaw_f - k * half_pi
++    t = _strict_fraction(math.tan(rem / 2.0), "tan(rem/2)")
++    t2 = t * t
++    denom = Fraction(1) + t2
++    c0 = (Fraction(1) - t2) / denom
++    s0 = (2 * t) / denom
++    # Rotate (c0, s0) by k quarter-turns.
++    km = k % 4
++    if km == 0:
++        c, s = c0, s0
++    elif km == 1:
++        c, s = -s0, c0
++    elif km == 2:
++        c, s = -c0, -s0
++    else:
++        c, s = s0, -c0
++    err = abs(math.atan2(float(s), float(c)) - math.atan2(math.sin(yaw_f), math.cos(yaw_f)))
++    return c, s, "RATIONAL_PYTHAGOREAN", err
++
++
++def _validate_simple_convex_2d(poly: list[tuple[Fraction, Fraction]]) -> tuple[list[tuple[Fraction, Fraction]], Fraction]:
++    """Validate simple convex 2D polygon, return CCW ring and exact positive area."""
++    if len(poly) < 3:
++        raise ArrangementError("WAIT_UNSUPPORTED_SHAPE", "Extrusion polygon requires >= 3 vertices")
++    if len(set(poly)) != len(poly):
++        raise ArrangementError("WAIT_UNSUPPORTED_SHAPE", "Duplicate vertex in extrusion polygon")
++    area2 = Fraction(0)
++    n = len(poly)
++    for i in range(n):
++        a = poly[i]
++        b = poly[(i + 1) % n]
++        area2 += a[0] * b[1] - a[1] * b[0]
++    if area2 == 0:
++        raise ArrangementError("WAIT_UNSUPPORTED_SHAPE", "Zero-area extrusion polygon")
++    ring = list(poly)
++    if area2 < 0:
++        ring.reverse()
++        area2 = -area2
++    # Check convexity (allow collinear midpoint along an edge; reject negative turn).
++    turns = []
++    for i in range(n):
++        a = ring[i]
++        b = ring[(i + 1) % n]
++        c = ring[(i + 2) % n]
++        cross = (b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0])
++        if cross < 0:
++            raise ArrangementError("WAIT_UNSUPPORTED_SHAPE", "Non-convex extrusion polygon not supported")
++        turns.append(cross)
++    # Remove redundant strictly collinear intermediate vertices to keep supporting planes minimal.
++    compact: list[tuple[Fraction, Fraction]] = []
++    for i in range(n):
++        a = ring[(i - 1) % n]
++        b = ring[i]
++        c = ring[(i + 1) % n]
++        cross = (b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0])
++        if cross > 0:
++            compact.append(b)
++    if len(compact) < 3:
++        raise ArrangementError("WAIT_UNSUPPORTED_SHAPE", "Degenerate collinear polygon")
++    return compact, area2 / 2
++
++
++def prism_from_member(
++    *,
++    solid_id: str,
++    solid_index: int = 0,
++    origin: tuple[float, float] | list[float],
++    yaw: float,
++    poly: list[tuple[float, float]] | list[list[float]],
++    z: tuple[float, float] | list[float],
++    role: str = "concrete",
++    sem_id: int = 0,
++    color_hex: str = "#808080",
++    building_id: str = "synthetic",
++    world_id: str = "tw-city-tokyo",
++    scene_revision: int = 1,
++    source_member_meta: dict[str, Any] | None = None,
++) -> ConvexSolid:
++    """Construct an exact rational closed convex prism matching `bake.mjs` transform."""
++    sid = _strict_id(solid_id, "solid_id")
++    role_s = _strict_id(role, "role")
++    bid = _strict_id(building_id, "building_id")
++    wid = _strict_id(world_id, "world_id")
++    if type(sem_id) is not int or sem_id < 0:
++        raise ArrangementError("INVALID_SEM_ID", f"sem_id must be non-negative int, got {sem_id!r}")
++    if type(scene_revision) is not int or scene_revision < 1:
++        raise ArrangementError("INVALID_REVISION", f"scene_revision must be positive int, got {scene_revision!r}")
++    if type(origin) not in (list, tuple) or len(origin) != 2:
++        raise ArrangementError("INVALID_SHAPE", "origin must have length 2")
++    if type(z) not in (list, tuple) or len(z) != 2:
++        raise ArrangementError("INVALID_SHAPE", "z must have length 2")
++    if type(poly) not in (list, tuple) or len(poly) < 3:
++        raise ArrangementError("WAIT_UNSUPPORTED_SHAPE", "poly must be list/tuple with >= 3 points")
++
++    ox = _strict_fraction(origin[0], "origin[0]")
++    oz = _strict_fraction(origin[1], "origin[1]")
++    z0 = _strict_fraction(z[0], "z[0]")
++    z1 = _strict_fraction(z[1], "z[1]")
++    if z0 == z1:
++        raise ArrangementError("WAIT_UNSUPPORTED_SHAPE", "Zero-thickness extrusion (z[0] == z[1])")
++    if z0 > z1:
++        z0, z1 = z1, z0
++
++    if type(yaw) is bool or type(yaw) not in (int, float) or not math.isfinite(float(yaw)):
++        raise ArrangementError("INVALID_NUMBER", f"yaw must be finite float/int, got {yaw!r}")
++    co, si, yaw_mode, yaw_err = _quarter_turn_or_rational_cs(float(yaw))
++
++    poly_q: list[tuple[Fraction, Fraction]] = []
++    for idx, pt in enumerate(poly):
++        if type(pt) not in (list, tuple) or len(pt) != 2:
++            raise ArrangementError("INVALID_SHAPE", f"poly[{idx}] must have length 2")
++        poly_q.append((_strict_fraction(pt[0], f"poly[{idx}][0]"), _strict_fraction(pt[1], f"poly[{idx}][1]")))
++
++    ring, area = _validate_simple_convex_2d(poly_q)
++
++    def xform(a: tuple[Fraction, Fraction], zv: Fraction) -> Vec3Q:
++        # Exact match to web/tw-buildings/city/bake.mjs line 48:
++        # [ox + co * a[0] + si * z, a[1], oz - si * a[0] + co * z]
++        return (ox + co * a[0] + si * zv, a[1], oz - si * a[0] + co * zv)
++
++    A = [xform(u, z0) for u in ring]
++    B = [xform(u, z1) for u in ring]
++
++    raw_faces: list[tuple[str, list[Vec3Q]]] = [
++        ("cap_z0", list(reversed(A))),
++        ("cap_z1", list(B)),
++    ]
++    n = len(ring)
++    for i in range(n):
++        k = (i + 1) % n
++        raw_faces.append((f"side_{i}", [A[i], A[k], B[k], B[i]]))
++
++    all_verts = A + B
++    cx = sum((v[0] for v in all_verts), Fraction(0)) / len(all_verts)
++    cy = sum((v[1] for v in all_verts), Fraction(0)) / len(all_verts)
++    cz = sum((v[2] for v in all_verts), Fraction(0)) / len(all_verts)
++    center = (cx, cy, cz)
++
++    faces: list[InputFace] = []
++    for fid, fverts in raw_faces:
++        nc = _polygon_normal_cross(fverts)
++        if nc == (Fraction(0), Fraction(0), Fraction(0)):
++            raise ArrangementError("DEGENERATE_FACE", f"{sid}/{fid} has zero normal")
++        # Ensure outward orientation relative to interior centroid.
++        if _dot(nc, _sub(fverts[0], center)) < 0:
++            fverts = list(reversed(fverts))
++            nc = (-nc[0], -nc[1], -nc[2])
++        d = _dot(nc, fverts[0])
++        # Verify exact coplanarity of every vertex on this face.
++        for vv in fverts:
++            if _dot(nc, vv) != d:
++                raise ArrangementError("NON_COPLANAR_FACE", f"{sid}/{fid} is not planar in exact Q^3")
++        plane_key, sign = _canonical_plane(nc, d)
++        faces.append(
++            InputFace(
++                solid_id=sid,
++                solid_index=solid_index,
++                face_id=fid,
++                role=role_s,
++                sem_id=sem_id,
++                color_hex=color_hex,
++                building_id=bid,
++                plane=plane_key,
++                side=sign,
++                vertices=tuple(fverts),
++            )
++        )
++
++    lo = (min(v[0] for v in all_verts), min(v[1] for v in all_verts), min(v[2] for v in all_verts))
++    hi = (max(v[0] for v in all_verts), max(v[1] for v in all_verts), max(v[2] for v in all_verts))
++    vol_exact = area * (z1 - z0)
++    return ConvexSolid(
++        solid_id=sid,
++        role=role_s,
++        sem_id=sem_id,
++        color_hex=color_hex,
++        building_id=bid,
++        world_id=wid,
++        scene_revision=scene_revision,
++        faces=tuple(faces),
++        aabb_lo=lo,
++        aabb_hi=hi,
++        volume_exact=vol_exact,
++        yaw_mode=yaw_mode,
++        yaw_approx_rad_error=yaw_err,
++        source_member_meta=dict(source_member_meta or {}),
++    )
++
++
++def box_solid(
++    solid_id: str,
++    lo: tuple[float, float, float],
++    hi: tuple[float, float, float],
++    *,
++    solid_index: int = 0,
++    role: str = "concrete",
++    sem_id: int = 0,
++    color_hex: str = "#808080",
++    building_id: str = "synthetic",
++    world_id: str = "tw-city-tokyo",
++    scene_revision: int = 1,
++) -> ConvexSolid:
++    """Create an exact axis-aligned rectangular solid `[x0,x1] x [y0,y1] x [z0,z1]`."""
++    for name, vec in (("lo", lo), ("hi", hi)):
++        if type(vec) not in (list, tuple) or len(vec) != 3:
++            raise ArrangementError("INVALID_SHAPE", f"{name} must have length 3")
++    x0, y0, z0 = (_strict_fraction(lo[i], f"lo[{i}]") for i in range(3))
++    x1, y1, z1 = (_strict_fraction(hi[i], f"hi[{i}]") for i in range(3))
++    if not (x0 < x1 and y0 < y1 and z0 < z1):
++        raise ArrangementError("WAIT_UNSUPPORTED_SHAPE", f"{solid_id}: box requires strictly positive extents")
++    poly = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
++    return prism_from_member(
++        solid_id=solid_id,
++        solid_index=solid_index,
++        origin=(0.0, 0.0),
++        yaw=0.0,
++        poly=poly,  # type: ignore[arg-type]
++        z=(z0, z1),  # type: ignore[arg-type]
++        role=role,
++        sem_id=sem_id,
++        color_hex=color_hex,
++        building_id=building_id,
++        world_id=world_id,
++        scene_revision=scene_revision,
++    )
++
++
++@dataclass
++class _CellFace:
++    plane: PlaneKey
++    side: int  # +1 outward == +plane.n, -1 outward == -plane.n
++    verts: list[Vec3Q]
++
++
++@dataclass
++class _ConvexCell:
++    faces: list[_CellFace]
++    possible_mask: int  # bitmask of input solids not yet proven disjoint from cell interior
++
++
++def _make_box_cell(lo: Vec3Q, hi: Vec3Q, full_mask: int) -> _ConvexCell:
++    x0, y0, z0 = lo
++    x1, y1, z1 = hi
++    p000, p100, p110, p010 = (x0, y0, z0), (x1, y0, z0), (x1, y1, z0), (x0, y1, z0)
++    p001, p101, p111, p011 = (x0, y0, z1), (x1, y0, z1), (x1, y1, z1), (x0, y1, z1)
++    quads = [
++        ((Fraction(-1), Fraction(0), Fraction(0)), -x0, [p000, p001, p011, p010]),
++        ((Fraction(1), Fraction(0), Fraction(0)), x1, [p100, p110, p111, p101]),
++        ((Fraction(0), Fraction(-1), Fraction(0)), -y0, [p000, p100, p101, p001]),
++        ((Fraction(0), Fraction(1), Fraction(0)), y1, [p010, p011, p111, p110]),
++        ((Fraction(0), Fraction(0), Fraction(-1)), -z0, [p000, p010, p110, p100]),
++        ((Fraction(0), Fraction(0), Fraction(1)), z1, [p001, p101, p111, p011]),
++    ]
++    faces = []
++    for n, d, vs in quads:
++        pk, sign = _canonical_plane(n, d)
++        faces.append(_CellFace(plane=pk, side=sign, verts=vs))
++    return _ConvexCell(faces=faces, possible_mask=full_mask)
++
++
++def _cell_unique_verts(cell: _ConvexCell) -> list[Vec3Q]:
++    seen: dict[Vec3Q, None] = {}
++    for f in cell.faces:
++        for v in f.verts:
++            seen[v] = None
++    return list(seen.keys())
++
++
++def _clip_poly_by_plane(verts: list[Vec3Q], n: tuple[int, int, int], d: int, keep_neg: bool) -> list[Vec3Q]:
++    """Exact Sutherland-Hodgman clip against `n . p <= d` (keep_neg=True) or `n . p >= d`."""
++    out: list[Vec3Q] = []
++    m = len(verts)
++    for i in range(m):
++        a = verts[i]
++        b = verts[(i + 1) % m]
++        sa = _dot_ip(n, a) - d
++        sb = _dot_ip(n, b) - d
++        in_a = (sa <= 0) if keep_neg else (sa >= 0)
++        in_b = (sb <= 0) if keep_neg else (sb >= 0)
++        if in_a:
++            out.append(a)
++        if (sa < 0 < sb) or (sb < 0 < sa):
++            t = (-sa) / (sb - sa)
++            inter = _add(a, _scale(_sub(b, a), t))
++            out.append(inter)
++    # Remove consecutive duplicate vertices.
++    cleaned: list[Vec3Q] = []
++    for v in out:
++        if not cleaned or cleaned[-1] != v:
++            cleaned.append(v)
++    if len(cleaned) >= 2 and cleaned[0] == cleaned[-1]:
++        cleaned.pop()
++    return cleaned if len(cleaned) >= 3 else []
++
++
++def _prune_mask(cell: _ConvexCell, solids: list[ConvexSolid]) -> int:
++    """Return bitmask of solids that can still have strictly positive interior overlap with `cell`."""
++    verts = _cell_unique_verts(cell)
++    new_mask = 0
++    for i, s in enumerate(solids):
++        if not (cell.possible_mask & (1 << i)):
++            continue
++        disjoint = False
++        for f in s.faces:
++            nx, ny, nz, d = f.plane
++            # Strictly outside this half-space iff ALL vertices have signed_dist >= 0
++            # (remember plane <= d is inside; if all >= 0, cell interior is strictly outside).
++            all_out = True
++            for v in verts:
++                sd = (_dot_ip((nx, ny, nz), v) - d) * f.side
++                if sd < 0:
++                    all_out = False
++                    break
++            if all_out:
++                disjoint = True
++                break
++        if not disjoint:
++            new_mask |= 1 << i
++    return new_mask
++
++
++def _split_cell_by_plane(cell: _ConvexCell, pk: PlaneKey, solids: list[ConvexSolid]) -> list[_ConvexCell]:
++    nx, ny, nz, d = pk
++    n = (nx, ny, nz)
++    verts = _cell_unique_verts(cell)
++    has_pos = False
++    has_neg = False
++    for v in verts:
++        s = _dot_ip(n, v) - d
++        if s > 0:
++            has_pos = True
++        elif s < 0:
++            has_neg = True
++        if has_pos and has_neg:
++            break
++    if not (has_pos and has_neg):
++        return [cell]
++
++    neg_faces: list[_CellFace] = []
++    pos_faces: list[_CellFace] = []
++    cap_verts: dict[Vec3Q, None] = {}
++
++    for f in cell.faces:
++        ds = [_dot_ip(n, v) - d for v in f.verts]
++        for v, sv in zip(f.verts, ds):
++            if sv == 0:
++                cap_verts[v] = None
++        f_has_pos = any(sv > 0 for sv in ds)
++        f_has_neg = any(sv < 0 for sv in ds)
++        if not f_has_pos:
++            neg_faces.append(f)
++        elif not f_has_neg:
++            pos_faces.append(f)
++        else:
++            nf = _clip_poly_by_plane(f.verts, n, d, keep_neg=True)
++            pf = _clip_poly_by_plane(f.verts, n, d, keep_neg=False)
++            if nf:
++                for v in nf:
++                    if _dot_ip(n, v) == d:
++                        cap_verts[v] = None
++                neg_faces.append(_CellFace(plane=f.plane, side=f.side, verts=nf))
++            if pf:
++                for v in pf:
++                    if _dot_ip(n, v) == d:
++                        cap_verts[v] = None
++                pos_faces.append(_CellFace(plane=f.plane, side=f.side, verts=pf))
++
++    cap_list = list(cap_verts.keys())
++    neg_cap = _sort_ccw_coplanar(cap_list, n)
++    if len(neg_cap) < 3:
++        return [cell]
++    pos_cap = list(reversed(neg_cap))
++    neg_faces.append(_CellFace(plane=pk, side=1, verts=neg_cap))
++    pos_faces.append(_CellFace(plane=pk, side=-1, verts=pos_cap))
++
++    out: list[_ConvexCell] = []
++    for sub_faces in (neg_faces, pos_faces):
++        sub = _ConvexCell(faces=sub_faces, possible_mask=cell.possible_mask)
++        sub.possible_mask = _prune_mask(sub, solids)
++        if sub.possible_mask != 0:
++            out.append(sub)
++    return out
++
++
++def _eval_op(op: str | tuple[Any, ...], mask: int, n_solids: int) -> bool:
++    if isinstance(op, str):
++        if op == "union":
++            return mask != 0
++        if op == "intersection":
++            return mask == ((1 << n_solids) - 1)
++        if op == "difference":
++            # S_0 \ (S_1 U S_2 U ... U S_{n-1})
++            return (mask & 1) != 0 and (mask >> 1) == 0
++        if op == "sym_diff":
++            return (mask.bit_count() % 2) == 1
++        raise ArrangementError("INVALID_OP", f"Unknown boolean op: {op!r}")
++    if isinstance(op, tuple) and len(op) >= 2:
++        tag = op[0]
++        if tag == "solid" and len(op) == 2 and type(op[1]) is int and 0 <= op[1] < n_solids:
++            return bool(mask & (1 << op[1]))
++        if tag == "union":
++            return any(_eval_op(child, mask, n_solids) for child in op[1:])
++        if tag == "intersection":
++            return all(_eval_op(child, mask, n_solids) for child in op[1:])
++        if tag == "difference" and len(op) == 3:
++            return _eval_op(op[1], mask, n_solids) and not _eval_op(op[2], mask, n_solids)
++    raise ArrangementError("INVALID_OP", f"Unsupported boolean expression: {op!r}")
++
++
++def _refine_boundary_tjunctions(
++    faces: list[tuple[PlaneKey, int, list[int], list[FaceProvenance]]],
++    verts: list[Vec3Q],
++) -> tuple[list[tuple[PlaneKey, int, list[int], list[FaceProvenance]]], int]:
++    """Insert every boundary vertex lying strictly inside any boundary edge (exact Q^3)."""
++    if not faces:
++        return faces, 0
++    active_vids = sorted({vid for _, _, poly, _ in faces for vid in poly})
++    active_pts = [(vid, verts[vid]) for vid in active_vids]
++    split_cache: dict[tuple[int, int], list[int]] = {}
++    splits_applied = 0
++
++    refined: list[tuple[PlaneKey, int, list[int], list[FaceProvenance]]] = []
++    for pk, side, poly, prov in faces:
++        new_poly: list[int] = []
++        m = len(poly)
++        for i in range(m):
++            u = poly[i]
++            v = poly[(i + 1) % m]
++            key = (u, v) if u < v else (v, u)
++            if key not in split_cache:
++                pu, pv = verts[key[0]], verts[key[1]]
++                diff = _sub(pv, pu)
++                # Pick axis with nonzero delta for exact t parameter.
++                axis = 0 if diff[0] != 0 else (1 if diff[1] != 0 else 2)
++                d_ax = diff[axis]
++                lo_x, hi_x = min(pu[0], pv[0]), max(pu[0], pv[0])
++                lo_y, hi_y = min(pu[1], pv[1]), max(pu[1], pv[1])
++                lo_z, hi_z = min(pu[2], pv[2]), max(pu[2], pv[2])
++                interior: list[tuple[Fraction, int]] = []
++                for wid, pw in active_pts:
++                    if wid == key[0] or wid == key[1]:
++                        continue
++                    if not (lo_x <= pw[0] <= hi_x and lo_y <= pw[1] <= hi_y and lo_z <= pw[2] <= hi_z):
++                        continue
++                    t = (pw[axis] - pu[axis]) / d_ax
++                    if Fraction(0) < t < Fraction(1):
++                        if (
++                            pu[0] + t * diff[0] == pw[0]
++                            and pu[1] + t * diff[1] == pw[1]
++                            and pu[2] + t * diff[2] == pw[2]
++                        ):
++                            interior.append((t, wid))
++                interior.sort(key=lambda item: item[0])
++                split_cache[key] = [wid for _, wid in interior]
++            mids = split_cache[key]
++            if u > v:
++                mids = list(reversed(mids))
++            new_poly.append(u)
++            if mids:
++                splits_applied += len(mids)
++                new_poly.extend(mids)
++        refined.append((pk, side, new_poly, prov))
++    return refined, splits_applied
++
++
++def _has_collinear_consecutive(poly: list[int], verts: list[Vec3Q]) -> bool:
++    m = len(poly)
++    if m < 3:
++        return True
++    for i in range(m):
++        a = verts[poly[(i - 1) % m]]
++        b = verts[poly[i]]
++        c = verts[poly[(i + 1) % m]]
++        if _cross(_sub(b, a), _sub(c, b)) == (Fraction(0), Fraction(0), Fraction(0)):
++            return True
++    return False
++
++
++def _intern_vertex(v: Vec3Q, verts: list[Vec3Q], vmap: dict[Vec3Q, int]) -> int:
++    vid = vmap.get(v)
++    if vid is None:
++        vid = len(verts)
++        verts.append(v)
++        vmap[v] = vid
++    return vid
++
++
++def verify_mesh_topology(
++    verts: list[Vec3Q],
++    triangles: list[tuple[int, int, int]],
++) -> dict[str, Any]:
++    """Independently verify watertight 2-manifoldness, vertex links, Euler, genus, and winding."""
++    if not triangles:
++        return {
++            "status": "EMPTY_RESULT",
++            "is_watertight_manifold": True,
++            "vertex_count": 0,
++            "edge_count": 0,
++            "triangle_count": 0,
++            "open_edges": 0,
++            "duplicate_directed_half_edges": 0,
++            "non_manifold_edges": 0,
++            "pinch_vertices": 0,
++            "zero_area_triangles": 0,
++            "duplicate_triangles": 0,
++            "winding_consistent": True,
++            "component_count": 0,
++            "total_genus": 0,
++            "euler_characteristic": 0,
++            "euler_matches_genus": True,
++            "exact_signed_volume": "0/1",
++            "signed_volume_f64": 0.0,
++            "components": [],
++            "errors": [],
++        }
++
++    errors: list[str] = []
++    directed_counts: dict[tuple[int, int], int] = defaultdict(int)
++    undirected_tris: dict[tuple[int, int], list[int]] = defaultdict(list)
++    tri_key_counts: dict[tuple[int, int, int], int] = defaultdict(int)
++    zero_area = 0
++    used_vids: set[int] = set()
++    vert_incident: dict[int, list[tuple[int, int]]] = defaultdict(list)
++
++    for ti, (a, b, c) in enumerate(triangles):
++        if a == b or b == c or c == a:
++            zero_area += 1
++            errors.append(f"DEGENERATE_INDEX_TRI:{ti}")
++            continue
++        pa, pb, pc = verts[a], verts[b], verts[c]
++        cr = _cross(_sub(pb, pa), _sub(pc, pa))
++        if cr == (Fraction(0), Fraction(0), Fraction(0)):
++            zero_area += 1
++            errors.append(f"ZERO_AREA_TRI:{ti}")
++        tk = tuple(sorted((a, b, c)))
++        tri_key_counts[tk] += 1  # type: ignore[index]
++        used_vids.update((a, b, c))
++        for u, v in ((a, b), (b, c), (c, a)):
++            directed_counts[(u, v)] += 1
++            ek = (u, v) if u < v else (v, u)
++            undirected_tris[ek].append(ti)
++        vert_incident[a].append((b, c))
++        vert_incident[b].append((c, a))
++        vert_incident[c].append((a, b))
++
++    dup_tris = sum(1 for cnt in tri_key_counts.values() if cnt > 1)
++    dup_directed = sum(1 for cnt in directed_counts.values() if cnt > 1)
++    open_edges = 0
++    non_manifold_edges = 0
++    for ek, tris_list in undirected_tris.items():
++        u, v = ek
++        c_uv = directed_counts.get((u, v), 0)
++        c_vu = directed_counts.get((v, u), 0)
++        if len(tris_list) == 1:
++            open_edges += 1
++        elif len(tris_list) > 2 or c_uv != 1 or c_vu != 1:
++            non_manifold_edges += 1
++        elif c_uv + c_vu != 2:
++            open_edges += 1
++
++    # Vertex-link single-cycle check (detects pinch vertices where 2 cones kiss at a vertex).
++    pinch_vertices = 0
++    for vid, opposite_edges in vert_incident.items():
++        adj: dict[int, list[int]] = defaultdict(list)
++        for u, v in opposite_edges:
++            adj[u].append(v)
++            adj[v].append(u)
++        if any(len(nbs) != 2 for nbs in adj.values()):
++            pinch_vertices += 1
++            continue
++        visited: set[int] = set()
++        cycles = 0
++        for start in adj:
++            if start in visited:
++                continue
++            cycles += 1
++            stack = [start]
++            while stack:
++                cur = stack.pop()
++                if cur in visited:
++                    continue
++                visited.add(cur)
++                for nb in adj[cur]:
++                    if nb not in visited:
++                        stack.append(nb)
++        if cycles != 1:
++            pinch_vertices += 1
++
++    if open_edges:
++        errors.append(f"OPEN_EDGES:{open_edges}")
++    if dup_directed:
++        errors.append(f"DUPLICATE_DIRECTED_HALF_EDGES:{dup_directed}")
++    if non_manifold_edges:
++        errors.append(f"NON_MANIFOLD_EDGES:{non_manifold_edges}")
++    if pinch_vertices:
++        errors.append(f"PINCH_VERTICES:{pinch_vertices}")
++    if dup_tris:
++        errors.append(f"DUPLICATE_TRIANGLES:{dup_tris}")
++
++    # Connected components by edge adjacency (so pinch vertices don't merge separate shells).
++    tri_adj: list[list[int]] = [[] for _ in range(len(triangles))]
++    for tris_list in undirected_tris.values():
++        if len(tris_list) >= 2:
++            first = tris_list[0]
++            for other in tris_list[1:]:
++                tri_adj[first].append(other)
++                tri_adj[other].append(first)
++
++    seen_tri = [False] * len(triangles)
++    components: list[dict[str, Any]] = []
++    total_vol = Fraction(0)
++    total_genus = 0
++    euler_matches = True
++
++    for start in range(len(triangles)):
++        if seen_tri[start]:
++            continue
++        stack = [start]
++        comp_tris: list[int] = []
++        seen_tri[start] = True
++        while stack:
++            cur = stack.pop()
++            comp_tris.append(cur)
++            for nb in tri_adj[cur]:
++                if not seen_tri[nb]:
++                    seen_tri[nb] = True
++                    stack.append(nb)
++        c_verts: set[int] = set()
++        c_edges: set[tuple[int, int]] = set()
++        c_vol_tris: list[tuple[Vec3Q, Vec3Q, Vec3Q]] = []
++        for ti in comp_tris:
++            a, b, c = triangles[ti]
++            c_verts.update((a, b, c))
++            for u, v in ((a, b), (b, c), (c, a)):
++                c_edges.add((u, v) if u < v else (v, u))
++            c_vol_tris.append((verts[a], verts[b], verts[c]))
++        vc, ec, fc = len(c_verts), len(c_edges), len(comp_tris)
++        chi = vc - ec + fc
++        if chi % 2 != 0 or chi > 2:
++            genus = None
++            euler_matches = False
++            errors.append(f"INVALID_EULER:{chi}")
++        else:
++            genus = (2 - chi) // 2
++            total_genus += genus
++        cvol = _exact_signed_volume(c_vol_tris)
++        total_vol += cvol
++        components.append(
++            {
++                "component_index": len(components),
++                "vertex_count": vc,
++                "edge_count": ec,
++                "triangle_count": fc,
++                "euler_characteristic": chi,
++                "genus": genus,
++                "exact_signed_volume": f"{cvol.numerator}/{cvol.denominator}",
++                "signed_volume_f64": float(cvol),
++                "shell_sign": 1 if cvol > 0 else (-1 if cvol < 0 else 0),
++            }
++        )
++
++    vc_all = len(used_vids)
++    ec_all = len(undirected_tris)
++    fc_all = len(triangles)
++    chi_all = vc_all - ec_all + fc_all
++    winding_ok = dup_directed == 0 and non_manifold_edges == 0 and open_edges == 0
++    watertight = (
++        open_edges == 0
++        and non_manifold_edges == 0
++        and pinch_vertices == 0
++        and dup_directed == 0
++        and dup_tris == 0
++        and zero_area == 0
++        and euler_matches
++        and chi_all == 2 * len(components) - 2 * total_genus
++    )
++
++    if not watertight and (non_manifold_edges > 0 or pinch_vertices > 0):
++        status = "WAIT_UNSUPPORTED_NON_MANIFOLD"
++    elif not watertight:
++        status = "FAIL_TOPOLOGY"
++    else:
++        status = "PASS"
++
++    return {
++        "status": status,
++        "is_watertight_manifold": watertight,
++        "vertex_count": vc_all,
++        "edge_count": ec_all,
++        "triangle_count": fc_all,
++        "open_edges": open_edges,
++        "duplicate_directed_half_edges": dup_directed,
++        "non_manifold_edges": non_manifold_edges,
++        "pinch_vertices": pinch_vertices,
++        "zero_area_triangles": zero_area,
++        "duplicate_triangles": dup_tris,
++        "winding_consistent": winding_ok,
++        "component_count": len(components),
++        "total_genus": total_genus,
++        "euler_characteristic": chi_all,
++        "euler_matches_genus": euler_matches and chi_all == 2 * len(components) - 2 * total_genus,
++        "exact_signed_volume": f"{total_vol.numerator}/{total_vol.denominator}",
++        "signed_volume_f64": float(total_vol),
++        "components": components,
++        "errors": errors,
++    }
++
++
++def _evaluate_hole_coverage(
++    tri_records: list[dict[str, Any]],
++    verts: list[Vec3Q],
++    solids: list[ConvexSolid],
++    op: str | tuple[Any, ...],
++) -> dict[str, Any]:
++    """Verify tunnel/cavity wall provenance coverage & loop edge closure for subtracted regions."""
++    tunnel_tris = [t for t in tri_records if t["primary_provenance"]["source_kind"] == "CUTTER_TUNNEL_WALL"]
++    if not tunnel_tris:
++        return {"has_tunnel_walls": False, "tunnel_triangle_count": 0, "tunnel_planes_covered": 0, "tunnel_open_interior_edges": 0}
++    planes = sorted({tuple(t["plane_key"]) for t in tunnel_tris})
++    # Every undirected edge shared by 2 tunnel triangles has degree 2; edges on rim have degree 1
++    # inside tunnel set AND MUST pair with a non-tunnel boundary face in the full mesh.
++    dir_tunnel: dict[tuple[int, int], int] = defaultdict(int)
++    dir_all: dict[tuple[int, int], int] = defaultdict(int)
++    for t in tri_records:
++        a, b, c = t["indices"]
++        for u, v in ((a, b), (b, c), (c, a)):
++            dir_all[(u, v)] += 1
++            if t["primary_provenance"]["source_kind"] == "CUTTER_TUNNEL_WALL":
++                dir_tunnel[(u, v)] += 1
++    rim_edges_unpaired = 0
++    rim_edge_count = 0
++    for (u, v), cnt in dir_tunnel.items():
++        if dir_tunnel.get((v, u), 0) == 0:
++            rim_edge_count += 1
++            if dir_all.get((v, u), 0) != 1:
++                rim_edges_unpaired += 1
++    return {
++        "has_tunnel_walls": True,
++        "tunnel_triangle_count": len(tunnel_tris),
++        "tunnel_planes_covered": len(planes),
++        "tunnel_rim_edge_count": rim_edge_count,
++        "tunnel_open_interior_edges": rim_edges_unpaired,
++        "tunnel_source_ids": sorted({t["primary_provenance"]["solid_id"] for t in tunnel_tris}),
++    }
++
++
++def evaluate_boolean(
++    solids: list[ConvexSolid],
++    op: str | tuple[Any, ...],
++    *,
++    may_write_authoritative: bool = False,
++) -> dict[str, Any]:
++    """Compute exact rational mesh arrangement CSG extraction and full topology proof."""
++    if may_write_authoritative:
++        raise ArrangementError("WRITEBACK_FORBIDDEN", "Derived display arrangement may never write authoritative source")
++    if not isinstance(solids, list) or len(solids) < 2:
++        raise ArrangementError("INVALID_SOLIDS", "Expected list of >= 2 ConvexSolid objects")
++    seen_ids: set[str] = set()
++    for i, s in enumerate(solids):
++        if not isinstance(s, ConvexSolid):
++            raise ArrangementError("INVALID_SOLIDS", f"solids[{i}] is not ConvexSolid")
++        if s.solid_id in seen_ids:
++            raise ArrangementError("DUPLICATE_SOLID_ID", f"Duplicate solid_id: {s.solid_id}")
++        seen_ids.add(s.solid_id)
++    if _eval_op(op, 0, len(solids)):
++        raise ArrangementError("UNBOUNDED_OP", "Boolean expression must evaluate False outside all solids")
++
++    # Collect canonical planes and map each plane to owning InputFaces.
++    plane_to_inputs: dict[PlaneKey, list[InputFace]] = defaultdict(list)
++    for s in solids:
++        for f in s.faces:
++            plane_to_inputs[f.plane].append(f)
++    sorted_planes = sorted(plane_to_inputs.keys())
++
++    # Build strict enclosing bounding box (margin +1m beyond union of all solids).
++    margin = Fraction(1)
++    bb_lo = (
++        min(s.aabb_lo[0] for s in solids) - margin,
++        min(s.aabb_lo[1] for s in solids) - margin,
++        min(s.aabb_lo[2] for s in solids) - margin,
++    )
++    bb_hi = (
++        max(s.aabb_hi[0] for s in solids) + margin,
++        max(s.aabb_hi[1] for s in solids) + margin,
++        max(s.aabb_hi[2] for s in solids) + margin,
++    )
++    full_mask = (1 << len(solids)) - 1
++    cells: list[_ConvexCell] = [_make_box_cell(bb_lo, bb_hi, full_mask)]
++
++    for pk in sorted_planes:
++        next_cells: list[_ConvexCell] = []
++        for c in cells:
++            next_cells.extend(_split_cell_by_plane(c, pk, solids))
++        cells = next_cells
++
++    # Classify kept cells strictly by exact interior centroid.
++    kept_cells: list[tuple[_ConvexCell, int]] = []
++    for c in cells:
++        uv = _cell_unique_verts(c)
++        k = len(uv)
++        mid = (
++            sum((v[0] for v in uv), Fraction(0)) / k,
++            sum((v[1] for v in uv), Fraction(0)) / k,
++            sum((v[2] for v in uv), Fraction(0)) / k,
++        )
++        mask = 0
++        for i, s in enumerate(solids):
++            cls = s.contains_strict(mid)
++            if cls == 0:
++                raise ArrangementError("INTERNAL_INVARIANT", f"Cell centroid landed on plane of {s.solid_id}")
++            if cls > 0:
++                mask |= 1 << i
++        if _eval_op(op, mask, len(solids)):
++            kept_cells.append((c, mask))
++
++    # Intern vertices & cancel identical opposite internal faces.
++    verts: list[Vec3Q] = []
++    vmap: dict[Vec3Q, int] = {}
++    face_buckets: dict[tuple[PlaneKey, tuple[int, ...]], list[tuple[int, list[int]]]] = defaultdict(list)
++    for cell, _mask in kept_cells:
++        for cf in cell.faces:
++            vids = [_intern_vertex(v, verts, vmap) for v in cf.verts]
++            key = (cf.plane, tuple(sorted(vids)))
++            face_buckets[key].append((cf.side, vids))
++
++    boundary_faces: list[tuple[PlaneKey, int, list[int], list[FaceProvenance]]] = []
++    cancelled_internal_pairs = 0
++    coplanar_conflicts_resolved = 0
++
++    for (pk, _skey), entries in sorted(face_buckets.items()):
++        pos_list = [vids for side, vids in entries if side == 1]
++        neg_list = [vids for side, vids in entries if side == -1]
++        cancel = min(len(pos_list), len(neg_list))
++        cancelled_internal_pairs += cancel
++        rem_pos = pos_list[cancel:]
++        rem_neg = neg_list[cancel:]
++        for rem_side, rem_list in ((1, rem_pos), (-1, rem_neg)):
++            for vids in rem_list:
++                fc = _poly_centroid([verts[i] for i in vids])
++                provs: list[FaceProvenance] = []
++                for inp in plane_to_inputs.get(pk, ()):
++                    if _point_on_polygon_2d_interior_or_boundary(fc, list(inp.vertices), pk[:3]):
++                        flipped = inp.side != rem_side
++                        provs.append(
++                            FaceProvenance(
++                                solid_id=inp.solid_id,
++                                face_id=inp.face_id,
++                                role=inp.role,
++                                sem_id=inp.sem_id,
++                                color_hex=inp.color_hex,
++                                building_id=inp.building_id,
++                                orientation_flipped=flipped,
++                                source_kind="CUTTER_TUNNEL_WALL" if flipped else "BOUNDARY_FACE",
++                            )
++                        )
++                if not provs:
++                    raise ArrangementError("MISSING_PROVENANCE", f"Boundary face on plane {pk} has no owning source face")
++                provs.sort(key=lambda p: (p.orientation_flipped, p.solid_id, p.face_id))
++                if len(provs) > 1:
++                    coplanar_conflicts_resolved += 1
++                boundary_faces.append((pk, rem_side, vids, provs))
++
++    # Global exact T-junction vertex insertion on all surviving boundary edges.
++    boundary_faces, tjunction_splits = _refine_boundary_tjunctions(boundary_faces, verts)
++
++    # Exact positive-area triangulation.
++    tri_indices: list[tuple[int, int, int]] = []
++    tri_records: list[dict[str, Any]] = []
++    centroid_fans_used = 0
++    for fi, (pk, side, poly, provs) in enumerate(boundary_faces):
++        outward_n = (pk[0] * side, pk[1] * side, pk[2] * side)
++        if _has_collinear_consecutive(poly, verts):
++            centroid_fans_used += 1
++            c_pt = _poly_centroid([verts[vid] for vid in poly])
++            cid = _intern_vertex(c_pt, verts, vmap)
++            local_tris = [(cid, poly[i], poly[(i + 1) % len(poly)]) for i in range(len(poly))]
++        else:
++            local_tris = [(poly[0], poly[i], poly[i + 1]) for i in range(1, len(poly) - 1)]
++
++        prim = provs[0]
++        prov_dicts = [
++            {
++                "solid_id": p.solid_id,
++                "face_id": p.face_id,
++                "role": p.role,
++                "sem_id": p.sem_id,
++                "color_hex": p.color_hex,
++                "building_id": p.building_id,
++                "orientation_flipped": p.orientation_flipped,
++                "source_kind": p.source_kind,
++            }
++            for p in provs
++        ]
++        for a, b, c in local_tris:
++            cr = _cross(_sub(verts[b], verts[a]), _sub(verts[c], verts[a]))
++            if cr == (Fraction(0), Fraction(0), Fraction(0)):
++                raise ArrangementError("DEGENERATE_OUTPUT_TRI", f"Zero-area triangle on boundary face {fi}")
++            if _dot_ip(outward_n, cr) < 0:
++                b, c = c, b
++            tri_indices.append((a, b, c))
++            tri_records.append(
++                {
++                    "indices": [a, b, c],
++                    "plane_key": list(pk),
++                    "plane_side": side,
++                    "primary_provenance": prov_dicts[0],
++                    "coplanar_sources": prov_dicts[1:],
++                    "coplanar_conflict_resolved": len(prov_dicts) > 1,
++                }
++            )
++
++    # Remap vertex table canonically (only used vertices, sorted lexicographically by exact Q^3).
++    used_old = sorted({vid for tri in tri_indices for vid in tri})
++    used_old.sort(key=lambda vid: verts[vid])
++    old_to_new = {old: new for new, old in enumerate(used_old)}
++    canon_verts = [verts[old] for old in used_old]
++    canon_tris = [(old_to_new[a], old_to_new[b], old_to_new[c]) for a, b, c in tri_indices]
++    for rec, ct in zip(tri_records, canon_tris):
++        rec["indices"] = [ct[0], ct[1], ct[2]]
++    tri_records.sort(key=lambda r: tuple(r["indices"]))
++    canon_tris = [tuple(r["indices"]) for r in tri_records]  # type: ignore[misc]
++
++    topo = verify_mesh_topology(canon_verts, canon_tris)
++    hole_cov = _evaluate_hole_coverage(tri_records, canon_verts, solids, op)
++
++    # Deterministic SHA-256 of canonical output geometry & provenance.
++    payload = {
++        "op": repr(op),
++        "vertices_exact": [_vec3_key_str(v) for v in canon_verts],
++        "triangles": tri_records,
++    }
++    output_bytes = _canonical_json_bytes(payload)
++    output_sha = hashlib.sha256(output_bytes).hexdigest()
++
++    overall_status = topo["status"]
++    if overall_status == "EMPTY_RESULT":
++        overall_status = "PASS_EMPTY"
++    elif overall_status == "PASS" and hole_cov["has_tunnel_walls"] and hole_cov["tunnel_open_interior_edges"] > 0:
++        overall_status = "FAIL_HOLE_COVERAGE"
++
++    return {
++        "schema": "vw-509-mesh-arrangement-result-v1",
++        "status": overall_status,
++        "authority": "OFFLINE_PREP_DISPLAY_DERIVED",
++        "may_write_authoritative": False,
++        "op": op if isinstance(op, str) else repr(op),
++        "input_solids": [
++            {
++                "solid_id": s.solid_id,
++                "building_id": s.building_id,
++                "role": s.role,
++                "sem_id": s.sem_id,
++                "yaw_mode": s.yaw_mode,
++                "yaw_approx_rad_error": s.yaw_approx_rad_error,
++                "exact_volume": f"{s.volume_exact.numerator}/{s.volume_exact.denominator}",
++                "volume_f64": float(s.volume_exact),
++            }
++            for s in solids
++        ],
++        "arrangement_stats": {
++            "unique_planes": len(sorted_planes),
++            "active_cells": len(cells),
++            "kept_cells": len(kept_cells),
++            "cancelled_internal_face_pairs": cancelled_internal_pairs,
++            "coplanar_conflicts_resolved": coplanar_conflicts_resolved,
++            "tjunction_splits_applied": tjunction_splits,
++            "centroid_fans_used": centroid_fans_used,
++            "boundary_face_count": len(boundary_faces),
++        },
++        "topology": topo,
++        "hole_coverage": hole_cov,
++        "vertices_exact": [_vec3_key_str(v) for v in canon_verts],
++        "vertices_f64": [_vec3_float(v) for v in canon_verts],
++        "triangles": tri_records,
++        "output_bytes": len(output_bytes),
++        "output_sha256": output_sha,
++    }
+diff --git a/tools/vw_mesh_arrangements_509/runner.py b/tools/vw_mesh_arrangements_509/runner.py
+new file mode 100644
+index 0000000..39e148b
+--- /dev/null
++++ b/tools/vw_mesh_arrangements_509/runner.py
+@@ -0,0 +1,476 @@
++"""Real-building offline benchmark runner for VW-509 (exact mesh-arrangement CSG).
++
++Captures real urban buildings via baseline `tools/vw_toolchain/capture_building.mjs`
++(running real `planDistrict` -> `generateBuilding` -> Three.js `bakeSector`), validates
++the capture via `tools/vw_toolchain/ir_validator.py`, and executes >= 9 real pairs x 3 ops
++(27 booleans) + 3-member compositions (incl. genus-1 & genus-2 through-holes) + negative
++non-manifold/unsupported counterexamples.
++"""
++
++from __future__ import annotations
++
++import hashlib
++import json
++import math
++import subprocess
++import tempfile
++from fractions import Fraction
++from pathlib import Path
++from time import perf_counter_ns, process_time_ns
++from typing import Any
++
++from tools.vw_toolchain.ir_validator import validate_record_dir
++
++from .exact_csg import (
++    ArrangementError,
++    ConvexSolid,
++    box_solid,
++    evaluate_boolean,
++    prism_from_member,
++)
++
++REPO_ROOT_DEFAULT = Path(__file__).resolve().parents[2]
++OPS_THREE = ("union", "intersection", "difference")
++
++
++def _sha256_file(path: Path) -> tuple[int, str]:
++    data = path.read_bytes()
++    return len(data), hashlib.sha256(data).hexdigest()
++
++
++def _solid_from_record_member(member: dict[str, Any], solid_index: int) -> ConvexSolid:
++    sg = member["source_geometry"]
++    return prism_from_member(
++        solid_id=member["member_id"],
++        solid_index=solid_index,
++        origin=sg["origin"],
++        yaw=sg["yaw"],
++        poly=sg["poly"],
++        z=sg["z"],
++        role=member["role"],
++        sem_id=member["sem_id"],
++        color_hex=member["color_hex"],
++        building_id=member["building_id"],
++        world_id=member["world_id"],
++        scene_revision=member["scene_revision"],
++        source_member_meta={
++            "lod_tier": member["lod_tier"],
++            "baked_aabb": member["baked_aabb"],
++        },
++    )
++
++
++def _capture_and_validate_building(
++    repo_root: Path,
++    work_dir: Path,
++    *,
++    seed: int = 11,
++    count: int = 30,
++    building_id: str = "nw_01",
++) -> tuple[dict[str, Any], dict[str, Any]]:
++    cap_script = repo_root / "tools" / "vw_toolchain" / "capture_building.mjs"
++    out_dir = work_dir / f"{building_id}_s{seed}_c{count}"
++    proc = subprocess.run(
++        [
++            "node",
++            str(cap_script),
++            "--repo-root",
++            str(repo_root),
++            "--out-dir",
++            str(out_dir),
++            "--seed",
++            str(seed),
++            "--count",
++            str(count),
++            "--building-id",
++            building_id,
++        ],
++        cwd=str(repo_root),
++        capture_output=True,
++        text=True,
++        check=True,
++    )
++    cap_meta = json.loads(proc.stdout)
++    record, _buffers, val_summary = validate_record_dir(
++        out_dir, repo_root=repo_root, node_bin="node", verify_generator=True
++    )
++    cap_meta["validation"] = {
++        "member_count": val_summary["member_count"],
++        "triangle_count": val_summary["triangle_count"],
++        "generator_binding": val_summary["generator_binding"],
++    }
++    return record, cap_meta
++
++
++def _find_member(record: dict[str, Any], member_id: str) -> dict[str, Any]:
++    for m in record["members"]:
++        if m["member_id"] == member_id:
++            return m
++    raise KeyError(f"Member not found in {record['building_id']}: {member_id}")
++
++
++def _aabb_box(solid: ConvexSolid) -> tuple[float, float, float, float, float, float]:
++    return (
++        float(solid.aabb_lo[0]),
++        float(solid.aabb_lo[1]),
++        float(solid.aabb_lo[2]),
++        float(solid.aabb_hi[0]),
++        float(solid.aabb_hi[1]),
++        float(solid.aabb_hi[2]),
++    )
++
++
++def _exact_aabb_overlap_vol(a: ConvexSolid, b: ConvexSolid) -> Fraction:
++    dx = min(a.aabb_hi[0], b.aabb_hi[0]) - max(a.aabb_lo[0], b.aabb_lo[0])
++    dy = min(a.aabb_hi[1], b.aabb_hi[1]) - max(a.aabb_lo[1], b.aabb_lo[1])
++    dz = min(a.aabb_hi[2], b.aabb_hi[2]) - max(a.aabb_lo[2], b.aabb_lo[2])
++    if dx > 0 and dy > 0 and dz > 0:
++        return dx * dy * dz
++    return Fraction(0)
++
++
++def _build_pair_suite(nw01: dict[str, Any]) -> list[dict[str, Any]]:
++    """Build 9 real/architectural pairs (27 boolean ops) including through-holes."""
++    core_main = _solid_from_record_member(_find_member(nw01, "nw_01/core/main"), 0)
++    gf_glass = _solid_from_record_member(_find_member(nw01, "nw_01/gf/front/glass1"), 1)
++    terrace = _solid_from_record_member(_find_member(nw01, "nw_01/terrace/deck"), 1)
++    corner_l = _solid_from_record_member(_find_member(nw01, "nw_01/main/front/cornerL"), 0)
++    band_f1 = _solid_from_record_member(_find_member(nw01, "nw_01/main/f1/front/band"), 1)
++    core_setback = _solid_from_record_member(_find_member(nw01, "nw_01/core/setback"), 0)
++    roof_deck = _solid_from_record_member(_find_member(nw01, "nw_01/roof/deck"), 1)
++
++    # Derive real wall slab from nw_01 core dimensions (scaled/sliced facade panel)
++    c_lo, c_hi = core_main.aabb_lo, core_main.aabb_hi
++    wall_cx = float((c_lo[0] + c_hi[0]) / 2)
++    wall_z0 = float(c_hi[2]) - 0.5
++    wall_z1 = float(c_hi[2])
++    wall_panel = box_solid(
++        "nw_01/virtual/facade_wall_panel",
++        (wall_cx - 4.0, 0.0, wall_z0),
++        (wall_cx + 4.0, 6.0, wall_z1),
++        solid_index=0,
++        role="cladding",
++        sem_id=1,
++        building_id="nw_01",
++    )
++    # 1. Piercing through-hole window cutter extending past BOTH front & back of wall
++    window_through = box_solid(
++        "nw_01/virtual/window_through_cutter",
++        (wall_cx - 1.5, 1.5, wall_z0 - 0.4),
++        (wall_cx + 1.5, 4.0, wall_z1 + 0.4),
++        solid_index=1,
++        role="glass",
++        sem_id=3,
++        building_id="nw_01",
++    )
++    # 2. Flush-depth through-hole cutter (exact coplanar Z front & back)
++    window_flush = box_solid(
++        "nw_01/virtual/window_flush_cutter",
++        (wall_cx - 1.2, 2.0, wall_z0),
++        (wall_cx + 1.2, 4.5, wall_z1),
++        solid_index=1,
++        role="glass",
++        sem_id=3,
++        building_id="nw_01",
++    )
++    # 3. Doorway notch flush at y=0 and piercing Z
++    door_notch = box_solid(
++        "nw_01/virtual/doorway_cutter",
++        (wall_cx - 1.0, 0.0, wall_z0 - 0.3),
++        (wall_cx + 1.0, 2.6, wall_z1 + 0.3),
++        solid_index=1,
++        role="frame",
++        sem_id=2,
++        building_id="nw_01",
++    )
++    # 4. Hollow cavity block (strictly interior inside thicker core segment)
++    outer_room = box_solid(
++        "nw_01/virtual/room_shell",
++        (0.0, 0.0, 0.0),
++        (6.0, 4.0, 6.0),
++        solid_index=0,
++        role="concrete",
++        sem_id=0,
++        building_id="nw_01",
++    )
++    inner_cavity = box_solid(
++        "nw_01/virtual/room_cavity",
++        (1.0, 0.5, 1.0),
++        (5.0, 3.5, 5.0),
++        solid_index=1,
++        role="concrete",
++        sem_id=0,
++        building_id="nw_01",
++    )
++    # 5. Coplanar flush touching pair
++    flush_b = box_solid(
++        "nw_01/virtual/flush_wing",
++        (wall_cx + 4.0, 0.0, wall_z0),
++        (wall_cx + 7.0, 6.0, wall_z1),
++        solid_index=1,
++        role="cladding",
++        sem_id=1,
++        building_id="nw_01",
++    )
++    # 6. Disjoint wing pair
++    disjoint_b = box_solid(
++        "nw_01/virtual/disjoint_annex",
++        (wall_cx + 6.0, 0.0, wall_z0),
++        (wall_cx + 8.0, 4.0, wall_z1),
++        solid_index=1,
++        role="cladding",
++        sem_id=1,
++        building_id="nw_01",
++    )
++    # 7. Oblique rotated 30-degree cornice crossing wall (rational Pythagorean yaw)
++    oblique_beam = prism_from_member(
++        solid_id="nw_01/virtual/oblique_strut",
++        solid_index=1,
++        origin=(wall_cx, wall_z0 + 0.25),
++        yaw=math.pi / 6.0,
++        poly=[(-0.5, 1.0), (0.5, 1.0), (0.5, 5.0), (-0.5, 5.0)],
++        z=(-1.2, 1.2),
++        role="metal",
++        sem_id=2,
++        building_id="nw_01",
++    )
++
++    return [
++        {"pair_id": "real_core_vs_gf_glass", "kind": "real_city_overlap", "a": core_main, "b": gf_glass, "aa_exact": True},
++        {"pair_id": "real_core_vs_terrace", "kind": "real_city_overlap", "a": core_main, "b": terrace, "aa_exact": True},
++        {"pair_id": "real_corner_vs_band", "kind": "real_city_overlap", "a": corner_l, "b": band_f1, "aa_exact": True},
++        {"pair_id": "real_setback_vs_roof", "kind": "real_city_overlap", "a": core_setback, "b": roof_deck, "aa_exact": True},
++        {"pair_id": "through_hole_piercing", "kind": "through_hole", "a": wall_panel, "b": window_through, "aa_exact": True},
++        {"pair_id": "through_hole_flush_z", "kind": "through_hole_coplanar", "a": wall_panel, "b": window_flush, "aa_exact": True},
++        {"pair_id": "doorway_bottom_notch", "kind": "notch_coplanar", "a": wall_panel, "b": door_notch, "aa_exact": True},
++        {"pair_id": "nested_hollow_cavity", "kind": "cavity", "a": outer_room, "b": inner_cavity, "aa_exact": True},
++        {"pair_id": "coplanar_flush_wings", "kind": "flush_touch", "a": wall_panel, "b": flush_b, "aa_exact": True},
++        {"pair_id": "disjoint_annex", "kind": "disjoint", "a": wall_panel, "b": disjoint_b, "aa_exact": True},
++        {"pair_id": "oblique_yaw_strut", "kind": "oblique_crossing", "a": wall_panel, "b": oblique_beam, "aa_exact": False},
++    ]
++
++
++def _build_three_member_suite() -> list[dict[str, Any]]:
++    wall = box_solid("m3/wall", (-5.0, 0.0, -0.25), (5.0, 5.0, 0.25), solid_index=0, role="cladding", sem_id=1)
++    win_l = box_solid("m3/win_left", (-3.5, 1.5, -0.6), (-1.0, 3.5, 0.6), solid_index=1, role="glass", sem_id=3)
++    win_r = box_solid("m3/win_right", (1.0, 1.5, -0.6), (3.5, 3.5, 0.6), solid_index=2, role="glass", sem_id=3)
++    mullion = box_solid("m3/mullion", (-0.2, 1.5, -0.25), (0.2, 3.5, 0.25), solid_index=2, role="mullion", sem_id=2)
++    wide_win = box_solid("m3/wide_win", (-2.5, 1.5, -0.6), (2.5, 3.5, 0.6), solid_index=1, role="glass", sem_id=3)
++    sill = box_solid("m3/sill", (-2.7, 1.3, -0.45), (2.7, 1.5, 0.45), solid_index=2, role="stone", sem_id=1)
++    # Compute analytic exact volumes from the actual binary64-decoded solid coordinates
++    # (exact_csg decodes IEEE-754 binary64 via tools.numeric_truth.decode, so decimal literals
++    # like 0.2 differ by ~2e-17 from Fraction(1, 5)).
++    sill_wall_overlap = (
++        (sill.aabb_hi[0] - sill.aabb_lo[0])
++        * (sill.aabb_hi[1] - sill.aabb_lo[1])
++        * (min(sill.aabb_hi[2], wall.aabb_hi[2]) - max(sill.aabb_lo[2], wall.aabb_lo[2]))
++    )
++    return [
++        {
++            "case_id": "double_window_genus2",
++            "solids": [wall, win_l, win_r],
++            "op": ("difference", ("solid", 0), ("union", ("solid", 1), ("solid", 2))),
++            "expected_genus": 2,
++            "expected_volume": (
++                wall.volume_exact
++                - _exact_aabb_overlap_vol(wall, win_l)
++                - _exact_aabb_overlap_vol(wall, win_r)
++            ),
++        },
++        {
++            "case_id": "framed_mullion_double_hole_genus2",
++            "solids": [wall, wide_win, mullion],
++            "op": ("union", ("difference", ("solid", 0), ("solid", 1)), ("solid", 2)),
++            "expected_genus": 2,
++            "expected_volume": (
++                wall.volume_exact
++                - _exact_aabb_overlap_vol(wall, wide_win)
++                + mullion.volume_exact
++            ),
++        },
++        {
++            "case_id": "window_with_protruding_sill_genus1",
++            "solids": [wall, wide_win, sill],
++            "op": ("union", ("difference", ("solid", 0), ("solid", 1)), ("solid", 2)),
++            "expected_genus": 1,
++            "expected_volume": (
++                wall.volume_exact
++                - _exact_aabb_overlap_vol(wall, wide_win)
++                + sill.volume_exact
++                - sill_wall_overlap
++            ),
++        },
++    ]
++
++
++def run_benchmark(repo_root: Path | str = REPO_ROOT_DEFAULT) -> dict[str, Any]:
++    repo = Path(repo_root).resolve()
++    t_wall0 = perf_counter_ns()
++    t_cpu0 = process_time_ns()
++
++    with tempfile.TemporaryDirectory(prefix="vw509_") as td:
++        work = Path(td)
++        nw01, cap_meta = _capture_and_validate_building(repo, work, seed=11, count=30, building_id="nw_01")
++
++    pairs = _build_pair_suite(nw01)
++    pair_results: list[dict[str, Any]] = []
++    total_ops = 0
++    closed_ops = 0
++    max_vol_err = 0.0
++
++    for item in pairs:
++        a, b = item["a"], item["b"]
++        ov_exact = _exact_aabb_overlap_vol(a, b) if item["aa_exact"] else None
++        for op in OPS_THREE:
++            total_ops += 1
++            op_w0, op_c0 = perf_counter_ns(), process_time_ns()
++            res = evaluate_boolean([a, b], op)
++            op_wall_ms = round((perf_counter_ns() - op_w0) / 1e6, 3)
++            op_cpu_ms = round((process_time_ns() - op_c0) / 1e6, 3)
++            topo = res["topology"]
++            if topo["is_watertight_manifold"]:
++                closed_ops += 1
++
++            vol_err_f64 = None
++            vol_exact_match = None
++            if ov_exact is not None:
++                if op == "union":
++                    ref_vol = a.volume_exact + b.volume_exact - ov_exact
++                elif op == "intersection":
++                    ref_vol = ov_exact
++                else:
++                    ref_vol = a.volume_exact - ov_exact
++                num, den = topo["exact_signed_volume"].split("/")
++                got_vol = Fraction(int(num), int(den))
++                vol_exact_match = got_vol == ref_vol
++                vol_err_f64 = abs(float(got_vol) - float(ref_vol))
++                max_vol_err = max(max_vol_err, vol_err_f64)
++
++            pair_results.append(
++                {
++                    "pair_id": item["pair_id"],
++                    "kind": item["kind"],
++                    "op": op,
++                    "status": res["status"],
++                    "is_watertight_manifold": topo["is_watertight_manifold"],
++                    "vertex_count": topo["vertex_count"],
++                    "edge_count": topo["edge_count"],
++                    "triangle_count": topo["triangle_count"],
++                    "open_edges": topo["open_edges"],
++                    "non_manifold_edges": topo["non_manifold_edges"],
++                    "pinch_vertices": topo["pinch_vertices"],
++                    "zero_area_triangles": topo["zero_area_triangles"],
++                    "duplicate_triangles": topo["duplicate_triangles"],
++                    "component_count": topo["component_count"],
++                    "total_genus": topo["total_genus"],
++                    "euler_characteristic": topo["euler_characteristic"],
++                    "euler_matches_genus": topo["euler_matches_genus"],
++                    "exact_signed_volume": topo["exact_signed_volume"],
++                    "exact_volume_matches_analytic": vol_exact_match,
++                    "volume_error_f64": vol_err_f64,
++                    "cancelled_internal_face_pairs": res["arrangement_stats"]["cancelled_internal_face_pairs"],
++                    "coplanar_conflicts_resolved": res["arrangement_stats"]["coplanar_conflicts_resolved"],
++                    "tjunction_splits_applied": res["arrangement_stats"]["tjunction_splits_applied"],
++                    "centroid_fans_used": res["arrangement_stats"]["centroid_fans_used"],
++                    "hole_coverage": res["hole_coverage"],
++                    "output_bytes": res["output_bytes"],
++                    "output_sha256": res["output_sha256"],
++                    "wall_ms": op_wall_ms,
++                    "cpu_ms": op_cpu_ms,
++                }
++            )
++
++    three_results: list[dict[str, Any]] = []
++    for case in _build_three_member_suite():
++        op_w0, op_c0 = perf_counter_ns(), process_time_ns()
++        res = evaluate_boolean(case["solids"], case["op"])
++        topo = res["topology"]
++        num, den = topo["exact_signed_volume"].split("/")
++        got_vol = Fraction(int(num), int(den))
++        three_results.append(
++            {
++                "case_id": case["case_id"],
++                "status": res["status"],
++                "is_watertight_manifold": topo["is_watertight_manifold"],
++                "open_edges": topo["open_edges"],
++                "non_manifold_edges": topo["non_manifold_edges"],
++                "total_genus": topo["total_genus"],
++                "expected_genus": case["expected_genus"],
++                "euler_characteristic": topo["euler_characteristic"],
++                "euler_matches_genus": topo["euler_matches_genus"],
++                "exact_volume_match": got_vol == case["expected_volume"],
++                "hole_coverage": res["hole_coverage"],
++                "output_bytes": res["output_bytes"],
++                "output_sha256": res["output_sha256"],
++                "wall_ms": round((perf_counter_ns() - op_w0) / 1e6, 3),
++                "cpu_ms": round((process_time_ns() - op_c0) / 1e6, 3),
++            }
++        )
++
++    # Negative / unsupported probes
++    edge_kiss_a = box_solid("neg/edge_a", (0.0, 0.0, 0.0), (1.0, 1.0, 1.0), solid_index=0)
++    edge_kiss_b = box_solid("neg/edge_b", (1.0, 1.0, 0.0), (2.0, 2.0, 1.0), solid_index=1)
++    edge_kiss_res = evaluate_boolean([edge_kiss_a, edge_kiss_b], "union")
++
++    non_convex_status = "UNTRIGGERED"
++    try:
++        prism_from_member(
++            solid_id="neg/l_shape",
++            origin=(0.0, 0.0),
++            yaw=0.0,
++            poly=[(0.0, 0.0), (2.0, 0.0), (2.0, 1.0), (1.0, 1.0), (1.0, 2.0), (0.0, 2.0)],
++            z=(0.0, 1.0),
++        )
++    except ArrangementError as exc:
++        non_convex_status = exc.code
++
++    source_files = [
++        "tools/vw_mesh_arrangements_509/__init__.py",
++        "tools/vw_mesh_arrangements_509/exact_csg.py",
++        "tools/vw_mesh_arrangements_509/runner.py",
++        "tools/vw_mesh_arrangements_509/__main__.py",
++    ]
++    source_hashes = {}
++    for rel in source_files:
++        p = repo / rel
++        if p.is_file():
++            b, h = _sha256_file(p)
++            source_hashes[rel] = {"bytes": b, "sha256": h}
++
++    report = {
++        "schema": "vw-509-offline-report-v1",
++        "authority": "OFFLINE_PREP_DISPLAY_DERIVED",
++        "may_write_authoritative": False,
++        "capture": {
++            "building_id": cap_meta["building_id"],
++            "seed": cap_meta["seed"],
++            "source_bundle_sha256": cap_meta["source_bundle_sha256"],
++            "record_bytes": cap_meta["record_bytes"],
++            "record_sha256": cap_meta["record_sha256"],
++            "member_count": cap_meta["member_count"],
++            "triangle_count": cap_meta["triangle_count"],
++            "validation": cap_meta["validation"],
++        },
++        "summary": {
++            "pair_count": len(pairs),
++            "pair_boolean_ops": total_ops,
++            "closed_manifold_ops": closed_ops,
++            "all_pairs_closed": closed_ops == total_ops,
++            "max_volume_error_f64": max_vol_err,
++            "three_member_cases": len(three_results),
++            "three_member_all_closed": all(c["is_watertight_manifold"] and c["exact_volume_match"] for c in three_results),
++            "edge_kiss_union_status": edge_kiss_res["status"],
++            "non_convex_rejection_code": non_convex_status,
++            "total_wall_ms": round((perf_counter_ns() - t_wall0) / 1e6, 3),
++            "total_cpu_ms": round((process_time_ns() - t_cpu0) / 1e6, 3),
++        },
++        "pair_results": pair_results,
++        "three_member_results": three_results,
++        "source_hashes": source_hashes,
++        "wait_input": [
++            {"scope": "native_gpu_rendering", "status": "WAIT_INPUT", "reason": "Offline CPU exact arrangement only."},
++            {"scope": "browser_webgl_display", "status": "WAIT_INPUT", "reason": "No browser/WebGL framebuffer readback."},
++            {"scope": "live_playtest_and_multiplayer", "status": "WAIT_INPUT", "reason": "No production engine integration."},
++        ],
++    }
++    return report

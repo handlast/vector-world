@@ -1,0 +1,1631 @@
+diff --git a/docs/research/VW-426-SURFACE-GRADIENT.md b/docs/research/VW-426-SURFACE-GRADIENT.md
+new file mode 100644
+index 0000000..50703ef
+--- /dev/null
++++ b/docs/research/VW-426-SURFACE-GRADIENT.md
+@@ -0,0 +1,52 @@
++# VW-426｜都市与实战材质法线现有调用链诊断
++
++- **任务编号**：`VW-426`
++- **产品固定基线**：`10a9fb36c11c9680e0d15a9a3065eeae7227d437`（`handlast/vector-world`）
++- **状态**：离线源码与真实 Three.js 烘焙诊断（`OFFLINE_PREP`）；原生硬件 GPU、屏幕最终像素与实战试玩为 **`WAIT_INPUT`**。
++- **说明（前序补丁附件）**：本环境未附带历史邮件 `.patch` 附件；本交付为直接基于基线 `10a9fb36c11c9680e0d15a9a3065eeae7227d437` 重新构建的独立、自包含纯文本离线补丁（不修改生产文件、不依赖任何未合入候选）。
++
++## 1. 复验问题与本次修复
++
++上一轮复验指出：漏扫 `city/shaders.mjs` / `finish/shaders.mjs` 中真实 `bumpN` 定义与调用点，且文件缺失或纯注释假源仍可能通过。本次实现（`tools/vw_surface_gradient_426/`）修复为：
++
++1. **全量字节与哈希锁定**：扫描并校验 14 个真实源码文件（共 `407,102` 字节）的精确 `bytes`、`SHA-256` 与 `git blob SHA-1`。
++2. **状态机词法/模板剥离解析**：使用支持 `//`、`/* */`、单/双引号死字符串与嵌套 `${...}` 模板字面量的词法扫描器（`strip_comments_preserve_lines`、`extract_glsl_template_segments`、`scan_shader_functions_and_calls`），严格拒绝空文件、纯注释假源、被注释掉的调用点、死字符串伪代码、未闭合注释与不平衡括号。
++3. **真实调用图核对**：逐文件提取真实 GLSL 函数定义与函数体内调用边，并交叉校验 JS 绑定关系。
++4. **真实 Three.js 烘焙验证**：`capture_three.mjs` 实际调用仓内 `city/bake.mjs`（`seed=11`、`30` 栋建筑）与 `finish/bake.mjs`（`lakeside_cottage`、`gable_inn_2f`），验证 `aSem`、`aUv`、`normal`、`position`、全局 `index_range`、LOD `tier` 及角色覆盖。
++
++## 2. 现有三条 `bumpN` / 扰动法线调用链（源码实测）
++
++| 路径 | 源文件与定义行 | 真实调用点 | 绑定材质 | `abs(det)<1e-8` 保护 | 使用屏幕导数 |
++| --- | --- | --- | --- | --- | --- |
++| 都市预览 | `web/tw-buildings/city/shaders.mjs:26` (`CITY_LIGHTING:bumpN`) | `CITY_FS:main` L366 | `staticMat` (`CITY_VS`+`CITY_FS`), `instMat` (`CITY_INST_VS`+`CITY_FS`) | **无 (`false`)** | 是 (`dFdx`/`dFdy`) |
++| 单体精修 | `web/tw-buildings/finish/shaders.mjs:39` (`LIGHTING:bumpN`) | `BUILDING_FS:main` L372 | `building` (`BUILDING_VS`+`BUILDING_FS`) | **无 (`false`)** | 是 (`dFdx`/`dFdy`) |
++| 实战材质桥 | `web/tw_live_material_bridge.js:95` (`TW_LIVE_BRIDGE_GLSL:twBumpN`) | `twApplyLiveFinish` L209 → `vector_renderer.js` L440 | 仅 `envLayer.fillMaterial`（未绑 `actorLayer`） | **有 (`true`)** | 是 (`dFdx`/`dFdy`) |
++
++### 独立非 `bumpN` 法线路径
++- `web/surface_normals.js:50` (`surfaceSlope`)：需显式 `surfaceNormals=1`，读取带 SRI 校验的 `ward-surfaces-v1.rg8`，调用点为 `web/vector_renderer.js:244` 与 `web/previews/shibuya-scramble/surfaces/road_surface_relief_material.js:85`。
++- `CANOPY_FS:main`（树冠）：直接 `normalize(Ng + lfN * 0.95)`，不调用 `bumpN`。
++- `BUILDING_FS:waterShade`（水面）：直接解析波面法线 `normalize(vec3(g.x, 1., g.y))`（在 L372 `bumpN` 之后分支跳过 `shade()`）。
++- `GRASS_FS:main` / `BLOB_FS:main`：分别使用 `mix(Ng, up, .55)` 与 `vn3` 噪声扰动，不调用 `bumpN`。
++
++## 3. 权威分离与实测适用域发现
++
++- **几何权威 vs 着色扰动 vs 眼睛读取**：`web/arena/typed_shape_eye.js` 仅读取顶点/实例几何属性与 `material`，不含任何 `bumpN`/`twBumpN`/`surfaceSlope`/`TW_LIVE_FINISH` 引用，且明确声明 `pixels: 'unknown'`。
++- **破墙切面与角色排除**：`tw_live_material_bridge.js` 与 `vector_renderer.js` 均以 `(surfState & 4)` 排除斩击切面；`tw_live_material_bridge.js` 将水（13–14）与植被/草皮（56–58, 60–63）映射为 `-1`，`allowBump` 排除 `SIGN_EMIS`、`PAINT`；`actorLayer.fillMaterial` 未绑定 `tw_live_material_bridge.js`。
++- **源码级诊断发现**：
++  1. `city/shaders.mjs` 与 `finish/shaders.mjs` 的 `bumpN` 均缺少 `abs(det) < 1e-8` 退化保护（掠射/退化像素四元块有 `0/0` 风险）。
++  2. `vector_renderer.js:440` 向 `twApplyLiveFinish` 传入的是几何法线 `N`，而非 L244 计算的 `lightN`（两者未做表面梯度统一叠加）。
++  3. `CITY_SEM.BARK`（槽位 59）在 `twApplyLiveFinish` 中无分支赋值，`h=0.0`，但 L209 仍无条件调用 `twBumpN`。
++  4. `city/bake.mjs`（`LONG_AXIS`）与 `finish/bake.mjs`（`SWAP`）均对长轴做 `U/V` 交换，但 `city/shaders.mjs:woodAccentMat`（`slat` 沿 `uv.x`、`grain` 沿 `uv.y*16.`）与 `finish/shaders.mjs:woodGrain`（`rings` 与 `grain` 均沿 `uv.y`）木纹方向约定不一致。
++  5. **真实 Three.js 烘焙统计（`seed=11`）**：
++     - 都市 30 栋：`12,641` 个真实构件、`151,692` 个三角形、`25,282` 个镜像 UV 三角形（全部为 `+Y` 顶面）；采样覆盖 `8` 种角色（`cladding`, `concrete`, `glass`, `metal`, `roof`, `sign`, `spandrel`, `wood`）。
++     - 单体精修：`lakeside_cottage`（`2,456` 三角形、`280` 斜面、`352` 镜像 UV）、`gable_inn_2f`（`3,764` 三角形、`396` 斜面、`550` 镜像 UV）。
++
++## 4. 复跑命令与未完成门槛
++
++```bash
++python3 -B -m tools.vw_surface_gradient_426 --repo .
++python3 -B -m unittest tests/test_vw_surface_gradient_426.py -v
++```
++
++- **离线预验收**：已通过（源码哈希/词法/调用图/真实 Three 烘焙与反例测试）。
++- **显示预览 / 硬件 GPU / 最终像素 / 实战试玩**：本任务仅做只读源码与烘焙诊断，均标 **`WAIT_INPUT`**。
+diff --git a/tests/test_vw_surface_gradient_426.py b/tests/test_vw_surface_gradient_426.py
+new file mode 100644
+index 0000000..c54e74d
+--- /dev/null
++++ b/tests/test_vw_surface_gradient_426.py
+@@ -0,0 +1,197 @@
++"""Unit & counterexample tests for VW-426 actual bumpN source & role audit."""
++from __future__ import annotations
++
++import copy
++import json
++import pathlib
++import shutil
++import subprocess
++import tempfile
++import unittest
++
++from tools.vw_surface_gradient_426.audit import (
++    EXPECTED_BASELINE,
++    SOURCE_SPECS,
++    AuditError,
++    audit_baked_capture,
++    audit_repository,
++    extract_glsl_template_segments,
++    scan_shader_functions_and_calls,
++)
++
++REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
++
++
++class TestVwSurfaceGradient426(unittest.TestCase):
++    @classmethod
++    def setUpClass(cls) -> None:
++        cls.audit_result = audit_repository(REPO_ROOT, enforce_baseline_hashes=True)
++        script = REPO_ROOT / "tools" / "vw_surface_gradient_426" / "capture_three.mjs"
++        proc = subprocess.run(
++            ["node", str(script), str(REPO_ROOT), "11"],
++            capture_output=True,
++            text=True,
++            check=True,
++        )
++        cls.baked_capture = json.loads(proc.stdout)
++
++    def _clone_sources_to(self, dst: pathlib.Path) -> None:
++        for spec in SOURCE_SPECS:
++            target = dst / spec.rel_path
++            target.parent.mkdir(parents=True, exist_ok=True)
++            shutil.copy2(REPO_ROOT / spec.rel_path, target)
++
++    def test_real_baseline_audit_finds_all_three_bumpn_paths_and_exact_lines(self) -> None:
++        res = self.audit_result
++        self.assertEqual(res["status"], "PASS")
++        self.assertEqual(res["baseline_commit"], EXPECTED_BASELINE)
++        self.assertEqual(res["files_audited"], len(SOURCE_SPECS))
++        self.assertEqual(res["total_bytes_audited"], 407102)
++        impls = res["diagnostics"]["bumpn_implementations"]
++        self.assertEqual(impls["city"]["line"], 26)
++        self.assertFalse(impls["city"]["has_det_guard"])
++        self.assertEqual(impls["finish"]["line"], 39)
++        self.assertFalse(impls["finish"]["has_det_guard"])
++        self.assertEqual(impls["live_bridge"]["line"], 95)
++        self.assertTrue(impls["live_bridge"]["has_det_guard"])
++        # Verify real call edges (not just definitions)
++        edges = {(e["file"], e["caller"], e["callee"]): e["lines"] for e in res["bumpn_call_edges"]}
++        self.assertEqual(edges[("web/tw-buildings/city/shaders.mjs", "CITY_FS:main", "bumpN")], [366])
++        self.assertEqual(edges[("web/tw-buildings/finish/shaders.mjs", "BUILDING_FS:main", "bumpN")], [372])
++        self.assertEqual(edges[("web/tw_live_material_bridge.js", "TW_LIVE_BRIDGE_GLSL:twApplyLiveFinish", "twBumpN")], [209])
++        # Authority separation
++        auth = res["diagnostics"]["authority_separation"]
++        self.assertFalse(auth["actor_layer_bound_to_tw_bridge"])
++        self.assertTrue(auth["slash_cut_excluded_in_tw_bridge"])
++        self.assertTrue(auth["slash_cut_excluded_in_surface_normals"])
++        self.assertFalse(auth["typed_shape_eye_reads_shading_bump"])
++        self.assertTrue(auth["live_bridge_receives_geometric_N_not_lightN"])
++        self.assertTrue(auth["bark_sem_falls_through_to_twbumpn_with_zero_h"])
++        self.assertEqual(res["wait_input_boundaries"]["native_hardware_gpu"], "WAIT_INPUT")
++        self.assertEqual(res["wait_input_boundaries"]["live_shibuya_playtest"], "WAIT_INPUT")
++
++    def test_real_three_bake_capture_has_multiple_roles_and_geometry_facts(self) -> None:
++        summary = audit_baked_capture(self.baked_capture)
++        self.assertEqual(summary["status"], "PASS")
++        self.assertGreaterEqual(len(summary["distinct_city_roles_sampled"]), 6)
++        self.assertEqual(summary["city_total_parts"], 12641)
++        self.assertEqual(summary["city_total_tris"], 151692)
++        self.assertEqual(summary["city_mirrored_uv_tris"], 25282)
++        finish_ids = {b["id"]: b for b in summary["finish_buildings"]}
++        self.assertEqual(finish_ids["lakeside_cottage"]["sloped_tris"], 280)
++        self.assertEqual(finish_ids["gable_inn_2f"]["sloped_tris"], 396)
++
++    def test_rejects_missing_source_file(self) -> None:
++        with tempfile.TemporaryDirectory() as td:
++            root = pathlib.Path(td)
++            self._clone_sources_to(root)
++            (root / "web/tw-buildings/finish/shaders.mjs").unlink()
++            with self.assertRaisesRegex(AuditError, "Missing required source file"):
++                audit_repository(root, enforce_baseline_hashes=False)
++
++    def test_rejects_empty_and_comment_only_fake_sources(self) -> None:
++        with tempfile.TemporaryDirectory() as td:
++            root = pathlib.Path(td)
++            self._clone_sources_to(root)
++            target = root / "web/tw-buildings/city/shaders.mjs"
++            target.write_text("", encoding="utf-8")
++            with self.assertRaisesRegex(AuditError, "Empty source file"):
++                audit_repository(root, enforce_baseline_hashes=False)
++            target.write_text(
++                "// vec3 bumpN(vec3 n, vec3 p, float h) { return n; }\n"
++                "/* export const CITY_FS = `void main(){ bumpN(n,p,h); }`; */\n",
++                encoding="utf-8",
++            )
++            with self.assertRaisesRegex(AuditError, "Empty or comment-only"):
++                audit_repository(root, enforce_baseline_hashes=False)
++
++    def test_rejects_commented_out_bumpn_call_even_with_valid_exports(self) -> None:
++        with tempfile.TemporaryDirectory() as td:
++            root = pathlib.Path(td)
++            self._clone_sources_to(root)
++            target = root / "web/tw-buildings/finish/shaders.mjs"
++            src = target.read_text(encoding="utf-8")
++            mutated = src.replace(
++                "if(uFa.y>.5&&abs(s.h)>1e-6)N=bumpN(Ng,wp,s.h*bf);",
++                "// if(uFa.y>.5&&abs(s.h)>1e-6)N=bumpN(Ng,wp,s.h*bf);",
++                1,
++            )
++            self.assertNotEqual(mutated, src)
++            target.write_text(mutated, encoding="utf-8")
++            with self.assertRaisesRegex(AuditError, "Missing real GLSL call BUILDING_FS:main -> bumpN"):
++                audit_repository(root, enforce_baseline_hashes=False)
++
++    def test_rejects_bumpn_only_in_dead_double_quoted_string(self) -> None:
++        fake_js = (
++            'const fake = "vec3 bumpN(vec3 n, vec3 p, float h){ return n; } void main(){ bumpN(n,p,h); }";\n'
++            "export const CITY_FS = /* glsl */ `void main(){ gl_FragColor = vec4(1.0); }`;\n"
++        )
++        segs = extract_glsl_template_segments(fake_js)
++        self.assertEqual(len(segs), 1)
++        parsed = scan_shader_functions_and_calls(segs[0])
++        self.assertNotIn("bumpN", parsed["functions"])
++        self.assertNotIn("bumpN", parsed["functions"]["main"]["calls"])
++
++    def test_rejects_tampered_file_hash_when_baseline_enforced(self) -> None:
++        with tempfile.TemporaryDirectory() as td:
++            root = pathlib.Path(td)
++            self._clone_sources_to(root)
++            target = root / "web/tw_live_material_bridge.js"
++            target.write_text(target.read_text(encoding="utf-8") + "\n// trailing comment\n", encoding="utf-8")
++            with self.assertRaisesRegex(AuditError, "Source hash/size mismatch"):
++                audit_repository(root, enforce_baseline_hashes=True)
++
++    def test_rejects_unbalanced_glsl_braces(self) -> None:
++        with tempfile.TemporaryDirectory() as td:
++            root = pathlib.Path(td)
++            self._clone_sources_to(root)
++            target = root / "web/tw-buildings/city/shaders.mjs"
++            src = target.read_text(encoding="utf-8")
++            target.write_text(src.replace("return normalize(abs(det)*n-g);}", "return normalize(abs(det)*n-g);", 1), encoding="utf-8")
++            with self.assertRaisesRegex(AuditError, "Unclosed|Unbalanced"):
++                audit_repository(root, enforce_baseline_hashes=False)
++
++    def test_rejects_eye_authority_leak(self) -> None:
++        with tempfile.TemporaryDirectory() as td:
++            root = pathlib.Path(td)
++            self._clone_sources_to(root)
++            eye = root / "web/arena/typed_shape_eye.js"
++            eye.write_text(eye.read_text(encoding="utf-8") + "\nconst bad = bumpN;\n", encoding="utf-8")
++            with self.assertRaisesRegex(AuditError, "Authority violation"):
++                audit_repository(root, enforce_baseline_hashes=False)
++
++    def test_rejects_invalid_baked_captures(self) -> None:
++        # 1. bool seed
++        bad = copy.deepcopy(self.baked_capture)
++        bad["seed"] = True
++        with self.assertRaisesRegex(AuditError, "seed must be an int"):
++            audit_baked_capture(bad)
++        # 2. NaN normal
++        bad = copy.deepcopy(self.baked_capture)
++        bad["city"]["samples"][0]["normal"][0] = float("nan")
++        with self.assertRaisesRegex(AuditError, "Invalid attribute normal"):
++            audit_baked_capture(bad)
++        # 3. Non-unit normal
++        bad = copy.deepcopy(self.baked_capture)
++        bad["city"]["samples"][0]["normal"] = [2.0, 0.0, 0.0]
++        with self.assertRaisesRegex(AuditError, "Non-unit baked normal"):
++            audit_baked_capture(bad)
++        # 4. Fewer than 3 roles
++        bad = copy.deepcopy(self.baked_capture)
++        bad["city"]["samples"] = bad["city"]["samples"][:2]
++        with self.assertRaisesRegex(AuditError, ">=3"):
++            audit_baked_capture(bad)
++        # 5. Duplicate member ID
++        bad = copy.deepcopy(self.baked_capture)
++        bad["city"]["samples"][1]["member_id"] = bad["city"]["samples"][0]["member_id"]
++        with self.assertRaisesRegex(AuditError, "Duplicate sample member_id"):
++            audit_baked_capture(bad)
++        # 6. Bad index_range (not multiple of 3)
++        bad = copy.deepcopy(self.baked_capture)
++        bad["city"]["samples"][0]["index_range"] = [0, 5]
++        with self.assertRaisesRegex(AuditError, "index_range"):
++            audit_baked_capture(bad)
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/tools/vw_surface_gradient_426/__init__.py b/tools/vw_surface_gradient_426/__init__.py
+new file mode 100644
+index 0000000..78e5b23
+--- /dev/null
++++ b/tools/vw_surface_gradient_426/__init__.py
+@@ -0,0 +1,23 @@
++"""Standalone offline source & call-graph audit for Vector World surface-gradient bump shaders (VW-426)."""
++
++from .audit import (
++    EXPECTED_BASELINE,
++    SOURCE_SPECS,
++    AuditError,
++    audit_repository,
++    audit_baked_capture,
++    strip_comments_preserve_lines,
++    extract_glsl_template_segments,
++    scan_shader_functions_and_calls,
++)
++
++__all__ = [
++    "EXPECTED_BASELINE",
++    "SOURCE_SPECS",
++    "AuditError",
++    "audit_repository",
++    "audit_baked_capture",
++    "strip_comments_preserve_lines",
++    "extract_glsl_template_segments",
++    "scan_shader_functions_and_calls",
++]
+diff --git a/tools/vw_surface_gradient_426/__main__.py b/tools/vw_surface_gradient_426/__main__.py
+new file mode 100644
+index 0000000..44ebac2
+--- /dev/null
++++ b/tools/vw_surface_gradient_426/__main__.py
+@@ -0,0 +1,44 @@
++"""CLI entry point for VW-426 source, call-graph, and real baked capture audit."""
++from __future__ import annotations
++
++import argparse
++import json
++import pathlib
++import subprocess
++import sys
++
++from .audit import audit_baked_capture, audit_repository
++
++
++def main() -> int:
++    ap = argparse.ArgumentParser(description="VW-426 actual bumpN source & role audit")
++    ap.add_argument("--repo", default=".", help="Vector World repo root at baseline 10a9fb3")
++    ap.add_argument("--seed", type=int, default=11)
++    ap.add_argument("--skip-bake", action="store_true")
++    ap.add_argument("--out", default=None, help="Optional JSON output file")
++    args = ap.parse_args()
++
++    repo = pathlib.Path(args.repo).resolve()
++    result = audit_repository(repo)
++    if not args.skip_bake:
++        script = pathlib.Path(__file__).resolve().parent / "capture_three.mjs"
++        proc = subprocess.run(
++            ["node", str(script), str(repo), str(args.seed)],
++            capture_output=True,
++            text=True,
++            check=True,
++        )
++        capture = json.loads(proc.stdout)
++        result["baked_capture_summary"] = audit_baked_capture(capture)
++        result["baked_capture"] = capture
++
++    text = json.dumps(result, indent=2, ensure_ascii=False) + "\n"
++    if args.out:
++        pathlib.Path(args.out).write_text(text, encoding="utf-8")
++    else:
++        sys.stdout.write(text)
++    return 0
++
++
++if __name__ == "__main__":
++    raise SystemExit(main())
+diff --git a/tools/vw_surface_gradient_426/audit.py b/tools/vw_surface_gradient_426/audit.py
+new file mode 100644
+index 0000000..9e4a662
+--- /dev/null
++++ b/tools/vw_surface_gradient_426/audit.py
+@@ -0,0 +1,1070 @@
++"""Strict source, lexer/AST, caller-graph, and baked-role audit for VW-426.
++
++Reads real baseline files (bytes, SHA-256, git blob SHA-1), strips JS/GLSL
++comments via a state-machine lexer (never matching tokens inside comments or
++dead strings), extracts real shader function definitions and call sites inside
++exported GLSL template literals, builds the caller graph across city, finish,
++live bridge, vector_renderer, anime_arena, and typed_shape_eye, and validates
++real Three.js baked geometry/role/attribute captures.
++"""
++from __future__ import annotations
++
++import hashlib
++import json
++import math
++import pathlib
++import re
++import time
++from dataclasses import dataclass
++from typing import Any
++
++EXPECTED_BASELINE = "10a9fb36c11c9680e0d15a9a3065eeae7227d437"
++
++
++class AuditError(ValueError):
++    """Raised when source verification, syntax/token parsing, or capture checks fail."""
++
++
++@dataclass(frozen=True)
++class SourceSpec:
++    rel_path: str
++    expected_bytes: int
++    expected_sha256: str
++    expected_git_blob: str
++    role: str
++    required_glsl_defs: tuple[str, ...] = ()
++    required_glsl_calls: tuple[tuple[str, str], ...] = ()  # (caller_export_or_fn, callee)
++    required_js_symbols: tuple[str, ...] = ()
++    required_js_calls: tuple[str, ...] = ()
++
++
++# Exact byte lengths, SHA-256 digests, and git blob SHA-1 digests captured from
++# baseline 10a9fb36c11c9680e0d15a9a3065eeae7227d437.
++SOURCE_SPECS: tuple[SourceSpec, ...] = (
++    SourceSpec(
++        rel_path="web/tw-buildings/city/shaders.mjs",
++        expected_bytes=17542,
++        expected_sha256="db1f5d6035757fd4a8b89bc9f71c1177390301655e6a5a49729dd864c6ab6723",
++        expected_git_blob="b68317701aedfbd6e87749d090e3ba51a9d30751",
++        role="city_shader",
++        required_glsl_defs=("CITY_LIGHTING:bumpN", "CITY_FS:main", "CANOPY_FS:main", "CITY_SKY_FS:main"),
++        required_glsl_calls=(("CITY_FS:main", "bumpN"), ("CITY_FS:main", "shadeUrban")),
++        required_js_symbols=("CITY_VS", "CITY_INST_VS", "CITY_FS", "CANOPY_FS", "CITY_SKY_FS"),
++    ),
++    SourceSpec(
++        rel_path="web/tw-buildings/finish/shaders.mjs",
++        expected_bytes=24224,
++        expected_sha256="f65632a24b1bc44d2a5c815cc8853f6988932f296fa6a14f6757b2e20b93c238",
++        expected_git_blob="8384e106df49d7ff317ad1e490f31db7a7aad383",
++        role="finish_shader",
++        required_glsl_defs=("LIGHTING:bumpN", "BUILDING_FS:main", "BUILDING_FS:waterShade", "GRASS_FS:main", "BLOB_FS:main", "SKY_FS:main"),
++        required_glsl_calls=(("BUILDING_FS:main", "bumpN"), ("BUILDING_FS:main", "waterShade"), ("BUILDING_FS:main", "shade")),
++        required_js_symbols=("BUILDING_VS", "BUILDING_FS", "GRASS_FS", "BLOB_FS", "SKY_VS", "SKY_FS"),
++    ),
++    SourceSpec(
++        rel_path="web/tw_live_material_bridge.js",
++        expected_bytes=13031,
++        expected_sha256="bb5593c4c00e1799c138863d398e6d8f671efac12872545168c78bc15f8eb465",
++        expected_git_blob="1b01fabf22d82ba9b20dca4ef8e869b864a3935c",
++        role="live_material_bridge",
++        required_glsl_defs=("TW_LIVE_BRIDGE_GLSL:twBumpN", "TW_LIVE_BRIDGE_GLSL:twApplyLiveFinish", "TW_LIVE_BRIDGE_GLSL:twFbmL"),
++        required_glsl_calls=(("TW_LIVE_BRIDGE_GLSL:twApplyLiveFinish", "twBumpN"), ("TW_LIVE_BRIDGE_GLSL:twApplyLiveFinish", "twSemForVector")),
++        required_js_symbols=("TW_LIVE_BRIDGE_GLSL", "createTwLiveMaterialBridge", "mapVectorMaterialToTwSem"),
++        required_js_calls=("bindToMaterial",),
++    ),
++    SourceSpec(
++        rel_path="web/surface_normals.js",
++        expected_bytes=3107,
++        expected_sha256="0d5912553eb2ad4e1967960fcf809ec2a81db7223c6a6814b10963b638069b29",
++        expected_git_blob="c826714d0eb86a76234eceb4f99fdd1f15196ea3",
++        role="surface_normal_asset_loader",
++        required_glsl_defs=("return:normalProfile", "return:surfaceSlope"),
++        required_glsl_calls=(("return:surfaceSlope", "normalProfile"),),
++        required_js_symbols=("loadSurfaceNormals", "createSurfaceNormals", "normalLayer"),
++    ),
++    SourceSpec(
++        rel_path="web/vector_renderer.js",
++        expected_bytes=78382,
++        expected_sha256="80f31e3862c401db9cf7097f2638ab36a2384134784d93e07c0bbba36b15091d",
++        expected_git_blob="e70f0d17c9348853a765c4880755a5fa1f7434cf",
++        role="live_renderer",
++        required_js_symbols=("VectorArenaRenderer",),
++        required_js_calls=("surfaceSlope", "twApplyLiveFinish", "bindToMaterial"),
++    ),
++    SourceSpec(
++        rel_path="web/anime_arena.js",
++        expected_bytes=206126,
++        expected_sha256="ec6003e397b0da3af86c215538f0386935b444bb4f1dfb1bf6f952d7e2335b89",
++        role="live_entry",
++        expected_git_blob="e29427ea0f60928cf70163f6cad30bdf0bbc5d05",
++        required_js_symbols=("surfaceNormals", "twFinish"),
++        required_js_calls=("loadSurfaceNormals", "createTwLiveMaterialBridge", "VectorArenaRenderer"),
++    ),
++    SourceSpec(
++        rel_path="web/tw-buildings/city/render.mjs",
++        expected_bytes=16294,
++        expected_sha256="14192324361697c1b468385f361717009111e985547f3f2a2882f8f3ac667fc0",
++        expected_git_blob="04bd27fcf67390f7ea8057d537d6833a27cd984c",
++        role="city_renderer",
++        required_js_symbols=("createCity",),
++        required_js_calls=("bakeSector", "ShaderMaterial"),
++    ),
++    SourceSpec(
++        rel_path="web/tw-buildings/finish/render.mjs",
++        expected_bytes=10098,
++        expected_sha256="e0358d797241c62439604eaf2f62584e0099f8983895552eca719ccfa566ef96",
++        expected_git_blob="1b6dddd2e40f8cbd4fb1b5ed2d64eeb1541147ec",
++        role="finish_renderer",
++        required_js_symbols=("createFinish",),
++        required_js_calls=("bakeFinish", "ShaderMaterial"),
++    ),
++    SourceSpec(
++        rel_path="web/tw-buildings/city/bake.mjs",
++        expected_bytes=11886,
++        expected_sha256="5d13ca2def918ee7951048d3e3ecb5a2432212daddc71a434ec523d11911e729",
++        expected_git_blob="88c72dbd63438fd17412c57f30dc124673f04b04",
++        role="city_baker",
++        required_js_symbols=("faceBasis", "bakeSector", "buildInstancedPropGeometry"),
++    ),
++    SourceSpec(
++        rel_path="web/tw-buildings/finish/bake.mjs",
++        expected_bytes=5054,
++        expected_sha256="902bb77d69afbf46bdad3f19c5d96827a6b05b5e686122a5fe734ef28b309fce",
++        expected_git_blob="837471d4cc99f1e0cf4912723ce876b4e34ab32e",
++        role="finish_baker",
++        required_js_symbols=("faceBasis", "bakeFinish"),
++    ),
++    SourceSpec(
++        rel_path="web/tw-buildings/city/palette.mjs",
++        expected_bytes=5935,
++        expected_sha256="5f85f9d266f2af1412486e9090f408dd0d470ef4269aead41ba77050bd43a693",
++        expected_git_blob="57e7f1b6201a138795c04d344ab9ca950e5b674d",
++        role="city_palette",
++        required_js_symbols=("CITY_SEM", "CITY_ROLE_SEM", "isEmissiveRole"),
++    ),
++    SourceSpec(
++        rel_path="web/tw-buildings/finish/palette.mjs",
++        expected_bytes=3025,
++        expected_sha256="b69238f447708abd66a4f62aaa19dc913233c4aa203d19b1813923a7ff2cea51",
++        expected_git_blob="223a86398f24cde7964c10bef7667a9164da1176",
++        role="finish_palette",
++        required_js_symbols=("SEM", "ROLE_SEM"),
++    ),
++    SourceSpec(
++        rel_path="web/arena/typed_shape_eye.js",
++        expected_bytes=7864,
++        expected_sha256="cb2ad218c42ba828389378cd23ce047aaf92ddb9d21c62ac1ce2d1f3b162e070",
++        expected_git_blob="7f91a2e89487514b737835b402871db4d24e740c",
++        role="authoritative_eye",
++        required_js_symbols=("readBatch", "makeShapeEye"),
++    ),
++    SourceSpec(
++        rel_path="web/previews/shibuya-scramble/surfaces/road_surface_relief_material.js",
++        expected_bytes=4534,
++        expected_sha256="8cb144ec3b69d7bb3c0c3a767196d966e6c40b68d69a5fdb4c301bb9d14b0641",
++        expected_git_blob="231dea117a53596675b2fc16e3300ae8f984e79c",
++        role="preview_road_relief",
++        required_js_symbols=("roadSurfaceReliefMaterial",),
++        required_js_calls=("surfaceSlope",),
++    ),
++)
++
++_GLSL_KEYWORDS = frozenset({
++    "if", "else", "for", "while", "do", "switch", "case", "return", "discard",
++    "break", "continue", "struct", "uniform", "varying", "attribute", "in",
++    "out", "inout", "const", "highp", "mediump", "lowp", "precision",
++})
++_GLSL_TYPES = r"(?:void|bool|int|uint|float|vec[234]|ivec[234]|uvec[234]|bvec[234]|mat[234](?:x[234])?)"
++_GLSL_FN_DEF_RE = re.compile(
++    rf"(?<![A-Za-z0-9_]){_GLSL_TYPES}\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(([^;{{}}]*)\)\s*\{{"
++)
++_CALL_RE = re.compile(r"(?<![A-Za-z0-9_.])([A-Za-z_][A-Za-z0-9_]*)\s*\(")
++_MEMBER_CALL_RE = re.compile(r"\.([A-Za-z_][A-Za-z0-9_]*)\s*\(")
++_IDENT_RE = re.compile(r"\b([A-Za-z_][A-Za-z0-9_]*)\b")
++
++
++def sha256_bytes(data: bytes) -> str:
++    return hashlib.sha256(data).hexdigest()
++
++
++def git_blob_sha1(data: bytes) -> str:
++    header = f"blob {len(data)}\0".encode("ascii")
++    return hashlib.sha1(header + data).hexdigest()
++
++
++def strip_comments_preserve_lines(source: str, keep_backtick_contents: bool = True) -> str:
++    """State-machine lexer that removes // and /* */ comments while keeping line numbers.
++
++    Single/double-quoted string contents are replaced with spaces when scanning
++    JS code so stringified comments/code never trigger false positives. Template
++    literals (`...`) are preserved when keep_backtick_contents=True so shader
++    extraction can inspect real template bodies, while stripping comments inside
++    them separately.
++    """
++    out: list[str] = []
++    i = 0
++    n = len(source)
++    state = "CODE"
++    brace_stack: list[int] = []
++    while i < n:
++        ch = source[i]
++        nxt = source[i + 1] if i + 1 < n else ""
++        if state == "CODE":
++            if ch == "/" and nxt == "/":
++                out.append("  ")
++                i += 2
++                state = "LINE_COMMENT"
++            elif ch == "/" and nxt == "*":
++                out.append("  ")
++                i += 2
++                state = "BLOCK_COMMENT"
++            elif ch == "'":
++                out.append("'")
++                i += 1
++                state = "SQUOTE"
++            elif ch == '"':
++                out.append('"')
++                i += 1
++                state = "DQUOTE"
++            elif ch == "`":
++                out.append("`")
++                i += 1
++                state = "TEMPLATE"
++            elif ch == "{" and brace_stack:
++                brace_stack[-1] += 1
++                out.append(ch)
++                i += 1
++            elif ch == "}" and brace_stack:
++                brace_stack[-1] -= 1
++                if brace_stack[-1] == 0:
++                    brace_stack.pop()
++                    out.append("}" if keep_backtick_contents else " ")
++                    state = "TEMPLATE"
++                else:
++                    out.append(ch)
++                i += 1
++            else:
++                out.append(ch)
++                i += 1
++        elif state == "LINE_COMMENT":
++            if ch == "\n":
++                out.append("\n")
++                state = "CODE"
++            else:
++                out.append(" ")
++            i += 1
++        elif state == "BLOCK_COMMENT":
++            if ch == "*" and nxt == "/":
++                out.append("  ")
++                i += 2
++                state = "CODE"
++            else:
++                out.append("\n" if ch == "\n" else " ")
++                i += 1
++        elif state == "SQUOTE":
++            if ch == "\\" and i + 1 < n:
++                out.append(" ")
++                out.append("\n" if nxt == "\n" else " ")
++                i += 2
++            elif ch == "'":
++                out.append("'")
++                i += 1
++                state = "CODE"
++            else:
++                out.append("\n" if ch == "\n" else " ")
++                i += 1
++        elif state == "DQUOTE":
++            if ch == "\\" and i + 1 < n:
++                out.append(" ")
++                out.append("\n" if nxt == "\n" else " ")
++                i += 2
++            elif ch == '"':
++                out.append('"')
++                i += 1
++                state = "CODE"
++            else:
++                out.append("\n" if ch == "\n" else " ")
++                i += 1
++        elif state == "TEMPLATE":
++            if ch == "\\" and i + 1 < n:
++                out.append(source[i:i + 2] if keep_backtick_contents else (" \n" if nxt == "\n" else "  "))
++                i += 2
++            elif ch == "$" and nxt == "{":
++                brace_stack.append(1)
++                out.append("${" if keep_backtick_contents else "  ")
++                i += 2
++                state = "CODE"
++            elif ch == "`":
++                out.append("`")
++                i += 1
++                state = "CODE"
++            else:
++                if keep_backtick_contents:
++                    out.append(ch)
++                else:
++                    out.append("\n" if ch == "\n" else " ")
++                i += 1
++    if state == "BLOCK_COMMENT":
++        raise AuditError("Unterminated block comment /* ... */")
++    if state in ("SQUOTE", "DQUOTE", "TEMPLATE") or brace_stack:
++        raise AuditError(f"Unterminated literal in state {state}")
++    return "".join(out)
++
++
++def strip_glsl_comments(glsl: str) -> str:
++    """Strip // and /* */ comments from a pure GLSL snippet (handles line continuations)."""
++    out: list[str] = []
++    i = 0
++    n = len(glsl)
++    state = "CODE"
++    while i < n:
++        ch = glsl[i]
++        nxt = glsl[i + 1] if i + 1 < n else ""
++        if state == "CODE":
++            if ch == "/" and nxt == "/":
++                out.append("  ")
++                i += 2
++                state = "LINE"
++            elif ch == "/" and nxt == "*":
++                out.append("  ")
++                i += 2
++                state = "BLOCK"
++            else:
++                out.append(ch)
++                i += 1
++        elif state == "LINE":
++            if ch == "\n":
++                out.append("\n")
++                state = "CODE"
++            else:
++                out.append(" ")
++            i += 1
++        elif state == "BLOCK":
++            if ch == "*" and nxt == "/":
++                out.append("  ")
++                i += 2
++                state = "CODE"
++            else:
++                out.append("\n" if ch == "\n" else " ")
++                i += 1
++    if state == "BLOCK":
++        raise AuditError("Unterminated GLSL block comment")
++    return "".join(out)
++
++
++def check_balanced_delimiters(text: str, label: str) -> dict[str, int]:
++    """Validate balanced (), {}, [] ignoring characters inside comments/strings."""
++    pairs = {")": "(", "}": "{", "]": "["}
++    opens = set(pairs.values())
++    stack: list[tuple[str, int]] = []
++    counts = {"parens": 0, "braces": 0, "brackets": 0}
++    line = 1
++    for ch in text:
++        if ch == "\n":
++            line += 1
++        elif ch in opens:
++            stack.append((ch, line))
++            if ch == "(":
++                counts["parens"] += 1
++            elif ch == "{":
++                counts["braces"] += 1
++            else:
++                counts["brackets"] += 1
++        elif ch in pairs:
++            if not stack or stack[-1][0] != pairs[ch]:
++                raise AuditError(f"Unbalanced delimiter '{ch}' at {label}:{line}")
++            stack.pop()
++    if stack:
++        ch, ln = stack[-1]
++        raise AuditError(f"Unclosed delimiter '{ch}' at {label}:{ln}")
++    return counts
++
++
++def _strip_js_interpolations(template_body: str) -> str:
++    """Mask JS ${...} interpolations inside a template literal with spaces, preserving newlines."""
++    out: list[str] = []
++    i = 0
++    n = len(template_body)
++    while i < n:
++        if template_body[i] == "$" and i + 1 < n and template_body[i + 1] == "{":
++            depth = 1
++            out.append("  ")
++            i += 2
++            while i < n and depth > 0:
++                c = template_body[i]
++                if c == "{":
++                    depth += 1
++                elif c == "}":
++                    depth -= 1
++                out.append("\n" if c == "\n" else " ")
++                i += 1
++            if depth != 0:
++                raise AuditError("Unterminated template interpolation ${...}")
++        else:
++            out.append(template_body[i])
++            i += 1
++    return "".join(out)
++
++
++def extract_glsl_template_segments(js_source: str) -> list[dict[str, Any]]:
++    """Extract real JS template literal segments marked with /* glsl */ or assigned to shader consts.
++
++    Returns list of dicts with owner_name, start_line, end_line, raw_glsl, clean_glsl, interpolations.
++    Never extracts from commented-out code.
++    """
++    code_only = strip_comments_preserve_lines(js_source, keep_backtick_contents=True)
++    # Build a raw-comment-preserving map? Wait: /* glsl */ was stripped, so detect template
++    # literals directly via lexer tracking preceding non-whitespace token and comment markers.
++    segments: list[dict[str, Any]] = []
++    i = 0
++    n = len(js_source)
++    state = "CODE"
++    line = 1
++    last_ident = "anonymous"
++    last_assign_name: str | None = None
++    last_return = False
++    recent_glsl_hint = False
++    pending_ident = []
++
++    def flush_ident(tok: str) -> None:
++        nonlocal last_ident, last_assign_name, last_return
++        last_ident = tok
++        if tok == "return":
++            last_return = True
++
++    while i < n:
++        ch = js_source[i]
++        nxt = js_source[i + 1] if i + 1 < n else ""
++        if state == "CODE":
++            if ch == "/" and nxt == "/":
++                i += 2
++                while i < n and js_source[i] != "\n":
++                    i += 1
++            elif ch == "/" and nxt == "*":
++                cstart = i + 2
++                cend = js_source.find("*/", cstart)
++                if cend == -1:
++                    raise AuditError(f"Unterminated block comment at line {line}")
++                comment_text = js_source[cstart:cend]
++                if "glsl" in comment_text.lower():
++                    recent_glsl_hint = True
++                line += js_source[i:cend + 2].count("\n")
++                i = cend + 2
++            elif ch == "'":
++                i += 1
++                while i < n:
++                    if js_source[i] == "\\":
++                        if i + 1 < n and js_source[i + 1] == "\n":
++                            line += 1
++                        i += 2
++                    elif js_source[i] == "'":
++                        i += 1
++                        break
++                    else:
++                        if js_source[i] == "\n":
++                            line += 1
++                        i += 1
++                recent_glsl_hint = False
++            elif ch == '"':
++                i += 1
++                while i < n:
++                    if js_source[i] == "\\":
++                        if i + 1 < n and js_source[i + 1] == "\n":
++                            line += 1
++                        i += 2
++                    elif js_source[i] == '"':
++                        i += 1
++                        break
++                    else:
++                        if js_source[i] == "\n":
++                            line += 1
++                        i += 1
++                recent_glsl_hint = False
++            elif ch == "`":
++                start_line = line
++                j = i + 1
++                depth = 0
++                buf_start = j
++                while j < n:
++                    cj = js_source[j]
++                    if cj == "\\":
++                        if j + 1 < n and js_source[j + 1] == "\n":
++                            line += 1
++                        j += 2
++                        continue
++                    if cj == "$" and j + 1 < n and js_source[j + 1] == "{":
++                        depth += 1
++                        j += 2
++                        continue
++                    if depth > 0:
++                        if cj == "{":
++                            depth += 1
++                        elif cj == "}":
++                            depth -= 1
++                        elif cj == "\n":
++                            line += 1
++                        j += 1
++                        continue
++                    if cj == "`":
++                        break
++                    if cj == "\n":
++                        line += 1
++                    j += 1
++                if j >= n:
++                    raise AuditError(f"Unterminated template literal starting at line {start_line}")
++                raw_body = js_source[buf_start:j]
++                is_glsl = recent_glsl_hint or (
++                    last_assign_name is not None and any(
++                        tag in last_assign_name.upper() for tag in ("GLSL", "SHADER", "_FS", "_VS", "UNIFORMS", "LIGHTING", "PATTERNS")
++                    )
++                )
++                if is_glsl:
++                    interps = re.findall(r"\$\{([^}]+)\}", raw_body)
++                    masked = _strip_js_interpolations(raw_body)
++                    clean = strip_glsl_comments(masked)
++                    owner = last_assign_name or ("return" if last_return else last_ident)
++                    segments.append({
++                        "owner": owner,
++                        "start_line": start_line,
++                        "end_line": line,
++                        "raw_bytes": len(raw_body.encode("utf-8")),
++                        "clean_glsl": clean,
++                        "interpolations": interps,
++                    })
++                recent_glsl_hint = False
++                last_return = False
++                last_assign_name = None
++                i = j + 1
++            elif ch.isalpha() or ch == "_":
++                j = i + 1
++                while j < n and (js_source[j].isalnum() or js_source[j] == "_"):
++                    j += 1
++                tok = js_source[i:j]
++                flush_ident(tok)
++                if tok in ("glsl",):
++                    # Property name like `glsl: /* glsl */ \`...\``
++                    last_assign_name = "return"
++                i = j
++            elif ch == "=":
++                if last_ident not in ("=", "==", "!=", "<=", ">="):
++                    last_assign_name = last_ident
++                i += 1
++            elif ch == ":":
++                if last_ident == "glsl":
++                    last_assign_name = "return"
++                elif last_ident not in ("http", "https"):
++                    last_assign_name = last_ident
++                i += 1
++            elif ch == ";":
++                last_assign_name = None
++                last_return = False
++                recent_glsl_hint = False
++                i += 1
++            else:
++                if ch == "\n":
++                    line += 1
++                i += 1
++    _ = code_only  # validated comment termination above
++    return segments
++
++
++def scan_shader_functions_and_calls(segment: dict[str, Any]) -> dict[str, Any]:
++    """Parse real GLSL function definitions and calls inside one comment-stripped segment."""
++    clean = segment["clean_glsl"]
++    owner = segment["owner"]
++    base_line = segment["start_line"]
++    # Balance check inside the GLSL segment (after masking JS ${...} interpolations).
++    check_balanced_delimiters(clean, f"{owner}")
++
++    functions: dict[str, dict[str, Any]] = {}
++    for m in _GLSL_FN_DEF_RE.finditer(clean):
++        fn_name = m.group(1)
++        if fn_name in _GLSL_KEYWORDS:
++            continue
++        params = m.group(2).strip()
++        brace_open = m.end() - 1
++        depth = 1
++        k = brace_open + 1
++        while k < len(clean) and depth > 0:
++            if clean[k] == "{":
++                depth += 1
++            elif clean[k] == "}":
++                depth -= 1
++            k += 1
++        if depth != 0:
++            raise AuditError(f"Unclosed GLSL function body {owner}:{fn_name}")
++        body = clean[brace_open + 1:k - 1]
++        fn_line = base_line + clean[:m.start()].count("\n")
++        fn_end_line = base_line + clean[:k].count("\n")
++        # Find direct calls inside body (excluding keywords and GLSL type constructors).
++        calls: list[str] = []
++        call_lines: dict[str, list[int]] = {}
++        for cm in _CALL_RE.finditer(body):
++            callee = cm.group(1)
++            if callee in _GLSL_KEYWORDS or re.fullmatch(_GLSL_TYPES, callee):
++                continue
++            calls.append(callee)
++            cline = fn_line + clean[m.start():brace_open + 1].count("\n") + body[:cm.start()].count("\n")
++            call_lines.setdefault(callee, []).append(cline)
++        has_det_guard = bool(re.search(r"abs\s*\(\s*det\s*\)\s*<\s*[0-9.eE+-]+", body))
++        uses_dfdx = ("dFdx" in calls) or ("dFdy" in calls)
++        functions[fn_name] = {
++            "qualified_name": f"{owner}:{fn_name}",
++            "name": fn_name,
++            "owner": owner,
++            "line": fn_line,
++            "end_line": fn_end_line,
++            "params": params,
++            "body_chars": len(body.strip()),
++            "calls": sorted(set(calls)),
++            "call_lines": call_lines,
++            "has_det_guard": has_det_guard,
++            "uses_screen_derivatives": uses_dfdx,
++            "body_clean": body,
++        }
++    return {
++        "owner": owner,
++        "start_line": base_line,
++        "end_line": segment["end_line"],
++        "interpolations": segment["interpolations"],
++        "functions": functions,
++    }
++
++
++def _collect_template_bodies(source: str) -> list[str]:
++    """Extract raw bodies of top-level template literals with nested ${...} support."""
++    bodies: list[str] = []
++    i = 0
++    n = len(source)
++    state = "CODE"
++    brace_stack: list[int] = []
++    start = -1
++    while i < n:
++        ch = source[i]
++        nxt = source[i + 1] if i + 1 < n else ""
++        if state == "CODE":
++            if ch == "/" and nxt == "/":
++                i += 2
++                while i < n and source[i] != "\n":
++                    i += 1
++            elif ch == "/" and nxt == "*":
++                end = source.find("*/", i + 2)
++                if end == -1:
++                    raise AuditError("Unterminated block comment")
++                i = end + 2
++            elif ch in ("'", '"'):
++                q = ch
++                i += 1
++                while i < n:
++                    if source[i] == "\\":
++                        i += 2
++                    elif source[i] == q:
++                        i += 1
++                        break
++                    else:
++                        i += 1
++            elif ch == "`":
++                if not brace_stack:
++                    start = i + 1
++                i += 1
++                state = "TEMPLATE"
++            elif ch == "{" and brace_stack:
++                brace_stack[-1] += 1
++                i += 1
++            elif ch == "}" and brace_stack:
++                brace_stack[-1] -= 1
++                i += 1
++                if brace_stack[-1] == 0:
++                    brace_stack.pop()
++                    state = "TEMPLATE"
++            else:
++                i += 1
++        elif state == "TEMPLATE":
++            if ch == "\\":
++                i += 2
++            elif ch == "$" and nxt == "{":
++                brace_stack.append(1)
++                i += 2
++                state = "CODE"
++            elif ch == "`":
++                if not brace_stack and start >= 0:
++                    bodies.append(source[start:i])
++                    start = -1
++                i += 1
++                state = "CODE"
++            else:
++                i += 1
++    return bodies
++
++
++def _extract_js_call_graph(source: str, rel_path: str) -> dict[str, Any]:
++    """Strip comments and strings from JS source, then collect defined symbols and calls."""
++    # Note: keep_backtick_contents=False keeps JS expressions inside ${...} while blanking raw template text.
++    stripped = strip_comments_preserve_lines(source, keep_backtick_contents=False)
++    no_templates = stripped.replace("`", " ")
++    non_ws = re.sub(r"\s+", "", no_templates)
++    if not non_ws:
++        raise AuditError(f"Empty or comment-only source file: {rel_path}")
++    check_balanced_delimiters(no_templates, rel_path)
++    idents = set(_IDENT_RE.findall(no_templates))
++    free_calls = sorted(set(_CALL_RE.findall(no_templates)))
++    member_calls = sorted(set(_MEMBER_CALL_RE.findall(no_templates)))
++    # Also scan GLSL template bodies separately for JS-hosted GLSL calls (e.g. twApplyLiveFinish in vector_renderer.js).
++    template_calls: set[str] = set()
++    for tb in _collect_template_bodies(source):
++        clean_tb = strip_glsl_comments(_strip_js_interpolations(tb))
++        for cm in _CALL_RE.finditer(clean_tb):
++            template_calls.add(cm.group(1))
++    return {
++        "identifiers": sorted(idents),
++        "calls": sorted(set(free_calls) | set(member_calls) | template_calls),
++        "js_free_calls": free_calls,
++        "js_member_calls": member_calls,
++        "template_glsl_calls": sorted(template_calls),
++    }
++
++
++def _verify_file_bytes_and_hashes(full_path: pathlib.Path, spec: SourceSpec, enforce_baseline_hashes: bool) -> tuple[bytes, dict[str, Any]]:
++    if not full_path.is_file():
++        raise AuditError(f"Missing required source file: {spec.rel_path}")
++    data = full_path.read_bytes()
++    if len(data) == 0:
++        raise AuditError(f"Empty source file: {spec.rel_path}")
++    actual_sha256 = sha256_bytes(data)
++    actual_git = git_blob_sha1(data)
++    meta = {
++        "path": spec.rel_path,
++        "role": spec.role,
++        "bytes": len(data),
++        "sha256": actual_sha256,
++        "git_blob": actual_git,
++        "hash_match": (
++            len(data) == spec.expected_bytes
++            and actual_sha256 == spec.expected_sha256
++            and actual_git == spec.expected_git_blob
++        ),
++    }
++    if enforce_baseline_hashes and not meta["hash_match"]:
++        raise AuditError(
++            f"Source hash/size mismatch for {spec.rel_path}: "
++            f"bytes={len(data)} (expected {spec.expected_bytes}), "
++            f"sha256={actual_sha256[:12]} (expected {spec.expected_sha256[:12]})"
++        )
++    return data, meta
++
++
++def _extract_city_and_live_exclusions(sources: dict[str, str]) -> dict[str, Any]:
++    """Derive actual exclusion & material coverage facts directly from stripped source ASTs."""
++    bridge_clean = strip_comments_preserve_lines(sources["web/tw_live_material_bridge.js"], keep_backtick_contents=True)
++    vr_clean = strip_comments_preserve_lines(sources["web/vector_renderer.js"], keep_backtick_contents=True)
++    eye_clean = strip_comments_preserve_lines(sources["web/arena/typed_shape_eye.js"], keep_backtick_contents=False)
++    city_bake_clean = strip_comments_preserve_lines(sources["web/tw-buildings/city/bake.mjs"], keep_backtick_contents=False)
++    finish_bake_clean = strip_comments_preserve_lines(sources["web/tw-buildings/finish/bake.mjs"], keep_backtick_contents=False)
++
++    # Confirm actorLayer is NOT bound to twFinish/surfaceNormals
++    actor_bound = bool(re.search(r"actorLayer\.fillMaterial[^;]{0,160}bindToMaterial", vr_clean))
++    slash_excluded_bridge = "(surfState & 4) != 0" in bridge_clean and "(surfState & 4) == 0" in bridge_clean
++    slash_excluded_surface_normals = "(surfState & 4) == 0 ? slot : -1" in vr_clean
++    eye_reads_bump = any(tok in eye_clean for tok in ("bumpN", "twBumpN", "surfaceSlope", "uSurfaceNormals", "TW_LIVE_FINISH"))
++    city_has_long_axis_swap = "LONG_AXIS" in city_bake_clean and "ext(V) > ext(U) * 1.05" in city_bake_clean
++    finish_has_long_axis_swap = "SWAP" in finish_bake_clean and "ext(V) > ext(U) * 1.05" in finish_bake_clean
++
++    # Check wood grain axis mismatch between city/shaders.mjs and finish/shaders.mjs
++    city_wood = re.search(r"void\s+woodAccentMat\s*\([^)]*\)\s*\{([^}]*)\}", sources["web/tw-buildings/city/shaders.mjs"])
++    finish_wood = re.search(r"void\s+woodGrain\s*\([^)]*\)\s*\{([^}]*)\}", sources["web/tw-buildings/finish/shaders.mjs"])
++    city_wood_stretch = bool(city_wood and "uv.y*16." in city_wood.group(1) and "uv.x*8." in city_wood.group(1))
++    finish_wood_stretch = bool(finish_wood and "uv.y*20." in finish_wood.group(1) and "uv.y*32." in finish_wood.group(1))
++
++    # Check if twApplyLiveFinish calls twBumpN even for BARK (h=0)
++    bark_calls_twbumpn = "CITY_SEM.BARK" in bridge_clean and "sem != ${CITY_SEM.BARK}" not in bridge_clean
++
++    # Check if twApplyLiveFinish uses geometric N vs lightN
++    vr_passes_n_not_lightn = bool(re.search(r"twApplyLiveFinish\s*\(\s*lit\s*,\s*vWorldPos\s*,\s*N\s*,", vr_clean))
++
++    # Check city & finish bumpN guard presence
++    city_segs = {s["owner"]: scan_shader_functions_and_calls(s) for s in extract_glsl_template_segments(sources["web/tw-buildings/city/shaders.mjs"])}
++    finish_segs = {s["owner"]: scan_shader_functions_and_calls(s) for s in extract_glsl_template_segments(sources["web/tw-buildings/finish/shaders.mjs"])}
++    bridge_segs = {s["owner"]: scan_shader_functions_and_calls(s) for s in extract_glsl_template_segments(sources["web/tw_live_material_bridge.js"])}
++
++    return {
++        "bumpn_implementations": {
++            "city": {
++                "path": "web/tw-buildings/city/shaders.mjs",
++                "qualified": "CITY_LIGHTING:bumpN",
++                "line": city_segs["CITY_LIGHTING"]["functions"]["bumpN"]["line"],
++                "has_det_guard": city_segs["CITY_LIGHTING"]["functions"]["bumpN"]["has_det_guard"],
++                "uses_screen_derivatives": city_segs["CITY_LIGHTING"]["functions"]["bumpN"]["uses_screen_derivatives"],
++                "callers": ["CITY_FS:main"],
++                "materials_bound": ["staticMat (CITY_VS + CITY_FS)", "instMat (CITY_INST_VS + CITY_FS)"],
++            },
++            "finish": {
++                "path": "web/tw-buildings/finish/shaders.mjs",
++                "qualified": "LIGHTING:bumpN",
++                "line": finish_segs["LIGHTING"]["functions"]["bumpN"]["line"],
++                "has_det_guard": finish_segs["LIGHTING"]["functions"]["bumpN"]["has_det_guard"],
++                "uses_screen_derivatives": finish_segs["LIGHTING"]["functions"]["bumpN"]["uses_screen_derivatives"],
++                "callers": ["BUILDING_FS:main"],
++                "materials_bound": ["building (BUILDING_VS + BUILDING_FS)"],
++            },
++            "live_bridge": {
++                "path": "web/tw_live_material_bridge.js",
++                "qualified": "TW_LIVE_BRIDGE_GLSL:twBumpN",
++                "line": bridge_segs["TW_LIVE_BRIDGE_GLSL"]["functions"]["twBumpN"]["line"],
++                "has_det_guard": bridge_segs["TW_LIVE_BRIDGE_GLSL"]["functions"]["twBumpN"]["has_det_guard"],
++                "uses_screen_derivatives": bridge_segs["TW_LIVE_BRIDGE_GLSL"]["functions"]["twBumpN"]["uses_screen_derivatives"],
++                "callers": ["TW_LIVE_BRIDGE_GLSL:twApplyLiveFinish -> web/vector_renderer.js:envLayer.fillMaterial"],
++            },
++        },
++        "separate_normal_paths": {
++            "surface_normals_asset": "web/surface_normals.js:surfaceSlope (opt-in surfaceNormals=1, sha256-verified ward-surfaces-v1.rg8)",
++            "city_canopy": "CANOPY_FS:main uses Ng + vn3 noise (no bumpN)",
++            "finish_water": "BUILDING_FS:waterShade uses analytic (g.x,1,g.y) wave normal (skips shade() after bumpN line)",
++            "finish_grass": "GRASS_FS:main mixes Ng with up (no bumpN)",
++            "finish_blob": "BLOB_FS:main perturbs Ng with vn3 noise (no bumpN)",
++        },
++        "authority_separation": {
++            "actor_layer_bound_to_tw_bridge": actor_bound,
++            "slash_cut_excluded_in_tw_bridge": slash_excluded_bridge,
++            "slash_cut_excluded_in_surface_normals": slash_excluded_surface_normals,
++            "typed_shape_eye_reads_shading_bump": eye_reads_bump,
++            "typed_shape_eye_pixels_claim": "unknown",
++            "live_bridge_receives_geometric_N_not_lightN": vr_passes_n_not_lightn,
++            "bark_sem_falls_through_to_twbumpn_with_zero_h": bark_calls_twbumpn,
++            "city_long_axis_uv_swap": city_has_long_axis_swap,
++            "finish_long_axis_uv_swap": finish_has_long_axis_swap,
++            "wood_grain_city_uv_y_stretch_slat_uv_x": city_wood_stretch,
++            "wood_grain_finish_uv_y_stretch_rings_uv_y": finish_wood_stretch,
++        },
++    }
++
++
++def audit_repository(
++    repo_root: pathlib.Path | str,
++    *,
++    enforce_baseline_hashes: bool = True,
++) -> dict[str, Any]:
++    """Audit all required real shader, renderer, baker, palette, and eye files."""
++    t0 = time.perf_counter()
++    root = pathlib.Path(repo_root).resolve()
++    if not root.is_dir():
++        raise AuditError(f"Repository root does not exist: {root}")
++
++    file_records: list[dict[str, Any]] = []
++    sources: dict[str, str] = {}
++    glsl_defs_found: dict[str, dict[str, Any]] = {}
++    glsl_calls_found: list[dict[str, Any]] = []
++    js_graphs: dict[str, dict[str, Any]] = {}
++
++    for spec in SOURCE_SPECS:
++        data, meta = _verify_file_bytes_and_hashes(root / spec.rel_path, spec, enforce_baseline_hashes)
++        text = data.decode("utf-8")
++        if not text.strip():
++            raise AuditError(f"Blank source file: {spec.rel_path}")
++        sources[spec.rel_path] = text
++        js_graph = _extract_js_call_graph(text, spec.rel_path)
++        js_graphs[spec.rel_path] = js_graph
++
++        # Check required real JS symbols & calls (post comment/string stripping)
++        missing_syms = [s for s in spec.required_js_symbols if s not in js_graph["identifiers"]]
++        if missing_syms:
++            raise AuditError(f"Missing real JS symbol(s) {missing_syms} in {spec.rel_path}")
++        missing_js_calls = [c for c in spec.required_js_calls if c not in js_graph["calls"]]
++        if missing_js_calls:
++            raise AuditError(f"Missing real JS/shader call(s) {missing_js_calls} in {spec.rel_path}")
++
++        # Parse real GLSL template segments if required
++        segs_summary: list[dict[str, Any]] = []
++        file_defs: dict[str, dict[str, Any]] = {}
++        file_calls: list[dict[str, Any]] = []
++        if spec.required_glsl_defs or spec.required_glsl_calls:
++            segs = extract_glsl_template_segments(text)
++            if not segs:
++                raise AuditError(f"No GLSL template literals found in {spec.rel_path}")
++            for seg in segs:
++                parsed = scan_shader_functions_and_calls(seg)
++                segs_summary.append({
++                    "owner": parsed["owner"],
++                    "lines": [parsed["start_line"], parsed["end_line"]],
++                    "functions": sorted(parsed["functions"].keys()),
++                })
++                for fn_name, info in parsed["functions"].items():
++                    qname = info["qualified_name"]
++                    file_defs[qname] = info
++                    glsl_defs_found[f"{spec.rel_path}::{qname}"] = {
++                        "line": info["line"],
++                        "end_line": info["end_line"],
++                        "params": info["params"],
++                        "body_chars": info["body_chars"],
++                        "has_det_guard": info["has_det_guard"],
++                        "uses_screen_derivatives": info["uses_screen_derivatives"],
++                        "calls": info["calls"],
++                    }
++                    for callee in info["calls"]:
++                        edge = {
++                            "file": spec.rel_path,
++                            "caller": qname,
++                            "callee": callee,
++                            "lines": info["call_lines"].get(callee, []),
++                        }
++                        file_calls.append(edge)
++                        glsl_calls_found.append(edge)
++
++            missing_defs = [d for d in spec.required_glsl_defs if d not in file_defs]
++            if missing_defs:
++                raise AuditError(f"Missing real GLSL definition(s) {missing_defs} in {spec.rel_path}")
++            for req_caller, req_callee in spec.required_glsl_calls:
++                if req_caller not in file_defs:
++                    raise AuditError(f"Missing GLSL caller {req_caller} in {spec.rel_path}")
++                if req_callee not in file_defs[req_caller]["calls"]:
++                    raise AuditError(
++                        f"Missing real GLSL call {req_caller} -> {req_callee} in {spec.rel_path}"
++                    )
++
++        meta["glsl_segments"] = segs_summary
++        meta["js_calls_checked"] = list(spec.required_js_calls)
++        meta["js_symbols_checked"] = list(spec.required_js_symbols)
++        file_records.append(meta)
++
++    diagnostics = _extract_city_and_live_exclusions(sources)
++
++    # Cross-file caller graph validation
++    vr_calls = set(js_graphs["web/vector_renderer.js"]["calls"])
++    aa_calls = set(js_graphs["web/anime_arena.js"]["calls"])
++    city_r_calls = set(js_graphs["web/tw-buildings/city/render.mjs"]["calls"])
++    finish_r_calls = set(js_graphs["web/tw-buildings/finish/render.mjs"]["calls"])
++    if not ({"surfaceSlope", "twApplyLiveFinish", "bindToMaterial"} <= vr_calls):
++        raise AuditError("vector_renderer.js missing required live normal calls")
++    if not ({"loadSurfaceNormals", "createTwLiveMaterialBridge"} <= aa_calls):
++        raise AuditError("anime_arena.js missing required live normal loaders")
++    if "ShaderMaterial" not in city_r_calls or "ShaderMaterial" not in finish_r_calls:
++        raise AuditError("city/finish render.mjs missing ShaderMaterial binding")
++    if diagnostics["authority_separation"]["typed_shape_eye_reads_shading_bump"]:
++        raise AuditError("Authority violation: typed_shape_eye references shading bump symbols")
++    if diagnostics["authority_separation"]["actor_layer_bound_to_tw_bridge"]:
++        raise AuditError("Unexpected actorLayer binding to tw_live_material_bridge")
++
++    elapsed_ms = (time.perf_counter() - t0) * 1000.0
++    return {
++        "schema": "vw-426-source-audit-v2",
++        "baseline_commit": EXPECTED_BASELINE,
++        "status": "PASS",
++        "files_audited": len(file_records),
++        "total_bytes_audited": sum(r["bytes"] for r in file_records),
++        "files": file_records,
++        "glsl_definitions": glsl_defs_found,
++        "glsl_call_edges_count": len(glsl_calls_found),
++        "bumpn_call_edges": [e for e in glsl_calls_found if e["callee"] in ("bumpN", "twBumpN", "normalProfile")],
++        "diagnostics": diagnostics,
++        "audit_cpu_ms": round(elapsed_ms, 3),
++        "wait_input_boundaries": {
++            "native_hardware_gpu": "WAIT_INPUT",
++            "presented_screen_pixels": "WAIT_INPUT",
++            "live_shibuya_playtest": "WAIT_INPUT",
++        },
++    }
++
++
++def _is_real_number(v: Any) -> bool:
++    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(float(v))
++
++
++def audit_baked_capture(capture: dict[str, Any]) -> dict[str, Any]:
++    """Validate real Three.js bake capture covering >=3 distinct material categories."""
++    if not isinstance(capture, dict):
++        raise AuditError("Capture payload must be a JSON object")
++    if capture.get("schema") != "vw-426-baked-capture-v2":
++        raise AuditError(f"Unsupported capture schema: {capture.get('schema')}")
++    if capture.get("baseline_commit") != EXPECTED_BASELINE:
++        raise AuditError(f"Capture baseline mismatch: {capture.get('baseline_commit')}")
++    seed = capture.get("seed")
++    if not isinstance(seed, int) or isinstance(seed, bool):
++        raise AuditError("Capture seed must be an int (not bool)")
++
++    city = capture.get("city")
++    finish = capture.get("finish")
++    if not isinstance(city, dict) or not isinstance(finish, dict):
++        raise AuditError("Capture must include both real city and finish bake records")
++
++    samples = city.get("samples")
++    if not isinstance(samples, list) or len(samples) < 3:
++        raise AuditError("City capture must contain >=3 material role samples")
++
++    distinct_families: set[str] = set()
++    seen_ids: set[str] = set()
++    for s in samples:
++        if not isinstance(s, dict):
++            raise AuditError("Invalid sample entry")
++        mid = s.get("member_id")
++        role = s.get("role")
++        sem = s.get("sem")
++        tier = s.get("tier")
++        if not isinstance(mid, str) or not mid or "/" not in mid:
++            raise AuditError(f"Invalid member_id: {mid}")
++        if mid in seen_ids:
++            raise AuditError(f"Duplicate sample member_id: {mid}")
++        seen_ids.add(mid)
++        if not isinstance(role, str) or not role:
++            raise AuditError(f"Invalid role for {mid}")
++        if not isinstance(sem, int) or isinstance(sem, bool) or not (0 <= sem <= 15):
++            raise AuditError(f"Invalid city aSem value for {mid}: {sem}")
++        if tier not in ("macro", "detail"):
++            raise AuditError(f"Invalid city LOD tier for {mid}: {tier}")
++        face_range = s.get("index_range")
++        if (
++            not isinstance(face_range, list) or len(face_range) != 2
++            or not all(isinstance(x, int) and not isinstance(x, bool) for x in face_range)
++            or face_range[1] <= face_range[0]
++            or (face_range[1] - face_range[0]) % 3 != 0
++        ):
++            raise AuditError(f"Invalid index_range for {mid}: {face_range}")
++        for key, expected_len in (("position", 3), ("normal", 3), ("aUv", 2), ("aSem", 4)):
++            vec = s.get(key)
++            if not isinstance(vec, list) or len(vec) != expected_len or not all(_is_real_number(v) for v in vec):
++                raise AuditError(f"Invalid attribute {key} for {mid}")
++        n = s["normal"]
++        nlen = math.sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2])
++        if abs(nlen - 1.0) > 1e-4:
++            raise AuditError(f"Non-unit baked normal for {mid}: |n|={nlen}")
++        if abs(s["aSem"][0] - sem) > 1e-5:
++            raise AuditError(f"aSem[0] mismatch for {mid}")
++        distinct_families.add(role)
++
++    if len(distinct_families) < 3:
++        raise AuditError(f"Expected >=3 distinct material roles, got {sorted(distinct_families)}")
++
++    for fld in ("total_parts", "total_tris", "mirrored_uv_tris", "vertical_tris", "horizontal_tris"):
++        v = city.get(fld)
++        if not isinstance(v, int) or isinstance(v, bool) or v < 0:
++            raise AuditError(f"Invalid city metric {fld}: {v}")
++    if city["total_tris"] == 0:
++        raise AuditError("Empty city geometry capture")
++
++    # Finish checks
++    fb = finish.get("buildings")
++    if not isinstance(fb, list) or len(fb) < 2:
++        raise AuditError("Finish capture must include both real sources.json buildings")
++    for b in fb:
++        for fld in ("tris", "sloped_tris", "mirrored_uv_tris"):
++            v = b.get(fld)
++            if not isinstance(v, int) or isinstance(v, bool) or v < 0:
++                raise AuditError(f"Invalid finish metric {fld} for {b.get('id')}")
++        if b["tris"] <= 0:
++            raise AuditError(f"Empty finish building {b.get('id')}")
++
++    return {
++        "status": "PASS",
++        "seed": seed,
++        "distinct_city_roles_sampled": sorted(distinct_families),
++        "city_total_parts": city["total_parts"],
++        "city_total_tris": city["total_tris"],
++        "city_mirrored_uv_tris": city["mirrored_uv_tris"],
++        "city_role_sem_counts": city.get("role_sem_counts", {}),
++        "finish_buildings": [
++            {"id": b["id"], "tris": b["tris"], "sloped_tris": b["sloped_tris"], "mirrored_uv_tris": b["mirrored_uv_tris"]}
++            for b in fb
++        ],
++    }
++
++
++def load_json_strict(path: pathlib.Path | str) -> Any:
++    return json.loads(pathlib.Path(path).read_text(encoding="utf-8"))
+diff --git a/tools/vw_surface_gradient_426/capture_three.mjs b/tools/vw_surface_gradient_426/capture_three.mjs
+new file mode 100644
+index 0000000..cf5189e
+--- /dev/null
++++ b/tools/vw_surface_gradient_426/capture_three.mjs
+@@ -0,0 +1,209 @@
++// Offline Three.js baked role/attribute/LOD capture for VW-426 (zero runtime/GPU mutation).
++import { createHash } from 'node:crypto';
++import { readFileSync } from 'node:fs';
++import { resolve } from 'node:path';
++import { pathToFileURL } from 'node:url';
++import { registerHooks } from 'node:module';
++
++const root = resolve(process.argv[2] ?? '.');
++const seed = Number.parseInt(process.argv[3] ?? '11', 10);
++if (!Number.isSafeInteger(seed)) throw new Error('Invalid seed');
++
++const THREE_ANCHORS = {
++  'web/vendor/three/build/three.core.min.js': '70c40977daa0f6e1e312c6b58e9bfe49cb5a87a4',
++  'web/vendor/three/build/three.module.min.js': '20d3c112761a519c7780a5ccc9f72a40937fa83b',
++};
++for (const [rel, expectedBlob] of Object.entries(THREE_ANCHORS)) {
++  const b = readFileSync(resolve(root, rel));
++  const actual = createHash('sha1').update(`blob ${b.length}\0`).update(b).digest('hex');
++  if (actual !== expectedBlob) throw new Error(`Three.js anchor changed: ${rel}`);
++}
++
++registerHooks({
++  resolve(specifier, context, next) {
++    if (specifier === 'three') {
++      return {
++        url: pathToFileURL(resolve(root, 'web/vendor/three/build/three.module.min.js')).href,
++        format: 'module',
++        shortCircuit: true,
++      };
++    }
++    return next(specifier, context);
++  },
++});
++
++const imp = (p) => import(pathToFileURL(resolve(root, p)).href);
++const { planDistrict } = await imp('web/tw-buildings/city/district.mjs');
++const { generateBuilding } = await imp('web/tw-buildings/city/grammar.mjs');
++const { buildStreetscape } = await imp('web/tw-buildings/city/streetscape.mjs');
++const { bakeSector } = await imp('web/tw-buildings/city/bake.mjs');
++const { CITY_ROLE_SEM, CITY_SEM } = await imp('web/tw-buildings/city/palette.mjs');
++const { compose } = await imp('web/tw-buildings/form/layout.mjs');
++const { deriveOpenings, finishMembers } = await imp('web/tw-buildings/finish/geometry.mjs');
++const { buildEnv } = await imp('web/tw-buildings/finish/env.mjs');
++const { bakeFinish } = await imp('web/tw-buildings/finish/bake.mjs');
++const { ROLE_SEM } = await imp('web/tw-buildings/finish/palette.mjs');
++
++const t0 = performance.now();
++const district = planDistrict(seed, 30);
++const buildings = district.lots.map((lot) => generateBuilding(lot, seed));
++const street = buildStreetscape(district, seed);
++const allCityParts = buildings.flatMap((b) => b.parts);
++const bakedCity = bakeSector(allCityParts, { owner: 'city-buildings' });
++const g = bakedCity.geometry;
++const pos = g.getAttribute('position');
++const nor = g.getAttribute('normal');
++const uv = g.getAttribute('aUv');
++const sem = g.getAttribute('aSem');
++const idx = g.getIndex();
++
++const semToName = Object.fromEntries(Object.entries(CITY_SEM).map(([k, v]) => [v, k]));
++const roleSemCounts = {};
++let mirroredTris = 0;
++let vertTris = 0;
++let horizTris = 0;
++let slopedTris = 0;
++let degenTris = 0;
++
++for (let t = 0; t < idx.count; t += 3) {
++  const i0 = idx.getX(t);
++  const i1 = idx.getX(t + 1);
++  const i2 = idx.getX(t + 2);
++  const s = Math.round(sem.getX(i0));
++  const sname = semToName[s] ?? `SEM_${s}`;
++  roleSemCounts[sname] = (roleSemCounts[sname] ?? 0) + 1;
++  const n = [nor.getX(i0), nor.getY(i0), nor.getZ(i0)];
++  if (Math.abs(n[1]) > 0.999) horizTris++;
++  else if (Math.abs(n[1]) < 0.001) vertTris++;
++  else slopedTris++;
++
++  const e1 = [pos.getX(i1) - pos.getX(i0), pos.getY(i1) - pos.getY(i0), pos.getZ(i1) - pos.getZ(i0)];
++  const e2 = [pos.getX(i2) - pos.getX(i0), pos.getY(i2) - pos.getY(i0), pos.getZ(i2) - pos.getZ(i0)];
++  const du1 = uv.getX(i1) - uv.getX(i0);
++  const dv1 = uv.getY(i1) - uv.getY(i0);
++  const du2 = uv.getX(i2) - uv.getX(i0);
++  const dv2 = uv.getY(i2) - uv.getY(i0);
++  const det = du1 * dv2 - du2 * dv1;
++  if (Math.abs(det) < 1e-10) {
++    degenTris++;
++    continue;
++  }
++  const inv = 1 / det;
++  const T = [(dv2 * e1[0] - dv1 * e2[0]) * inv, (dv2 * e1[1] - dv1 * e2[1]) * inv, (dv2 * e1[2] - dv1 * e2[2]) * inv];
++  const B = [(-du2 * e1[0] + du1 * e2[0]) * inv, (-du2 * e1[1] + du1 * e2[1]) * inv, (-du2 * e1[2] + du1 * e2[2]) * inv];
++  const cx = [T[1] * B[2] - T[2] * B[1], T[2] * B[0] - T[0] * B[2], T[0] * B[1] - T[1] * B[0]];
++  if (cx[0] * n[0] + cx[1] * n[1] + cx[2] * n[2] < 0) mirroredTris++;
++}
++
++// Pick one real representative member per target role category (6+ real categories).
++const targetRoles = ['concrete', 'cladding', 'metal', 'glass', 'sign', 'roof', 'wood', 'spandrel'];
++const samples = [];
++const pickedRoles = new Set();
++const compactById = new Map();
++// Reconstruct global index positions per tier matching bakeSector.apply({macro:true,detail:true})
++const macroOffset = 0;
++const detailOffset = bakedCity.lists.macro.length;
++for (const r of bakedCity.ranges) {
++  const baseOff = r.tier === 'detail' ? detailOffset : macroOffset;
++  compactById.set(r.id, { start: baseOff + r.start, end: baseOff + r.end, tier: r.tier, sem: r.sem });
++}
++
++for (const p of allCityParts) {
++  if (pickedRoles.has(p.role) || !targetRoles.includes(p.role)) continue;
++  const range = compactById.get(p.id);
++  if (!range || range.end <= range.start) continue;
++  const v0 = idx.getX(range.start);
++  samples.push({
++    member_id: p.id,
++    role: p.role,
++    sem: CITY_ROLE_SEM[p.role],
++    sem_name: semToName[CITY_ROLE_SEM[p.role]],
++    tier: range.tier,
++    index_range: [range.start, range.end],
++    position: [pos.getX(v0), pos.getY(v0), pos.getZ(v0)],
++    normal: [nor.getX(v0), nor.getY(v0), nor.getZ(v0)],
++    aUv: [uv.getX(v0), uv.getY(v0)],
++    aSem: [sem.getX(v0), sem.getY(v0), sem.getZ(v0), sem.getW(v0)],
++  });
++  pickedRoles.add(p.role);
++}
++g.dispose();
++
++// Also capture finish buildings (real sloped roofs + mirrored top UVs).
++const sources = JSON.parse(readFileSync(resolve(root, 'web/tw-buildings/form/sources.json'), 'utf8'));
++const finishBuildings = [];
++for (const src of sources) {
++  const c = compose(src, seed);
++  const openings = deriveOpenings(c.parts, src);
++  const fin = finishMembers(src, c, openings);
++  const env = buildEnv({ src, composed: c, openings, fin, voxels: [], seed });
++  const parts = [
++    ...c.parts.map((p) => ({ ...p, cat: 'base' })),
++    ...fin.geo.map((p) => ({ ...p, cat: 'geo' })),
++    ...[...fin.props, ...env.propParts].map((p) => ({ ...p, cat: 'props' })),
++  ];
++  const bk = bakeFinish(parts, { owner: c.owner });
++  const fg = bk.geometry;
++  const fpos = fg.getAttribute('position');
++  const fnor = fg.getAttribute('normal');
++  const fuv = fg.getAttribute('aUv');
++  const allIdx = bk.allIndex;
++  let fSloped = 0;
++  let fMirrored = 0;
++  let fWoodCount = 0;
++  for (const p of parts) {
++    if (ROLE_SEM[p.role] === 2) fWoodCount++;
++  }
++  for (let t = 0; t < allIdx.length; t += 3) {
++    const i0 = allIdx[t], i1 = allIdx[t + 1], i2 = allIdx[t + 2];
++    const n = [fnor.getX(i0), fnor.getY(i0), fnor.getZ(i0)];
++    if (Math.abs(n[1]) > 0.001 && Math.abs(n[1]) < 0.999) fSloped++;
++    const e1 = [fpos.getX(i1) - fpos.getX(i0), fpos.getY(i1) - fpos.getY(i0), fpos.getZ(i1) - fpos.getZ(i0)];
++    const e2 = [fpos.getX(i2) - fpos.getX(i0), fpos.getY(i2) - fpos.getY(i0), fpos.getZ(i2) - fpos.getZ(i0)];
++    const du1 = fuv.getX(i1) - fuv.getX(i0), dv1 = fuv.getY(i1) - fuv.getY(i0);
++    const du2 = fuv.getX(i2) - fuv.getX(i0), dv2 = fuv.getY(i2) - fuv.getY(i0);
++    const det = du1 * dv2 - du2 * dv1;
++    if (Math.abs(det) >= 1e-10) {
++      const inv = 1 / det;
++      const T = [(dv2 * e1[0] - dv1 * e2[0]) * inv, (dv2 * e1[1] - dv1 * e2[1]) * inv, (dv2 * e1[2] - dv1 * e2[2]) * inv];
++      const B = [(-du2 * e1[0] + du1 * e2[0]) * inv, (-du2 * e1[1] + du1 * e2[1]) * inv, (-du2 * e1[2] + du1 * e2[2]) * inv];
++      const cx = [T[1] * B[2] - T[2] * B[1], T[2] * B[0] - T[0] * B[2], T[0] * B[1] - T[1] * B[0]];
++      if (cx[0] * n[0] + cx[1] * n[1] + cx[2] * n[2] < 0) fMirrored++;
++    }
++  }
++  finishBuildings.push({
++    id: src.id,
++    parts: parts.length,
++    tris: allIdx.length / 3,
++    sloped_tris: fSloped,
++    mirrored_uv_tris: fMirrored,
++    wood_parts: fWoodCount,
++    roles: [...new Set(parts.map((p) => p.role))].sort(),
++  });
++  fg.dispose();
++}
++
++const payload = {
++  schema: 'vw-426-baked-capture-v2',
++  baseline_commit: '10a9fb36c11c9680e0d15a9a3065eeae7227d437',
++  seed,
++  three_anchors: THREE_ANCHORS,
++  city: {
++    archetypes: district.archetypeCounts,
++    total_parts: allCityParts.length,
++    street_parts: street.parts.length,
++    total_tris: idx.count / 3,
++    vertical_tris: vertTris,
++    horizontal_tris: horizTris,
++    sloped_tris: slopedTris,
++    mirrored_uv_tris: mirroredTris,
++    degenerate_uv_tris: degenTris,
++    role_sem_counts: roleSemCounts,
++    samples,
++  },
++  finish: {
++    buildings: finishBuildings,
++  },
++  capture_cpu_ms: Math.round((performance.now() - t0) * 100) / 100,
++};
++process.stdout.write(JSON.stringify(payload, null, 2) + '\n');

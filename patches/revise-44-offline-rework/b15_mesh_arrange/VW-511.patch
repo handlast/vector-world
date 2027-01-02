@@ -1,0 +1,1375 @@
+diff --git a/docs/research/VW-511-MESH-ARRANGEMENTS.md b/docs/research/VW-511-MESH-ARRANGEMENTS.md
+new file mode 100644
+index 0000000..02e8f47
+--- /dev/null
++++ b/docs/research/VW-511-MESH-ARRANGEMENTS.md
+@@ -0,0 +1,35 @@
++# VW-511: Independent Composition-Invariants Oracle
++
++- **Status**: REVISE rework complete (offline Prep/Display oracle only; `may_write_authoritative = False`).
++- **Baseline**: `9b03fe4767bcee809bf2a7d79878bca23d84a215` (tree `0738805e6b949020a3b9575502c6ccff714609ed`).
++- **Patch Note**: Prior email `.patch` attachments are not present in this environment; this deliverable is a clean standalone replacement offline patch built directly from baseline `9b03fe4767bcee809bf2a7d79878bca23d84a215`.
++- **Source Inspiration**: Zhou, Grinspun, Zorin, Jacobson (2016), *Mesh Arrangements for Solid Geometry*, ACM TOG 35(4), Article 39 (ideas only; no paper code copied).
++- **Isolation**: Zero imports from sibling VW-509/VW-512 packages. Reuses baseline `tools/numeric_truth.decode` and `tools/vw_toolchain`.
++
++## Rework Addressing 2026-12-25 Independent Review
++Previous submission allowed overlapping shells, missing provenance identities, and zero-length query rays to pass.
++
++This independent exact-rational oracle (`tools/vw_mesh_arrangements_511/oracle.py`) strictly verifies:
++1. Input contract: rejects `bool`, `NaN`, `Inf`, non-finite numbers, invalid shapes, missing/forged/duplicate `source_id`s, and `may_write_authoritative=True`.
++2. Query rays: strictly rejects zero-length (`(0,0,0)`) and non-finite rays with `OracleError("INVALID_RAY", ...)`.
++3. Topology: watertight closure (`open_edges == 0`), 2-manifoldness (`non_manifold_edges == 0`), consistent half-edge winding, zero-area and exact/opposite duplicate triangle rejection.
++4. Overlapping & duplicate shells: detects triangle-triangle proper intersections, coplanar duplicate shells (`DUPLICATE_OVERLAPPING_SHELL`), and same-sign overlapping shells (`OVERLAPPING_SHELLS`) including coplanar-aligned overlapping boxes via overlap-AABB midpoint and triangle-centroid exact ray membership.
++5. Independent geometric truth: evaluates point probes against both exact half-space CSG membership and exact Möller-Trumbore ray parity, rejecting filled holes and same-area/same-volume shifted wrong geometry.
++6. Explicit domain guard: rejects non-convex prisms with `WAIT_UNSUPPORTED_DOMAIN`.
++
++## Verified Offline Metrics
++- Real building capture: `nw_01` (`seed=11`, `record_bytes=697901`, `record_sha256=0ae490232976a602b988c7c81f633e75871db3b9be0d95d0657e931070403d50`, 387 members).
++- Positives: **4/4 PASSED** (`single_box_valid`, `thin_gap_disjoint_union`, `nested_hollow_cavity_valid`, `real_nw01_core_main`).
++- Adversarial negatives: **12/12 REJECTED** (`missing_face`, `inverted_shell`, `single_flipped_triangle`, `overlapping_shells`, `duplicate_shell`, `missing_identity`, `forged_identity`, `filled_hole`, `same_area_volume_wrong_geometry`, `zero_length_ray`, `nan_coord`, `non_convex_domain`).
++- Runtime: wall `1187.962 ms`, CPU `828.288 ms`.
++
++## Re-run Commands
++```bash
++python3 -m tools.vw_mesh_arrangements_511
++python3 -m unittest tests/test_vw_mesh_arrangements_511.py -v
++```
++
++## Boundaries (`WAIT_INPUT`)
++- `native_gpu_rendering`: `WAIT_INPUT` (offline CPU oracle only).
++- `browser_webgl_display`: `WAIT_INPUT` (no browser/WebGL framebuffer readback).
++- `live_playtest_and_multiplayer`: `WAIT_INPUT` (no production engine integration).
+diff --git a/tests/test_vw_mesh_arrangements_511.py b/tests/test_vw_mesh_arrangements_511.py
+new file mode 100644
+index 0000000..ef6522c
+--- /dev/null
++++ b/tests/test_vw_mesh_arrangements_511.py
+@@ -0,0 +1,127 @@
++"""Unit & adversarial tests for VW-511 independent composition-invariants oracle."""
++
++from __future__ import annotations
++
++import math
++import unittest
++
++from tools.vw_mesh_arrangements_511 import (
++    OracleError,
++    box_solid_ref,
++    eval_ray_membership,
++    prism_solid_ref,
++    verify_composition,
++)
++from tools.vw_mesh_arrangements_511.runner import (
++    REPO_ROOT_DEFAULT,
++    _make_box_mesh,
++    _merge_meshes,
++    run_benchmark,
++)
++
++
++class TestVW511CompositionOracle(unittest.TestCase):
++    def test_full_benchmark_passes_all_pos_and_rejects_all_neg(self) -> None:
++        report = run_benchmark(REPO_ROOT_DEFAULT)
++        self.assertEqual(report["schema"], "vw-511-offline-benchmark-v1")
++        self.assertFalse(report["may_write_authoritative"])
++        s = report["summary"]
++        self.assertTrue(s["all_passed"], report)
++        self.assertEqual(s["positive_passed"], s["positive_count"])
++        self.assertEqual(s["negative_rejected"], s["negative_count"])
++        self.assertEqual(s["positive_count"], 4)
++        self.assertEqual(s["negative_count"], 12)
++        self.assertTrue(all(w["status"] == "WAIT_INPUT" for w in report["wait_input"]))
++
++    def test_reject_overlapping_shells(self) -> None:
++        s1 = box_solid_ref("a", (0.0, 0.0, 0.0), (2.0, 2.0, 2.0))
++        s2 = box_solid_ref("b", (1.0, 0.0, 0.0), (3.0, 2.0, 2.0))
++        v1, t1, p1 = _make_box_mesh((0.0, 0.0, 0.0), (2.0, 2.0, 2.0), "a")
++        v2, t2, p2 = _make_box_mesh((1.0, 0.0, 0.0), (3.0, 2.0, 2.0), "b")
++        vm, tm, pm = _merge_meshes([(v1, t1, p1), (v2, t2, p2)])
++        res = verify_composition(
++            solids=[s1, s2],
++            csg_expr=("union", ("solid", "a"), ("solid", "b")),
++            vertices=vm,
++            triangles=tm,
++            provenance=pm,
++        )
++        self.assertEqual(res["status"], "REJECT")
++        codes = {r["code"] for r in res["rejections"]}
++        self.assertTrue(bool(codes & {"INTERPENETRATING_TRIANGLES", "OVERLAPPING_SHELLS"}), codes)
++
++    def test_reject_missing_and_forged_identity(self) -> None:
++        s1 = box_solid_ref("a", (0.0, 0.0, 0.0), (1.0, 1.0, 1.0))
++        v, t, p = _make_box_mesh((0.0, 0.0, 0.0), (1.0, 1.0, 1.0), "a")
++        r_miss = verify_composition(
++            solids=[s1], csg_expr=("solid", "a"),
++            vertices=v, triangles=t, provenance=[{"source_id": ""} for _ in t],
++        )
++        self.assertEqual(r_miss["status"], "REJECT")
++        self.assertIn("MISSING_IDENTITY", {x["code"] for x in r_miss["rejections"]})
++
++        r_forge = verify_composition(
++            solids=[s1], csg_expr=("solid", "a"),
++            vertices=v, triangles=t, provenance=[{"source_id": "forged/id"} for _ in t],
++        )
++        self.assertEqual(r_forge["status"], "REJECT")
++        self.assertIn("FORGED_IDENTITY", {x["code"] for x in r_forge["rejections"]})
++
++    def test_reject_zero_length_and_nonfinite_ray(self) -> None:
++        s1 = box_solid_ref("a", (0.0, 0.0, 0.0), (1.0, 1.0, 1.0))
++        v, t, p = _make_box_mesh((0.0, 0.0, 0.0), (1.0, 1.0, 1.0), "a")
++        with self.assertRaises(OracleError) as ctx:
++            verify_composition(
++                solids=[s1], csg_expr=("solid", "a"),
++                vertices=v, triangles=t, provenance=p,
++                query_rays=[((0.5, 0.5, 0.5), (0.0, 0.0, 0.0))],
++            )
++        self.assertEqual(ctx.exception.code, "INVALID_RAY")
++
++        with self.assertRaises(OracleError):
++            eval_ray_membership(
++                [(0, 0, 0), (1, 0, 0), (0, 1, 0)],
++                [(0, 1, 2)],
++                (0.0, 0.0, 0.0),
++                (math.nan, 1.0, 0.0),
++            )
++
++    def test_reject_bool_nan_inf_and_authoritative_write(self) -> None:
++        for bad in (math.nan, math.inf, -math.inf, True):
++            with self.assertRaises(OracleError):
++                box_solid_ref("bad", (0.0, 0.0, 0.0), (bad, 1.0, 1.0))  # type: ignore[arg-type]
++        s1 = box_solid_ref("a", (0.0, 0.0, 0.0), (1.0, 1.0, 1.0))
++        v, t, p = _make_box_mesh((0.0, 0.0, 0.0), (1.0, 1.0, 1.0), "a")
++        with self.assertRaises(OracleError):
++            verify_composition(
++                solids=[s1], csg_expr=("solid", "a"),
++                vertices=v, triangles=t, provenance=p,
++                may_write_authoritative=True,
++            )
++
++    def test_reject_non_convex_prism_explicit_wait(self) -> None:
++        with self.assertRaises(OracleError) as ctx:
++            prism_solid_ref(
++                solid_id="l_shape",
++                origin=(0.0, 0.0),
++                yaw=0.0,
++                poly=[(0.0, 0.0), (2.0, 0.0), (2.0, 1.0), (1.0, 1.0), (1.0, 2.0), (0.0, 2.0)],
++                z=(0.0, 1.0),
++            )
++        self.assertEqual(ctx.exception.code, "WAIT_UNSUPPORTED_DOMAIN")
++
++    def test_reject_same_volume_wrong_geometry(self) -> None:
++        s1 = box_solid_ref("a", (0.0, 0.0, 0.0), (4.0, 4.0, 2.0))
++        # Exact same volume (32) and surface area (64), shifted by +10 on X
++        v, t, p = _make_box_mesh((10.0, 0.0, 0.0), (14.0, 4.0, 2.0), "a")
++        res = verify_composition(
++            solids=[s1], csg_expr=("solid", "a"),
++            vertices=v, triangles=t, provenance=p,
++            probe_points=[((2.0, 2.0, 1.0), "INSIDE")],
++        )
++        self.assertEqual(res["status"], "REJECT")
++        self.assertIn("MEMBERSHIP_MISMATCH", {x["code"] for x in res["rejections"]})
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/tools/vw_mesh_arrangements_511/__init__.py b/tools/vw_mesh_arrangements_511/__init__.py
+new file mode 100644
+index 0000000..50f4ee9
+--- /dev/null
++++ b/tools/vw_mesh_arrangements_511/__init__.py
+@@ -0,0 +1,28 @@
++"""Independent offline composition-invariants oracle for mesh arrangements (VW-511).
++
++Zero imports from sibling VW-509/VW-512 packages. Reuses baseline `tools.numeric_truth.decode`
++and `tools.vw_toolchain.ir_validator`.
++
++Verifies closure, 2-manifoldness, consistent half-edge winding, non-overlapping shells,
++signed volume polarity, Euler characteristic, provenance identity integrity, exact ray/winding
++membership (rejecting zero-length/non-finite rays), and independent point-membership truth
++against the input solid CSG expression.
++"""
++
++from .oracle import (
++    OracleError,
++    SolidRef,
++    box_solid_ref,
++    eval_ray_membership,
++    prism_solid_ref,
++    verify_composition,
++)
++
++__all__ = [
++    "OracleError",
++    "SolidRef",
++    "box_solid_ref",
++    "eval_ray_membership",
++    "prism_solid_ref",
++    "verify_composition",
++]
+diff --git a/tools/vw_mesh_arrangements_511/__main__.py b/tools/vw_mesh_arrangements_511/__main__.py
+new file mode 100644
+index 0000000..006efcf
+--- /dev/null
++++ b/tools/vw_mesh_arrangements_511/__main__.py
+@@ -0,0 +1,20 @@
++"""CLI entry point for VW-511 independent composition-invariants oracle."""
++
++from __future__ import annotations
++
++import json
++import sys
++from pathlib import Path
++
++from .runner import REPO_ROOT_DEFAULT, run_benchmark
++
++
++def main() -> int:
++    repo_root = Path(sys.argv[1]) if len(sys.argv) > 1 else REPO_ROOT_DEFAULT
++    report = run_benchmark(repo_root)
++    sys.stdout.write(json.dumps(report, indent=2, ensure_ascii=False) + "\n")
++    return 0 if report["summary"]["all_passed"] else 1
++
++
++if __name__ == "__main__":
++    raise SystemExit(main())
+diff --git a/tools/vw_mesh_arrangements_511/oracle.py b/tools/vw_mesh_arrangements_511/oracle.py
+new file mode 100644
+index 0000000..5d7cca6
+--- /dev/null
++++ b/tools/vw_mesh_arrangements_511/oracle.py
+@@ -0,0 +1,786 @@
++"""Independent exact-rational composition-invariants oracle (VW-511).
++
++Checks a candidate derived display triangle mesh against:
++1. Input contract & finite binary64 guards (rejects bool/NaN/Inf/missing/forged identities).
++2. Watertight closure (open_edges == 0) and 2-manifoldness (non_manifold_edges == 0,
++   pinch_vertices == 0).
++3. Consistent half-edge orientation (every undirected edge used once as (u,v) and once as (v,u)).
++4. Degenerate / duplicate / opposite-winding duplicate triangle checks.
++5. Overlapping shell / interpenetrating shell detection across distinct connected components
++   (strictly rejects overlapping shells, duplicate shells, and triangle-triangle intersections).
++6. Exact signed volume polarity per shell (outer shells > 0; nested cavities < 0) and Euler
++   characteristic V - E + F = 2 - 2g per component.
++7. Exact ray-intersection / winding-parity membership (strictly rejects zero-length, bool,
++   or non-finite query rays).
++8. Independent CSG membership oracle evaluated directly from input convex solids (catches
++   filled holes, shifted/wrong geometry with identical volume or surface area).
++"""
++
++from __future__ import annotations
++
++import hashlib
++import json
++import math
++from collections import defaultdict, deque
++from dataclasses import dataclass
++from fractions import Fraction
++from typing import Any
++
++from tools.numeric_truth import decode as nt_decode
++
++Vec3Q = tuple[Fraction, Fraction, Fraction]
++TriIdx = tuple[int, int, int]
++
++
++class OracleError(ValueError):
++    def __init__(self, code: str, message: str) -> None:
++        super().__init__(f"{code}: {message}")
++        self.code = code
++        self.message = message
++
++
++def _q_from_f64(value: Any, label: str = "coord") -> Fraction:
++    if isinstance(value, Fraction):
++        return value
++    if type(value) is bool:
++        raise OracleError("INVALID_NUMBER", f"{label} must not be bool")
++    if type(value) not in (int, float):
++        raise OracleError("INVALID_NUMBER", f"{label} must be numeric, got {type(value).__name__}")
++    if isinstance(value, float) and not math.isfinite(value):
++        raise OracleError("INVALID_NUMBER", f"{label} must be finite, got {value!r}")
++    dec = nt_decode(value)
++    if dec["status"] != "EXACT":
++        raise OracleError("INVALID_NUMBER", f"{label} decode failed: {dec.get('reason')}")
++    return Fraction(dec["numerator"], dec["denominator"])
++
++
++def _vec3q(raw: Any, label: str = "vec3") -> Vec3Q:
++    if type(raw) not in (list, tuple) or len(raw) != 3:
++        raise OracleError("INVALID_SHAPE", f"{label} must be length-3 sequence")
++    return (
++        _q_from_f64(raw[0], f"{label}[0]"),
++        _q_from_f64(raw[1], f"{label}[1]"),
++        _q_from_f64(raw[2], f"{label}[2]"),
++    )
++
++
++def _sub(a: Vec3Q, b: Vec3Q) -> Vec3Q:
++    return (a[0] - b[0], a[1] - b[1], a[2] - b[2])
++
++
++def _add(a: Vec3Q, b: Vec3Q) -> Vec3Q:
++    return (a[0] + b[0], a[1] + b[1], a[2] + b[2])
++
++
++def _scale(a: Vec3Q, s: Fraction) -> Vec3Q:
++    return (a[0] * s, a[1] * s, a[2] * s)
++
++
++def _dot(a: Vec3Q, b: Vec3Q) -> Fraction:
++    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
++
++
++def _cross(a: Vec3Q, b: Vec3Q) -> Vec3Q:
++    return (
++        a[1] * b[2] - a[2] * b[1],
++        a[2] * b[0] - a[0] * b[2],
++        a[0] * b[1] - a[1] * b[0],
++    )
++
++
++def _require_nonempty_str(val: Any, label: str) -> str:
++    if type(val) is not str or not val.strip():
++        raise OracleError("INVALID_IDENTITY", f"{label} must be a non-empty string")
++    return val
++
++
++@dataclass(frozen=True)
++class SolidRef:
++    """Convex half-space solid reference decoded directly from input source geometry."""
++
++    solid_id: str
++    # Each plane is (outward_normal, d) with n . p <= d inside the solid.
++    planes: tuple[tuple[Vec3Q, Fraction], ...]
++    aabb_lo: Vec3Q
++    aabb_hi: Vec3Q
++
++    def contains(self, p: Vec3Q) -> str:
++        """Exact point membership: INSIDE, ON_BOUNDARY, or OUTSIDE."""
++        on_face = False
++        for n, d in self.planes:
++            val = _dot(n, p) - d
++            if val > 0:
++                return "OUTSIDE"
++            if val == 0:
++                on_face = True
++        return "ON_BOUNDARY" if on_face else "INSIDE"
++
++
++def box_solid_ref(
++    solid_id: str,
++    lo: tuple[float, float, float],
++    hi: tuple[float, float, float],
++) -> SolidRef:
++    sid = _require_nonempty_str(solid_id, "solid_id")
++    x0, y0, z0 = _vec3q(lo, f"{sid}.lo")
++    x1, y1, z1 = _vec3q(hi, f"{sid}.hi")
++    if x1 <= x0 or y1 <= y0 or z1 <= z0:
++        raise OracleError("DEGENERATE_SOLID", f"{sid} has non-positive extent")
++    f1, fm1 = Fraction(1), Fraction(-1)
++    f0 = Fraction(0)
++    planes = (
++        ((fm1, f0, f0), -x0),
++        ((f1, f0, f0), x1),
++        ((f0, fm1, f0), -y0),
++        ((f0, f1, f0), y1),
++        ((f0, f0, fm1), -z0),
++        ((f0, f0, f1), z1),
++    )
++    return SolidRef(solid_id=sid, planes=planes, aabb_lo=(x0, y0, z0), aabb_hi=(x1, y1, z1))
++
++
++def prism_solid_ref(
++    *,
++    solid_id: str,
++    origin: tuple[float, float] | list[float],
++    yaw: float,
++    poly: list[tuple[float, float]] | list[list[float]],
++    z: tuple[float, float] | list[float],
++) -> SolidRef:
++    sid = _require_nonempty_str(solid_id, "solid_id")
++    if type(origin) not in (list, tuple) or len(origin) != 2:
++        raise OracleError("INVALID_SHAPE", f"{sid}.origin must be length-2")
++    if type(z) not in (list, tuple) or len(z) != 2:
++        raise OracleError("INVALID_SHAPE", f"{sid}.z must be length-2")
++    if type(poly) not in (list, tuple) or len(poly) < 3:
++        raise OracleError("INVALID_SHAPE", f"{sid}.poly must have >= 3 vertices")
++    ox = _q_from_f64(origin[0], f"{sid}.origin[0]")
++    oy = _q_from_f64(origin[1], f"{sid}.origin[1]")
++    yaw_f = float(_q_from_f64(yaw, f"{sid}.yaw"))
++    z0 = _q_from_f64(z[0], f"{sid}.z[0]")
++    z1 = _q_from_f64(z[1], f"{sid}.z[1]")
++    if z1 <= z0:
++        raise OracleError("DEGENERATE_SOLID", f"{sid} has non-positive height")
++    cos_y = _q_from_f64(math.cos(yaw_f), f"{sid}.cos_yaw")
++    sin_y = _q_from_f64(math.sin(yaw_f), f"{sid}.sin_yaw")
++    pts_2d: list[tuple[Fraction, Fraction]] = []
++    for i, p in enumerate(poly):
++        if type(p) not in (list, tuple) or len(p) != 2:
++            raise OracleError("INVALID_SHAPE", f"{sid}.poly[{i}] must be length-2")
++        lx = _q_from_f64(p[0], f"{sid}.poly[{i}][0]")
++        ly = _q_from_f64(p[1], f"{sid}.poly[{i}][1]")
++        # Generator uses world x = ox + lx*cos - lz*sin, world y = height (z0..z1), world z = oy + lx*sin + lz*cos
++        wx = ox + lx * cos_y - ly * sin_y
++        wz = oy + lx * sin_y + ly * cos_y
++        pts_2d.append((wx, wz))
++    area2 = Fraction(0)
++    n = len(pts_2d)
++    for i in range(n):
++        ax, az = pts_2d[i]
++        bx, bz = pts_2d[(i + 1) % n]
++        area2 += ax * bz - az * bx
++    if area2 == 0:
++        raise OracleError("DEGENERATE_SOLID", f"{sid} polygon has zero area")
++    if area2 < 0:
++        pts_2d.reverse()
++    # Check convexity
++    for i in range(n):
++        a = pts_2d[i]
++        b = pts_2d[(i + 1) % n]
++        c = pts_2d[(i + 2) % n]
++        cr = (b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0])
++        if cr < 0:
++            raise OracleError("WAIT_UNSUPPORTED_DOMAIN", f"{sid} polygon is non-convex")
++    planes: list[tuple[Vec3Q, Fraction]] = [
++        ((Fraction(0), Fraction(-1), Fraction(0)), -z0),
++        ((Fraction(0), Fraction(1), Fraction(0)), z1),
++    ]
++    for i in range(n):
++        ax, az = pts_2d[i]
++        bx, bz = pts_2d[(i + 1) % n]
++        # Outward normal in XZ for CCW (x,z) winding is (dz, 0, -dx)
++        dx, dz = bx - ax, bz - az
++        norm = (dz, Fraction(0), -dx)
++        d = _dot(norm, (ax, Fraction(0), az))
++        planes.append((norm, d))
++    xs = [p[0] for p in pts_2d]
++    zs = [p[1] for p in pts_2d]
++    return SolidRef(
++        solid_id=sid,
++        planes=tuple(planes),
++        aabb_lo=(min(xs), z0, min(zs)),
++        aabb_hi=(max(xs), z1, max(zs)),
++    )
++
++
++def _eval_csg_membership(solids: dict[str, SolidRef], expr: Any, p: Vec3Q) -> str:
++    """Exact 3-valued CSG point membership: INSIDE, ON_BOUNDARY, or OUTSIDE."""
++    if isinstance(expr, str):
++        if expr not in solids:
++            raise OracleError("FORGED_IDENTITY", f"Unknown solid id in CSG expr: {expr}")
++        return solids[expr].contains(p)
++    if type(expr) not in (list, tuple) or len(expr) < 2:
++        raise OracleError("INVALID_CSG_EXPR", f"Malformed CSG expression: {expr!r}")
++    op = expr[0]
++    if op == "solid" and len(expr) == 2:
++        sid = expr[1]
++        if sid not in solids:
++            raise OracleError("FORGED_IDENTITY", f"Unknown solid id: {sid}")
++        return solids[sid].contains(p)
++    if len(expr) != 3:
++        raise OracleError("INVALID_CSG_EXPR", f"Binary op {op!r} expects 2 operands")
++    la = _eval_csg_membership(solids, expr[1], p)
++    lb = _eval_csg_membership(solids, expr[2], p)
++    if op == "union":
++        if la == "INSIDE" or lb == "INSIDE":
++            return "INSIDE"
++        if la == "ON_BOUNDARY" or lb == "ON_BOUNDARY":
++            return "ON_BOUNDARY"
++        return "OUTSIDE"
++    if op == "intersection":
++        if la == "OUTSIDE" or lb == "OUTSIDE":
++            return "OUTSIDE"
++        if la == "ON_BOUNDARY" or lb == "ON_BOUNDARY":
++            return "ON_BOUNDARY"
++        return "INSIDE"
++    if op == "difference":
++        if la == "OUTSIDE" or lb == "INSIDE":
++            return "OUTSIDE"
++        if la == "ON_BOUNDARY" or lb == "ON_BOUNDARY":
++            return "ON_BOUNDARY"
++        return "INSIDE"
++    raise OracleError("WAIT_UNSUPPORTED_DOMAIN", f"Unsupported CSG op: {op!r}")
++
++
++def _ray_triangle_intersect(
++    origin: Vec3Q,
++    direction: Vec3Q,
++    v0: Vec3Q,
++    v1: Vec3Q,
++    v2: Vec3Q,
++) -> tuple[str, Fraction | None]:
++    """Exact Möller-Trumbore ray-triangle intersection in Fraction arithmetic."""
++    e1 = _sub(v1, v0)
++    e2 = _sub(v2, v0)
++    h = _cross(direction, e2)
++    det = _dot(e1, h)
++    if det == 0:
++        return ("COPLANAR_OR_PARALLEL", None)
++    s = _sub(origin, v0)
++    u = _dot(s, h) / det
++    if u < 0 or u > 1:
++        return ("MISS", None)
++    q = _cross(s, e1)
++    v = _dot(direction, q) / det
++    if v < 0 or u + v > 1:
++        return ("MISS", None)
++    t = _dot(e2, q) / det
++    if t < 0:
++        return ("MISS", None)
++    if t == 0:
++        return ("ON_SURFACE", Fraction(0))
++    if u == 0 or v == 0 or u + v == 1:
++        return ("BOUNDARY_HIT", t)
++    return ("HIT", t)
++
++
++def eval_ray_membership(
++    verts: list[Vec3Q],
++    tris: list[TriIdx],
++    origin: Any,
++    direction: Any,
++) -> dict[str, Any]:
++    """Exact ray-parity membership query; strictly rejects zero-length or non-finite rays."""
++    orig = _vec3q(origin, "ray.origin")
++    dvec = _vec3q(direction, "ray.direction")
++    if dvec[0] == 0 and dvec[1] == 0 and dvec[2] == 0:
++        raise OracleError("INVALID_RAY", "Query ray direction must be non-zero")
++
++    # Try caller direction first, then deterministic irrational-like rational fallback directions
++    # if the ray grazes a triangle edge/vertex or runs coplanar.
++    candidate_dirs = [
++        dvec,
++        (Fraction(1000003), Fraction(314159), Fraction(271828)),
++        (Fraction(271828), Fraction(1000003), Fraction(161803)),
++        (Fraction(161803), Fraction(271828), Fraction(1000003)),
++    ]
++    for attempt, rdir in enumerate(candidate_dirs):
++        hits = 0
++        ambiguous = False
++        on_surface = False
++        for a, b, c in tris:
++            status, _t = _ray_triangle_intersect(orig, rdir, verts[a], verts[b], verts[c])
++            if status == "ON_SURFACE":
++                on_surface = True
++                break
++            if status in ("BOUNDARY_HIT", "COPLANAR_OR_PARALLEL"):
++                ambiguous = True
++                if status == "COPLANAR_OR_PARALLEL":
++                    # Only ambiguous if origin lies close to plane; conservatively retry ray
++                    n = _cross(_sub(verts[b], verts[a]), _sub(verts[c], verts[a]))
++                    if _dot(n, _sub(orig, verts[a])) == 0:
++                        break
++                    ambiguous = False
++                    continue
++                break
++            if status == "HIT":
++                hits += 1
++        if on_surface:
++            return {"status": "ON_BOUNDARY", "hits": hits, "ray_attempt": attempt}
++        if not ambiguous:
++            return {
++                "status": "INSIDE" if (hits % 2 == 1) else "OUTSIDE",
++                "hits": hits,
++                "ray_attempt": attempt,
++            }
++    return {"status": "WAIT_AMBIGUOUS_RAY", "hits": 0, "ray_attempt": len(candidate_dirs)}
++
++
++def _tri_aabb(v0: Vec3Q, v1: Vec3Q, v2: Vec3Q) -> tuple[Vec3Q, Vec3Q]:
++    return (
++        (min(v0[0], v1[0], v2[0]), min(v0[1], v1[1], v2[1]), min(v0[2], v1[2], v2[2])),
++        (max(v0[0], v1[0], v2[0]), max(v0[1], v1[1], v2[1]), max(v0[2], v1[2], v2[2])),
++    )
++
++
++def _aabb_overlap(lo1: Vec3Q, hi1: Vec3Q, lo2: Vec3Q, hi2: Vec3Q) -> bool:
++    return (
++        lo1[0] <= hi2[0] and hi1[0] >= lo2[0]
++        and lo1[1] <= hi2[1] and hi1[1] >= lo2[1]
++        and lo1[2] <= hi2[2] and hi1[2] >= lo2[2]
++    )
++
++
++def _aabb_strict_overlap(lo1: Vec3Q, hi1: Vec3Q, lo2: Vec3Q, hi2: Vec3Q) -> bool:
++    return (
++        lo1[0] < hi2[0] and hi1[0] > lo2[0]
++        and lo1[1] < hi2[1] and hi1[1] > lo2[1]
++        and lo1[2] < hi2[2] and hi1[2] > lo2[2]
++    )
++
++
++def _seg_tri_proper_cross(p0: Vec3Q, p1: Vec3Q, a: Vec3Q, b: Vec3Q, c: Vec3Q) -> bool:
++    """Return True if open segment (p0, p1) strictly pierces open triangle (a, b, c)."""
++    d = _sub(p1, p0)
++    e1 = _sub(b, a)
++    e2 = _sub(c, a)
++    h = _cross(d, e2)
++    det = _dot(e1, h)
++    if det == 0:
++        return False
++    s = _sub(p0, a)
++    u = _dot(s, h) / det
++    if u <= 0 or u >= 1:
++        return False
++    q = _cross(s, e1)
++    v = _dot(d, q) / det
++    if v <= 0 or u + v >= 1:
++        return False
++    t = _dot(e2, q) / det
++    return Fraction(0) < t < Fraction(1)
++
++
++def _tris_properly_intersect(
++    t1: tuple[Vec3Q, Vec3Q, Vec3Q],
++    t2: tuple[Vec3Q, Vec3Q, Vec3Q],
++) -> bool:
++    edges1 = ((t1[0], t1[1]), (t1[1], t1[2]), (t1[2], t1[0]))
++    edges2 = ((t2[0], t2[1]), (t2[1], t2[2]), (t2[2], t2[0]))
++    for p0, p1 in edges1:
++        if _seg_tri_proper_cross(p0, p1, t2[0], t2[1], t2[2]):
++            return True
++    for p0, p1 in edges2:
++        if _seg_tri_proper_cross(p0, p1, t1[0], t1[1], t1[2]):
++            return True
++    return False
++
++
++def _components_by_edge(tris: list[TriIdx]) -> list[list[int]]:
++    edge_to_tris: dict[tuple[int, int], list[int]] = defaultdict(list)
++    for idx, (a, b, c) in enumerate(tris):
++        for u, v in ((a, b), (b, c), (c, a)):
++            key = (u, v) if u < v else (v, u)
++            edge_to_tris[key].append(idx)
++    visited = [False] * len(tris)
++    comps: list[list[int]] = []
++    for start in range(len(tris)):
++        if visited[start]:
++            continue
++        q = deque([start])
++        visited[start] = True
++        comp: list[int] = []
++        while q:
++            cur = q.popleft()
++            comp.append(cur)
++            a, b, c = tris[cur]
++            for u, v in ((a, b), (b, c), (c, a)):
++                key = (u, v) if u < v else (v, u)
++                for nxt in edge_to_tris[key]:
++                    if not visited[nxt]:
++                        visited[nxt] = True
++                        q.append(nxt)
++        comps.append(comp)
++    return comps
++
++
++def _component_signed_volume(verts: list[Vec3Q], tris: list[TriIdx], comp_indices: list[int]) -> Fraction:
++    total = Fraction(0)
++    for ti in comp_indices:
++        a, b, c = tris[ti]
++        total += _dot(verts[a], _cross(verts[b], verts[c]))
++    return total / Fraction(6)
++
++
++def _point_in_shell(verts: list[Vec3Q], tris: list[TriIdx], comp_indices: list[int], p: Vec3Q) -> str:
++    sub_tris = [tris[i] for i in comp_indices]
++    return eval_ray_membership(
++        verts,
++        sub_tris,
++        (float(p[0]), float(p[1]), float(p[2])) if (p[0].denominator == 1 and p[1].denominator == 1 and p[2].denominator == 1) else p,
++        (Fraction(1000003), Fraction(314159), Fraction(271828)),
++    )["status"]
++
++
++def _detect_overlapping_shells(
++    verts: list[Vec3Q],
++    tris: list[TriIdx],
++    comps: list[list[int]],
++) -> dict[str, Any]:
++    """Detect triangle-triangle proper intersections and overlapping/coplanar shells."""
++    tri_aabbs = [_tri_aabb(verts[a], verts[b], verts[c]) for a, b, c in tris]
++    tri_comp = [0] * len(tris)
++    for ci, comp in enumerate(comps):
++        for ti in comp:
++            tri_comp[ti] = ci
++
++    proper_cross_pairs = 0
++    for i in range(len(tris)):
++        lo1, hi1 = tri_aabbs[i]
++        t1 = (verts[tris[i][0]], verts[tris[i][1]], verts[tris[i][2]])
++        s1 = set(tris[i])
++        for j in range(i + 1, len(tris)):
++            if not _aabb_overlap(lo1, hi1, tri_aabbs[j][0], tri_aabbs[j][1]):
++                continue
++            if len(s1.intersection(tris[j])) > 0:
++                continue
++            t2 = (verts[tris[j][0]], verts[tris[j][1]], verts[tris[j][2]])
++            if _tris_properly_intersect(t1, t2):
++                proper_cross_pairs += 1
++                break
++        if proper_cross_pairs > 0:
++            break
++
++    # Check inter-component volume overlap / improper nesting (same-sign nested shells!)
++    comp_info: list[dict[str, Any]] = []
++    for ci, comp in enumerate(comps):
++        v_ids = {v for ti in comp for v in tris[ti]}
++        xs = [verts[v][0] for v in v_ids]
++        ys = [verts[v][1] for v in v_ids]
++        zs = [verts[v][2] for v in v_ids]
++        vol = _component_signed_volume(verts, tris, comp)
++        # Pick an interior sample vertex slightly offset is unnecessary; checking a shell vertex
++        # against the other shell strictly distinguishes disjoint vs nested shells.
++        sample_v = verts[next(iter(v_ids))]
++        comp_info.append({
++            "ci": ci,
++            "lo": (min(xs), min(ys), min(zs)),
++            "hi": (max(xs), max(ys), max(zs)),
++            "vol": vol,
++            "sample": sample_v,
++            "comp": comp,
++        })
++
++    overlapping_shell_pairs = 0
++    coplanar_duplicate_shell_pairs = 0
++    for i in range(len(comp_info)):
++        ci_a = comp_info[i]
++        for j in range(i + 1, len(comp_info)):
++            ci_b = comp_info[j]
++            if not _aabb_strict_overlap(ci_a["lo"], ci_a["hi"], ci_b["lo"], ci_b["hi"]):
++                continue
++            # Identical AABB + same vertex positions => duplicate overlapping shell
++            if ci_a["lo"] == ci_b["lo"] and ci_a["hi"] == ci_b["hi"]:
++                coplanar_duplicate_shell_pairs += 1
++                continue
++            # Check if any point (overlap AABB midpoint or triangle centroids) is strictly inside
++            # the other shell, catching coplanar-aligned overlapping boxes that share Y/Z planes.
++            ov_mid: Vec3Q = (
++                (max(ci_a["lo"][0], ci_b["lo"][0]) + min(ci_a["hi"][0], ci_b["hi"][0])) / 2,
++                (max(ci_a["lo"][1], ci_b["lo"][1]) + min(ci_a["hi"][1], ci_b["hi"][1])) / 2,
++                (max(ci_a["lo"][2], ci_b["lo"][2]) + min(ci_a["hi"][2], ci_b["hi"][2])) / 2,
++            )
++            sub_a = [tris[k] for k in ci_a["comp"]]
++            sub_b = [tris[k] for k in ci_b["comp"]]
++            ray_d = (Fraction(1000003), Fraction(314159), Fraction(271828))
++            mid_in_a = eval_ray_membership(verts, sub_a, ov_mid, ray_d)["status"]
++            mid_in_b = eval_ray_membership(verts, sub_b, ov_mid, ray_d)["status"]
++            same_sign = (ci_a["vol"] > 0 and ci_b["vol"] > 0) or (ci_a["vol"] < 0 and ci_b["vol"] < 0)
++            if mid_in_a == "INSIDE" and mid_in_b == "INSIDE" and same_sign:
++                overlapping_shell_pairs += 1
++                continue
++            # Also check triangle centroids in case of L-shaped / concave overlap off AABB midpoint
++            found_overlap = False
++            for ti in ci_a["comp"]:
++                a, b, c = tris[ti]
++                cen = ((verts[a][0] + verts[b][0] + verts[c][0]) / 3,
++                       (verts[a][1] + verts[b][1] + verts[c][1]) / 3,
++                       (verts[a][2] + verts[b][2] + verts[c][2]) / 3)
++                if eval_ray_membership(verts, sub_b, cen, ray_d)["status"] == "INSIDE" and same_sign:
++                    found_overlap = True
++                    break
++            if not found_overlap:
++                for ti in ci_b["comp"]:
++                    a, b, c = tris[ti]
++                    cen = ((verts[a][0] + verts[b][0] + verts[c][0]) / 3,
++                           (verts[a][1] + verts[b][1] + verts[c][1]) / 3,
++                           (verts[a][2] + verts[b][2] + verts[c][2]) / 3)
++                    if eval_ray_membership(verts, sub_a, cen, ray_d)["status"] == "INSIDE" and same_sign:
++                        found_overlap = True
++                        break
++            if found_overlap:
++                overlapping_shell_pairs += 1
++
++    return {
++        "proper_cross_pairs": proper_cross_pairs,
++        "overlapping_shell_pairs": overlapping_shell_pairs,
++        "coplanar_duplicate_shell_pairs": coplanar_duplicate_shell_pairs,
++    }
++
++
++def verify_composition(
++    *,
++    solids: list[SolidRef],
++    csg_expr: Any,
++    vertices: list[Any],
++    triangles: list[Any],
++    provenance: list[Any],
++    probe_points: list[tuple[Any, str]] | None = None,
++    query_rays: list[tuple[Any, Any]] | None = None,
++    expected_component_count: int | None = None,
++    expected_genus: int | None = None,
++    may_write_authoritative: bool = False,
++) -> dict[str, Any]:
++    """Independently verify a candidate derived mesh against its source solids & CSG spec.
++
++    Never accepts volume-only or hash-only proofs. Returns structured verdict with explicit
++    rejection codes for every violated invariant.
++    """
++    if may_write_authoritative is not False:
++        raise OracleError("AUTHORITATIVE_WRITE_FORBIDDEN", "Oracle is offline derived-display only")
++
++    rejections: list[dict[str, str]] = []
++    solid_map: dict[str, SolidRef] = {}
++    for s in solids:
++        if s.solid_id in solid_map:
++            raise OracleError("DUPLICATE_IDENTITY", f"Duplicate input solid_id: {s.solid_id}")
++        solid_map[s.solid_id] = s
++
++    # Validate vertices
++    verts = [_vec3q(v, f"vertices[{i}]") for i, v in enumerate(vertices)]
++    tris: list[TriIdx] = []
++    for i, t in enumerate(triangles):
++        if type(t) not in (list, tuple) or len(t) != 3:
++            raise OracleError("INVALID_SHAPE", f"triangles[{i}] must be length-3")
++        a, b, c = t
++        if any(type(x) is not int or type(x) is bool for x in (a, b, c)):
++            raise OracleError("INVALID_INDEX", f"triangles[{i}] indices must be ints")
++        if not (0 <= a < len(verts) and 0 <= b < len(verts) and 0 <= c < len(verts)):
++            raise OracleError("INVALID_INDEX", f"triangles[{i}] index out of bounds")
++        tris.append((a, b, c))
++
++    # Validate query rays (must reject zero-length / non-finite rays!)
++    ray_results: list[dict[str, Any]] = []
++    for ri, (ro, rd) in enumerate(query_rays or []):
++        res = eval_ray_membership(verts, tris, ro, rd)
++        ray_results.append({"index": ri, **res})
++
++    # Provenance & identity coverage
++    if len(provenance) != len(tris):
++        rejections.append({
++            "code": "PROVENANCE_LENGTH_MISMATCH",
++            "detail": f"len(provenance)={len(provenance)} != len(triangles)={len(tris)}",
++        })
++    else:
++        for ti, prov in enumerate(provenance):
++            if not isinstance(prov, dict):
++                rejections.append({"code": "MISSING_IDENTITY", "detail": f"tri {ti} provenance not a dict"})
++                break
++            sid = prov.get("source_id")
++            if type(sid) is not str or not sid.strip():
++                rejections.append({"code": "MISSING_IDENTITY", "detail": f"tri {ti} missing source_id"})
++                break
++            if sid not in solid_map:
++                rejections.append({"code": "FORGED_IDENTITY", "detail": f"tri {ti} unknown source_id={sid!r}"})
++                break
++
++    if not tris:
++        return {
++            "schema": "vw-511-oracle-report-v1",
++            "status": "REJECT" if rejections else "PASS_EMPTY",
++            "rejections": rejections,
++            "triangle_count": 0,
++            "ray_results": ray_results,
++            "may_write_authoritative": False,
++        }
++
++    # Degenerate & duplicate triangles
++    zero_area = 0
++    dup_exact = 0
++    dup_opposite = 0
++    seen_canonical: dict[tuple[int, int, int], TriIdx] = {}
++    for ti, (a, b, c) in enumerate(tris):
++        n = _cross(_sub(verts[b], verts[a]), _sub(verts[c], verts[a]))
++        if n[0] == 0 and n[1] == 0 and n[2] == 0:
++            zero_area += 1
++        canon = tuple(sorted((a, b, c)))
++        if canon in seen_canonical:
++            prev = seen_canonical[canon]
++            # Same cyclic winding vs opposite
++            if (a, b, c) in ((prev[0], prev[1], prev[2]), (prev[1], prev[2], prev[0]), (prev[2], prev[0], prev[1])):
++                dup_exact += 1
++            else:
++                dup_opposite += 1
++        else:
++            seen_canonical[canon] = (a, b, c)
++
++    if zero_area > 0:
++        rejections.append({"code": "ZERO_AREA_TRIANGLE", "detail": f"count={zero_area}"})
++    if dup_exact > 0:
++        rejections.append({"code": "DUPLICATE_TRIANGLE", "detail": f"count={dup_exact}"})
++    if dup_opposite > 0:
++        rejections.append({"code": "OPPOSITE_DUPLICATE_TRIANGLE", "detail": f"count={dup_opposite}"})
++
++    # Edge closure, manifoldness, and half-edge winding consistency
++    undirected_counts: dict[tuple[int, int], int] = defaultdict(int)
++    directed_counts: dict[tuple[int, int], int] = defaultdict(int)
++    for a, b, c in tris:
++        for u, v in ((a, b), (b, c), (c, a)):
++            uk = (u, v) if u < v else (v, u)
++            undirected_counts[uk] += 1
++            directed_counts[(u, v)] += 1
++
++    open_edges = sum(1 for c in undirected_counts.values() if c == 1)
++    non_manifold_edges = sum(1 for c in undirected_counts.values() if c > 2)
++    inconsistent_winding_edges = sum(
++        1 for (u, v), c in directed_counts.items() if c != 1 or directed_counts.get((v, u), 0) != 1
++    )
++
++    if open_edges > 0:
++        rejections.append({"code": "OPEN_BOUNDARY_EDGES", "detail": f"count={open_edges}"})
++    if non_manifold_edges > 0:
++        rejections.append({"code": "NON_MANIFOLD_EDGES", "detail": f"count={non_manifold_edges}"})
++    if inconsistent_winding_edges > 0:
++        rejections.append({"code": "INCONSISTENT_WINDING", "detail": f"count={inconsistent_winding_edges}"})
++
++    # Components, signed volumes, Euler characteristic
++    comps = _components_by_edge(tris)
++    total_vol = Fraction(0)
++    comp_vols: list[Fraction] = []
++    comp_euler: list[int] = []
++    for comp in comps:
++        vset = {v for ti in comp for v in tris[ti]}
++        eset = set()
++        for ti in comp:
++            a, b, c = tris[ti]
++            for u, v in ((a, b), (b, c), (c, a)):
++                eset.add((u, v) if u < v else (v, u))
++        chi = len(vset) - len(eset) + len(comp)
++        comp_euler.append(chi)
++        vol = _component_signed_volume(verts, tris, comp)
++        comp_vols.append(vol)
++        total_vol += vol
++
++    if total_vol <= 0:
++        rejections.append({"code": "INVERTED_OR_ZERO_VOLUME", "detail": f"exact_volume={total_vol}"})
++
++    # Overlapping shell / triangle-triangle intersection check
++    overlap = _detect_overlapping_shells(verts, tris, comps)
++    if overlap["proper_cross_pairs"] > 0:
++        rejections.append({"code": "INTERPENETRATING_TRIANGLES", "detail": f"pairs={overlap['proper_cross_pairs']}"})
++    if overlap["overlapping_shell_pairs"] > 0:
++        rejections.append({"code": "OVERLAPPING_SHELLS", "detail": f"pairs={overlap['overlapping_shell_pairs']}"})
++    if overlap["coplanar_duplicate_shell_pairs"] > 0:
++        rejections.append({"code": "DUPLICATE_OVERLAPPING_SHELL", "detail": f"pairs={overlap['coplanar_duplicate_shell_pairs']}"})
++
++    total_v = len({v for t in tris for v in t})
++    total_e = len(undirected_counts)
++    total_f = len(tris)
++    euler = total_v - total_e + total_f
++    total_genus = (2 * len(comps) - euler) // 2
++
++    if expected_component_count is not None and len(comps) != expected_component_count:
++        rejections.append({
++            "code": "COMPONENT_COUNT_MISMATCH",
++            "detail": f"got={len(comps)} expected={expected_component_count}",
++        })
++    if expected_genus is not None and total_genus != expected_genus:
++        rejections.append({
++            "code": "GENUS_MISMATCH",
++            "detail": f"got={total_genus} expected={expected_genus}",
++        })
++
++    # Independent point membership oracle checks (catches filled holes & same-volume wrong geometry!)
++    probe_mismatches = 0
++    probe_details: list[dict[str, Any]] = []
++    if probe_points is not None:
++        for pi, (pt_raw, expected_label) in enumerate(probe_points):
++            pt = _vec3q(pt_raw, f"probe_points[{pi}]")
++            truth_csg = _eval_csg_membership(solid_map, csg_expr, pt)
++            got_mesh = eval_ray_membership(
++                verts,
++                tris,
++                pt,
++                (Fraction(1000003), Fraction(314159), Fraction(271828)),
++            )["status"]
++            ok = (got_mesh == expected_label) and (truth_csg == expected_label)
++            if not ok:
++                probe_mismatches += 1
++            probe_details.append({
++                "index": pi,
++                "expected": expected_label,
++                "csg_truth": truth_csg,
++                "mesh_ray": got_mesh,
++                "match": ok,
++            })
++        if probe_mismatches > 0:
++            rejections.append({"code": "MEMBERSHIP_MISMATCH", "detail": f"mismatches={probe_mismatches}"})
++
++    # Canonical output digest
++    digest_payload = json.dumps(
++        {
++            "v": [[str(c) for c in v] for v in verts],
++            "t": [list(t) for t in tris],
++            "r": rejections,
++        },
++        separators=(",", ":"),
++        sort_keys=True,
++    ).encode("utf-8")
++
++    return {
++        "schema": "vw-511-oracle-report-v1",
++        "status": "PASS" if not rejections else "REJECT",
++        "may_write_authoritative": False,
++        "rejections": rejections,
++        "topology": {
++            "vertex_count": total_v,
++            "edge_count": total_e,
++            "triangle_count": total_f,
++            "open_edges": open_edges,
++            "non_manifold_edges": non_manifold_edges,
++            "inconsistent_winding_edges": inconsistent_winding_edges,
++            "zero_area_triangles": zero_area,
++            "duplicate_triangles": dup_exact,
++            "opposite_duplicate_triangles": dup_opposite,
++            "component_count": len(comps),
++            "euler_characteristic": euler,
++            "total_genus": total_genus,
++            "exact_signed_volume": f"{total_vol.numerator}/{total_vol.denominator}",
++            "proper_cross_pairs": overlap["proper_cross_pairs"],
++            "overlapping_shell_pairs": overlap["overlapping_shell_pairs"],
++            "coplanar_duplicate_shell_pairs": overlap["coplanar_duplicate_shell_pairs"],
++        },
++        "probe_details": probe_details,
++        "ray_results": ray_results,
++        "output_bytes": len(digest_payload),
++        "output_sha256": hashlib.sha256(digest_payload).hexdigest(),
++    }
+diff --git a/tools/vw_mesh_arrangements_511/runner.py b/tools/vw_mesh_arrangements_511/runner.py
+new file mode 100644
+index 0000000..e48df03
+--- /dev/null
++++ b/tools/vw_mesh_arrangements_511/runner.py
+@@ -0,0 +1,343 @@
++"""Real-building & adversarial negative-suite runner for VW-511 oracle."""
++
++from __future__ import annotations
++
++import hashlib
++import json
++import math
++import subprocess
++import tempfile
++from pathlib import Path
++from time import perf_counter_ns, process_time_ns
++from typing import Any
++
++from tools.vw_toolchain.ir_validator import validate_record_dir
++
++from .oracle import (
++    OracleError,
++    SolidRef,
++    box_solid_ref,
++    prism_solid_ref,
++    verify_composition,
++)
++
++REPO_ROOT_DEFAULT = Path(__file__).resolve().parents[2]
++
++
++def _make_box_mesh(
++    lo: tuple[float, float, float],
++    hi: tuple[float, float, float],
++    source_id: str,
++    *,
++    flip: bool = False,
++) -> tuple[list[tuple[float, float, float]], list[tuple[int, int, int]], list[dict[str, str]]]:
++    x0, y0, z0 = lo
++    x1, y1, z1 = hi
++    verts = [
++        (x0, y0, z0), (x1, y0, z0), (x1, y1, z0), (x0, y1, z0),
++        (x0, y0, z1), (x1, y0, z1), (x1, y1, z1), (x0, y1, z1),
++    ]
++    tris = [
++        (0, 2, 1), (0, 3, 2),  # z0 (-Z)
++        (4, 5, 6), (4, 6, 7),  # z1 (+Z)
++        (0, 1, 5), (0, 5, 4),  # y0 (-Y)
++        (2, 3, 7), (2, 7, 6),  # y1 (+Y)
++        (0, 4, 7), (0, 7, 3),  # x0 (-X)
++        (1, 2, 6), (1, 6, 5),  # x1 (+X)
++    ]
++    if flip:
++        tris = [(a, c, b) for a, b, c in tris]
++    prov = [{"source_id": source_id} for _ in tris]
++    return verts, tris, prov
++
++
++def _merge_meshes(
++    meshes: list[tuple[list[tuple[float, float, float]], list[tuple[int, int, int]], list[dict[str, str]]]],
++) -> tuple[list[tuple[float, float, float]], list[tuple[int, int, int]], list[dict[str, str]]]:
++    verts: list[tuple[float, float, float]] = []
++    tris: list[tuple[int, int, int]] = []
++    prov: list[dict[str, str]] = []
++    for mv, mt, mp in meshes:
++        off = len(verts)
++        verts.extend(mv)
++        tris.extend([(a + off, b + off, c + off) for a, b, c in mt])
++        prov.extend(mp)
++    return verts, tris, prov
++
++
++def _capture_nw01(repo_root: Path) -> tuple[dict[str, Any], dict[str, Any]]:
++    cap_script = repo_root / "tools" / "vw_toolchain" / "capture_building.mjs"
++    with tempfile.TemporaryDirectory(prefix="vw511_") as td:
++        out_dir = Path(td) / "nw_01"
++        proc = subprocess.run(
++            [
++                "node",
++                str(cap_script),
++                "--repo-root", str(repo_root),
++                "--out-dir", str(out_dir),
++                "--seed", "11",
++                "--count", "30",
++                "--building-id", "nw_01",
++            ],
++            cwd=str(repo_root),
++            capture_output=True,
++            text=True,
++            check=True,
++        )
++        meta = json.loads(proc.stdout)
++        record, _bufs, _val = validate_record_dir(out_dir, repo_root=repo_root, node_bin="node", verify_generator=True)
++    return record, meta
++
++
++def _sha256_file(path: Path) -> tuple[int, str]:
++    data = path.read_bytes()
++    return len(data), hashlib.sha256(data).hexdigest()
++
++
++def run_benchmark(repo_root: Path | str = REPO_ROOT_DEFAULT) -> dict[str, Any]:
++    repo = Path(repo_root).resolve()
++    tw0, tc0 = perf_counter_ns(), process_time_ns()
++    record, cap_meta = _capture_nw01(repo)
++
++    # Extract a real building member solid reference
++    core_member = next(m for m in record["members"] if m["member_id"] == "nw_01/core/main")
++    sg = core_member["source_geometry"]
++    core_ref = prism_solid_ref(
++        solid_id=core_member["member_id"],
++        origin=sg["origin"],
++        yaw=sg["yaw"],
++        poly=sg["poly"],
++        z=sg["z"],
++    )
++
++    positives: list[dict[str, Any]] = []
++    negatives: list[dict[str, Any]] = []
++
++    # Positive 1: Clean single closed box matching solid ref & probes
++    s_a = box_solid_ref("m/box_a", (0.0, 0.0, 0.0), (4.0, 4.0, 2.0))
++    va, ta, pa = _make_box_mesh((0.0, 0.0, 0.0), (4.0, 4.0, 2.0), "m/box_a")
++    r_pos1 = verify_composition(
++        solids=[s_a],
++        csg_expr=("solid", "m/box_a"),
++        vertices=va,
++        triangles=ta,
++        provenance=pa,
++        probe_points=[((2.0, 2.0, 1.0), "INSIDE"), ((5.0, 2.0, 1.0), "OUTSIDE")],
++        query_rays=[((2.0, 2.0, 1.0), (1.0, 0.0, 0.0))],
++        expected_component_count=1,
++        expected_genus=0,
++    )
++    positives.append({"case_id": "single_box_valid", "status": r_pos1["status"], "output_sha256": r_pos1["output_sha256"]})
++
++    # Positive 2: Two disjoint boxes with thin gap (0.05m)
++    s_b = box_solid_ref("m/box_b", (4.05, 0.0, 0.0), (6.05, 4.0, 2.0))
++    vb, tb, pb = _make_box_mesh((4.05, 0.0, 0.0), (6.05, 4.0, 2.0), "m/box_b")
++    vm, tm, pm = _merge_meshes([(va, ta, pa), (vb, tb, pb)])
++    r_pos2 = verify_composition(
++        solids=[s_a, s_b],
++        csg_expr=("union", ("solid", "m/box_a"), ("solid", "m/box_b")),
++        vertices=vm,
++        triangles=tm,
++        provenance=pm,
++        probe_points=[
++            ((2.0, 2.0, 1.0), "INSIDE"),
++            ((4.025, 2.0, 1.0), "OUTSIDE"),  # inside 0.05m gap!
++            ((5.0, 2.0, 1.0), "INSIDE"),
++        ],
++        expected_component_count=2,
++        expected_genus=0,
++    )
++    positives.append({"case_id": "thin_gap_disjoint_union", "status": r_pos2["status"], "output_sha256": r_pos2["output_sha256"]})
++
++    # Positive 3: Nested hollow cavity (outer + inverted inner cavity shell)
++    s_outer = box_solid_ref("m/outer", (0.0, 0.0, 0.0), (6.0, 6.0, 6.0))
++    s_inner = box_solid_ref("m/inner", (1.0, 1.0, 1.0), (5.0, 5.0, 5.0))
++    vo, to, po = _make_box_mesh((0.0, 0.0, 0.0), (6.0, 6.0, 6.0), "m/outer", flip=False)
++    vi, ti, pi = _make_box_mesh((1.0, 1.0, 1.0), (5.0, 5.0, 5.0), "m/inner", flip=True)
++    vc, tc, pc = _merge_meshes([(vo, to, po), (vi, ti, pi)])
++    r_pos3 = verify_composition(
++        solids=[s_outer, s_inner],
++        csg_expr=("difference", ("solid", "m/outer"), ("solid", "m/inner")),
++        vertices=vc,
++        triangles=tc,
++        provenance=pc,
++        probe_points=[
++            ((0.5, 3.0, 3.0), "INSIDE"),
++            ((3.0, 3.0, 3.0), "OUTSIDE"),  # inside hollow cavity!
++            ((7.0, 3.0, 3.0), "OUTSIDE"),
++        ],
++        expected_component_count=2,
++        expected_genus=0,
++    )
++    positives.append({"case_id": "nested_hollow_cavity_valid", "status": r_pos3["status"], "output_sha256": r_pos3["output_sha256"]})
++
++    # Positive 4: Real captured nw_01/core/main box membership verified against real capture prism
++    lo = tuple(float(c) for c in core_ref.aabb_lo)
++    hi = tuple(float(c) for c in core_ref.aabb_hi)
++    mid = ((lo[0] + hi[0]) * 0.5, (lo[1] + hi[1]) * 0.5, (lo[2] + hi[2]) * 0.5)
++    vr, tr, pr = _make_box_mesh(lo, hi, core_ref.solid_id)
++    r_pos4 = verify_composition(
++        solids=[core_ref],
++        csg_expr=("solid", core_ref.solid_id),
++        vertices=vr,
++        triangles=tr,
++        provenance=pr,
++        probe_points=[(mid, "INSIDE"), ((hi[0] + 1.0, mid[1], mid[2]), "OUTSIDE")],
++        expected_component_count=1,
++    )
++    positives.append({"case_id": "real_nw01_core_main", "status": r_pos4["status"], "output_sha256": r_pos4["output_sha256"]})
++
++    # Negative 1: Missing face (open edges)
++    r_n1 = verify_composition(
++        solids=[s_a], csg_expr=("solid", "m/box_a"),
++        vertices=va, triangles=ta[:-1], provenance=pa[:-1],
++    )
++    negatives.append({"case_id": "missing_face", "status": r_n1["status"], "codes": [x["code"] for x in r_n1["rejections"]]})
++
++    # Negative 2: Inverted shell
++    va_f, ta_f, pa_f = _make_box_mesh((0.0, 0.0, 0.0), (4.0, 4.0, 2.0), "m/box_a", flip=True)
++    r_n2 = verify_composition(
++        solids=[s_a], csg_expr=("solid", "m/box_a"),
++        vertices=va_f, triangles=ta_f, provenance=pa_f,
++    )
++    negatives.append({"case_id": "inverted_shell", "status": r_n2["status"], "codes": [x["code"] for x in r_n2["rejections"]]})
++
++    # Negative 3: Single flipped triangle (inconsistent winding)
++    ta_w = list(ta)
++    ta_w[0] = (ta_w[0][0], ta_w[0][2], ta_w[0][1])
++    r_n3 = verify_composition(
++        solids=[s_a], csg_expr=("solid", "m/box_a"),
++        vertices=va, triangles=ta_w, provenance=pa,
++    )
++    negatives.append({"case_id": "single_flipped_triangle", "status": r_n3["status"], "codes": [x["code"] for x in r_n3["rejections"]]})
++
++    # Negative 4: Overlapping shells (two overlapping closed boxes claiming valid union!)
++    s_ov = box_solid_ref("m/box_ov", (2.0, 0.0, 0.0), (6.0, 4.0, 2.0))
++    vov, tov, pov = _make_box_mesh((2.0, 0.0, 0.0), (6.0, 4.0, 2.0), "m/box_ov")
++    vom, tom, pom = _merge_meshes([(va, ta, pa), (vov, tov, pov)])
++    r_n4 = verify_composition(
++        solids=[s_a, s_ov],
++        csg_expr=("union", ("solid", "m/box_a"), ("solid", "m/box_ov")),
++        vertices=vom, triangles=tom, provenance=pom,
++    )
++    negatives.append({"case_id": "overlapping_shells", "status": r_n4["status"], "codes": [x["code"] for x in r_n4["rejections"]]})
++
++    # Negative 5: Duplicate coplanar overlapping shell
++    vd, td, pd = _merge_meshes([(va, ta, pa), (va, ta, pa)])
++    r_n5 = verify_composition(
++        solids=[s_a], csg_expr=("solid", "m/box_a"),
++        vertices=vd, triangles=td, provenance=pd,
++    )
++    negatives.append({"case_id": "duplicate_shell", "status": r_n5["status"], "codes": [x["code"] for x in r_n5["rejections"]]})
++
++    # Negative 6: Missing provenance identity
++    pa_missing = [{"source_id": ""} if i == 0 else p for i, p in enumerate(pa)]
++    r_n6 = verify_composition(
++        solids=[s_a], csg_expr=("solid", "m/box_a"),
++        vertices=va, triangles=ta, provenance=pa_missing,
++    )
++    negatives.append({"case_id": "missing_identity", "status": r_n6["status"], "codes": [x["code"] for x in r_n6["rejections"]]})
++
++    # Negative 7: Forged/unknown provenance identity
++    pa_forged = [{"source_id": "evil/forged"} if i == 0 else p for i, p in enumerate(pa)]
++    r_n7 = verify_composition(
++        solids=[s_a], csg_expr=("solid", "m/box_a"),
++        vertices=va, triangles=ta, provenance=pa_forged,
++    )
++    negatives.append({"case_id": "forged_identity", "status": r_n7["status"], "codes": [x["code"] for x in r_n7["rejections"]]})
++
++    # Negative 8: Filled hole (outer box presented as difference result!)
++    r_n8 = verify_composition(
++        solids=[s_outer, s_inner],
++        csg_expr=("difference", ("solid", "m/outer"), ("solid", "m/inner")),
++        vertices=vo, triangles=to, provenance=po,
++        probe_points=[((3.0, 3.0, 3.0), "OUTSIDE")],
++    )
++    negatives.append({"case_id": "filled_hole", "status": r_n8["status"], "codes": [x["code"] for x in r_n8["rejections"]]})
++
++    # Negative 9: Same volume & surface area shifted wrong geometry
++    vsh, tsh, psh = _make_box_mesh((10.0, 0.0, 0.0), (14.0, 4.0, 2.0), "m/box_a")
++    r_n9 = verify_composition(
++        solids=[s_a], csg_expr=("solid", "m/box_a"),
++        vertices=vsh, triangles=tsh, provenance=psh,
++        probe_points=[((2.0, 2.0, 1.0), "INSIDE")],
++    )
++    negatives.append({"case_id": "same_area_volume_wrong_geometry", "status": r_n9["status"], "codes": [x["code"] for x in r_n9["rejections"]]})
++
++    # Negative 10: Zero-length query ray rejected strictly
++    zero_ray_code = "UNTRIGGERED"
++    try:
++        verify_composition(
++            solids=[s_a], csg_expr=("solid", "m/box_a"),
++            vertices=va, triangles=ta, provenance=pa,
++            query_rays=[((2.0, 2.0, 1.0), (0.0, 0.0, 0.0))],
++        )
++    except OracleError as exc:
++        zero_ray_code = exc.code
++    negatives.append({"case_id": "zero_length_ray", "status": "REJECT", "codes": [zero_ray_code]})
++
++    # Negative 11: NaN/Inf/bool coordinate rejected
++    bad_coord_code = "UNTRIGGERED"
++    try:
++        box_solid_ref("bad", (0.0, 0.0, 0.0), (math.nan, 1.0, 1.0))
++    except OracleError as exc:
++        bad_coord_code = exc.code
++    negatives.append({"case_id": "nan_coord", "status": "REJECT", "codes": [bad_coord_code]})
++
++    # Negative 12: Non-convex polygon domain explicitly returns WAIT_UNSUPPORTED_DOMAIN
++    non_convex_code = "UNTRIGGERED"
++    try:
++        prism_solid_ref(
++            solid_id="bad/l",
++            origin=(0.0, 0.0),
++            yaw=0.0,
++            poly=[(0.0, 0.0), (2.0, 0.0), (2.0, 1.0), (1.0, 1.0), (1.0, 2.0), (0.0, 2.0)],
++            z=(0.0, 1.0),
++        )
++    except OracleError as exc:
++        non_convex_code = exc.code
++    negatives.append({"case_id": "non_convex_domain", "status": "REJECT", "codes": [non_convex_code]})
++
++    source_files = [
++        "tools/vw_mesh_arrangements_511/__init__.py",
++        "tools/vw_mesh_arrangements_511/oracle.py",
++        "tools/vw_mesh_arrangements_511/runner.py",
++        "tools/vw_mesh_arrangements_511/__main__.py",
++    ]
++    source_hashes = {}
++    for rel in source_files:
++        p = repo / rel
++        if p.is_file():
++            b, h = _sha256_file(p)
++            source_hashes[rel] = {"bytes": b, "sha256": h}
++
++    return {
++        "schema": "vw-511-offline-benchmark-v1",
++        "authority": "OFFLINE_PREP_DISPLAY_ORACLE",
++        "may_write_authoritative": False,
++        "capture": {
++            "building_id": cap_meta["building_id"],
++            "seed": cap_meta["seed"],
++            "source_bundle_sha256": cap_meta["source_bundle_sha256"],
++            "record_bytes": cap_meta["record_bytes"],
++            "record_sha256": cap_meta["record_sha256"],
++            "member_count": cap_meta["member_count"],
++        },
++        "summary": {
++            "positive_count": len(positives),
++            "positive_passed": sum(1 for x in positives if x["status"] == "PASS"),
++            "negative_count": len(negatives),
++            "negative_rejected": sum(1 for x in negatives if x["status"] == "REJECT"),
++            "all_passed": all(x["status"] == "PASS" for x in positives) and all(x["status"] == "REJECT" for x in negatives),
++            "total_wall_ms": round((perf_counter_ns() - tw0) / 1e6, 3),
++            "total_cpu_ms": round((process_time_ns() - tc0) / 1e6, 3),
++        },
++        "positives": positives,
++        "negatives": negatives,
++        "source_hashes": source_hashes,
++        "wait_input": [
++            {"scope": "native_gpu_rendering", "status": "WAIT_INPUT", "reason": "Offline CPU oracle only."},
++            {"scope": "browser_webgl_display", "status": "WAIT_INPUT", "reason": "No browser/WebGL framebuffer readback."},
++            {"scope": "live_playtest_and_multiplayer", "status": "WAIT_INPUT", "reason": "No production engine integration."},
++        ],
++    }

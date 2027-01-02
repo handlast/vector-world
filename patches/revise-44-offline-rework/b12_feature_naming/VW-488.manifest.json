@@ -1,0 +1,59 @@
+{
+  "task": "VW-488",
+  "baseline_commit": "9b03fe4767bcee809bf2a7d79878bca23d84a215",
+  "baseline_tree": "0738805e6b949020a3b9575502c6ccff714609ed",
+  "candidate_tree": "578f06b912b033b936518ed7a354715b68dd8d79",
+  "patch_file": "VW-488.patch",
+  "patch_bytes": 88279,
+  "patch_sha256": "71af1a6231cbdea9ae36c8b6bbeba47bbb09c28c3c4d20bbc3f9ba04f7b2aa02",
+  "apply_check": "PASS",
+  "applied_tree_match": true,
+  "existing_files_modified": 0,
+  "files": [
+    {
+      "path": "docs/research/VW-488-FEATURE-NAMING.md",
+      "bytes": 9202,
+      "sha256": "9962417f0d0b20ff137f8fed7bc8dd33abf2bba8e31a3a8c2cb601ca9df482b5"
+    },
+    {
+      "path": "tests/test_vw_feature_naming_488.py",
+      "bytes": 7574,
+      "sha256": "c6ad4171ed68193d03cf32c91dbba8c22479ccf6e60b088a80ff8982375aca28"
+    },
+    {
+      "path": "tools/vw_feature_naming_488/__init__.py",
+      "bytes": 1269,
+      "sha256": "9782c01950b0286a0e5c765136a05d70b6a53d56e5a41ea5fc943f7157c435ae"
+    },
+    {
+      "path": "tools/vw_feature_naming_488/__main__.py",
+      "bytes": 157,
+      "sha256": "550fea318fd62d54a7337b8018fc80adbc0d63c468386b9e68b8b02073e222d6"
+    },
+    {
+      "path": "tools/vw_feature_naming_488/capture.py",
+      "bytes": 4308,
+      "sha256": "9c29666857e7c03722933c8352f9cfd938647263f66c337a73dd2d71977f78e4"
+    },
+    {
+      "path": "tools/vw_feature_naming_488/eye_check.py",
+      "bytes": 2547,
+      "sha256": "af953b03f4e70871eae65739ff2d58465979a20a06ca3547cfa826176cf710a1"
+    },
+    {
+      "path": "tools/vw_feature_naming_488/rebake.mjs",
+      "bytes": 13996,
+      "sha256": "56ccc74f238efe6ce92802a5cbc47211072198712735dc85ca097e77b1abd0b9"
+    },
+    {
+      "path": "tools/vw_feature_naming_488/reference_model.py",
+      "bytes": 26920,
+      "sha256": "addf1ab71eda4cec7f516f388b793b3145ca9c9b3466e9293ae1bc0a9e6a7f3a"
+    },
+    {
+      "path": "tools/vw_feature_naming_488/runner.py",
+      "bytes": 18517,
+      "sha256": "865c51337cb24a4b6e799a72406a3e6c9b22fe603b5d11bd5efbd74fdd998948"
+    }
+  ]
+}

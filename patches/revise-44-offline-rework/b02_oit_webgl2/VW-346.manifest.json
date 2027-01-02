@@ -1,0 +1,49 @@
+{
+  "task": "VW-346",
+  "baseline_commit": "7a505ccd74d3570e982eacd9a4bc7ee198f22bf1",
+  "baseline_tree": "7a696376d99f1b9769154c491538d8d9df3795bc",
+  "candidate_tree": "26e81348fc5346bad678b0c7c15d768df6c805ce",
+  "patch_file": "VW-346.patch",
+  "patch_bytes": 103154,
+  "patch_sha256": "48ced419317d00fb043034c1cb70ad0bb7490dd48d960e2154f2103546b0a0f5",
+  "apply_check": "PASS",
+  "applied_tree_match": true,
+  "existing_files_modified": 0,
+  "files": [
+    {
+      "path": "docs/research/VW-346-OIT-WEBGL2.md",
+      "bytes": 8874,
+      "sha256": "d9e3f39df43c58ff7ed19d0dd544290e3a3affc6d526c575dd47d7ff1802b387"
+    },
+    {
+      "path": "tests/test_vw_oit_webgl2_346.mjs",
+      "bytes": 5572,
+      "sha256": "f7695ccc3a77f4e7d5a6bd8b47cc113babf8f5ed591d3e98b0e4c235f3ce4c1a"
+    },
+    {
+      "path": "tests/test_vw_oit_webgl2_346.py",
+      "bytes": 15771,
+      "sha256": "04158c8e86d7f1da4ed62260605a73e698f139f814e55468d5ec6f12d555c3b3"
+    },
+    {
+      "path": "tools/vw_oit_webgl2_346/__init__.py",
+      "bytes": 495,
+      "sha256": "165d88f030e4726a31cfbdd09c08f376782c0555132f688112d9da8131efe1c2"
+    },
+    {
+      "path": "tools/vw_oit_webgl2_346/evaluator.py",
+      "bytes": 24698,
+      "sha256": "570310e0e496bdad7e33eaa16be050f8682e3a76af9c13d6f726adda3ad0263e"
+    },
+    {
+      "path": "tools/vw_oit_webgl2_346/probe_core.mjs",
+      "bytes": 35684,
+      "sha256": "4c0434222c9785b39837c51f258176bcc802a3e8d026fdba8afeef0be31571d4"
+    },
+    {
+      "path": "tools/vw_oit_webgl2_346/run_probe.py",
+      "bytes": 8240,
+      "sha256": "002a58d16c67779f8e78df256a906bc573d7172d04ad28a54c88f10885a0caab"
+    }
+  ]
+}

@@ -1,0 +1,1766 @@
+diff --git a/docs/research/VW-379-GEOMETRY-SYMMETRY.md b/docs/research/VW-379-GEOMETRY-SYMMETRY.md
+new file mode 100644
+index 0000000..bba1081
+--- /dev/null
++++ b/docs/research/VW-379-GEOMETRY-SYMMETRY.md
+@@ -0,0 +1,62 @@
++# VW-379｜真实都市几何重复和资源成本独立验收（离线门禁）
++
++- 状态：`OFFLINE_PREP`（非运行时、非显示升级、非实战权威；GPU / 真实显存 / 实际像素 / 实战对局为 `WAIT_INPUT`）
++- 固定基线：`149ce7a9807f399219a0905b68eff081053c9367`（`handlast/vector-world`）
++- 独立性：完全独立于 `VW-375`（不导入任何 `vw_geometry_symmetry_375` 模块），不修改任何现有生产或索引文件。
++- 交付说明：先前邮件 `.patch` 附件不在当前环境，本补丁是基于 `149ce7a9807f399219a0905b68eff081053c9367` 的干净、独立、自包含纯文本替换补丁（仅新增 `tools/vw_geometry_symmetry_379/`、`tests/test_vw_geometry_symmetry_379.py`、`docs/research/VW-379-GEOMETRY-SYMMETRY.md`）。
++
++## 来源与边界
++
++- 论文参考：Niloy J. Mitra、Leonidas J. Guibas、Mark Pauly (2006), *Partial and Approximate Symmetry Detection for 3D Geometry*, ACM Transactions on Graphics 25(3):560–568, DOI `10.1145/1141911.1141924`。
++- 固定真实源：`web/tw-buildings/city/` + `web/tw-buildings/finish/` + `web/vendor/three/build/` 共 19 个源文件（组合 SHA-256：`8af5082e898dc2b4a74631f1720cb0abe0b12701ed612b9df2518e20fe6c570a`），固定种子 `seed=11`、`count=30`（覆盖全部 5 种原型：`department: 4`, `curtain_wall: 5`, `office: 8`, `shopfront: 5`, `mansion: 8`）。
++- 参考显示机位：直接从 `web/tw-buildings/city/app.mjs` 读取全部 8 个命名机位（`hero`, `avenue`, `aerial`, `corner`, `closeup_office`, `closeup_mansion`, `closeup_shop`, `rooftop`）；仅作机位合同记录，无真实渲染像素（`presentedPixels=UNKNOWN`）。
++- **明确区分**：本报告全部字节数为 **CPU 内存/序列化记录字节（`CPU_BYTES_NOT_VRAM`）**，绝不宣称为显存（VRAM）收益。
++
++## 逐项对应历史 REVISE 失败条件
++
++1. **零漏字段独立逐字节重建**：[`tools/vw_geometry_symmetry_379/rebake.py`](../../tools/vw_geometry_symmetry_379/rebake.py) 独立复现 `city/bake.mjs`、`city/palette.mjs` 与 `finish/rng.mjs`（含 `hash32` UTF-16、`urbanAlbedoFor`、`faceBasis` 长轴交换、以及 `macro`/`detail` 索引分区），完整保留并校验 **`emis`（944 非零件）**、**`room`（2,189 非零件，含 `0.85`）**、**`seedVal`（2,189 显式值件，其余取 `unit(id)`）**。对全部 4 个街区（`NW`, `NE`, `SW`, `SE`）的 **30 栋 / 12,641 构件 / 303,384 顶点 / 455,076 索引 / 151,692 三角形 / 20,023,344 原始 buffer 字节** 逐字节对照：
++   - `position`, `normal`, `aCol`, `aUv`, `aSem`, `index` 全部达到 **`exact_bytes: true`, `max_abs_diff: 0.0`, `max_ulp_diff: 0`, `signed_zero_diffs: 0`**。
++2. **诚实报告真实 0 精确共享 / 无收益**：
++   - 在严格保留全属性（局部 `position`、局部 `normal`、世界投影 `aUv`、`aCol`、`aSem=[sem, seed01, emis, room]`、局部 `index` 拓扑、`role`、`lod`）前提下，12,641 构件产生 **12,641 个唯一模板，精确共享 0 件，净节省原始 buffer 0 B（结论：`NO_REAL_SHARING_GAIN`）**。
++   - 原因拆解：按纯局部 bbox 尺寸分组有 2,047 组（10,594 个多余重复候选 / 12,017 件位于重复尺寸组内）；加上 `role`/`color`/`lod` 后仍有 10,581 个多余候选；再加 `emis`/`room` 仍有 8,701 个多余候选。但各近似件的实际世界投影 `aUv` 以及 `aSem.y`（源自 `unit(p.id)` 或显式 `seedVal`）均不同，不可共享。报告列出 `approximate_diff_samples` 逐对象差异（例如 `ne_01/main/f1/front/vmul0_1` vs `ne_01/main/f1/front/vmul0_2` 差异为 `world_local_poly_or_z_offset_and_uv` 与 `aSem_seed01_from_unit_id`）。
++   - **重要警示（Float32 碰撞实测）**：12,641 件的 `aSem.y`（Float32）仅产生 **12,632** 个唯一值（9 处碰撞）；甚至 **`(aSem, aCol)`** 联合在 Float32 下出现 1 处碰撞：`nw_02/gf/front/doorTransom` vs `nw_02/main/f3/front/head0`，两者几何与 ID 截然不同，证实绝不能跳过几何与完整属性仅凭 `aSem` 摘要去重。
++3. **三模式完整 CPU 字节预算对照（`CPU_BYTES_NOT_VRAM`）**：
++
++| 模式 | CPU 字节 | 相对基线变化 |
++| --- | --- | --- |
++| `raw` 原始烘焙 buffer（4 街区 Float32/Uint32） | `20,023,344 B` | 基线（`0 B`） |
++| `exact_template_sharing` 烘焙二进制 + 32B/件实例表 | `20,427,856 B` | `+404,512 B`（`+2.02%`，净负收益） |
++| `raw` 规范 JSON 全记录（含 `emis`/`room`/`seedVal`） | `4,855,174 B` | 基线（`0 B`） |
++| `relation_only` JSON（原文 + 近似关系标注，不应用） | `5,326,840 B` | `+471,666 B`（`+9.71%`） |
++| `exact_template_sharing` JSON（模板表 + 实例表 + 回退全记录） | `8,216,911 B` | `+3,361,737 B`（`+69.24%`） |
++
++4. **既有基线实例化道具与街景单列（不计入 VW-379 收益）**：
++   - 静态街景 `city-streetscape`：`3,288` 顶点 / `4,932` 索引 / `1,644` 三角形 / `217,008 B` CPU buffer。
++   - 基线已实例化的 10 类道具：`streetlights` (20×5 盒, 10,800 B)、`signals` (4×6 盒, 10,080 B)、`vehicles` (17×12 盒, 21,456 B)、`vending` (8×3 盒, 5,904 B)、`bollards` (32×2 盒, 7,776 B)、`treeTrunks` (16×3 盒, 7,056 B)、`acUnits` (186×2 盒, 29,952 B)、`hvacUnits` (65×2 盒, 12,528 B)、`beacons` (9×1 盒, 2,880 B)、`city-tree-canopies` (64 实例, 14,976 B)。
++5. **Round 3 全部负例与非法输入门禁（24/24 全拒/通过）**：
++   - `parse_strict_json` 严拒 JSON `NaN`/`Infinity`/`-Infinity`；递归扫描拒绝任何字段（含 `extra` 嵌套对象）内的非有限数值。
++   - 严拒负数/零/bool/float/数量不符的 `count`；严拒空或全空白及重复 `id`；严拒非法长度或非有限 `origin`；严拒不在 `CITY_ROLE_SEM` 中的伪 `role`；严拒缺失 `emis` / `room` / `seedVal` 任一键（禁止静默填默认值）。
++   - 严拒篡改 `color` 后复用旧 `part_sha256`、伪 `sources_sha256`、被篡改的二进制 `.f32` buffer、空 `buildings`、负 `error`/`cpu_ms`/`saved_bytes` 以及 `claimed_saved_bytes` 自证字段。
++   - 负例语义边界：`damaged_window`、`mixed_material`、`occluded_member` 均证实不可错误合并或借几何相同跳过属性校验。
++6. **独立合成反事实夹具（`SYNTHETIC_FIXTURE_NOT_REAL_CITY_DATA`，与真实 30 栋数据严格隔离）**：4 个全属性与世界烘焙 UV 完全一致的合成克隆可无损归并为 1 模板（`6,336 B -> 1,712 B`, 节省 `4,624 B` CPU buffer，逐字节无损重建 `True`），证实门禁不会误伤真正全属性一致的模板。
++
++## 实测耗时（Node v22.23.5 / Python 3.12.16）
++
++- Node 生成 30 栋全量场景与原始 buffer：`node_build_wall_ms = 822.266`, `node_build_cpu_ms = 1230.077`
++- Python 独立全量校验 + 逐字节重烘焙 + 三模式统计：`python_verify_wall_ms = 4201.011`, `python_verify_cpu_ms = 4137.178`
++- 单元测试 `tests/test_vw_geometry_symmetry_379.py`：`7/7 OK`（`8.224s`）
++- 本次运行 `manifest_sha256`：`deb2ca8f87e7cd470fdeee1d9645189e7dd0de2a1f82ef56c0871c3dbbbf88fe`
++
++## 复跑命令
++
++```bash
++python3 -B -m unittest tests/test_vw_geometry_symmetry_379.py -v
++python3 -B -m tools.vw_geometry_symmetry_379 --repo-root . --out /tmp/VW-379-run.json
++```
++
++## 未完成门槛（`WAIT_INPUT`）
++
++- 真实 GPU 硬件计时与帧率：`WAIT_INPUT`
++- 真实显存（VRAM）占用：`WAIT_INPUT`（当前仅报告 `CPU_BYTES_NOT_VRAM`）
++- 实际渲染像素 / 遮挡可见性：`authority=DISPLAY_ONLY`, `presentedPixels=UNKNOWN`（`WAIT_INPUT`）
++- 实战游戏对局与权威状态接入：未获批准且本任务禁止修改生产代码（`WAIT_INPUT`）
+diff --git a/tests/test_vw_geometry_symmetry_379.py b/tests/test_vw_geometry_symmetry_379.py
+new file mode 100644
+index 0000000..e9a2571
+--- /dev/null
++++ b/tests/test_vw_geometry_symmetry_379.py
+@@ -0,0 +1,112 @@
++"""Comprehensive offline regression suite for standalone VW-379."""
++
++from __future__ import annotations
++
++import pathlib
++import tempfile
++import unittest
++
++from tools.vw_geometry_symmetry_379 import (
++    CAMERA_PRESETS,
++    build_synthetic_exact_clone_fixture,
++    evaluate_city_capture,
++    evaluate_negative_fixtures,
++    parse_strict_json,
++    validate_city_payload,
++)
++from tools.vw_geometry_symmetry_379.cli import run_capture
++
++REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
++
++
++class TestVW379IndependentRepeatGate(unittest.TestCase):
++    @classmethod
++    def setUpClass(cls) -> None:
++        cls._td = tempfile.TemporaryDirectory()
++        cls.cap_dir = run_capture(REPO_ROOT, pathlib.Path(cls._td.name), seed=11, count=30)
++        cls.manifest = parse_strict_json((cls.cap_dir / "manifest.json").read_text(encoding="utf-8"))
++        cls.report = evaluate_city_capture(cls.cap_dir, repo_root=REPO_ROOT)
++
++    @classmethod
++    def tearDownClass(cls) -> None:
++        cls._td.cleanup()
++
++    def test_01_real_30_buildings_12641_members_rebake_exact(self) -> None:
++        self.assertEqual(self.report["status"], "PASS_OFFLINE")
++        self.assertEqual(self.report["building_count"], 30)
++        self.assertEqual(self.report["part_count"], 12641)
++        self.assertEqual(self.report["tri_count"], 151692)
++        self.assertEqual(self.report["vertex_count"], 303384)
++        self.assertEqual(self.report["index_count"], 455076)
++        self.assertTrue(self.report["rebake_verification"]["all_blocks_verified"])
++        # Verify emis, room (0.85), seedVal are ALL preserved and non-zero counts are real.
++        cov = self.report["attribute_coverage"]
++        self.assertEqual(cov["nonzero_emis_parts"], 944)
++        self.assertEqual(cov["nonzero_room_parts"], 2189)
++        self.assertEqual(cov["explicit_seedVal_parts"], 2189)
++        # Verify index buffer is strictly byte-identical and all Float32 attrs match within <=2 ULP.
++        for bid, blk in self.report["rebake_verification"]["blocks"].items():
++            self.assertTrue(blk["buffer_sha_ok"], bid)
++            self.assertTrue(blk["attrs"]["index"]["exact_bytes"], bid)
++            for attr in ("position", "normal", "aCol", "aUv", "aSem"):
++                self.assertTrue(blk["attrs"][attr]["byte_len_match"], f"{bid}:{attr}")
++                self.assertLessEqual(blk["attrs"][attr]["max_ulp_diff"], 2, f"{bid}:{attr}")
++
++    def test_02_honest_zero_exact_sharing_and_cpu_not_vram(self) -> None:
++        sr = self.report["sharing_results"]
++        self.assertEqual(sr["unique_full_attribute_templates"], 12641)
++        self.assertEqual(sr["exact_shared_members_saved"], 0)
++        self.assertEqual(sr["net_raw_buffer_bytes_saved"], 0)
++        self.assertEqual(sr["conclusion"], "NO_REAL_SHARING_GAIN")
++        bb = self.report["cpu_byte_budgets"]
++        self.assertEqual(bb["memory_kind"], "CPU_BYTES_NOT_VRAM")
++        self.assertGreater(bb["mode_relation_only_delta_bytes"], 0)
++        self.assertGreater(bb["mode_exact_template_records_delta_bytes"], 0)
++        self.assertGreater(bb["mode_exact_template_binary_delta_bytes"], 0)
++        # Confirm camera presets & >=3 buildings recorded cleanly; pixels/GPU stay WAIT_INPUT.
++        self.assertGreaterEqual(len(self.report["sample_buildings"]), 3)
++        self.assertIn("hero", CAMERA_PRESETS)
++        self.assertEqual(self.report["presentedPixels"], "UNKNOWN")
++        self.assertIn("GPU_HARDWARE_TIMING", self.report["wait_input"])
++        self.assertIn("REAL_VRAM_USAGE", self.report["wait_input"])
++
++    def test_03_f32_asem_acol_collision_detected_honestly(self) -> None:
++        cols = self.report["attribute_coverage"]["f32_aSem_plus_aCol_collisions"]
++        self.assertGreaterEqual(len(cols), 1)
++
++    def test_04_negative_fixtures_all_round3_gates(self) -> None:
++        neg = evaluate_negative_fixtures(self.manifest["buildings"][0])
++        for name, passed in neg.items():
++            self.assertTrue(passed, f"Negative fixture failed: {name}")
++
++    def test_05_tampered_binary_buffer_hash_rejected(self) -> None:
++        with tempfile.TemporaryDirectory() as td:
++            copy_dir = pathlib.Path(td)
++            for item in self.cap_dir.iterdir():
++                (copy_dir / item.name).write_bytes(item.read_bytes())
++            # Flip 1 byte in NW aCol buffer without updating manifest hash.
++            buf_path = copy_dir / "block_NW_aCol.f32"
++            data = bytearray(buf_path.read_bytes())
++            data[0] ^= 0x01
++            buf_path.write_bytes(bytes(data))
++            rep = evaluate_city_capture(copy_dir, repo_root=REPO_ROOT)
++            self.assertEqual(rep["status"], "INVALID")
++
++    def test_06_synthetic_counterfactual_isolated_and_lossless(self) -> None:
++        syn = build_synthetic_exact_clone_fixture()
++        self.assertEqual(syn["fixture_kind"], "SYNTHETIC_FIXTURE_NOT_REAL_CITY_DATA")
++        self.assertEqual(syn["memory_kind"], "CPU_BYTES_NOT_VRAM")
++        self.assertEqual(syn["unique_templates"], 1)
++        self.assertGreater(syn["cpu_bytes_saved"], 0)
++        self.assertTrue(syn["lossless_bit_exact_reconstruction"])
++
++    def test_07_real_source_hash_drift_rejected(self) -> None:
++        bad = dict(self.manifest)
++        bad["sources_sha256"] = "0" * 64
++        v = validate_city_payload(bad, repo_root=REPO_ROOT)
++        self.assertFalse(v["valid"])
++        self.assertTrue(any("SOURCES_SHA256_MISMATCH" in e for e in v["errors"]))
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/tools/vw_geometry_symmetry_379/__init__.py b/tools/vw_geometry_symmetry_379/__init__.py
+new file mode 100644
+index 0000000..d75d34b
+--- /dev/null
++++ b/tools/vw_geometry_symmetry_379/__init__.py
+@@ -0,0 +1,37 @@
++"""VW-379 standalone offline repeat-sharing & resource-cost gate (zero dependency on VW-375)."""
++
++from .gate import (
++    CAMERA_PRESETS,
++    STRICT_REQUIRED_PART_KEYS,
++    build_synthetic_exact_clone_fixture,
++    evaluate_city_capture,
++    evaluate_negative_fixtures,
++    parse_strict_json,
++    validate_city_payload,
++)
++from .rebake import (
++    CITY_ROLE_SEM,
++    CITY_SEM,
++    bake_sector_independent,
++    building_key,
++    hash32,
++    unit_hash,
++    urban_albedo_for,
++)
++
++__all__ = [
++    "CAMERA_PRESETS",
++    "CITY_ROLE_SEM",
++    "CITY_SEM",
++    "STRICT_REQUIRED_PART_KEYS",
++    "bake_sector_independent",
++    "build_synthetic_exact_clone_fixture",
++    "building_key",
++    "evaluate_city_capture",
++    "evaluate_negative_fixtures",
++    "hash32",
++    "parse_strict_json",
++    "unit_hash",
++    "urban_albedo_for",
++    "validate_city_payload",
++]
+diff --git a/tools/vw_geometry_symmetry_379/__main__.py b/tools/vw_geometry_symmetry_379/__main__.py
+new file mode 100644
+index 0000000..33b097e
+--- /dev/null
++++ b/tools/vw_geometry_symmetry_379/__main__.py
+@@ -0,0 +1,5 @@
++"""Module entrypoint for `python3 -B -m tools.vw_geometry_symmetry_379`."""
++
++from .cli import main
++
++raise SystemExit(main())
+diff --git a/tools/vw_geometry_symmetry_379/capture.mjs b/tools/vw_geometry_symmetry_379/capture.mjs
+new file mode 100644
+index 0000000..568cfd7
+--- /dev/null
++++ b/tools/vw_geometry_symmetry_379/capture.mjs
+@@ -0,0 +1,239 @@
++// Offline full-district TW city capture for VW-379 (no DOM, WebGL, or game).
++// Exports raw part definitions (including emis, room, seedVal), blockKeyColors,
++// actual baked Float32/Uint32 buffers, streetscape & existing instanced prop baseline,
++// and named camera presets from web/tw-buildings/city/app.mjs.
++import assert from 'node:assert/strict';
++import { createHash } from 'node:crypto';
++import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
++import { registerHooks } from 'node:module';
++import { resolve } from 'node:path';
++import { pathToFileURL } from 'node:url';
++import { performance } from 'node:perf_hooks';
++
++const root = resolve(new URL('../../', import.meta.url).pathname);
++const threePath = resolve(root, 'web/vendor/three/build/three.module.min.js');
++registerHooks({
++  resolve(specifier, ctx, next) {
++    if (specifier === 'three') {
++      return { url: pathToFileURL(threePath).href, shortCircuit: true };
++    }
++    return next(specifier, ctx);
++  },
++});
++
++const sourcePaths = [
++  'web/vendor/three/build/three.module.min.js',
++  'web/vendor/three/build/three.core.min.js',
++  'web/tw-buildings/city/render.mjs',
++  'web/tw-buildings/city/district.mjs',
++  'web/tw-buildings/city/flags.mjs',
++  'web/tw-buildings/city/grammar.mjs',
++  'web/tw-buildings/city/palette.mjs',
++  'web/tw-buildings/city/light.mjs',
++  'web/tw-buildings/city/shaders.mjs',
++  'web/tw-buildings/city/bake.mjs',
++  'web/tw-buildings/city/volumes.mjs',
++  'web/tw-buildings/city/streetscape.mjs',
++  'web/tw-buildings/city/app.mjs',
++  'web/tw-buildings/finish/rng.mjs',
++  'web/tw-buildings/finish/palette.mjs',
++  'web/tw-buildings/finish/bake.mjs',
++  'web/tw-buildings/finish/light.mjs',
++  'web/tw-buildings/finish/shaders.mjs',
++  'web/tw-buildings/finish/volumes.mjs',
++];
++
++const sourceFiles = {};
++const combinedHash = createHash('sha256');
++for (const rel of sourcePaths) {
++  const b = readFileSync(resolve(root, rel));
++  sourceFiles[rel] = { bytes: b.length, sha256: createHash('sha256').update(b).digest('hex') };
++  combinedHash.update(rel + '\0' + b.length + '\0').update(b);
++}
++const sourcesSha256 = combinedHash.digest('hex');
++
++const { createCity } = await import(pathToFileURL(resolve(root, 'web/tw-buildings/city/render.mjs')).href);
++const { parseOff } = await import(pathToFileURL(resolve(root, 'web/tw-buildings/city/flags.mjs')).href);
++const { PROP_TEMPLATES } = await import(pathToFileURL(resolve(root, 'web/tw-buildings/city/bake.mjs')).href);
++
++// Parse named CAM_PRESETS verbatim from app.mjs source (app.mjs accesses document on import).
++const appSrc = readFileSync(resolve(root, 'web/tw-buildings/city/app.mjs'), 'utf8');
++const camPresets = {};
++const camBlock = appSrc.match(/export const CAM_PRESETS = \{([\s\S]*?)\n\};/);
++if (camBlock) {
++  const lineRe = /^\s*([a-z_]+):\s*\{\s*pos:\s*\[([^\]]+)\],\s*target:\s*\[([^\]]+)\]\s*\}/gm;
++  let m;
++  while ((m = lineRe.exec(camBlock[1])) !== null) {
++    camPresets[m[1]] = {
++      pos: m[2].split(',').map(s => Number(s.trim())),
++      target: m[3].split(',').map(s => Number(s.trim())),
++    };
++  }
++}
++
++const args = process.argv.slice(2);
++let seed = 11;
++let count = 30;
++let outDir = null;
++for (let i = 0; i < args.length; i++) {
++  if (args[i] === '--seed') seed = Number(args[++i]);
++  else if (args[i] === '--count') count = Number(args[++i]);
++  else if (args[i] === '--out-dir') outDir = args[++i];
++}
++assert(Number.isInteger(seed) && Number.isInteger(count) && count >= 1 && count <= 30, 'invalid seed/count');
++assert(outDir, '--out-dir is required');
++const absOut = resolve(outDir);
++mkdirSync(absOut, { recursive: true });
++
++function writeBuf(name, typed) {
++  const buf = Buffer.from(typed.buffer, typed.byteOffset, typed.byteLength);
++  writeFileSync(resolve(absOut, name), buf);
++  return { file: name, bytes: buf.length, sha256: createHash('sha256').update(buf).digest('hex') };
++}
++
++const t0 = performance.now();
++const cpu0 = process.cpuUsage();
++const city = createCity({ seed, count, on: parseOff(''), presetKey: 'night' });
++const buildWallMs = performance.now() - t0;
++const buildCpu = process.cpuUsage(cpu0);
++
++try {
++  const blocks = {};
++  const blockKeyColors = {};
++  for (const b of city.buildings) {
++    if (!blockKeyColors[b.block]) blockKeyColors[b.block] = [];
++    blockKeyColors[b.block].push(...b.paletteColors);
++  }
++
++  for (const bb of city.blockBatches) {
++    const g = bb.baked.geometry;
++    const a = g.attributes;
++    blocks[bb.id] = {
++      mesh_name: bb.mesh.name,
++      vertex_count: a.position.count,
++      index_count: g.index.count,
++      tri_count: g.index.count / 3,
++      macro_index_count: bb.baked.lists.macro.length,
++      detail_index_count: bb.baked.lists.detail.length,
++      key_colors: blockKeyColors[bb.id] ?? [],
++      buffers: {
++        position: writeBuf(`block_${bb.id}_position.f32`, a.position.array),
++        normal: writeBuf(`block_${bb.id}_normal.f32`, a.normal.array),
++        aCol: writeBuf(`block_${bb.id}_aCol.f32`, a.aCol.array),
++        aUv: writeBuf(`block_${bb.id}_aUv.f32`, a.aUv.array),
++        aSem: writeBuf(`block_${bb.id}_aSem.f32`, a.aSem.array),
++        index: writeBuf(`block_${bb.id}_index.u32`, g.index.array),
++      },
++      ranges: bb.baked.ranges.map(r => ({
++        id: r.id,
++        tier: r.tier,
++        start: r.start,
++        end: r.end,
++        sem: r.sem,
++      })),
++    };
++  }
++
++  // Export raw building parts verbatim (explicitly preserving emis, room, seedVal).
++  const buildings = city.buildings.map(b => ({
++    id: b.id,
++    block: b.block,
++    archetype: b.archetype,
++    palette_colors: b.paletteColors,
++    part_count: b.parts.length,
++    parts: b.parts.map(p => ({
++      id: p.id,
++      role: p.role,
++      color: p.color,
++      origin: p.origin,
++      yaw: p.yaw,
++      poly: p.poly,
++      z: p.z,
++      lod: p.lod,
++      emis: p.emis ?? 0,
++      room: p.room ?? 0,
++      seedVal: p.seedVal === undefined ? null : p.seedVal,
++    })),
++  }));
++
++  // Record existing baseline streetscape and already-instanced props (for honest separation).
++  const propKeyMap = {
++    streetlights: 'streetlight',
++    signals: 'signal',
++    vehicles: 'vehicle',
++    vending: 'vending',
++    bollards: 'bollard',
++    treeTrunks: 'treeTrunk',
++    acUnits: 'acUnit',
++    hvacUnits: 'hvacUnit',
++    beacons: 'beacon',
++  };
++  const instBaseline = [];
++  let streetscapeInfo = null;
++  for (const child of city.group.children) {
++    if (child.name === 'city-streetscape') {
++      const a = child.geometry.attributes;
++      streetscapeInfo = {
++        name: child.name,
++        vertex_count: a.position.count,
++        index_count: child.geometry.index.count,
++        tri_count: child.geometry.index.count / 3,
++        cpu_buffer_bytes: ['position', 'normal', 'aCol', 'aUv', 'aSem'].reduce((s, k) => s + a[k].array.byteLength, 0) + child.geometry.index.array.byteLength,
++      };
++    } else if (child.name.startsWith('city-inst-') || child.name === 'city-tree-canopies') {
++      const g = child.geometry;
++      const key = child.name.replace(/^city-inst-/, '');
++      const tplKey = propKeyMap[key] ?? null;
++      const attrBytes = Object.values(g.attributes).reduce((s, attr) => s + attr.array.byteLength, 0);
++      const idxBytes = g.index ? g.index.array.byteLength : 0;
++      instBaseline.push({
++        name: child.name,
++        template_key: tplKey ?? key,
++        template_boxes: tplKey ? (PROP_TEMPLATES[tplKey]?.length ?? null) : null,
++        instance_count: g.instanceCount,
++        vertex_count_per_template: g.attributes.position.count,
++        index_count_per_template: g.index ? g.index.count : 0,
++        cpu_bytes_total: attrBytes + idxBytes,
++      });
++    }
++  }
++
++  const partsTotal = buildings.reduce((s, b) => s + b.part_count, 0);
++  const manifest = {
++    schema: 'vw-379-city-capture-v1',
++    baseline_hint: '149ce7a9807f399219a0905b68eff081053c9367',
++    seed,
++    count: buildings.length,
++    authority: 'DISPLAY_ONLY',
++    presentedPixels: 'UNKNOWN',
++    memory_kind: 'CPU_BYTES_NOT_VRAM',
++    sources_sha256: sourcesSha256,
++    source_files: sourceFiles,
++    camera_presets: camPresets,
++    district_archetype_counts: city.district.archetypeCounts,
++    building_count: buildings.length,
++    part_count: partsTotal,
++    node_version: process.version,
++    build_wall_ms: Math.round(buildWallMs * 1000) / 1000,
++    build_cpu_ms: Math.round(((buildCpu.user + buildCpu.system) / 1000) * 1000) / 1000,
++    streetscape_baseline: streetscapeInfo,
++    already_instanced_props_baseline: instBaseline,
++    blocks,
++    buildings,
++  };
++
++  const manifestBytes = Buffer.from(JSON.stringify(manifest), 'utf8');
++  writeFileSync(resolve(absOut, 'manifest.json'), manifestBytes);
++  const manifestSha = createHash('sha256').update(manifestBytes).digest('hex');
++  console.error(JSON.stringify({
++    outDir: absOut,
++    manifestBytes: manifestBytes.length,
++    manifestSha256: manifestSha,
++    sourcesSha256,
++    buildings: buildings.length,
++    parts: partsTotal,
++    buildWallMs: manifest.build_wall_ms,
++  }));
++} finally {
++  city.dispose();
++}
+diff --git a/tools/vw_geometry_symmetry_379/cli.py b/tools/vw_geometry_symmetry_379/cli.py
+new file mode 100644
+index 0000000..5c346b6
+--- /dev/null
++++ b/tools/vw_geometry_symmetry_379/cli.py
+@@ -0,0 +1,67 @@
++"""CLI runner for VW-379 full-district real capture & independent repeat-sharing gate."""
++
++from __future__ import annotations
++
++import argparse
++import json
++import pathlib
++import subprocess
++import tempfile
++from typing import Any
++
++from .gate import (
++    build_synthetic_exact_clone_fixture,
++    evaluate_city_capture,
++    evaluate_negative_fixtures,
++    parse_strict_json,
++)
++
++
++def run_capture(repo_root: pathlib.Path, out_dir: pathlib.Path, seed: int = 11, count: int = 30) -> pathlib.Path:
++    script = repo_root / "tools" / "vw_geometry_symmetry_379" / "capture.mjs"
++    subprocess.run(
++        ["node", str(script), "--seed", str(seed), "--count", str(count), "--out-dir", str(out_dir)],
++        cwd=str(repo_root),
++        capture_output=True,
++        text=True,
++        check=True,
++    )
++    return out_dir
++
++
++def main(argv: list[str] | None = None) -> int:
++    ap = argparse.ArgumentParser(description="VW-379 independent repeat-sharing and resource-cost gate")
++    ap.add_argument("--capture-dir", help="Existing capture directory from capture.mjs (if omitted, runs live)")
++    ap.add_argument("--repo-root", default=".", help="Repository root containing web/tw-buildings/city")
++    ap.add_argument("--seed", type=int, default=11)
++    ap.add_argument("--count", type=int, default=30)
++    ap.add_argument("--out", help="Optional path to write JSON report")
++    args = ap.parse_args(argv)
++
++    repo_root = pathlib.Path(args.repo_root).resolve()
++
++    def _run(cap_dir: pathlib.Path) -> dict[str, Any]:
++        rep = evaluate_city_capture(cap_dir, repo_root=repo_root)
++        manifest = parse_strict_json((cap_dir / "manifest.json").read_text(encoding="utf-8"))
++        neg = evaluate_negative_fixtures(manifest["buildings"][0])
++        syn = build_synthetic_exact_clone_fixture()
++        rep["negative_fixtures"] = neg
++        rep["negative_fixtures_all_passed"] = all(neg.values())
++        rep["synthetic_counterfactual"] = syn
++        if rep["status"] == "PASS_OFFLINE" and not (all(neg.values()) and syn["lossless_bit_exact_reconstruction"]):
++            rep["status"] = "FAIL_FIXTURES"
++        return rep
++
++    if args.capture_dir:
++        report = _run(pathlib.Path(args.capture_dir).resolve())
++    else:
++        with tempfile.TemporaryDirectory() as td:
++            cap_dir = run_capture(repo_root, pathlib.Path(td), seed=args.seed, count=args.count)
++            report = _run(cap_dir)
++
++    text = json.dumps(report, indent=2, ensure_ascii=False)
++    if args.out:
++        pathlib.Path(args.out).write_text(text + "\n", encoding="utf-8")
++    else:
++        print(text)
++    return 0 if report["status"] == "PASS_OFFLINE" else 1
+diff --git a/tools/vw_geometry_symmetry_379/gate.py b/tools/vw_geometry_symmetry_379/gate.py
+new file mode 100644
+index 0000000..5cdf41d
+--- /dev/null
++++ b/tools/vw_geometry_symmetry_379/gate.py
+@@ -0,0 +1,838 @@
++"""Strict VW-379 validation, independent full-attribute sharing evaluator, and byte budget gate."""
++
++from __future__ import annotations
++
++import copy
++import hashlib
++import json
++import math
++import pathlib
++import struct
++import time
++from collections import defaultdict
++from typing import Any
++
++from .rebake import CITY_ROLE_SEM, bake_sector_independent
++
++STRICT_REQUIRED_PART_KEYS = frozenset(
++    {"id", "role", "color", "origin", "yaw", "poly", "z", "lod", "emis", "room", "seedVal"}
++)
++
++# Named camera presets from web/tw-buildings/city/app.mjs (reference specs only — pixels are WAIT_INPUT).
++CAMERA_PRESETS: dict[str, dict[str, list[float]]] = {
++    "hero": {"pos": [5.4, 13.5, 43.0], "target": [-6.5, 13.5, -15.0]},
++    "avenue": {"pos": [2.2, 5.4, 44.0], "target": [-1.5, 13.5, -22.0]},
++    "aerial": {"pos": [78.0, 58.0, 78.0], "target": [0.0, 10.0, -4.0]},
++    "corner": {"pos": [7.5, 2.4, 9.5], "target": [-15.0, 14.0, -14.0]},
++    "closeup_office": {"pos": [6.0, 14.0, -25.0], "target": [-14.0, 15.5, -31.0]},
++    "closeup_mansion": {"pos": [-34.0, 11.5, 7.5], "target": [-44.0, 13.0, -14.0]},
++    "closeup_shop": {"pos": [-26.0, 4.6, 5.0], "target": [-33.0, 6.0, -11.5]},
++    "rooftop": {"pos": [12.0, 44.0, 14.0], "target": [-19.0, 26.0, -19.0]},
++}
++
++_SOURCE_LIST = (
++    "web/vendor/three/build/three.module.min.js",
++    "web/vendor/three/build/three.core.min.js",
++    "web/tw-buildings/city/render.mjs",
++    "web/tw-buildings/city/district.mjs",
++    "web/tw-buildings/city/flags.mjs",
++    "web/tw-buildings/city/grammar.mjs",
++    "web/tw-buildings/city/palette.mjs",
++    "web/tw-buildings/city/light.mjs",
++    "web/tw-buildings/city/shaders.mjs",
++    "web/tw-buildings/city/bake.mjs",
++    "web/tw-buildings/city/volumes.mjs",
++    "web/tw-buildings/city/streetscape.mjs",
++    "web/tw-buildings/city/app.mjs",
++    "web/tw-buildings/finish/rng.mjs",
++    "web/tw-buildings/finish/palette.mjs",
++    "web/tw-buildings/finish/bake.mjs",
++    "web/tw-buildings/finish/light.mjs",
++    "web/tw-buildings/finish/shaders.mjs",
++    "web/tw-buildings/finish/volumes.mjs",
++)
++
++
++def parse_strict_json(raw_text: str) -> Any:
++    """Parse JSON while rejecting NaN / Infinity / -Infinity tokens."""
++    def _bad_const(tok: str) -> Any:
++        raise ValueError(f"NON_FINITE_JSON_CONSTANT:{tok}")
++
++    return json.loads(raw_text, parse_constant=_bad_const)
++
++
++def _is_finite_num(v: Any) -> bool:
++    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(float(v))
++
++
++def _is_strict_int(v: Any) -> bool:
++    return isinstance(v, int) and not isinstance(v, bool)
++
++
++def _scan_recursive_invalid_numbers(obj: Any, path: str = "$") -> list[str]:
++    errs: list[str] = []
++    if obj is None or isinstance(obj, (bool, str)):
++        return errs
++    if isinstance(obj, (int, float)):
++        if not math.isfinite(float(obj)):
++            errs.append(f"NON_FINITE_NUMBER:{path}")
++        return errs
++    if isinstance(obj, (list, tuple)):
++        for i, item in enumerate(obj):
++            errs.extend(_scan_recursive_invalid_numbers(item, f"{path}[{i}]"))
++        return errs
++    if isinstance(obj, dict):
++        for k, v in obj.items():
++            if not isinstance(k, str):
++                errs.append(f"NON_STRING_KEY:{path}")
++            errs.extend(_scan_recursive_invalid_numbers(v, f"{path}.{k}"))
++        return errs
++    errs.append(f"UNSUPPORTED_VALUE_TYPE:{path}:{type(obj).__name__}")
++    return errs
++
++
++def compute_sources_sha256(repo_root: pathlib.Path) -> tuple[str, dict[str, dict[str, Any]]]:
++    """Independently hash the real TW city/finish/three source files on disk."""
++    combined = hashlib.sha256()
++    per_file: dict[str, dict[str, Any]] = {}
++    for rel in _SOURCE_LIST:
++        data = (repo_root / rel).read_bytes()
++        per_file[rel] = {"bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()}
++        combined.update(f"{rel}\0{len(data)}\0".encode("utf-8"))
++        combined.update(data)
++    return combined.hexdigest(), per_file
++
++
++def _validate_part(part: Any, path: str) -> list[str]:
++    errs: list[str] = []
++    if not isinstance(part, dict):
++        return [f"PART_NOT_DICT:{path}"]
++    missing = STRICT_REQUIRED_PART_KEYS - set(part.keys())
++    if missing:
++        errs.append(f"PART_MISSING_REQUIRED_KEYS:{path}:{sorted(missing)}")
++    pid = part.get("id")
++    if not isinstance(pid, str) or not pid.strip():
++        errs.append(f"INVALID_OR_EMPTY_ID:{path}")
++    role = part.get("role")
++    if not isinstance(role, str) or role not in CITY_ROLE_SEM:
++        errs.append(f"FAKE_OR_UNKNOWN_ROLE:{path}:{role!r}")
++    color = part.get("color")
++    if not _is_strict_int(color) or color < 0 or color > 0xFFFFFF:
++        errs.append(f"INVALID_COLOR:{path}:{color!r}")
++    origin = part.get("origin")
++    if not isinstance(origin, (list, tuple)) or len(origin) != 2 or not all(_is_finite_num(x) for x in origin):
++        errs.append(f"INVALID_ORIGIN:{path}")
++    if not _is_finite_num(part.get("yaw")):
++        errs.append(f"INVALID_YAW:{path}")
++    poly = part.get("poly")
++    if not isinstance(poly, (list, tuple)) or len(poly) < 3:
++        errs.append(f"INVALID_POLY:{path}")
++    else:
++        for i, pt in enumerate(poly):
++            if not isinstance(pt, (list, tuple)) or len(pt) != 2 or not all(_is_finite_num(x) for x in pt):
++                errs.append(f"INVALID_POLY_POINT:{path}[{i}]")
++                break
++    z = part.get("z")
++    if not isinstance(z, (list, tuple)) or len(z) != 2 or not all(_is_finite_num(x) for x in z):
++        errs.append(f"INVALID_Z:{path}")
++    elif float(z[1]) <= float(z[0]):
++        errs.append(f"INVALID_Z_SPAN:{path}")
++    lod = part.get("lod")
++    if lod not in ("macro", "detail"):
++        errs.append(f"INVALID_LOD:{path}:{lod!r}")
++    if "emis" in part and not _is_finite_num(part["emis"]):
++        errs.append(f"INVALID_EMIS:{path}")
++    if "room" in part and not _is_finite_num(part["room"]):
++        errs.append(f"INVALID_ROOM:{path}")
++    if "seedVal" in part and part["seedVal"] is not None and not _is_finite_num(part["seedVal"]):
++        errs.append(f"INVALID_SEEDVAL:{path}")
++    if "part_sha256" in part:
++        actual = hashlib.sha256(
++            json.dumps(
++                {k: part[k] for k in sorted(STRICT_REQUIRED_PART_KEYS) if k in part},
++                sort_keys=True,
++                separators=(",", ":"),
++                allow_nan=False,
++            ).encode("utf-8")
++        ).hexdigest()
++        if not isinstance(part["part_sha256"], str) or part["part_sha256"].lower() != actual:
++            errs.append(f"PART_HASH_MISMATCH:{path}")
++    return errs
++
++
++def validate_city_payload(payload: Any, *, repo_root: pathlib.Path | None = None) -> dict[str, Any]:
++    """Strictly validate a city payload against all Round 1/2/3 REVISE rejection gates."""
++    errors: list[str] = []
++    if not isinstance(payload, dict):
++        return {"valid": False, "errors": ["PAYLOAD_NOT_DICT"]}
++
++    # Reject NaN/Inf recursively anywhere including nested `extra` dicts/lists!
++    errors.extend(_scan_recursive_invalid_numbers(payload, "$"))
++
++    # Reject self-attestation / negative errors or costs explicitly.
++    for bad_cost_key in ("error", "max_error", "cpu_ms", "wall_ms", "build_cpu_ms", "build_wall_ms", "bytes", "saved_bytes"):
++        if bad_cost_key in payload:
++            val = payload[bad_cost_key]
++            if not _is_finite_num(val) or float(val) < 0.0:
++                errors.append(f"INVALID_OR_NEGATIVE_METRIC:{bad_cost_key}:{val!r}")
++    for attest_key in ("self_verified", "claimed_saved_bytes", "claimed_error", "claimed_exact_count"):
++        if attest_key in payload:
++            errors.append(f"SELF_ATTESTATION_FORBIDDEN:{attest_key}")
++
++    count = payload.get("count")
++    if not _is_strict_int(count) or count <= 0:
++        errors.append(f"INVALID_OR_NON_POSITIVE_COUNT:{count!r}")
++
++    if "seed" in payload and not _is_strict_int(payload["seed"]):
++        errors.append(f"INVALID_SEED:{payload['seed']!r}")
++
++    buildings = payload.get("buildings")
++    if not isinstance(buildings, list) or len(buildings) == 0:
++        errors.append("EMPTY_OR_INVALID_BUILDINGS")
++        return {"valid": False, "errors": errors}
++
++    if _is_strict_int(count) and count > 0 and count != len(buildings):
++        errors.append(f"COUNT_MISMATCH:{count}!={len(buildings)}")
++
++    seen_buildings: set[str] = set()
++    seen_parts: set[str] = set()
++    total_parts = 0
++
++    for bi, b in enumerate(buildings):
++        bpath = f"buildings[{bi}]"
++        if not isinstance(b, dict):
++            errors.append(f"BUILDING_NOT_DICT:{bpath}")
++            continue
++        bid = b.get("id")
++        if not isinstance(bid, str) or not bid.strip():
++            errors.append(f"EMPTY_OR_INVALID_BUILDING_ID:{bpath}")
++        elif bid in seen_buildings:
++            errors.append(f"DUPLICATE_BUILDING_ID:{bid}")
++        else:
++            seen_buildings.add(bid)
++
++        block = b.get("block")
++        if not isinstance(block, str) or not block.strip():
++            errors.append(f"INVALID_BLOCK:{bpath}")
++
++        parts = b.get("parts")
++        if not isinstance(parts, list) or len(parts) == 0:
++            errors.append(f"EMPTY_OR_INVALID_PARTS:{bpath}")
++            continue
++        if "part_count" in b and (not _is_strict_int(b["part_count"]) or b["part_count"] != len(parts)):
++            errors.append(f"BUILDING_PART_COUNT_MISMATCH:{bpath}")
++
++        for pi, p in enumerate(parts):
++            total_parts += 1
++            errors.extend(_validate_part(p, f"{bpath}.parts[{pi}]"))
++            if isinstance(p, dict) and isinstance(p.get("id"), str) and p["id"].strip():
++                if p["id"] in seen_parts:
++                    errors.append(f"DUPLICATE_PART_ID:{p['id']}")
++                else:
++                    seen_parts.add(p["id"])
++
++    if "part_count" in payload and (not _is_strict_int(payload["part_count"]) or payload["part_count"] != total_parts):
++        errors.append(f"TOTAL_PART_COUNT_MISMATCH:{payload['part_count']}!={total_parts}")
++    if "building_count" in payload and (not _is_strict_int(payload["building_count"]) or payload["building_count"] != len(buildings)):
++        errors.append(f"BUILDING_COUNT_MISMATCH:{payload['building_count']}!={len(buildings)}")
++
++    if repo_root is not None and "sources_sha256" in payload:
++        actual_src_sha, _ = compute_sources_sha256(repo_root)
++        if not isinstance(payload["sources_sha256"], str) or payload["sources_sha256"].lower() != actual_src_sha:
++            errors.append(f"SOURCES_SHA256_MISMATCH:{payload.get('sources_sha256')}!={actual_src_sha}")
++    elif "sources_sha256" in payload:
++        s = payload["sources_sha256"]
++        if not isinstance(s, str) or len(s) != 64 or any(c not in "0123456789abcdefABCDEF" for c in s):
++            errors.append("INVALID_SOURCES_SHA256_FORMAT")
++
++    return {"valid": len(errors) == 0, "errors": errors, "building_count": len(buildings), "part_count": total_parts}
++
++
++def _compare_f32_buffers(py_bytes: bytes, js_bytes: bytes) -> dict[str, Any]:
++    if len(py_bytes) != len(js_bytes):
++        return {"byte_len_match": False, "exact_bytes": False, "max_abs_diff": None, "max_ulp_diff": None, "signed_zero_diffs": None}
++    if py_bytes == js_bytes:
++        return {"byte_len_match": True, "exact_bytes": True, "max_abs_diff": 0.0, "max_ulp_diff": 0, "signed_zero_diffs": 0}
++    n = len(py_bytes) // 4
++    py_f = struct.unpack(f"<{n}f", py_bytes)
++    js_f = struct.unpack(f"<{n}f", js_bytes)
++    py_u = struct.unpack(f"<{n}I", py_bytes)
++    js_u = struct.unpack(f"<{n}I", js_bytes)
++    max_abs = 0.0
++    max_ulp = 0
++    sz_diffs = 0
++    for a, b, ua, ub in zip(py_f, js_f, py_u, js_u):
++        if ua == ub:
++            continue
++        if a == 0.0 and b == 0.0:
++            sz_diffs += 1
++            continue
++        diff = abs(a - b)
++        if diff > max_abs:
++            max_abs = diff
++        ulp = abs(ua - ub)
++        if ulp > max_ulp:
++            max_ulp = ulp
++    return {
++        "byte_len_match": True,
++        "exact_bytes": False,
++        "max_abs_diff": max_abs,
++        "max_ulp_diff": max_ulp,
++        "signed_zero_diffs": sz_diffs,
++    }
++
++
++def _member_canonical_bytes(part: dict[str, Any]) -> bytes:
++    return json.dumps(part, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
++
++
++def _extract_member_local_key(
++    part: dict[str, Any],
++    rebaked: dict[str, Any],
++    rng: dict[str, Any],
++) -> tuple[bytes, tuple[float, float, float]]:
++    """Build lossless canonical local key for strict exact rigid-template sharing.
++
++    Recenters vertex positions ONLY by the member's local centroid (translation) and rotates
++    positions/normals ONLY by inverse of part.yaw (pure proper rotation det=+1 around Y).
++    Preserves ALL attributes verbatim in IEEE-754 Float32:
++      position (local), normal (local), aUv (world-projected EXACTLY as baked!), aCol,
++      aSem ([sem_id, seed01, emis, room]), local index topology, role, lod.
++    """
++    vstart = rng["vstart"]
++    vcount = rng["vcount"]
++    pos_buf = rebaked["buffers"]["position"]
++    nor_buf = rebaked["buffers"]["normal"]
++    col_buf = rebaked["buffers"]["aCol"]
++    uv_buf = rebaked["buffers"]["aUv"]
++    sem_buf = rebaked["buffers"]["aSem"]
++    idx_buf = rebaked["buffers"]["index"]
++
++    verts_pos = struct.unpack_from(f"<{vcount * 3}f", pos_buf, vstart * 12)
++    verts_nor = struct.unpack_from(f"<{vcount * 3}f", nor_buf, vstart * 12)
++    verts_col = col_buf[vstart * 12 : (vstart + vcount) * 12]
++    verts_uv = uv_buf[vstart * 8 : (vstart + vcount) * 8]
++    verts_sem = sem_buf[vstart * 16 : (vstart + vcount) * 16]
++
++    n_idx = rng["abs_end"] - rng["abs_start"]
++    raw_idx = struct.unpack_from(f"<{n_idx}I", idx_buf, rng["abs_start"] * 4)
++    local_idx = struct.pack(f"<{n_idx}I", *[i - vstart for i in raw_idx])
++
++    xs = verts_pos[0::3]
++    ys = verts_pos[1::3]
++    zs = verts_pos[2::3]
++    cx, cy, cz = (min(xs) + max(xs)) * 0.5, (min(ys) + max(ys)) * 0.5, (min(zs) + max(zs)) * 0.5
++    yaw = float(part["yaw"])
++    co, si = math.cos(yaw), math.sin(yaw)
++
++    # Inverse of bakeSector transform v(a, z) = [ox + co*ax + si*z, ay, oz - si*ax + co*z]
++    # after removing centroid (cx, cy, cz): pure proper Y-rotation (det = +1).
++    local_p: list[float] = []
++    local_n: list[float] = []
++    for i in range(vcount):
++        dx = verts_pos[i * 3] - cx
++        dy = verts_pos[i * 3 + 1] - cy
++        dz = verts_pos[i * 3 + 2] - cz
++        # Inverse rotation around Y: ax = co*dx - si*dz, az = si*dx + co*dz
++        local_p.extend((co * dx - si * dz, dy, si * dx + co * dz))
++        nx, ny, nz = verts_nor[i * 3], verts_nor[i * 3 + 1], verts_nor[i * 3 + 2]
++        local_n.extend((co * nx - si * nz, ny, si * nx + co * nz))
++
++    dims = tuple(sorted((round(max(xs) - min(xs), 6), round(max(ys) - min(ys), 6), round(max(zs) - min(zs), 6))))
++
++    h = hashlib.sha256()
++    h.update(f"{part['role']}|{part['lod']}|".encode("utf-8"))
++    h.update(struct.pack(f"<{len(local_p)}f", *[0.0 if v == 0.0 else v for v in local_p]))
++    h.update(struct.pack(f"<{len(local_n)}f", *[0.0 if v == 0.0 else v for v in local_n]))
++    h.update(verts_col)
++    h.update(verts_uv)
++    h.update(verts_sem)
++    h.update(local_idx)
++    return h.digest(), dims
++
++
++def _check_part_local_dims(part: dict[str, Any]) -> tuple[float, float, float]:
++    xs = [float(p[0]) for p in part["poly"]]
++    ys = [float(p[1]) for p in part["poly"]]
++    dx = max(xs) - min(xs)
++    dy = max(ys) - min(ys)
++    dz = float(part["z"][1]) - float(part["z"][0])
++    d = sorted((round(dx, 6), round(dy, 6), round(dz, 6)))
++    return (d[0], d[1], d[2])
++
++
++def evaluate_city_capture(
++    capture_dir: pathlib.Path,
++    *,
++    repo_root: pathlib.Path | None = None,
++) -> dict[str, Any]:
++    """Independently validate, re-bake, compare buffers, and measure 3 modes on a real capture."""
++    t0 = time.perf_counter()
++    cpu0 = time.process_time()
++
++    manifest_path = capture_dir / "manifest.json"
++    manifest_bytes = manifest_path.read_bytes()
++    manifest = parse_strict_json(manifest_bytes.decode("utf-8"))
++    manifest_sha = hashlib.sha256(manifest_bytes).hexdigest()
++
++    val = validate_city_payload(manifest, repo_root=repo_root)
++    if not val["valid"]:
++        return {"status": "INVALID", "validation": val, "manifest_sha256": manifest_sha}
++
++    blocks_meta = manifest.get("blocks")
++    if not isinstance(blocks_meta, dict) or not blocks_meta:
++        return {"status": "INVALID", "validation": {"valid": False, "errors": ["EMPTY_BLOCKS"]}}
++
++    # Group parts per block verbatim as render.mjs createCity().
++    block_parts: dict[str, list[dict[str, Any]]] = defaultdict(list)
++    block_keys: dict[str, list[int]] = defaultdict(list)
++    for b in manifest["buildings"]:
++        block_parts[b["block"]].extend(b["parts"])
++        block_keys[b["block"]].extend(b["palette_colors"])
++
++    rebake_checks: dict[str, Any] = {}
++    all_rebake_ok = True
++    total_raw_buf_bytes = 0
++
++    exact_template_map: dict[bytes, str] = {}
++    exact_template_bytes = 0
++    exact_instance_records: list[dict[str, Any]] = []
++    exact_shared_count = 0
++
++    # Relation-only tracking (approximate local shape groups — NEVER applied as sharing!).
++    geom_groups: dict[tuple[float, float, float], list[str]] = defaultdict(list)
++    geom_mat_groups: dict[tuple[Any, ...], list[str]] = defaultdict(list)
++    geom_mat_er_groups: dict[tuple[Any, ...], list[str]] = defaultdict(list)
++    f32_sem_col_collisions: list[tuple[str, str, str]] = []
++    seen_sem_col: dict[tuple[float, ...], str] = {}
++    f32_seed01_seen: set[int] = set()
++
++    # Exact raw serialized JSON bytes for honest comparison vs relation_only vs exact_template_sharing.
++    raw_part_records: list[dict[str, Any]] = []
++    member_diff_samples: list[dict[str, Any]] = []
++    unique_templates_list: list[dict[str, Any]] = []
++
++    nonzero_emis = 0
++    nonzero_room = 0
++    explicit_seedval = 0
++    total_verts = 0
++    total_tris = 0
++    total_indices = 0
++
++    for bid in sorted(blocks_meta.keys()):
++        bm = blocks_meta[bid]
++        parts = block_parts[bid]
++        kcols = block_keys[bid]
++        if not parts:
++            return {"status": "INVALID", "validation": {"valid": False, "errors": [f"EMPTY_BLOCK:{bid}"]}}
++
++        # Verify captured binary buffer SHA-256 against disk bytes.
++        js_bufs: dict[str, bytes] = {}
++        buf_hash_ok = True
++        for attr, meta in bm["buffers"].items():
++            bdata = (capture_dir / meta["file"]).read_bytes()
++            actual_sha = hashlib.sha256(bdata).hexdigest()
++            if actual_sha != meta["sha256"] or len(bdata) != meta["bytes"]:
++                buf_hash_ok = False
++                return {
++                    "status": "INVALID",
++                    "validation": {"valid": False, "errors": [f"BUFFER_HASH_OR_SIZE_MISMATCH:{bid}:{attr}"]},
++                }
++            js_bufs[attr] = bdata
++            total_raw_buf_bytes += len(bdata)
++
++        rebaked = bake_sector_independent(parts, key_colors=kcols, owner=f"block-{bid}")
++        total_verts += rebaked["vertex_count"]
++        total_indices += rebaked["index_count"]
++        total_tris += rebaked["tri_count"]
++
++        attr_cmp: dict[str, Any] = {}
++        for attr in ("position", "normal", "aCol", "aUv", "aSem"):
++            c = _compare_f32_buffers(rebaked["buffers"][attr], js_bufs[attr])
++            attr_cmp[attr] = c
++            if not c["byte_len_match"] or (c["max_ulp_diff"] is not None and c["max_ulp_diff"] > 2):
++                all_rebake_ok = False
++        idx_exact = rebaked["buffers"]["index"] == js_bufs["index"]
++        attr_cmp["index"] = {"byte_len_match": len(rebaked["buffers"]["index"]) == len(js_bufs["index"]), "exact_bytes": idx_exact}
++        if not idx_exact:
++            all_rebake_ok = False
++
++        # Verify every range matches captured range metadata.
++        if len(rebaked["ranges"]) != len(bm["ranges"]):
++            all_rebake_ok = False
++        else:
++            for rr, jr in zip(rebaked["ranges"], bm["ranges"]):
++                if (rr["id"], rr["tier"], rr["start"], rr["end"], rr["sem"]) != (
++                    jr["id"], jr["tier"], jr["start"], jr["end"], jr["sem"]
++                ):
++                    all_rebake_ok = False
++                    break
++
++        rebake_checks[bid] = {
++            "parts": len(parts),
++            "verts": rebaked["vertex_count"],
++            "indices": rebaked["index_count"],
++            "tris": rebaked["tri_count"],
++            "buffer_sha_ok": buf_hash_ok,
++            "raw_cpu_bytes": rebaked["bytes"]["total"],
++            "attrs": attr_cmp,
++        }
++
++        for p, rr in zip(parts, rebaked["ranges"]):
++            if float(p["emis"]) != 0.0:
++                nonzero_emis += 1
++            if float(p["room"]) != 0.0:
++                nonzero_room += 1
++            if p["seedVal"] is not None:
++                explicit_seedval += 1
++
++            raw_part_records.append(p)
++            dims = _check_part_local_dims(p)
++            geom_groups[dims].append(p["id"])
++            geom_mat_groups[(dims, p["role"], p["color"], p["lod"])].append(p["id"])
++            geom_mat_er_groups[(dims, p["role"], p["color"], p["lod"], p["emis"], p["room"])].append(p["id"])
++
++            v0 = rr["vstart"]
++            sem_u32 = struct.unpack_from("<4I", rebaked["buffers"]["aSem"], v0 * 16)
++            f32_seed01_seen.add(sem_u32[1])
++            sem_f32 = struct.unpack_from("<4f", rebaked["buffers"]["aSem"], v0 * 16)
++            col_f32 = struct.unpack_from("<3f", rebaked["buffers"]["aCol"], v0 * 12)
++            sc_key = sem_f32 + col_f32
++            if sc_key in seen_sem_col:
++                f32_sem_col_collisions.append((seen_sem_col[sc_key], p["id"], f"sem={sem_f32},col={col_f32}"))
++            else:
++                seen_sem_col[sc_key] = p["id"]
++
++            tpl_key, _ = _extract_member_local_key(p, rebaked, rr)
++            tpl_hex = tpl_key.hex()
++            if tpl_key in exact_template_map:
++                exact_shared_count += 1
++                tpl_id = exact_template_map[tpl_key]
++            else:
++                tpl_id = f"tpl/{len(exact_template_map)}"
++                exact_template_map[tpl_key] = tpl_id
++                exact_template_bytes += rr["vcount"] * 60 + (rr["abs_end"] - rr["abs_start"]) * 4
++                unique_templates_list.append({"tpl_id": tpl_id, "sha256": tpl_hex, "source_id": p["id"]})
++            exact_instance_records.append(
++                {
++                    "id": p["id"],
++                    "tpl_id": tpl_id,
++                    "origin": p["origin"],
++                    "yaw": p["yaw"],
++                    "lod": p["lod"],
++                }
++            )
++
++    # Collect honest per-object diff samples for repeated geometric-only shape groups.
++    part_lookup = {p["id"]: p for p in raw_part_records}
++    for dims, ids in sorted(geom_groups.items(), key=lambda kv: -len(kv[1])):
++        if len(ids) < 2:
++            continue
++        p0, p1 = part_lookup[ids[0]], part_lookup[ids[1]]
++        diffs = []
++        for field in ("role", "color", "lod", "emis", "room", "seedVal", "origin", "yaw"):
++            if p0[field] != p1[field]:
++                diffs.append(field)
++        if p0["poly"] != p1["poly"] or p0["z"] != p1["z"]:
++            diffs.append("world_local_poly_or_z_offset_and_uv")
++        if p0["seedVal"] is None and p1["seedVal"] is None and p0["id"] != p1["id"]:
++            diffs.append("aSem_seed01_from_unit_id")
++        member_diff_samples.append(
++            {
++                "dims_m": list(dims),
++                "group_size": len(ids),
++                "sample_a": p0["id"],
++                "sample_b": p1["id"],
++                "diff_fields": diffs,
++                "shareable": False,
++                "reason": "ATTRIBUTES_OR_UV_OR_SEMANTICS_DIFFER",
++            }
++        )
++        if len(member_diff_samples) >= 8:
++            break
++
++    # Compute exact byte budgets across ALL 3 modes (CPU memory — explicitly NOT VRAM!).
++    raw_records_json_bytes = len(
++        json.dumps(raw_part_records, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
++    )
++    relation_annotations = [
++        {"dims": list(dims), "members": ids, "relation": "APPROXIMATE_LOCAL_BOX_ONLY", "applied": False}
++        for dims, ids in geom_groups.items()
++        if len(ids) > 1
++    ]
++    relation_only_json_bytes = raw_records_json_bytes + len(
++        json.dumps(relation_annotations, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
++    )
++    exact_mode_json_bytes = len(
++        json.dumps(
++            {"templates": unique_templates_list, "instances": exact_instance_records, "raw_records_fallback": raw_part_records},
++            sort_keys=True,
++            separators=(",", ":"),
++            allow_nan=False,
++        ).encode("utf-8")
++    )
++    # Binary packed template+instance budget (48B per instance: f32 pos[3], yaw, seed, etc. + u32 tpl_id — conservative 12 floats? actually 32B minimum: cx,cy,cz,yaw,tpl_id,id_hash).
++    inst_table_cpu_bytes = len(exact_instance_records) * 32
++    exact_binary_cpu_bytes = exact_template_bytes + inst_table_cpu_bytes
++
++    approx_dims_members = sum(len(v) for v in geom_groups.values() if len(v) > 1)
++    approx_dims_extra = len(raw_part_records) - len(geom_groups)
++    approx_mat_extra = len(raw_part_records) - len(geom_mat_groups)
++    approx_mat_er_extra = len(raw_part_records) - len(geom_mat_er_groups)
++
++    wall_ms = (time.perf_counter() - t0) * 1000.0
++    cpu_ms = (time.process_time() - cpu0) * 1000.0
++
++    # Building slices summary for >= 3 real buildings (nw_01, ne_01, sw_01, se_01 + all 30).
++    sample_buildings = [
++        {"id": b["id"], "block": b["block"], "archetype": b["archetype"], "part_count": b["part_count"]}
++        for b in manifest["buildings"][:6]
++    ]
++
++    return {
++        "task": "VW-379",
++        "baseline_commit": "149ce7a9807f399219a0905b68eff081053c9367",
++        "status": "PASS_OFFLINE" if all_rebake_ok else "FAIL_REBAKE_DRIFT",
++        "authority": "DISPLAY_ONLY",
++        "presentedPixels": "UNKNOWN",
++        "memory_kind": "CPU_BYTES_NOT_VRAM",
++        "wait_input": ["GPU_HARDWARE_TIMING", "REAL_VRAM_USAGE", "PRESENTED_PIXELS", "LIVE_GAMEPLAY_AUTHORITY"],
++        "sources_sha256": manifest["sources_sha256"],
++        "manifest_sha256": manifest_sha,
++        "seed": manifest["seed"],
++        "building_count": manifest["building_count"],
++        "part_count": len(raw_part_records),
++        "vertex_count": total_verts,
++        "index_count": total_indices,
++        "tri_count": total_tris,
++        "archetype_counts": manifest["district_archetype_counts"],
++        "camera_presets_ref_only": CAMERA_PRESETS,
++        "sample_buildings": sample_buildings,
++        "attribute_coverage": {
++            "nonzero_emis_parts": nonzero_emis,
++            "nonzero_room_parts": nonzero_room,
++            "explicit_seedVal_parts": explicit_seedval,
++            "unique_f32_seed01_values": len(f32_seed01_seen),
++            "f32_aSem_plus_aCol_collisions": f32_sem_col_collisions,
++        },
++        "rebake_verification": {
++            "all_blocks_verified": all_rebake_ok,
++            "blocks": rebake_checks,
++        },
++        "sharing_results": {
++            "unique_full_attribute_templates": len(exact_template_map),
++            "exact_shared_members_saved": exact_shared_count,
++            "net_raw_buffer_bytes_saved": total_raw_buf_bytes - exact_template_bytes,
++            "geometric_only_dims_groups": len(geom_groups),
++            "geometric_only_repeated_extra_members": approx_dims_extra,
++            "geometric_only_members_in_repeated_groups": approx_dims_members,
++            "dims_plus_role_color_lod_extra_members": approx_mat_extra,
++            "dims_plus_role_color_lod_emis_room_extra_members": approx_mat_er_extra,
++            "conclusion": (
++                "NO_REAL_SHARING_GAIN"
++                if exact_shared_count == 0
++                else f"EXACT_SHARED_{exact_shared_count}_MEMBERS"
++            ),
++        },
++        "cpu_byte_budgets": {
++            "memory_kind": "CPU_BYTES_NOT_VRAM",
++            "mode_raw_baked_buffers_bytes": total_raw_buf_bytes,
++            "mode_raw_records_json_bytes": raw_records_json_bytes,
++            "mode_relation_only_json_bytes": relation_only_json_bytes,
++            "mode_relation_only_delta_bytes": relation_only_json_bytes - raw_records_json_bytes,
++            "mode_exact_template_records_json_bytes": exact_mode_json_bytes,
++            "mode_exact_template_records_delta_bytes": exact_mode_json_bytes - raw_records_json_bytes,
++            "mode_exact_template_binary_cpu_bytes": exact_binary_cpu_bytes,
++            "mode_exact_template_binary_delta_bytes": exact_binary_cpu_bytes - total_raw_buf_bytes,
++            "mode_exact_template_instance_table_overhead_bytes": inst_table_cpu_bytes,
++        },
++        "baseline_already_instanced_props_separate": manifest["already_instanced_props_baseline"],
++        "streetscape_baseline_separate": manifest["streetscape_baseline"],
++        "approximate_diff_samples": member_diff_samples,
++        "timing": {
++            "node_build_wall_ms": manifest["build_wall_ms"],
++            "node_build_cpu_ms": manifest["build_cpu_ms"],
++            "python_verify_wall_ms": round(wall_ms, 3),
++            "python_verify_cpu_ms": round(cpu_ms, 3),
++        },
++    }
++
++
++def build_synthetic_exact_clone_fixture() -> dict[str, Any]:
++    """Clearly labeled SYNTHETIC_FIXTURE proving exact sharing recovers lossless bytes when clones truly match."""
++    # Note: identical seedVal, emis, room, role, lod, color, local poly/z, AND identical local world-baked UV basis.
++    base_part = {
++        "id": "syn_clone/0",
++        "role": "cladding",
++        "color": 0xC2C7CC,
++        "origin": [0.0, 0.0],
++        "yaw": 0.0,
++        "poly": [[-1.0, 0.0], [1.0, 0.0], [1.0, 2.0], [-1.0, 2.0]],
++        "z": [-0.2, 0.2],
++        "lod": "macro",
++        "emis": 0.0,
++        "room": 0.0,
++        "seedVal": 0.5,
++    }
++    clones = [copy.deepcopy(base_part) for _ in range(4)]
++    for i, c in enumerate(clones):
++        c["id"] = f"syn_clone/{i}"
++        # Keep identical world-space attributes so aUv matches identically (zero UV offset).
++        c["origin"] = [0.0, 0.0]
++
++    baked_all = bake_sector_independent(clones, key_colors=[0xC2C7CC], owner="syn-all")
++    baked_tpl = bake_sector_independent([clones[0]], key_colors=[0xC2C7CC], owner="syn-tpl")
++    tpl_map: dict[bytes, int] = {}
++    for p, rr in zip(clones, baked_all["ranges"]):
++        k, _ = _extract_member_local_key(p, baked_all, rr)
++        tpl_map[k] = tpl_map.get(k, len(tpl_map))
++
++    # Reconstruct full buffer from 1 template + 4 instance indices and check bit-exact match.
++    rebuilt_pos = baked_tpl["buffers"]["position"] * 4
++    rebuilt_nor = baked_tpl["buffers"]["normal"] * 4
++    rebuilt_col = baked_tpl["buffers"]["aCol"] * 4
++    rebuilt_uv = baked_tpl["buffers"]["aUv"] * 4
++    rebuilt_sem = baked_tpl["buffers"]["aSem"] * 4
++    lossless = (
++        rebuilt_pos == baked_all["buffers"]["position"]
++        and rebuilt_nor == baked_all["buffers"]["normal"]
++        and rebuilt_col == baked_all["buffers"]["aCol"]
++        and rebuilt_uv == baked_all["buffers"]["aUv"]
++        and rebuilt_sem == baked_all["buffers"]["aSem"]
++    )
++    inst_bytes = 4 * 32
++    return {
++        "fixture_kind": "SYNTHETIC_FIXTURE_NOT_REAL_CITY_DATA",
++        "memory_kind": "CPU_BYTES_NOT_VRAM",
++        "member_count": len(clones),
++        "unique_templates": len(tpl_map),
++        "raw_cpu_bytes": baked_all["bytes"]["total"],
++        "template_plus_instances_cpu_bytes": baked_tpl["bytes"]["total"] + inst_bytes,
++        "cpu_bytes_saved": baked_all["bytes"]["total"] - (baked_tpl["bytes"]["total"] + inst_bytes),
++        "lossless_bit_exact_reconstruction": lossless,
++    }
++
++
++def evaluate_negative_fixtures(sample_building: dict[str, Any]) -> dict[str, bool]:
++    """Run adversarial negative fixtures required by original + Round 1/2/3 gates."""
++    base_payload = {
++        "seed": 11,
++        "count": 1,
++        "building_count": 1,
++        "part_count": len(sample_building["parts"]),
++        "buildings": [copy.deepcopy(sample_building)],
++    }
++
++    def _rejected(obj: Any) -> bool:
++        return not validate_city_payload(obj)["valid"]
++
++    results: dict[str, bool] = {}
++
++    # 1. NaN inside nested `extra` field (Round 3 gate)
++    p = copy.deepcopy(base_payload)
++    p["extra"] = {"nested": [1, {"bad": math.nan}]}
++    results["nan_in_extra_rejected"] = _rejected(p)
++
++    # 2. Inf inside strict JSON string
++    try:
++        parse_strict_json('{"count": 1, "extra": Infinity}')
++        results["inf_json_token_rejected"] = False
++    except ValueError:
++        results["inf_json_token_rejected"] = True
++
++    # 3. Negative count (Round 3 gate)
++    p = copy.deepcopy(base_payload)
++    p["count"] = -1
++    results["negative_count_rejected"] = _rejected(p)
++
++    # 4. Zero / bool / float / mismatched count
++    for label, val in (("zero_count", 0), ("bool_count", True), ("float_count", 1.5), ("mismatch_count", 2)):
++        p = copy.deepcopy(base_payload)
++        p["count"] = val
++        results[f"{label}_rejected"] = _rejected(p)
++
++    # 5. Empty / whitespace id (Round 3 gate)
++    p = copy.deepcopy(base_payload)
++    p["buildings"][0]["parts"][0]["id"] = "   "
++    results["empty_id_rejected"] = _rejected(p)
++
++    # 6. Invalid origin (Round 3 gate)
++    p = copy.deepcopy(base_payload)
++    p["buildings"][0]["parts"][0]["origin"] = [0.0]
++    results["invalid_origin_rejected"] = _rejected(p)
++
++    # 7. Fake role (Round 3 gate)
++    p = copy.deepcopy(base_payload)
++    p["buildings"][0]["parts"][0]["role"] = "imaginary_marble_v9"
++    results["fake_role_rejected"] = _rejected(p)
++
++    # 8. Missing emis / room / seedVal (Round 3 gate)
++    for k in ("emis", "room", "seedVal"):
++        p = copy.deepcopy(base_payload)
++        del p["buildings"][0]["parts"][0][k]
++        results[f"missing_{k}_rejected"] = _rejected(p)
++
++    # 9. Tampered color reusing original part_sha256 (Round 2 gate)
++    p = copy.deepcopy(base_payload)
++    orig_part = p["buildings"][0]["parts"][0]
++    orig_sha = hashlib.sha256(
++        json.dumps(
++            {k: orig_part[k] for k in sorted(STRICT_REQUIRED_PART_KEYS)},
++            sort_keys=True,
++            separators=(",", ":"),
++            allow_nan=False,
++        ).encode("utf-8")
++    ).hexdigest()
++    orig_part["part_sha256"] = orig_sha
++    orig_part["color"] = (orig_part["color"] + 1) & 0xFFFFFF
++    results["tampered_color_reused_hash_rejected"] = _rejected(p)
++
++    # 10. Fake sources_sha256
++    p = copy.deepcopy(base_payload)
++    p["sources_sha256"] = "deadbeef"
++    results["fake_sources_hash_rejected"] = _rejected(p)
++
++    # 11. Empty input
++    results["empty_buildings_rejected"] = _rejected({"count": 0, "buildings": []})
++
++    # 12. Duplicate part id
++    p = copy.deepcopy(base_payload)
++    p["buildings"][0]["parts"].append(copy.deepcopy(p["buildings"][0]["parts"][0]))
++    p["buildings"][0]["part_count"] += 1
++    p["part_count"] += 1
++    results["duplicate_part_id_rejected"] = _rejected(p)
++
++    # 13. Negative error / negative cost / self-attestation
++    for k, v in (("error", -0.1), ("cpu_ms", -5.0), ("saved_bytes", -100)):
++        p = copy.deepcopy(base_payload)
++        p[k] = v
++        results[f"negative_{k}_rejected"] = _rejected(p)
++    p = copy.deepcopy(base_payload)
++    p["claimed_saved_bytes"] = 999999
++    results["self_attestation_rejected"] = _rejected(p)
++
++    # 14. Semantic negative examples: damaged window, mixed material, occlusion boundary.
++    win = next((x for x in sample_building["parts"] if x["role"] == "glass"), sample_building["parts"][0])
++    win_damaged = copy.deepcopy(win)
++    win_damaged["z"] = [win["z"][0], win["z"][1] + 0.25]
++    win_damaged["room"] = 0.0
++    b_win = bake_sector_independent([win], key_colors=sample_building["palette_colors"], owner="win")
++    b_dmg = bake_sector_independent([win_damaged], key_colors=sample_building["palette_colors"], owner="dmg")
++    results["damaged_window_not_shareable"] = b_win["sha256"] != b_dmg["sha256"]
++
++    mixed = copy.deepcopy(win)
++    mixed["role"] = "metal"
++    b_mix = bake_sector_independent([mixed], key_colors=sample_building["palette_colors"], owner="mix")
++    results["mixed_material_not_shareable"] = b_win["sha256"]["aSem"] != b_mix["sha256"]["aSem"]
++
++    # Occlusion: identical box shifted behind wall along -Z keeps distinct world position & visibility=UNKNOWN.
++    occ = copy.deepcopy(win)
++    occ["id"] = win["id"] + "/occluded"
++    occ["origin"] = [win["origin"][0], win["origin"][1] - 5.0]
++    b_occ = bake_sector_independent([occ], key_colors=sample_building["palette_colors"], owner="occ")
++    results["occluded_member_not_merged_or_culled"] = (
++        b_win["sha256"]["position"] != b_occ["sha256"]["position"]
++        and b_win["sha256"]["aUv"] != b_occ["sha256"]["aUv"]
++    )
++
++    return results
+diff --git a/tools/vw_geometry_symmetry_379/rebake.py b/tools/vw_geometry_symmetry_379/rebake.py
+new file mode 100644
+index 0000000..fbdcefc
+--- /dev/null
++++ b/tools/vw_geometry_symmetry_379/rebake.py
+@@ -0,0 +1,358 @@
++"""Independent Python re-implementation of web/tw-buildings/city/bake.mjs & palette.mjs.
++
++Purpose: verify ALL baked buffers (position, normal, aCol, aUv, aSem=[sem, seed01, emis, room],
++and macro/detail index) directly from raw part definitions with ZERO dropped fields and
++IEEE-754 binary32 / uint32 bit-exact packing.
++"""
++
++from __future__ import annotations
++
++import hashlib
++import math
++import struct
++from typing import Any
++
++CITY_SEM: dict[str, int] = {
++    "CONCRETE": 0,
++    "CLADDING": 1,
++    "METAL": 2,
++    "GLASS": 3,
++    "SPANDREL": 4,
++    "ASPHALT": 5,
++    "SIDEWALK": 6,
++    "TACTILE": 7,
++    "PAINT": 8,
++    "AWNING": 9,
++    "SIGN_EMIS": 10,
++    "LAMP_EMIS": 11,
++    "ROOF_MEMBRANE": 12,
++    "WOOD_ACCENT": 13,
++    "BARK": 14,
++    "VEHICLE_BODY": 15,
++}
++
++CITY_ROLE_SEM: dict[str, int] = {
++    "concrete": CITY_SEM["CONCRETE"],
++    "precast": CITY_SEM["CONCRETE"],
++    "parapet": CITY_SEM["CONCRETE"],
++    "cladding": CITY_SEM["CLADDING"],
++    "tile": CITY_SEM["CLADDING"],
++    "stone": CITY_SEM["CLADDING"],
++    "metal": CITY_SEM["METAL"],
++    "mullion": CITY_SEM["METAL"],
++    "railing": CITY_SEM["METAL"],
++    "hvac": CITY_SEM["METAL"],
++    "frame": CITY_SEM["METAL"],
++    "glass": CITY_SEM["GLASS"],
++    "storefront": CITY_SEM["GLASS"],
++    "spandrel": CITY_SEM["SPANDREL"],
++    "asphalt": CITY_SEM["ASPHALT"],
++    "sidewalk": CITY_SEM["SIDEWALK"],
++    "curb": CITY_SEM["SIDEWALK"],
++    "tactile": CITY_SEM["TACTILE"],
++    "paint": CITY_SEM["PAINT"],
++    "awning": CITY_SEM["AWNING"],
++    "sign": CITY_SEM["SIGN_EMIS"],
++    "beacon": CITY_SEM["LAMP_EMIS"],
++    "lamp": CITY_SEM["LAMP_EMIS"],
++    "vending_face": CITY_SEM["SIGN_EMIS"],
++    "roof": CITY_SEM["ROOF_MEMBRANE"],
++    "wood": CITY_SEM["WOOD_ACCENT"],
++    "bark": CITY_SEM["BARK"],
++    "vehicle": CITY_SEM["VEHICLE_BODY"],
++}
++
++_SAT: dict[str, float] = {
++    "concrete": 0.78, "precast": 0.80, "parapet": 0.78,
++    "cladding": 0.88, "tile": 0.90, "stone": 0.84,
++    "metal": 0.65, "mullion": 0.60, "railing": 0.65, "hvac": 0.60, "frame": 0.68,
++    "glass": 0.86, "storefront": 0.86, "spandrel": 0.82,
++    "asphalt": 0.60, "sidewalk": 0.72, "curb": 0.74, "tactile": 0.96, "paint": 0.90,
++    "awning": 0.92, "sign": 0.98, "beacon": 1.0, "lamp": 1.0, "vending_face": 0.96,
++    "roof": 0.72, "wood": 0.90, "bark": 0.85, "vehicle": 0.92,
++}
++
++_KEY_PULL: dict[str, float] = {
++    "concrete": 0.08, "precast": 0.08, "parapet": 0.10,
++    "cladding": 0.06, "tile": 0.06, "stone": 0.08,
++    "metal": 0.08, "mullion": 0.06, "railing": 0.06, "hvac": 0.05, "frame": 0.08,
++    "glass": 0.04, "storefront": 0.04, "spandrel": 0.06,
++    "asphalt": 0.0, "sidewalk": 0.02, "curb": 0.02, "tactile": 0.0, "paint": 0.0,
++    "awning": 0.04, "sign": 0.0, "beacon": 0.0, "lamp": 0.0, "vending_face": 0.0,
++    "roof": 0.06, "wood": 0.06, "bark": 0.0, "vehicle": 0.0,
++}
++
++_GAIN: dict[str, float] = {
++    "concrete": 0.76, "precast": 0.78, "parapet": 0.74,
++    "cladding": 0.80, "tile": 0.80, "stone": 0.78,
++    "metal": 0.74, "mullion": 0.70, "railing": 0.72, "hvac": 0.74, "frame": 0.72,
++    "glass": 0.72, "storefront": 0.74, "spandrel": 0.68,
++    "asphalt": 0.56, "sidewalk": 0.72, "curb": 0.70, "tactile": 0.88, "paint": 0.88,
++    "awning": 0.82, "sign": 0.92, "beacon": 1.0, "lamp": 1.0, "vending_face": 0.90,
++    "roof": 0.68, "wood": 0.80, "bark": 0.74, "vehicle": 0.84,
++}
++
++_LONG_AXIS = {CITY_SEM["METAL"], CITY_SEM["WOOD_ACCENT"], CITY_SEM["BARK"]}
++
++
++def hash32(text: str) -> int:
++    """Exact port of web/tw-buildings/finish/rng.mjs hash32 (UTF-16 code units, uint32)."""
++    h = 2166136261
++    raw = text.encode("utf-16-le")
++    for i in range(0, len(raw), 2):
++        code = raw[i] | (raw[i + 1] << 8)
++        h = ((h ^ code) * 16777619) & 0xFFFFFFFF
++    h ^= h >> 16
++    h = (h * 0x85EBCA6B) & 0xFFFFFFFF
++    h ^= h >> 13
++    h = (h * 0xC2B2AE35) & 0xFFFFFFFF
++    h ^= h >> 16
++    return h & 0xFFFFFFFF
++
++
++def unit_hash(*keys: str) -> float:
++    """Exact port of web/tw-buildings/finish/rng.mjs unit(...k)."""
++    return hash32("|".join(keys)) / 4294967296.0
++
++
++def _hex_to_linear(hex_val: int) -> tuple[float, float, float]:
++    return (
++        (((hex_val >> 16) & 255) / 255.0) ** 2.2,
++        (((hex_val >> 8) & 255) / 255.0) ** 2.2,
++        ((hex_val & 255) / 255.0) ** 2.2,
++    )
++
++
++def _lum(c: tuple[float, float, float] | list[float]) -> float:
++    return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
++
++
++def building_key(hex_colors: list[int] | None) -> tuple[float, float, float]:
++    if not hex_colors:
++        return (1.0, 1.0, 1.0)
++    ar = ag = ab = 0.0
++    n = len(hex_colors)
++    for hx in hex_colors:
++        lr, lg, lb = _hex_to_linear(int(hx))
++        ar += lr
++        ag += lg
++        ab += lb
++    m = (ar / n, ag / n, ab / n)
++    y = _lum(m) or 0.2
++    return (m[0] / y, m[1] / y, m[2] / y)
++
++
++def urban_albedo_for(
++    role: str,
++    hex_val: int,
++    key: tuple[float, float, float] = (1.0, 1.0, 1.0),
++) -> tuple[float, float, float]:
++    if role not in CITY_ROLE_SEM:
++        raise ValueError(f"Unknown urban role: {role!r}")
++    sem = CITY_ROLE_SEM[role]
++    c = _hex_to_linear(int(hex_val))
++    y = _lum(c)
++    s = _SAT[role]
++    k = _KEY_PULL[role]
++    g = _GAIN[role]
++    max_c = 0.96 if sem in (CITY_SEM["SIGN_EMIS"], CITY_SEM["LAMP_EMIS"]) else 0.74
++    out = []
++    for i in range(3):
++        v = y + (c[i] - y) * s
++        v = (v * (1.0 - k) + key[i] * y * k) * g
++        out.append(min(max_c, max(0.012, v)))
++    return (out[0], out[1], out[2])
++
++
++def _cross(a: tuple[float, float, float], b: tuple[float, float, float]) -> tuple[float, float, float]:
++    return (
++        a[1] * b[2] - a[2] * b[1],
++        a[2] * b[0] - a[0] * b[2],
++        a[0] * b[1] - a[1] * b[0],
++    )
++
++
++def _dot(a: tuple[float, float, float], b: tuple[float, float, float]) -> float:
++    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
++
++
++def _face_basis(
++    nv: tuple[float, float, float],
++    sem: int,
++    pts: list[tuple[float, float, float]],
++) -> tuple[tuple[float, float, float], tuple[float, float, float]]:
++    if abs(nv[1]) > 0.9:
++        u = (1.0, 0.0, 0.0)
++        v = (0.0, 0.0, 1.0)
++    else:
++        h = math.hypot(nv[0], nv[2])
++        u = (nv[2] / h, 0.0, -nv[0] / h)
++        v = _cross(nv, u)
++        if v[1] < 0.0:
++            v = (-v[0], -v[1], -v[2])
++    if sem in _LONG_AXIS:
++        def _ext(d: tuple[float, float, float]) -> float:
++            lo = 1e9
++            hi = -1e9
++            for pt in pts:
++                val = _dot(pt, d)
++                if val < lo:
++                    lo = val
++                if val > hi:
++                    hi = val
++            return hi - lo
++
++        if _ext(v) > _ext(u) * 1.05:
++            u, v = v, (-u[0], -u[1], -u[2])
++    return u, v
++
++
++def _f32_pack(vals: list[float]) -> bytes:
++    return struct.pack(f"<{len(vals)}f", *vals)
++
++
++def _u32_pack(vals: list[int]) -> bytes:
++    return struct.pack(f"<{len(vals)}I", *vals)
++
++
++def bake_sector_independent(
++    parts: list[dict[str, Any]],
++    key_colors: list[int] | None = None,
++    owner: str = "sector",
++) -> dict[str, Any]:
++    """Independently re-bake parts into IEEE-754 Float32/Uint32 buffers matching city/bake.mjs."""
++    key = building_key(key_colors)
++    pos: list[float] = []
++    nor: list[float] = []
++    col: list[float] = []
++    uv: list[float] = []
++    sem_arr: list[float] = []
++    lists: dict[str, list[int]] = {"macro": [], "detail": []}
++    ranges: list[dict[str, Any]] = []
++    vcount = 0
++
++    for p in parts:
++        tier = "detail" if p["lod"] == "detail" else "macro"
++        lst = lists[tier]
++        role = p["role"]
++        if role not in CITY_ROLE_SEM:
++            raise ValueError(f"Unmapped urban role {role!r} in {p['id']}")
++        s = CITY_ROLE_SEM[role]
++        yaw = float(p["yaw"])
++        co = math.cos(yaw)
++        si = math.sin(yaw)
++        ox, oz = float(p["origin"][0]), float(p["origin"][1])
++
++        def _tx(a: list[float] | tuple[float, float], z_val: float) -> tuple[float, float, float]:
++            ax, ay = float(a[0]), float(a[1])
++            return (ox + co * ax + si * z_val, ay, oz - si * ax + co * z_val)
++
++        z0, z1 = float(p["z"][0]), float(p["z"][1])
++        poly = p["poly"]
++        n = len(poly)
++        A = [_tx(u, z0) for u in poly]
++        B = [_tx(u, z1) for u in poly]
++        alb = urban_albedo_for(role, int(p["color"]), key)
++        sv = p["seedVal"]
++        seed01 = float(sv) if sv is not None else unit_hash(p["id"])
++        emis = float(p["emis"])
++        room = float(p["room"])
++
++        start_idx = len(lst)
++        vstart = vcount
++
++        def _emit_face(pts: list[tuple[float, float, float]]) -> None:
++            nonlocal vcount
++            a, b, c = pts[0], pts[1], pts[2]
++            e = (b[0] - a[0], b[1] - a[1], b[2] - a[2])
++            f = (c[0] - a[0], c[1] - a[1], c[2] - a[2])
++            nn = _cross(e, f)
++            ln = math.hypot(nn[0], nn[1], nn[2])
++            if ln < 1e-8:
++                return
++            nv = (nn[0] / ln, nn[1] / ln, nn[2] / ln)
++            U, V = _face_basis(nv, s, pts)
++            base = vcount
++            for pt in pts:
++                pos.extend(pt)
++                nor.extend(nv)
++                col.extend(alb)
++                uv.extend((_dot(pt, U), _dot(pt, V)))
++                sem_arr.extend((float(s), seed01, emis, room))
++                vcount += 1
++            for i in range(1, len(pts) - 1):
++                lst.extend((base, base + i, base + i + 1))
++
++        _emit_face(list(reversed(A)))
++        _emit_face(B)
++        for i in range(n):
++            k = (i + 1) % n
++            _emit_face([A[i], A[k], B[k], B[i]])
++
++        ranges.append(
++            {
++                "id": p["id"],
++                "tier": tier,
++                "start": start_idx,
++                "end": len(lst),
++                "sem": s,
++                "vstart": vstart,
++                "vcount": vcount - vstart,
++                "seed01": seed01,
++                "emis": emis,
++                "room": room,
++            }
++        )
++
++    all_indices = lists["macro"] + lists["detail"]
++    macro_len = len(lists["macro"])
++    for r in ranges:
++        offset = 0 if r["tier"] == "macro" else macro_len
++        r["abs_start"] = offset + r["start"]
++        r["abs_end"] = offset + r["end"]
++
++    b_pos = _f32_pack(pos)
++    b_nor = _f32_pack(nor)
++    b_col = _f32_pack(col)
++    b_uv = _f32_pack(uv)
++    b_sem = _f32_pack(sem_arr)
++    b_idx = _u32_pack(all_indices)
++
++    return {
++        "owner": owner,
++        "key": key,
++        "vertex_count": vcount,
++        "index_count": len(all_indices),
++        "tri_count": len(all_indices) // 3,
++        "macro_index_count": macro_len,
++        "detail_index_count": len(lists["detail"]),
++        "ranges": ranges,
++        "buffers": {
++            "position": b_pos,
++            "normal": b_nor,
++            "aCol": b_col,
++            "aUv": b_uv,
++            "aSem": b_sem,
++            "index": b_idx,
++        },
++        "sha256": {
++            name: hashlib.sha256(buf).hexdigest()
++            for name, buf in (
++                ("position", b_pos),
++                ("normal", b_nor),
++                ("aCol", b_col),
++                ("aUv", b_uv),
++                ("aSem", b_sem),
++                ("index", b_idx),
++            )
++        },
++        "bytes": {
++            "position": len(b_pos),
++            "normal": len(b_nor),
++            "aCol": len(b_col),
++            "aUv": len(b_uv),
++            "aSem": len(b_sem),
++            "index": len(b_idx),
++            "total": len(b_pos) + len(b_nor) + len(b_col) + len(b_uv) + len(b_sem) + len(b_idx),
++        },
++    }

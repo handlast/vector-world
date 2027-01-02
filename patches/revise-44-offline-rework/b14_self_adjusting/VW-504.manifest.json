@@ -1,0 +1,44 @@
+{
+  "task": "VW-504",
+  "baseline_commit": "9b03fe4767bcee809bf2a7d79878bca23d84a215",
+  "baseline_tree": "0738805e6b949020a3b9575502c6ccff714609ed",
+  "candidate_tree": "00b80c873ba68072605e1ccfc0f01ece23e45f01",
+  "patch_file": "VW-504.patch",
+  "patch_bytes": 41274,
+  "patch_sha256": "c49b024337abe288ef6dba7ade1497c96c80f8b09d0d1ce23d2f08b0ac43791f",
+  "apply_check": "PASS",
+  "applied_tree_match": true,
+  "existing_files_modified": 0,
+  "files": [
+    {
+      "path": "docs/research/VW-504-SELF-ADJUSTING.md",
+      "bytes": 3656,
+      "sha256": "0fd40eab003a87fb5b4055e28e51f970c843a23258be6bfc9ae6510c0aa87873"
+    },
+    {
+      "path": "tests/test_vw_self_adjusting_504.py",
+      "bytes": 5198,
+      "sha256": "74e0884d1d7562e774a9ba555b2f96d6b56f5bd5510361e79d4f7ffd54c7b9b0"
+    },
+    {
+      "path": "tools/vw_self_adjusting_504/__init__.py",
+      "bytes": 684,
+      "sha256": "9806fe805b3ed8bfebcfe7f62b3a1a01c93ac1b5f746b8811c49a59db9b5be11"
+    },
+    {
+      "path": "tools/vw_self_adjusting_504/candidate_runner.mjs",
+      "bytes": 9730,
+      "sha256": "11ad3d59a44dde2e6b2dbfd2943845be22017454fd1e6c4fdae5f5cd7aff7df2"
+    },
+    {
+      "path": "tools/vw_self_adjusting_504/fresh_oracle.mjs",
+      "bytes": 7284,
+      "sha256": "7d6fdb28bd6cfdeeafe9b0c4fe69311f404383027fa3c21eff81e1b3e8752e81"
+    },
+    {
+      "path": "tools/vw_self_adjusting_504/gate.py",
+      "bytes": 12492,
+      "sha256": "34f229f2ff02150e9c3392a0a6e270c9305e7ae8275dd941f29e5b169510a66b"
+    }
+  ]
+}

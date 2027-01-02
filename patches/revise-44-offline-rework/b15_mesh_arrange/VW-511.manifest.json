@@ -1,0 +1,44 @@
+{
+  "task": "VW-511",
+  "baseline_commit": "9b03fe4767bcee809bf2a7d79878bca23d84a215",
+  "baseline_tree": "0738805e6b949020a3b9575502c6ccff714609ed",
+  "candidate_tree": "9cedd212f599febbbeb3e19fd40ff21b9af8e09f",
+  "patch_file": "VW-511.patch",
+  "patch_bytes": 58059,
+  "patch_sha256": "556eae174dbb33235891cd86b370804cb59e036b9e5698503d7b39cfefc4696a",
+  "apply_check": "PASS",
+  "applied_tree_match": true,
+  "existing_files_modified": 0,
+  "files": [
+    {
+      "path": "docs/research/VW-511-MESH-ARRANGEMENTS.md",
+      "bytes": 3204,
+      "sha256": "c5dccd94c6cee3c3b708d055df49f0e56d762690be3269e79d47143c58d34e52"
+    },
+    {
+      "path": "tests/test_vw_mesh_arrangements_511.py",
+      "bytes": 5385,
+      "sha256": "d26958eb33f24e26a93d856b1a36d746608102ee4a8c298124aca1b93d7fd1fe"
+    },
+    {
+      "path": "tools/vw_mesh_arrangements_511/__init__.py",
+      "bytes": 831,
+      "sha256": "a362d48888f300fbee30bbfa131a1e24dfd183679408440fcf16c2797fcb1474"
+    },
+    {
+      "path": "tools/vw_mesh_arrangements_511/__main__.py",
+      "bytes": 543,
+      "sha256": "e79c827f3f7dc85734318827ee20c8d68d9193229d179c071d3de181f3ebaae1"
+    },
+    {
+      "path": "tools/vw_mesh_arrangements_511/oracle.py",
+      "bytes": 31187,
+      "sha256": "e6ec489a3384f3477fc188411d8e7c864df515c9d935e0f07cfcc1c51168c9ac"
+    },
+    {
+      "path": "tools/vw_mesh_arrangements_511/runner.py",
+      "bytes": 14244,
+      "sha256": "d4cd39c19aa695992dec0b39ea3ae3f5b968550f0b5b650925a1b09e94a68b57"
+    }
+  ]
+}

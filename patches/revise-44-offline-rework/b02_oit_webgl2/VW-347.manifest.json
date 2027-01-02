@@ -1,0 +1,44 @@
+{
+  "task": "VW-347",
+  "baseline_commit": "7a505ccd74d3570e982eacd9a4bc7ee198f22bf1",
+  "baseline_tree": "7a696376d99f1b9769154c491538d8d9df3795bc",
+  "candidate_tree": "55a3fbebe91fadf96c2cee96f2423652c21b5882",
+  "patch_file": "VW-347.patch",
+  "patch_bytes": 83403,
+  "patch_sha256": "7dd8bf2b36067319c1dc4f20276e34de9e595daf8637788b0a4a290052afa40e",
+  "apply_check": "PASS",
+  "applied_tree_match": true,
+  "existing_files_modified": 0,
+  "files": [
+    {
+      "path": "docs/research/VW-347-OIT-GATE.md",
+      "bytes": 7625,
+      "sha256": "1449c5f174b56ea04cc9f0252e9d998ead91bc3624f6aba663f4ce0e61410388"
+    },
+    {
+      "path": "tests/test_vw_oit_gate_347.py",
+      "bytes": 13193,
+      "sha256": "d0ddbfc63f878f384600eb4f5e5d65f58e7af46b51a48ead1667c1731290c7e8"
+    },
+    {
+      "path": "tools/vw_oit_gate_347/__init__.py",
+      "bytes": 734,
+      "sha256": "9e38f10ef2a8e47899e059ce1c1b79a14cbfeb211d5411ee459d54a7708e70db"
+    },
+    {
+      "path": "tools/vw_oit_gate_347/capture_and_verify.py",
+      "bytes": 19484,
+      "sha256": "8fc46cf966c7856f78f103c9688e5d1e2075681595e39fbecf5948f3de773dc8"
+    },
+    {
+      "path": "tools/vw_oit_gate_347/fixtures.py",
+      "bytes": 11590,
+      "sha256": "632a86f35579531d89ccd4f49ba9abea9f36a05a856191138754f4d06cfa1d52"
+    },
+    {
+      "path": "tools/vw_oit_gate_347/gate.py",
+      "bytes": 27730,
+      "sha256": "bc876ddbebb861338e831cec6a53a2c4705daf369b5f4002ea7e94f1319695b5"
+    }
+  ]
+}

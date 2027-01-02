@@ -1,0 +1,39 @@
+{
+  "task": "VW-443",
+  "baseline_commit": "9b03fe4767bcee809bf2a7d79878bca23d84a215",
+  "baseline_tree": "0738805e6b949020a3b9575502c6ccff714609ed",
+  "candidate_tree": "257b782f47a692d6b2e0232b4cc3e1f33e821abe",
+  "patch_file": "VW-443.patch",
+  "patch_bytes": 33099,
+  "patch_sha256": "5156e071ca5a47f332c7de81ef6fc945d4e853cf93d1147a9a51ac015c38804f",
+  "apply_check": "PASS",
+  "applied_tree_match": true,
+  "existing_files_modified": 0,
+  "files": [
+    {
+      "path": "docs/research/VW-443-COHERENT-RAY.md",
+      "bytes": 3490,
+      "sha256": "d6eeb9b2c39022f3954d598bcdc91e6dd6b07216aaeb25dffe7bf2bf4388921e"
+    },
+    {
+      "path": "tests/test_vw_coherent_ray_443.py",
+      "bytes": 10461,
+      "sha256": "756f0c202cf15da116ed13c835412c8dc110c21896d58dc0318cbd3fc12447b9"
+    },
+    {
+      "path": "tools/vw_coherent_ray_443/__init__.py",
+      "bytes": 497,
+      "sha256": "14c4e8e4d37520c9fcfbaecb8346d2c9cec40cf0679ede9d5f8355aa2d5edbd4"
+    },
+    {
+      "path": "tools/vw_coherent_ray_443/__main__.py",
+      "bytes": 2521,
+      "sha256": "547e57ac82077e788ddce5e238677212006c84e0f10f14af23cb20ea7b705121"
+    },
+    {
+      "path": "tools/vw_coherent_ray_443/interval_slab.py",
+      "bytes": 14367,
+      "sha256": "4b33352c92e829d046bbc4dbad6be9234b7e6e51f495d64280046f3d31ec7649"
+    }
+  ]
+}

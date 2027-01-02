@@ -1,0 +1,1303 @@
+diff --git a/docs/research/VW-420-TRANSLATION-VALIDATION.md b/docs/research/VW-420-TRANSLATION-VALIDATION.md
+new file mode 100644
+index 0000000..78614aa
+--- /dev/null
++++ b/docs/research/VW-420-TRANSLATION-VALIDATION.md
+@@ -0,0 +1,50 @@
++# VW-420｜编译器格点形状旋转镜像的有界等价（REVISE 替换返工）
++
++- 基线提交：`10a9fb36c11c9680e0d15a9a3065eeae7227d437`
++- 基线 tree：`77e8153db50ebd29e1e8df15560552b031bc1dcd`
++- 状态：`OFFLINE_PREP`（`BOUNDED_DOMAIN_ONLY`，仅格点整数域，非全域形式化证明）
++- 替换说明：此前邮件 `.patch` 附件未出现在当前工作区，本交付为基于固定基线 `10a9fb36c11c9680e0d15a9a3065eeae7227d437` 的干净独立替换补丁，零修改生产代码，与 VW-419/423/424 零交叉导入。
++- 参考思路：Nuno P. Lopes et al. (2021), *Alive2: Bounded Translation Validation for LLVM*, PLDI 2021, DOI `10.1145/3453483.3454030`。
++
++## 1. 固定源码与已修复阻断项
++
++固定源码：`engine/vector_structure_shapes.py`（6582 B，SHA-256 `648e9806b27c5ac806daad5fa5d6919e7c37506db581ee3c5c2e41a23704b525`，blob `0a1e7a2b42f87942ac248136c40c9f2c5d7819f3`）。
++
++针对 `2026-12-25 17:05 REVISE` 缺陷逐项修复：
++
++1. **精确整数矩阵 + 真实锚点归一**：独立 oracle（不导入 `vector_structure_shapes`）构造整数 $3\times 3$ 镜像/旋转矩阵 $R = R_z R_y R_x$ 与 $M$，校核 $\det(R)=+1$、$R^T R = I$、$\det(M)\in\{-1,+1\}$、$M^2=I$（零浮点运算）。随后按规范计算 `shift = origin - min(transformed)` 将最小占用格严格锚定在 `origin`，消除锚点偏差，并验证精确整数逆变换 $(RM)^{-1}=MR^T$ 复原本地标准集。
++2. **独立目标对照（杜绝自比）**：`validate_candidate_member` 将候选输出与独立 oracle 目标完整比对：占用格精确集合/长度/排序/无重复、严格 `int` 坐标、锚点、`cell_bounds`、`boundary_faces`、以及 `member_id`、`material`、`anchored`（严格 `bool`）、`kind`/`size`/`turns`/`mirror`/`wall`/`door`。删除 1 格、增 1 格、重复格、倒序、锚点平移 +1、换材质、翻转 `anchored`、改 `member_id`、损坏 `cell_bounds`/`boundary_faces`、格坐标含 `bool` 共 11/11 变异全部被判为 `REFUTED`。
++3. **严格合法域与边界拒绝**：拒绝 `bool`（size/origin/turns/wall）、`float`/`NaN`/`Inf`、字符串 `mirror`/`door`、整型 `mirror` `(0,0,0)`、立方体 `beam`/`panel`、无开口窄 `frame`、非 `frame` 使用 `door`、非 `angle/frame` 使用 `wall!=1`、`32769` 格超限及 `10**20` 溢出，21/21 负例同时被独立 oracle 与生产 `shape_cells` 拒绝；同时验证 `MAX_BOX_CELLS=32768` 合法边界（`beam (32768,1,1)`）、`contact_faces` 正例及重叠拒绝、`physical_bounds` 精确分数与非法参数拒绝。
++4. **预算耗尽转 `UNKNOWN`**：限制 `max_cases` 或 `max_wall_ms` 提前耗尽时返回 `UNKNOWN`（`budget_exhausted=True`），不假报 `VERIFIED` 或误报 `REFUTED`。
++
++## 2. 复跑命令与实测结果
++
++```bash
++python3 -B -m tools.vw_translation_validation_420 --repo .
++python3 -B -m unittest -v tests.test_vw_translation_validation_420
++```
++
++实测（Python 3.12.16）：
++- `verdict`: `VERIFIED`（stdout 7686 B，`cpu_ms=798.3`）
++- `checked_cases`: `806/806`（含 1–4 格全部合法 6 类形状、`rot64×6` 全旋转组合、`mir8×6` 全镜像组合、负坐标/负 turns、旋转顺序敏感、窄 `frame wall=2` 门窗，以及 `data/VW-161-design-import-samples.json` 与 `engine/vector_viaduct.py` 的 11 个真实构件 × 8 dihedral 姿态共 88 组；`vector_viaduct.deck(0,0)` 实际产出 110 个唯一件）
++- `inverse_roundtrip_ok`: `806/806`
++- `brace_connected_ok`: `132/132`（严格面连通 BFS）
++- `max_box_cells_32768_ok`: `True`；`contact_faces_ok`: `True`；`overlap_rejected`: `True`；`physical_bounds_ok`: `True`
++- `negative_domain_probes`: `21/21` 全部双端拒绝
++- `mutation_checks`: `12/12`（1 未变异对照通过 + 11 变异全拦截）
++- `input_sha256`: `e20aa0b10ee3f80ad421e2a45001fa89bd5f8fde9af31db128ee546877ff3f38`
++- 单测：6/6 OK。
++
++## 3. `WAIT_INPUT` 与边界
++
++- 仅针对格点整数域有限集合；不支持任意曲面/多边形。
++- `WAIT_INPUT`：`engine/bonded_structure.py` 与 `engine/shibuya_bonded_buildings.py` 顶层 `import numpy`，在当前无 numpy 环境中未直接导入执行。
++- `WAIT_INPUT`：真实浏览器/GPU 渲染、屏幕像素、碰撞/破坏运行态与实战未验。
++
++## 4. 一次人工确认清单
++
++1. 确认补丁仅新增 `tools/vw_translation_validation_420/`、`tests/test_vw_translation_validation_420.py`、`docs/research/VW-420-TRANSLATION-VALIDATION.md`，未修改生产文件。
++2. 确认独立 oracle 未导入 `vector_structure_shapes`，矩阵校验零浮点误差，锚定规则 `min(cells) == origin` 与生产一致。
++3. 确认 806/806 格点正例、806/806 逆变换、132/132 `brace` 连通、32768 边界均通过。
++4. 确认 21/21 非法域（含 bool/float/NaN/Inf/str mirror/32769/溢出）双端拒绝，11/11 变异（删格/平移/材质/anchored/ID/边界/面/bool 坐标）均被拦截。
++5. 确认预算耗尽返回 `UNKNOWN`，`bonded_structure`/`shibuya_bonded_buildings` 与 GPU/实战诚实标 `WAIT_INPUT`。
+diff --git a/tests/test_vw_translation_validation_420.py b/tests/test_vw_translation_validation_420.py
+new file mode 100644
+index 0000000..f41b7ee
+--- /dev/null
++++ b/tests/test_vw_translation_validation_420.py
+@@ -0,0 +1,165 @@
++"""Unit tests for VW-420 bounded lattice rotation/mirror translation validation."""
++
++from __future__ import annotations
++
++import importlib.util
++import pathlib
++import sys
++import unittest
++
++from tools.vw_translation_validation_420 import (
++    MAX_BOX_CELLS,
++    exact_rotation_matrix,
++    expected_member_target,
++    inverse_cells_to_local,
++    run_bounded_lattice_validation,
++    validate_candidate_member,
++    validate_shape_input,
++)
++
++REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
++
++
++def _load_shapes():
++    path = REPO_ROOT / "engine" / "vector_structure_shapes.py"
++    spec = importlib.util.spec_from_file_location("_test_vw420_shapes", str(path))
++    mod = importlib.util.module_from_spec(spec)
++    sys.modules[spec.name] = mod
++    try:
++        spec.loader.exec_module(mod)
++    finally:
++        sys.modules.pop(spec.name, None)
++    return mod
++
++
++class TestVW420LatticeTranslationValidation(unittest.TestCase):
++    @classmethod
++    def setUpClass(cls) -> None:
++        cls.shapes = _load_shapes()
++        cls.report = run_bounded_lattice_validation(REPO_ROOT)
++
++    def test_full_bounded_validation_verified(self) -> None:
++        r = self.report
++        self.assertEqual(r["verdict"], "VERIFIED", r["counterexamples"][:5])
++        self.assertEqual(r["checked_cases"], r["total_planned_cases"])
++        self.assertEqual(r["passed_cases"], r["checked_cases"])
++        self.assertEqual(r["inverse_roundtrip_ok"], r["checked_cases"])
++        self.assertEqual(r["brace_connected_ok"], r["brace_total"])
++        self.assertGreater(r["real_repo_member_poses"], 0)
++        self.assertTrue(r["max_box_cells_32768_ok"])
++        self.assertTrue(r["contact_faces_ok"])
++        self.assertTrue(r["overlap_rejected"])
++        self.assertTrue(r["physical_bounds_ok"])
++        self.assertEqual(r["negative_domain_probes_passed"], r["negative_domain_probes_total"])
++        self.assertEqual(r["mutation_checks_passed"], r["mutation_checks_total"])
++        self.assertIs(r["global_proof"], False)
++
++    def test_anchor_normalization_and_rotation_order_sensitivity(self) -> None:
++        # Applying (1, 1, 0) differs from (0, 1, 1) on an asymmetric frame door.
++        spec_a = {
++            "member_id": "order-a",
++            "material": "steel",
++            "anchored": True,
++            "kind": "angle",
++            "size": (3, 4, 2),
++            "origin": (-4, -3, -2),
++            "turns": (1, 1, 0),
++            "mirror": (True, False, False),
++            "wall": 1,
++            "door": False,
++        }
++        spec_b = {**spec_a, "member_id": "order-b", "turns": (0, 1, 1)}
++        ta = expected_member_target(spec_a)
++        tb = expected_member_target(spec_b)
++        self.assertNotEqual(ta["cells"], tb["cells"])
++        # Both must anchor their componentwise min occupied cell strictly at origin
++        for spec, tgt in ((spec_a, ta), (spec_b, tb)):
++            got = self.shapes.shape_cells(
++                spec["kind"], spec["size"], origin=spec["origin"],
++                turns=spec["turns"], mirror=spec["mirror"], wall=spec["wall"], door=spec["door"]
++            )
++            self.assertEqual(got, tgt["cells"])
++            self.assertEqual(tuple(min(p[i] for p in got) for i in range(3)), spec["origin"])
++            self.assertEqual(
++                inverse_cells_to_local(got, origin=spec["origin"], turns=spec["turns"], mirror=spec["mirror"]),
++                self.shapes.shape_cells(spec["kind"], spec["size"], wall=spec["wall"], door=spec["door"]),
++            )
++
++    def test_all_64_rotation_matrices_are_exact_so3(self) -> None:
++        for tx in range(4):
++            for ty in range(4):
++                for tz in range(4):
++                    m = exact_rotation_matrix((tx, ty, tz))
++                    self.assertEqual(len(m), 3)
++
++    def test_rejects_deleted_cell_anchor_shift_material_anchored_identity_mutations(self) -> None:
++        spec = {
++            "member_id": "wall:01",
++            "material": "concrete",
++            "anchored": True,
++            "kind": "frame",
++            "size": (5, 4, 2),
++            "origin": (6, -4, 8),
++            "turns": (1, 1, -1),
++            "mirror": (True, False, False),
++            "wall": 1,
++            "door": True,
++        }
++        comp = self.shapes.compile_shape(
++            spec["kind"], spec["size"], origin=spec["origin"],
++            turns=spec["turns"], mirror=spec["mirror"], wall=spec["wall"], door=spec["door"]
++        )
++        good = {
++            **spec,
++            "cells": comp.cells,
++            "cell_bounds": comp.cell_bounds,
++            "boundary_faces": comp.boundary_faces,
++        }
++        self.assertEqual(validate_candidate_member(spec, good)["verdict"], "VERIFIED")
++
++        for label, bad, reason_substr in [
++            ("del_cell", {**good, "cells": good["cells"][:-1]}, "CELL_SET_MISMATCH"),
++            ("shift_anchor", {**good, "cells": tuple((x + 1, y, z) for x, y, z in good["cells"])}, "CELL_SET_MISMATCH"),
++            ("material", {**good, "material": "brick"}, "MISMATCH_MATERIAL"),
++            ("anchored", {**good, "anchored": False}, "MISMATCH_ANCHORED"),
++            ("identity", {**good, "member_id": "wall:02"}, "MISMATCH_MEMBER_ID"),
++            ("unsorted", {**good, "cells": tuple(reversed(good["cells"]))}, "CELLS_NOT_SORTED"),
++            ("duplicate", {**good, "cells": good["cells"] + (good["cells"][0],)}, "DUPLICATE_CELLS"),
++            ("bool_coord", {**good, "cells": ((True, 0, 0),) + good["cells"][1:]}, "CELL_NON_STRICT_INT"),
++            ("bad_bounds", {**good, "cell_bounds": ((0, 0, 0), (1, 1, 1))}, "CELL_BOUNDS_MISMATCH"),
++            ("bad_faces", {**good, "boundary_faces": good["boundary_faces"][1:]}, "BOUNDARY_FACES_MISMATCH"),
++        ]:
++            with self.subTest(label=label):
++                res = validate_candidate_member(spec, bad)
++                self.assertFalse(res["ok"])
++                self.assertTrue(any(reason_substr in r for r in res["reasons"]), res["reasons"])
++
++    def test_rejects_invalid_domains_bool_float_nan_inf_str_mirror_and_32769(self) -> None:
++        cases = [
++            dict(kind="beam", size=(True, 2, 1)),
++            dict(kind="panel", size=(2.0, 3, 1)),
++            dict(kind="panel", size=(float("nan"), 3, 1)),
++            dict(kind="beam", size=(3, 1, 1), origin=(float("inf"), 0, 0)),
++            dict(kind="beam", size=(3, 1, 1), turns=(0, False, 0)),
++            dict(kind="frame", size=(3, 3, 1), mirror=("true", False, False)),
++            dict(kind="frame", size=(3, 3, 1), mirror=(0, 0, 0)),
++            dict(kind="beam", size=(MAX_BOX_CELLS + 1, 1, 1)),
++            dict(kind="wedge", size=(10**20, 2, 2)),
++            dict(kind="frame", size=(3, 3, 1), wall=True),
++            dict(kind="frame", size=(3, 3, 1), door="false"),
++        ]
++        for kw in cases:
++            with self.subTest(kw=kw):
++                self.assertTrue(validate_shape_input(**kw))
++                with self.assertRaises(ValueError):
++                    self.shapes.shape_cells(**kw)
++
++    def test_budget_exhaustion_returns_unknown(self) -> None:
++        res = run_bounded_lattice_validation(REPO_ROOT, max_cases=5)
++        self.assertEqual(res["verdict"], "UNKNOWN")
++        self.assertTrue(res["budget_exhausted"])
++        self.assertEqual(res["checked_cases"], 5)
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/tools/vw_translation_validation_420/__init__.py b/tools/vw_translation_validation_420/__init__.py
+new file mode 100644
+index 0000000..234c40c
+--- /dev/null
++++ b/tools/vw_translation_validation_420/__init__.py
+@@ -0,0 +1,37 @@
++"""VW-420: Bounded lattice rotation/mirror translation validation.
++
++Standalone offline tool pinned to baseline 10a9fb36c11c9680e0d15a9a3065eeae7227d437.
++No cross-imports with sibling VW-419/423/424 packages. No runtime code changes.
++"""
++
++from .oracle import (
++    KINDS,
++    MAX_BOX_CELLS,
++    NORMALS,
++    exact_rotation_matrix,
++    expected_member_target,
++    inverse_cells_to_local,
++    validate_member_spec,
++    validate_shape_input,
++)
++from .validator import (
++    BASELINE_COMMIT,
++    BASELINE_TREE,
++    run_bounded_lattice_validation,
++    validate_candidate_member,
++)
++
++__all__ = [
++    "BASELINE_COMMIT",
++    "BASELINE_TREE",
++    "KINDS",
++    "MAX_BOX_CELLS",
++    "NORMALS",
++    "exact_rotation_matrix",
++    "expected_member_target",
++    "inverse_cells_to_local",
++    "run_bounded_lattice_validation",
++    "validate_candidate_member",
++    "validate_member_spec",
++    "validate_shape_input",
++]
+diff --git a/tools/vw_translation_validation_420/__main__.py b/tools/vw_translation_validation_420/__main__.py
+new file mode 100644
+index 0000000..349c182
+--- /dev/null
++++ b/tools/vw_translation_validation_420/__main__.py
+@@ -0,0 +1,26 @@
++"""CLI entrypoint for VW-420 bounded lattice transform validation."""
++
++from __future__ import annotations
++
++import argparse
++import json
++
++from .validator import run_bounded_lattice_validation
++
++
++def main(argv: list[str] | None = None) -> int:
++    ap = argparse.ArgumentParser(description="VW-420 lattice transform validation")
++    ap.add_argument("--repo", default=".", help="Path to vector-world baseline clone")
++    ap.add_argument("--max-cases", type=int, default=5000)
++    ap.add_argument("--max-wall-ms", type=int, default=15000)
++    args = ap.parse_args(argv)
++
++    report = run_bounded_lattice_validation(
++        args.repo, max_cases=args.max_cases, max_wall_ms=args.max_wall_ms
++    )
++    print(json.dumps(report, indent=2, ensure_ascii=False))
++    return 0 if report["verdict"] == "VERIFIED" else 1
++
++
++if __name__ == "__main__":
++    raise SystemExit(main())
+diff --git a/tools/vw_translation_validation_420/oracle.py b/tools/vw_translation_validation_420/oracle.py
+new file mode 100644
+index 0000000..d4e722d
+--- /dev/null
++++ b/tools/vw_translation_validation_420/oracle.py
+@@ -0,0 +1,336 @@
++"""Independent pure-integer oracle for VW-420 lattice shape transformations.
++
++Never imports or calls engine/vector_structure_shapes.py. Uses exact 3x3 integer
++matrices (zero floating-point fudge), strict input type/domain guards, exact anchor
++normalization matching the specification (minimum occupied coordinate == origin),
++exact inverse transform recovery, and exact exterior/aperture boundary face sets.
++"""
++
++from __future__ import annotations
++
++import math
++from typing import Any
++
++KINDS = ("beam", "panel", "angle", "brace", "wedge", "frame")
++MAX_BOX_CELLS = 32_768
++NORMALS = ((-1, 0, 0), (1, 0, 0), (0, -1, 0), (0, 1, 0), (0, 0, -1), (0, 0, 1))
++ORIGIN_ABS_LIMIT = 1_000_000_000
++TURNS_ABS_LIMIT = 1_000_000
++
++
++def _strict_int(v: Any) -> bool:
++    return type(v) is int
++
++
++def _strict_bool(v: Any) -> bool:
++    return type(v) is bool
++
++
++def _strict_str(v: Any) -> bool:
++    return type(v) is str and len(v) > 0 and v == v.strip()
++
++
++def _mat_mul(a: tuple[tuple[int, int, int], ...], b: tuple[tuple[int, int, int], ...]) -> tuple[tuple[int, int, int], ...]:
++    return tuple(
++        tuple(sum(a[i][k] * b[k][j] for k in range(3)) for j in range(3))
++        for i in range(3)
++    )
++
++
++def _mat_vec(m: tuple[tuple[int, int, int], ...], v: tuple[int, int, int]) -> tuple[int, int, int]:
++    return (
++        m[0][0] * v[0] + m[0][1] * v[1] + m[0][2] * v[2],
++        m[1][0] * v[0] + m[1][1] * v[1] + m[1][2] * v[2],
++        m[2][0] * v[0] + m[2][1] * v[1] + m[2][2] * v[2],
++    )
++
++
++def _mat_transpose(m: tuple[tuple[int, int, int], ...]) -> tuple[tuple[int, int, int], ...]:
++    return tuple(tuple(m[j][i] for j in range(3)) for i in range(3))
++
++
++def _mat_det3(m: tuple[tuple[int, int, int], ...]) -> int:
++    return (
++        m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1])
++        - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0])
++        + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0])
++    )
++
++
++_IDENTITY = ((1, 0, 0), (0, 1, 0), (0, 0, 1))
++_RX1 = ((1, 0, 0), (0, 0, -1), (0, 1, 0))   # (x, y, z) -> (x, -z, y)
++_RY1 = ((0, 0, 1), (0, 1, 0), (-1, 0, 0))   # (x, y, z) -> (z, y, -x)
++_RZ1 = ((0, -1, 0), (1, 0, 0), (0, 0, 1))   # (x, y, z) -> (-y, x, z)
++
++
++def _pow_mat(base: tuple[tuple[int, int, int], ...], k: int) -> tuple[tuple[int, int, int], ...]:
++    m = _IDENTITY
++    for _ in range(k % 4):
++        m = _mat_mul(base, m)
++    return m
++
++
++def exact_rotation_matrix(turns: tuple[int, int, int]) -> tuple[tuple[int, int, int], ...]:
++    """Return R = Rz(tz) @ Ry(ty) @ Rx(tx) over Z, verifying SO(3) integrity."""
++    rx = _pow_mat(_RX1, turns[0])
++    ry = _pow_mat(_RY1, turns[1])
++    rz = _pow_mat(_RZ1, turns[2])
++    r = _mat_mul(rz, _mat_mul(ry, rx))
++    if _mat_det3(r) != 1 or _mat_mul(_mat_transpose(r), r) != _IDENTITY:
++        raise AssertionError(f"Non-SO(3) matrix for turns={turns}")
++    return r
++
++
++def exact_mirror_matrix(mirror: tuple[bool, bool, bool]) -> tuple[tuple[int, int, int], ...]:
++    sx = -1 if mirror[0] else 1
++    sy = -1 if mirror[1] else 1
++    sz = -1 if mirror[2] else 1
++    m = ((sx, 0, 0), (0, sy, 0), (0, 0, sz))
++    if _mat_det3(m) not in (-1, 1) or _mat_mul(m, m) != _IDENTITY:
++        raise AssertionError(f"Invalid mirror matrix for mirror={mirror}")
++    return m
++
++
++def _check_triple(value: Any, name: str, pred, errors: list[str]) -> tuple[Any, ...] | None:
++    if not isinstance(value, (tuple, list)) or len(value) != 3:
++        errors.append(f"INVALID_{name.upper()}_SHAPE")
++        return None
++    for i, elem in enumerate(value):
++        if not pred(elem):
++            errors.append(f"INVALID_{name.upper()}_ELEM_{i}")
++            return None
++    return tuple(value)
++
++
++def validate_shape_input(
++    kind: Any,
++    size: Any,
++    *,
++    origin: Any = (0, 0, 0),
++    turns: Any = (0, 0, 0),
++    mirror: Any = (False, False, False),
++    wall: Any = 1,
++    door: Any = False,
++) -> list[str]:
++    """Strictly validate shape_cells input domain without bool/float/str coercion."""
++    errors: list[str] = []
++    if type(kind) is not str or kind not in KINDS:
++        errors.append("UNSUPPORTED_SHAPE_KIND")
++    sz = _check_triple(size, "size", lambda v: _strict_int(v) and v > 0, errors)
++    org = _check_triple(origin, "origin", lambda v: _strict_int(v) and abs(v) <= ORIGIN_ABS_LIMIT, errors)
++    trn = _check_triple(turns, "turns", lambda v: _strict_int(v) and abs(v) <= TURNS_ABS_LIMIT, errors)
++    _check_triple(mirror, "mirror", _strict_bool, errors)
++    del org, trn
++
++    if not _strict_int(wall) or wall < 1:
++        errors.append("INVALID_WALL")
++    elif type(kind) is str and wall != 1 and kind not in ("angle", "frame"):
++        errors.append("WALL_NOT_ALLOWED_FOR_KIND")
++
++    if not _strict_bool(door):
++        errors.append("INVALID_DOOR")
++    elif type(kind) is str and door and kind != "frame":
++        errors.append("DOOR_NOT_ALLOWED_FOR_KIND")
++
++    if sz is not None:
++        w, h, d = sz
++        if w * h * d > MAX_BOX_CELLS:
++            errors.append("EXCEEDS_MAX_BOX_CELLS")
++        if type(kind) is str and kind in ("beam", "panel") and w == h == d:
++            errors.append("CUBIC_BEAM_OR_PANEL")
++        if type(kind) is str and kind == "angle" and _strict_int(wall) and (w <= wall or h <= wall):
++            errors.append("ANGLE_NO_PROJECTING_LEGS")
++        if type(kind) is str and kind in ("wedge", "brace") and (w < 2 or h < 2):
++            errors.append("SLOPE_TOO_SMALL")
++        if type(kind) is str and kind == "frame" and _strict_int(wall) and _strict_bool(door):
++            if w <= 2 * wall or h <= (1 if door else 2) * wall:
++                errors.append("FRAME_NO_OPENING")
++    return errors
++
++
++def validate_member_spec(spec: Any) -> list[str]:
++    if type(spec) is not dict:
++        return ["MEMBER_SPEC_NOT_DICT"]
++    required = {"member_id", "material", "anchored", "kind", "size", "origin", "turns", "mirror", "wall", "door"}
++    missing = sorted(required - set(spec.keys()))
++    extra = sorted(set(spec.keys()) - required)
++    errors: list[str] = []
++    if missing:
++        errors.append(f"MISSING_SPEC_KEYS:{','.join(missing)}")
++    if extra:
++        errors.append(f"UNKNOWN_SPEC_KEYS:{','.join(extra)}")
++    if missing or extra:
++        return errors
++    if not _strict_str(spec["member_id"]):
++        errors.append("INVALID_MEMBER_ID")
++    if not _strict_str(spec["material"]):
++        errors.append("INVALID_MATERIAL")
++    if not _strict_bool(spec["anchored"]):
++        errors.append("INVALID_ANCHORED_BOOL")
++    errors.extend(
++        validate_shape_input(
++            spec["kind"],
++            spec["size"],
++            origin=spec["origin"],
++            turns=spec["turns"],
++            mirror=spec["mirror"],
++            wall=spec["wall"],
++            door=spec["door"],
++        )
++    )
++    return errors
++
++
++def _local_profile_2d(kind: str, w: int, h: int, wall: int, door: bool) -> list[tuple[int, int]]:
++    """Independent 2D profile enumeration (exact integer comparisons only)."""
++    if kind == "brace":
++        # Discrete face-connected line from (0,0) to (w-1, h-1).
++        pts = [(0, 0)]
++        x = 0
++        y = 0
++        while x < w - 1 or y < h - 1:
++            if x < w - 1 and (y == h - 1 or (2 * x + 1) * (h - 1) <= (2 * y + 1) * (w - 1)):
++                x += 1
++            else:
++                y += 1
++            pts.append((x, y))
++        return pts
++    if kind == "angle":
++        return [(x, y) for x in range(w) for y in range(h) if x < wall or y < wall]
++    if kind == "wedge":
++        return [(x, y) for x in range(w) for y in range(h) if y * (w - 1) <= x * (h - 1)]
++    if kind == "frame":
++        return [
++            (x, y)
++            for x in range(w)
++            for y in range(h)
++            if x < wall or x >= w - wall or y >= h - wall or (not door and y < wall)
++        ]
++    # beam or panel
++    return [(x, y) for x in range(w) for y in range(h)]
++
++
++def expected_local_cells(kind: str, size: tuple[int, int, int], wall: int = 1, door: bool = False) -> tuple[tuple[int, int, int], ...]:
++    w, h, d = size
++    prof = _local_profile_2d(kind, w, h, wall, door)
++    return tuple(sorted((x, y, z) for x, y in prof for z in range(d)))
++
++
++def expected_cells_and_topology(
++    kind: str,
++    size: tuple[int, int, int],
++    *,
++    origin: tuple[int, int, int] = (0, 0, 0),
++    turns: tuple[int, int, int] = (0, 0, 0),
++    mirror: tuple[bool, bool, bool] = (False, False, False),
++    wall: int = 1,
++    door: bool = False,
++) -> dict[str, Any]:
++    """Compute exact integer ground truth for cells, anchoring, bounds, and faces."""
++    errs = validate_shape_input(kind, size, origin=origin, turns=turns, mirror=mirror, wall=wall, door=door)
++    if errs:
++        raise ValueError(f"Invalid shape input: {errs}")
++    local_cells = expected_local_cells(kind, tuple(size), wall=wall, door=door)
++    # Local profiles always anchor at (0, 0, 0).
++    if tuple(min(p[i] for p in local_cells) for i in range(3)) != (0, 0, 0):
++        raise AssertionError(f"Unexpected local min for {kind} {size}")
++
++    rmat = exact_rotation_matrix(tuple(turns))
++    mmat = exact_mirror_matrix(tuple(mirror))
++    comp = _mat_mul(rmat, mmat)  # Reflect first, then Rz @ Ry @ Rx
++
++    transformed = [_mat_vec(comp, p) for p in local_cells]
++    min_pt = tuple(min(p[i] for p in transformed) for i in range(3))
++    shift = (origin[0] - min_pt[0], origin[1] - min_pt[1], origin[2] - min_pt[2])
++    cells = tuple(sorted((p[0] + shift[0], p[1] + shift[1], p[2] + shift[2]) for p in transformed))
++
++    xs = [p[0] for p in cells]
++    ys = [p[1] for p in cells]
++    zs = [p[2] for p in cells]
++    cell_bounds = ((min(xs), min(ys), min(zs)), (max(xs) + 1, max(ys) + 1, max(zs) + 1))
++
++    # Avoid giant face-list allocation only if caller runs huge boundary box; callers handle flag.
++    occupied = set(cells)
++    boundary_faces = None
++    if len(cells) <= 2048:
++        boundary_faces = tuple(
++            (p, n) for p in cells for n in NORMALS if (p[0] + n[0], p[1] + n[1], p[2] + n[2]) not in occupied
++        )
++    return {
++        "local_cells": local_cells,
++        "matrix": comp,
++        "shift": shift,
++        "cells": cells,
++        "cell_bounds": cell_bounds,
++        "boundary_faces": boundary_faces,
++    }
++
++
++def inverse_cells_to_local(
++    cells: tuple[tuple[int, int, int], ...],
++    *,
++    origin: tuple[int, int, int],
++    turns: tuple[int, int, int],
++    mirror: tuple[bool, bool, bool],
++) -> tuple[tuple[int, int, int], ...]:
++    """Invert anchor + rotation + mirror exactly over Z and re-anchor to (0,0,0)."""
++    rmat = exact_rotation_matrix(tuple(turns))
++    mmat = exact_mirror_matrix(tuple(mirror))
++    # (R @ M)^-1 = M^-1 @ R^T = M @ R^T since M is diagonal ±1
++    inv = _mat_mul(mmat, _mat_transpose(rmat))
++    shifted = [(p[0] - origin[0], p[1] - origin[1], p[2] - origin[2]) for p in cells]
++    unrot = [_mat_vec(inv, p) for p in shifted]
++    min_pt = tuple(min(p[i] for p in unrot) for i in range(3))
++    return tuple(sorted((p[0] - min_pt[0], p[1] - min_pt[1], p[2] - min_pt[2]) for p in unrot))
++
++
++def expected_member_target(spec: dict[str, Any]) -> dict[str, Any]:
++    errs = validate_member_spec(spec)
++    if errs:
++        raise ValueError(f"Invalid member spec: {errs}")
++    geo = expected_cells_and_topology(
++        spec["kind"],
++        tuple(spec["size"]),
++        origin=tuple(spec["origin"]),
++        turns=tuple(spec["turns"]),
++        mirror=tuple(spec["mirror"]),
++        wall=spec["wall"],
++        door=spec["door"],
++    )
++    return {
++        "member_id": spec["member_id"],
++        "material": spec["material"],
++        "anchored": spec["anchored"],
++        "kind": spec["kind"],
++        "size": tuple(spec["size"]),
++        "origin": tuple(spec["origin"]),
++        "turns": tuple(spec["turns"]),
++        "mirror": tuple(spec["mirror"]),
++        "wall": spec["wall"],
++        "door": spec["door"],
++        "cells": geo["cells"],
++        "cell_bounds": geo["cell_bounds"],
++        "boundary_faces": geo["boundary_faces"],
++    }
++
++
++def is_face_connected(cells: tuple[tuple[int, int, int], ...]) -> bool:
++    if not cells:
++        return False
++    occ = set(cells)
++    seen = set()
++    stack = [cells[0]]
++    while stack:
++        p = stack.pop()
++        if p in seen or p not in occ:
++            continue
++        seen.add(p)
++        for n in NORMALS:
++            q = (p[0] + n[0], p[1] + n[1], p[2] + n[2])
++            if q in occ and q not in seen:
++                stack.append(q)
++    return len(seen) == len(occ)
++
++
++def is_finite_real(v: Any) -> bool:
++    return type(v) in (int, float) and math.isfinite(float(v))
+diff --git a/tools/vw_translation_validation_420/validator.py b/tools/vw_translation_validation_420/validator.py
+new file mode 100644
+index 0000000..e5e6e72
+--- /dev/null
++++ b/tools/vw_translation_validation_420/validator.py
+@@ -0,0 +1,653 @@
++"""Bounded lattice transform translation validator for VW-420.
++
++Directly executes engine/vector_structure_shapes.py::shape_cells and compile_shape
++against the independent integer oracle in oracle.py, and rejects any candidate
++mutation affecting cell occupancy, ordering, anchoring, material, anchored flag,
++member identity, bounds, boundary faces, or input domain validity.
++"""
++
++from __future__ import annotations
++
++import hashlib
++import importlib.util
++import json
++import pathlib
++import sys
++import time
++from fractions import Fraction
++from typing import Any
++
++from .oracle import (
++    KINDS,
++    MAX_BOX_CELLS,
++    expected_cells_and_topology,
++    expected_member_target,
++    inverse_cells_to_local,
++    is_face_connected,
++    validate_member_spec,
++    validate_shape_input,
++)
++
++BASELINE_COMMIT = "10a9fb36c11c9680e0d15a9a3065eeae7227d437"
++BASELINE_TREE = "77e8153db50ebd29e1e8df15560552b031bc1dcd"
++SHAPES_SHA256 = "648e9806b27c5ac806daad5fa5d6919e7c37506db581ee3c5c2e41a23704b525"
++SHAPES_BYTES = 6582
++
++
++def _load_module(path: pathlib.Path, name: str):
++    spec = importlib.util.spec_from_file_location(name, str(path))
++    if spec is None or spec.loader is None:
++        raise RuntimeError(f"Cannot load {path}")
++    mod = importlib.util.module_from_spec(spec)
++    sys.modules[name] = mod
++    try:
++        spec.loader.exec_module(mod)
++    finally:
++        sys.modules.pop(name, None)
++    return mod
++
++
++def _load_shapes_module(repo_root: pathlib.Path):
++    path = repo_root / "engine" / "vector_structure_shapes.py"
++    raw = path.read_bytes()
++    actual_sha = hashlib.sha256(raw).hexdigest()
++    if len(raw) != SHAPES_BYTES or actual_sha != SHAPES_SHA256:
++        raise RuntimeError(
++            f"Pinned source mismatch for {path}: bytes={len(raw)} sha256={actual_sha}"
++        )
++    return _load_module(path, "_vw420_vector_structure_shapes")
++
++
++def _check_candidate_cells(cells: Any) -> tuple[tuple[tuple[int, int, int], ...] | None, list[str]]:
++    if not isinstance(cells, (tuple, list)):
++        return None, ["CELLS_NOT_SEQUENCE"]
++    if len(cells) == 0 or len(cells) > MAX_BOX_CELLS:
++        return None, ["CELLS_COUNT_OUT_OF_RANGE"]
++    out: list[tuple[int, int, int]] = []
++    for i, p in enumerate(cells):
++        if not isinstance(p, (tuple, list)) or len(p) != 3:
++            return None, [f"CELL_SHAPE_INVALID_AT_{i}"]
++        if not all(type(v) is int for v in p):
++            return None, [f"CELL_NON_STRICT_INT_AT_{i}"]
++        out.append((p[0], p[1], p[2]))
++    tup = tuple(out)
++    if len(set(tup)) != len(tup):
++        return tup, ["DUPLICATE_CELLS"]
++    if tup != tuple(sorted(tup)):
++        return tup, ["CELLS_NOT_SORTED"]
++    return tup, []
++
++
++def validate_candidate_member(spec: dict[str, Any], candidate: dict[str, Any]) -> dict[str, Any]:
++    """Compare a candidate member output record against the independent oracle target.
++
++    Unlike self-comparison, this rejects dropped/extra/duplicate/unsorted cells,
++    shifted anchoring, mutated material, mutated anchored flag, mutated member_id,
++    invalid input domains, and mismatched cell_bounds / boundary_faces.
++    """
++    spec_errs = validate_member_spec(spec)
++    if spec_errs:
++        return {
++            "verdict": "REJECTED",
++            "ok": False,
++            "reasons": spec_errs,
++            "counterexample": {"spec": spec, "reason": spec_errs},
++        }
++    if type(candidate) is not dict:
++        return {
++            "verdict": "REJECTED",
++            "ok": False,
++            "reasons": ["CANDIDATE_NOT_DICT"],
++            "counterexample": {"spec": spec, "actual": repr(candidate)},
++        }
++
++    target = expected_member_target(spec)
++    reasons: list[str] = []
++
++    for field in ("member_id", "material", "anchored", "kind", "wall", "door"):
++        if field not in candidate:
++            reasons.append(f"MISSING_FIELD_{field.upper()}")
++        elif type(candidate[field]) is not type(target[field]) or candidate[field] != target[field]:
++            reasons.append(f"MISMATCH_{field.upper()}")
++
++    for field in ("size", "origin", "turns", "mirror"):
++        if field not in candidate:
++            reasons.append(f"MISSING_FIELD_{field.upper()}")
++        else:
++            val = candidate[field]
++            if not isinstance(val, (tuple, list)) or len(val) != 3:
++                reasons.append(f"INVALID_{field.upper()}")
++            elif any(type(a) is not type(b) or a != b for a, b in zip(val, target[field])):
++                reasons.append(f"MISMATCH_{field.upper()}")
++
++    cand_cells, cell_errs = _check_candidate_cells(candidate.get("cells"))
++    reasons.extend(cell_errs)
++    if cand_cells is not None and not cell_errs:
++        if cand_cells != target["cells"]:
++            cand_set = set(cand_cells)
++            tgt_set = set(target["cells"])
++            if len(cand_cells) != len(target["cells"]) or cand_set != tgt_set:
++                missing_cells = sorted(tgt_set - cand_set)[:3]
++                extra_cells = sorted(cand_set - tgt_set)[:3]
++                reasons.append(
++                    f"CELL_SET_MISMATCH:missing={len(tgt_set - cand_set)},extra={len(cand_set - tgt_set)}"
++                )
++                actual_anchor = tuple(min(p[i] for p in cand_cells) for i in range(3))
++                if actual_anchor != target["origin"]:
++                    reasons.append(f"ANCHOR_MISMATCH:actual={actual_anchor},expected={target['origin']}")
++            else:
++                reasons.append("CELL_ORDER_MISMATCH")
++        else:
++            actual_anchor = tuple(min(p[i] for p in cand_cells) for i in range(3))
++            if actual_anchor != target["origin"]:
++                reasons.append(f"ANCHOR_MISMATCH:actual={actual_anchor},expected={target['origin']}")
++
++    if "cell_bounds" in candidate:
++        cb = candidate["cell_bounds"]
++        if (
++            not isinstance(cb, (tuple, list))
++            or len(cb) != 2
++            or not all(isinstance(b, (tuple, list)) and len(b) == 3 and all(type(v) is int for v in b) for b in cb)
++            or (tuple(cb[0]), tuple(cb[1])) != target["cell_bounds"]
++        ):
++            reasons.append("CELL_BOUNDS_MISMATCH")
++
++    if "boundary_faces" in candidate and target["boundary_faces"] is not None:
++        bf = candidate["boundary_faces"]
++        if not isinstance(bf, (tuple, list)):
++            reasons.append("BOUNDARY_FACES_INVALID")
++        else:
++            try:
++                norm_bf = tuple(
++                    (tuple(p), tuple(n)) for p, n in bf
++                )
++                if len(norm_bf) != len(target["boundary_faces"]) or set(norm_bf) != set(target["boundary_faces"]):
++                    reasons.append("BOUNDARY_FACES_MISMATCH")
++                elif norm_bf != target["boundary_faces"]:
++                    reasons.append("BOUNDARY_FACES_ORDER_MISMATCH")
++            except (TypeError, ValueError):
++                reasons.append("BOUNDARY_FACES_MALFORMED")
++
++    if reasons:
++        return {
++            "verdict": "REFUTED",
++            "ok": False,
++            "reasons": reasons,
++            "counterexample": {
++                "member_id": spec["member_id"],
++                "kind": spec["kind"],
++                "size": list(spec["size"]),
++                "origin": list(spec["origin"]),
++                "turns": list(spec["turns"]),
++                "mirror": list(spec["mirror"]),
++                "expected_cell_count": len(target["cells"]),
++                "actual_cell_count": len(cand_cells) if cand_cells is not None else None,
++                "expected_origin": list(target["origin"]),
++                "expected_material": target["material"],
++                "expected_anchored": target["anchored"],
++                "reasons": reasons,
++            },
++        }
++    return {"verdict": "VERIFIED", "ok": True, "reasons": [], "counterexample": None}
++
++
++def _load_real_repo_member_specs(repo_root: pathlib.Path) -> tuple[list[dict[str, Any]], dict[str, Any]]:
++    """Build real member specs directly from repo fixtures (VW-161 + vector_viaduct)."""
++    specs: list[dict[str, Any]] = []
++    # 1. VW-161 real entry bay members (exact cell_size_m=0.4 lattice conversion)
++    vw161_path = repo_root / "data" / "VW-161-design-import-samples.json"
++    vw161 = json.loads(vw161_path.read_text(encoding="utf-8"))
++    valid_case = next(c for c in vw161["cases"] if c["case_id"] == "valid_entry_bay")
++    cs = Fraction(str(valid_case["payload"]["cell_size_m"]))
++    for m in valid_case["payload"]["members"]:
++        origin = tuple(int(Fraction(str(v)) / cs) for v in m["origin_m"])
++        size = tuple(int(Fraction(str(v)) / cs) for v in m["size_m"])
++        specs.append({
++            "member_id": f"vw161:{m['member_id']}",
++            "material": m["material"],
++            "anchored": m["role"] in ("door_frame", "wall"),
++            "kind": m["shape"],
++            "size": size,
++            "origin": origin,
++            "turns": (0, 0, 0),
++            "mirror": (False, False, False),
++            "wall": int(m.get("wall", 1)),
++            "door": bool(m.get("door", False)),
++        })
++
++    # 2. Real vector_viaduct.py shape calls (no numpy needed)
++    viaduct_defs = [
++        ("viaduct:deck-0", "concrete", True, "panel", (4, 1, 3), (0, 0, -1), (0, 0, 0), (False, False, False), 1, False),
++        ("viaduct:deck-1", "concrete", True, "panel", (4, 1, 3), (4, 0, -1), (0, 0, 0), (False, False, False), 1, False),
++        ("viaduct:deck-2", "concrete", True, "panel", (4, 1, 3), (8, 0, -1), (0, 0, 0), (False, False, False), 1, False),
++        ("viaduct:pier", "concrete", True, "beam", (1, 4, 2), (0, 0, 0), (0, 0, 0), (False, False, False), 1, False),
++        ("viaduct:brace-L", "steel", False, "brace", (4, 2, 1), (0, 0, 0), (0, 0, 0), (False, False, False), 1, False),
++        ("viaduct:brace-R", "steel", False, "brace", (4, 2, 1), (6, 0, 0), (0, 0, 0), (True, False, False), 1, False),
++        ("viaduct:rail", "steel", False, "beam", (12, 1, 1), (0, 0, 0), (0, 0, 0), (False, False, False), 1, False),
++    ]
++    for mid, mat, anch, kind, size, origin, turns, mirror, wall, door in viaduct_defs:
++        specs.append({
++            "member_id": mid,
++            "material": mat,
++            "anchored": anch,
++            "kind": kind,
++            "size": size,
++            "origin": origin,
++            "turns": turns,
++            "mirror": mirror,
++            "wall": wall,
++            "door": door,
++        })
++
++    # Also invoke vector_viaduct.deck(0, 0) directly to confirm real piece count
++    eng_dir = str(repo_root / "engine")
++    if eng_dir not in sys.path:
++        sys.path.insert(0, eng_dir)
++    viaduct_mod = _load_module(repo_root / "engine" / "vector_viaduct.py", "_vw420_vector_viaduct")
++    pieces, deck_y = viaduct_mod.deck(0, 0)
++    viaduct_meta = {
++        "source": "engine/vector_viaduct.py",
++        "piece_count": len(pieces),
++        "deck_y": deck_y,
++        "vw161_source": "data/VW-161-design-import-samples.json",
++    }
++    return specs, viaduct_meta
++
++
++def _build_enumeration_cases() -> list[dict[str, Any]]:
++    """Deterministic bounded 1-4 lattice enumeration across all 6 kinds."""
++    cases: list[dict[str, Any]] = []
++    # Representative transform matrix including negative turns, order sensitivity, negative origins
++    core_transforms = [
++        ((0, 0, 0), (0, 0, 0), (False, False, False)),
++        ((-3, -2, -5), (1, 0, 0), (False, False, False)),
++        ((2, -4, 1), (0, 1, 0), (True, False, False)),
++        ((-1, 3, -2), (1, 1, 0), (False, True, False)),
++        ((-1, 3, -2), (0, 1, 1), (False, False, True)),
++        ((6, -4, 8), (1, 1, -1), (True, False, False)),
++        ((-7, -1, 0), (-1, 2, -3), (True, True, False)),
++        ((4, 5, -6), (2, -1, 3), (True, True, True)),
++    ]
++    for kind in KINDS:
++        for w in range(1, 5):
++            for h in range(1, 5):
++                for d in range(1, 5):
++                    variants = [(1, False), (1, True)] if kind == "frame" else [(1, False)]
++                    if kind in ("angle", "frame"):
++                        variants.append((2, False))
++                    for wall, door in variants:
++                        if validate_shape_input(kind, (w, h, d), wall=wall, door=door):
++                            continue
++                        origin, turns, mirror = core_transforms[(w * 16 + h * 4 + d + wall + int(door)) % len(core_transforms)]
++                        cases.append({
++                            "member_id": f"enum:{kind}:{w}x{h}x{d}:w{wall}:d{int(door)}",
++                            "material": "concrete" if kind in ("beam", "panel", "frame") else "steel",
++                            "anchored": kind == "frame",
++                            "kind": kind,
++                            "size": (w, h, d),
++                            "origin": origin,
++                            "turns": turns,
++                            "mirror": mirror,
++                            "wall": wall,
++                            "door": door,
++                        })
++
++    # Exhaustive 64 quarter-turn combinations on one asymmetric member per kind
++    sample_sizes = {
++        "beam": ((4, 1, 2), 1, False),
++        "panel": ((4, 3, 1), 1, False),
++        "angle": ((3, 4, 2), 1, False),
++        "brace": ((4, 3, 2), 1, False),
++        "wedge": ((4, 3, 2), 1, False),
++        "frame": ((4, 3, 2), 1, True),
++    }
++    for kind, (sz, wall, door) in sample_sizes.items():
++        for tx in range(4):
++            for ty in range(4):
++                for tz in range(4):
++                    cases.append({
++                        "member_id": f"rot64:{kind}:{tx}{ty}{tz}",
++                        "material": "steel",
++                        "anchored": False,
++                        "kind": kind,
++                        "size": sz,
++                        "origin": (-2, -1, 3),
++                        "turns": (tx, ty, tz),
++                        "mirror": (tx % 2 == 1, False, tz % 2 == 1),
++                        "wall": wall,
++                        "door": door,
++                    })
++
++    # All 8 mirror combinations per kind
++    for kind, (sz, wall, door) in sample_sizes.items():
++        for mx in (False, True):
++            for my in (False, True):
++                for mz in (False, True):
++                    cases.append({
++                        "member_id": f"mir8:{kind}:{int(mx)}{int(my)}{int(mz)}",
++                        "material": "concrete",
++                        "anchored": kind == "frame",
++                        "kind": kind,
++                        "size": sz,
++                        "origin": (1, -5, -2),
++                        "turns": (1, 1, -1),
++                        "mirror": (mx, my, mz),
++                        "wall": wall,
++                        "door": door,
++                    })
++
++    # Narrow frame boundary (wall=2 requires w>=5, h>=3 door / h>=5 window)
++    cases.append({
++        "member_id": "narrow:frame-door-w2",
++        "material": "steel",
++        "anchored": True,
++        "kind": "frame",
++        "size": (5, 3, 2),
++        "origin": (-5, 0, -2),
++        "turns": (0, 1, 0),
++        "mirror": (False, False, True),
++        "wall": 2,
++        "door": True,
++    })
++    cases.append({
++        "member_id": "narrow:frame-window-w2",
++        "material": "concrete",
++        "anchored": True,
++        "kind": "frame",
++        "size": (5, 5, 2),
++        "origin": (3, -2, 1),
++        "turns": (0, 3, 1),
++        "mirror": (True, False, False),
++        "wall": 2,
++        "door": False,
++    })
++    return cases
++
++
++def _candidate_from_prod(shapes_mod, spec: dict[str, Any]) -> dict[str, Any]:
++    raw_cells = shapes_mod.shape_cells(
++        spec["kind"],
++        spec["size"],
++        origin=spec["origin"],
++        turns=spec["turns"],
++        mirror=spec["mirror"],
++        wall=spec["wall"],
++        door=spec["door"],
++    )
++    compiled = shapes_mod.compile_shape(
++        spec["kind"],
++        spec["size"],
++        origin=spec["origin"],
++        turns=spec["turns"],
++        mirror=spec["mirror"],
++        wall=spec["wall"],
++        door=spec["door"],
++    )
++    if compiled.cells != raw_cells:
++        raise AssertionError(f"compile_shape diverged from shape_cells for {spec['member_id']}")
++    return {
++        "member_id": spec["member_id"],
++        "material": spec["material"],
++        "anchored": spec["anchored"],
++        "kind": spec["kind"],
++        "size": spec["size"],
++        "origin": spec["origin"],
++        "turns": spec["turns"],
++        "mirror": spec["mirror"],
++        "wall": spec["wall"],
++        "door": spec["door"],
++        "cells": compiled.cells,
++        "cell_bounds": compiled.cell_bounds,
++        "boundary_faces": compiled.boundary_faces,
++    }
++
++
++def _negative_domain_probes(shapes_mod) -> list[dict[str, Any]]:
++    probes = [
++        ("unknown_kind", dict(kind="stairs", size=(3, 1, 2))),
++        ("bool_size", dict(kind="beam", size=(True, 2, 1))),
++        ("float_size", dict(kind="panel", size=(2.0, 3, 1))),
++        ("nan_size", dict(kind="panel", size=(float("nan"), 3, 1))),
++        ("inf_origin", dict(kind="beam", size=(3, 1, 1), origin=(float("inf"), 0, 0))),
++        ("bool_origin", dict(kind="beam", size=(3, 1, 1), origin=(False, 0, 0))),
++        ("bool_turns", dict(kind="wedge", size=(3, 3, 1), turns=(True, 0, 0))),
++        ("float_turns", dict(kind="wedge", size=(3, 3, 1), turns=(0, 1.0, 0))),
++        ("str_mirror", dict(kind="frame", size=(3, 3, 1), mirror=("true", False, False))),
++        ("int_mirror", dict(kind="frame", size=(3, 3, 1), mirror=(0, 0, 0))),
++        ("bool_wall", dict(kind="frame", size=(3, 3, 1), wall=True)),
++        ("str_door", dict(kind="frame", size=(3, 3, 1), door="yes")),
++        ("cubic_beam", dict(kind="beam", size=(2, 2, 2))),
++        ("cubic_panel", dict(kind="panel", size=(3, 3, 3))),
++        ("narrow_frame_no_opening", dict(kind="frame", size=(4, 4, 1), wall=2)),
++        ("exceed_max_32769", dict(kind="beam", size=(32769, 1, 1))),
++        ("huge_overflow", dict(kind="wedge", size=(10**20, 2, 2))),
++        ("zero_dim", dict(kind="beam", size=(0, 2, 1))),
++        ("short_origin", dict(kind="angle", size=(2, 3, 1), origin=(0, 1))),
++        ("door_on_beam", dict(kind="beam", size=(3, 1, 1), door=True)),
++        ("wall_on_wedge", dict(kind="wedge", size=(3, 3, 1), wall=2)),
++    ]
++    results = []
++    for name, kwargs in probes:
++        val_errs = validate_shape_input(**kwargs)
++        prod_raised = False
++        try:
++            shapes_mod.shape_cells(**kwargs)
++        except ValueError:
++            prod_raised = True
++        results.append({
++            "case": name,
++            "oracle_rejected": len(val_errs) > 0,
++            "prod_rejected": prod_raised,
++            "ok": (len(val_errs) > 0) and prod_raised,
++            "oracle_errors": val_errs,
++        })
++    return results
++
++
++def _mutation_sanity_checks(shapes_mod) -> list[dict[str, Any]]:
++    spec = {
++        "member_id": "mut:frame-door",
++        "material": "steel",
++        "anchored": True,
++        "kind": "frame",
++        "size": (4, 4, 2),
++        "origin": (-2, 0, 1),
++        "turns": (0, 1, 0),
++        "mirror": (True, False, False),
++        "wall": 1,
++        "door": True,
++    }
++    good = _candidate_from_prod(shapes_mod, spec)
++    good_res = validate_candidate_member(spec, good)
++    mutations = [
++        ("delete_one_cell", {**good, "cells": good["cells"][1:]}),
++        ("add_extra_cell", {**good, "cells": tuple(sorted(good["cells"] + ((99, 99, 99),)))}),
++        ("duplicate_cell", {**good, "cells": good["cells"] + (good["cells"][0],)}),
++        ("unsorted_cells", {**good, "cells": tuple(reversed(good["cells"]))}),
++        ("shift_anchor_plus1", {**good, "cells": tuple((x + 1, y, z) for x, y, z in good["cells"])}),
++        ("swap_material", {**good, "material": "glass"}),
++        ("flip_anchored", {**good, "anchored": False}),
++        ("rename_member_id", {**good, "member_id": "mut:wrong"}),
++        ("corrupt_bounds", {**good, "cell_bounds": ((0, 0, 0), (1, 1, 1))}),
++        ("drop_boundary_face", {**good, "boundary_faces": good["boundary_faces"][1:]}),
++        ("bool_cell_coord", {**good, "cells": ((True, 0, 0),) + good["cells"][1:]}),
++    ]
++    out = [{"case": "control_unmutated", "detected": False, "ok": good_res["verdict"] == "VERIFIED"}]
++    for name, mutated in mutations:
++        res = validate_candidate_member(spec, mutated)
++        out.append({
++            "case": name,
++            "detected": res["verdict"] in ("REFUTED", "REJECTED"),
++            "ok": res["verdict"] in ("REFUTED", "REJECTED"),
++            "verdict": res["verdict"],
++            "reasons": res["reasons"],
++        })
++    return out
++
++
++def run_bounded_lattice_validation(
++    repo_root: str | pathlib.Path,
++    *,
++    max_cases: int = 5000,
++    max_wall_ms: int = 15000,
++) -> dict[str, Any]:
++    if type(max_cases) is not int or max_cases <= 0:
++        raise ValueError("max_cases must be positive strict int")
++    if type(max_wall_ms) is not int or max_wall_ms <= 0:
++        raise ValueError("max_wall_ms must be positive strict int")
++
++    root = pathlib.Path(repo_root).resolve()
++    start = time.perf_counter()
++    shapes_mod = _load_shapes_module(root)
++
++    # 1. Enumerated bounded lattice suite
++    enum_specs = _build_enumeration_cases()
++    # 2. Real repo member suite (VW-161 + vector_viaduct) × 8 Y-turn/mirror dihedral poses
++    base_real_specs, viaduct_meta = _load_real_repo_member_specs(root)
++    real_specs: list[dict[str, Any]] = []
++    for base in base_real_specs:
++        for ty in range(4):
++            for mx in (False, True):
++                real_specs.append({
++                    **base,
++                    "member_id": f"{base['member_id']}@y{ty}m{int(mx)}",
++                    "turns": (0, ty, 0),
++                    "mirror": (mx, False, False),
++                })
++
++    all_specs = enum_specs + real_specs
++    checked = 0
++    passed = 0
++    inverse_ok = 0
++    brace_conn_ok = 0
++    brace_total = 0
++    budget_exhausted = False
++    timeout_exceeded = False
++    counterexamples: list[dict[str, Any]] = []
++
++    for spec in all_specs:
++        if (time.perf_counter() - start) * 1000.0 >= max_wall_ms:
++            timeout_exceeded = True
++            break
++        if checked >= max_cases:
++            budget_exhausted = True
++            break
++        checked += 1
++        cand = _candidate_from_prod(shapes_mod, spec)
++        res = validate_candidate_member(spec, cand)
++        if not res["ok"]:
++            counterexamples.append(res["counterexample"])
++            continue
++        inv_local = inverse_cells_to_local(
++            cand["cells"], origin=spec["origin"], turns=spec["turns"], mirror=spec["mirror"]
++        )
++        raw_local = expected_cells_and_topology(spec["kind"], spec["size"], wall=spec["wall"], door=spec["door"])["local_cells"]
++        if inv_local != raw_local:
++            counterexamples.append({"member_id": spec["member_id"], "reason": "INVERSE_MISMATCH"})
++            continue
++        inverse_ok += 1
++        if spec["kind"] == "brace":
++            brace_total += 1
++            if is_face_connected(cand["cells"]):
++                brace_conn_ok += 1
++            else:
++                counterexamples.append({"member_id": spec["member_id"], "reason": "BRACE_DISCONNECTED"})
++                continue
++        passed += 1
++
++    # 3. Exact MAX_BOX_CELLS boundary (32768 valid; 32769 rejected)
++    max_cell_ok = False
++    if not (budget_exhausted or timeout_exceeded):
++        big_cells = shapes_mod.shape_cells("beam", (MAX_BOX_CELLS, 1, 1), origin=(-100, 2, 3))
++        max_cell_ok = (
++            len(big_cells) == MAX_BOX_CELLS
++            and big_cells[0] == (-100, 2, 3)
++            and big_cells[-1] == (-100 + MAX_BOX_CELLS - 1, 2, 3)
++        )
++        if not max_cell_ok:
++            counterexamples.append({"member_id": "boundary:32768", "reason": "MAX_BOX_CELLS_MISMATCH"})
++
++    # 4. contact_faces positive & overlap rejection + physical_bounds exactness
++    wall = shapes_mod.compile_shape("frame", (5, 5, 1), door=True)
++    beam = shapes_mod.compile_shape("beam", (5, 1, 1), origin=(0, 5, 0))
++    contact_ok = len(wall.contact_faces(beam)) == 5 and all(n == (0, 1, 0) for _, n in wall.contact_faces(beam))
++    overlap_rejected = False
++    try:
++        wall.contact_faces(wall)
++    except ValueError:
++        overlap_rejected = True
++    lo, hi = wall.physical_bounds(0.5, zero_center=(0.25, 0.25, 0.25))
++    phys_ok = (
++        tuple(Fraction(x) for x in lo) == (Fraction(0), Fraction(0), Fraction(0))
++        and tuple(Fraction(x) for x in hi) == (Fraction(5, 2), Fraction(5, 2), Fraction(1, 2))
++    )
++    phys_bad_rejected = True
++    for bad in (None, False, 0, -1, float("nan"), float("inf")):
++        try:
++            wall.physical_bounds(bad)
++            phys_bad_rejected = False
++        except ValueError:
++            pass
++
++    # 5. Negative domain probes & mutation sanity checks
++    neg_probes = _negative_domain_probes(shapes_mod)
++    neg_ok = all(r["ok"] for r in neg_probes)
++    mut_checks = _mutation_sanity_checks(shapes_mod)
++    mut_ok = all(r["ok"] for r in mut_checks)
++
++    cpu_ms = (time.perf_counter() - start) * 1000.0
++    if counterexamples or not (contact_ok and overlap_rejected and phys_ok and phys_bad_rejected and neg_ok and mut_ok):
++        verdict = "REFUTED"
++    elif budget_exhausted or timeout_exceeded:
++        verdict = "UNKNOWN"
++    elif not max_cell_ok:
++        verdict = "REFUTED"
++    else:
++        verdict = "VERIFIED"
++
++    in_sha = hashlib.sha256(
++        json.dumps(all_specs[:checked], sort_keys=True, separators=(",", ":")).encode("utf-8")
++    ).hexdigest()
++    return {
++        "task": "VW-420",
++        "baseline_commit": BASELINE_COMMIT,
++        "baseline_tree": BASELINE_TREE,
++        "scope": "BOUNDED_DOMAIN_ONLY",
++        "global_proof": False,
++        "source": {
++            "path": "engine/vector_structure_shapes.py",
++            "bytes": SHAPES_BYTES,
++            "sha256": SHAPES_SHA256,
++        },
++        "viaduct_meta": viaduct_meta,
++        "input_sha256": in_sha,
++        "verdict": verdict,
++        "total_planned_cases": len(all_specs),
++        "checked_cases": checked,
++        "passed_cases": passed,
++        "inverse_roundtrip_ok": inverse_ok,
++        "brace_connected_ok": brace_conn_ok,
++        "brace_total": brace_total,
++        "real_repo_member_poses": len(real_specs),
++        "max_box_cells_32768_ok": max_cell_ok,
++        "contact_faces_ok": contact_ok,
++        "overlap_rejected": overlap_rejected,
++        "physical_bounds_ok": phys_ok and phys_bad_rejected,
++        "negative_domain_probes_passed": sum(1 for r in neg_probes if r["ok"]),
++        "negative_domain_probes_total": len(neg_probes),
++        "mutation_checks_passed": sum(1 for r in mut_checks if r["ok"]),
++        "mutation_checks_total": len(mut_checks),
++        "budget_exhausted": budget_exhausted,
++        "timeout_exceeded": timeout_exceeded,
++        "counterexamples": counterexamples,
++        "negative_domain_probes": neg_probes,
++        "mutation_checks": mut_checks,
++        "wait_input_reasons": [
++            "WAIT_INPUT: bonded_structure.py and shibuya_bonded_buildings.py require numpy for direct import (absent in stdlib env).",
++            "WAIT_INPUT: Arbitrary polygons/curves, live GPU rendering, pixels, and combat playtest are out of scope / not run.",
++        ],
++        "notes": [
++            "Prior email .patch attachments were absent; clean standalone replacement from baseline 10a9fb36c11c9680e0d15a9a3065eeae7227d437.",
++        ],
++        "cpu_ms": round(cpu_ms, 3),
++    }

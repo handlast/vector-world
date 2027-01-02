@@ -1,0 +1,49 @@
+{
+  "task": "VW-464",
+  "baseline_commit": "9b03fe4767bcee809bf2a7d79878bca23d84a215",
+  "baseline_tree": "0738805e6b949020a3b9575502c6ccff714609ed",
+  "candidate_tree": "d335d1cb47cedb2eb07ec0b291ee8fde69f8e836",
+  "patch_file": "VW-464.patch",
+  "patch_bytes": 181082,
+  "patch_sha256": "e26ee9f774bd120810627b751bebab5e818d148f85caf351262a8e4c3aa5d18f",
+  "apply_check": "PASS",
+  "applied_tree_match": true,
+  "existing_files_modified": 0,
+  "files": [
+    {
+      "path": "docs/research/VW-464-INTERACTIVE-GRAMMAR.md",
+      "bytes": 11200,
+      "sha256": "1d44ec76457698103e429d205324599e1b505f5014b4b82af52c59d48a384533"
+    },
+    {
+      "path": "tests/test_vw_interactive_grammar_464.py",
+      "bytes": 36802,
+      "sha256": "559a139728158628d135d041e96ad422d525d0d2f94a9ac98bb001cbe4146410"
+    },
+    {
+      "path": "tools/vw_interactive_grammar_464/__init__.py",
+      "bytes": 7588,
+      "sha256": "90352e9f9217f4693d271c52b9cf99e6f7a9dd39e906b7662cba6d344856c10f"
+    },
+    {
+      "path": "tools/vw_interactive_grammar_464/__main__.py",
+      "bytes": 4353,
+      "sha256": "2503a16c9f7d5a22010df4c0e1a1888a32d6260f4c55c95173216b4710bd562c"
+    },
+    {
+      "path": "tools/vw_interactive_grammar_464/capture_variant.mjs",
+      "bytes": 42960,
+      "sha256": "ec8fed9d804fae1d22daa3a6e3459660b2593a9823bac1f4ca0b71f17eba761f"
+    },
+    {
+      "path": "tools/vw_interactive_grammar_464/contract.py",
+      "bytes": 54392,
+      "sha256": "575e400afe05be1c732efb58a18623cbf14fa939b7cadd342c1e6fdc89e7b2a5"
+    },
+    {
+      "path": "tools/vw_interactive_grammar_464/session.py",
+      "bytes": 18402,
+      "sha256": "e6d0bf82fbc4fa83c1cb462a4b2b4415f552271b9d45226cde65d266d784e04c"
+    }
+  ]
+}

@@ -1,0 +1,1474 @@
+diff --git a/docs/research/VW-478-STRAIGHT-SKELETON.md b/docs/research/VW-478-STRAIGHT-SKELETON.md
+new file mode 100644
+index 0000000..885ce1d
+--- /dev/null
++++ b/docs/research/VW-478-STRAIGHT-SKELETON.md
+@@ -0,0 +1,46 @@
++# VW-478｜直骨架自动屋顶：屋脊、坡面和檐口生成向量构件与材质映射（离线替代补丁）
++
++- **状态**：`OFFLINE_PREP`（独立复验返工完成，仅离线验证；禁止直接合入生产）
++- **固定基线**：`9b03fe4767bcee809bf2a7d79878bca23d84a215`（`handlast/vector-world`，tree `0738805e6b949020a3b9575502c6ccff714609ed`）
++- **前置说明**：原邮件 `.patch` 附件不在本环境中，本交付为基于 `9b03fe4767bcee809bf2a7d79878bca23d84a215` 的干净、自包含替代纯文本离线补丁，不修改任何现有生产文件或旧工具，不跨包依赖其他新候选。
++- **参考文献**：Aichholzer 等（1995），DOI `10.3217/jucs-001-12-0752`；原创实现。
++
++## 1. 返工修复项（针对 2026-12-25 独立复验）
++
++原复验发现：NaN 位置/法线、全部越界范围、分数语义/索引、退化、假源、错 UV/颜色均误报 PASS。本次重构全部封堵：
++
++1. **真实语义桥接与薄闭壳构件打包（[member_builder.py](../../tools/vw_straight_skeleton_478/member_builder.py)）**：
++   - 通过 Node 实跑 `web/tw-buildings/city/` 的 `planDistrict -> generateBuilding -> bakeSector` 提取真实都市屋顶（`nw_01` seed=11：20 个 `/roof/` 构件、480 顶点、240 三角、7 缓冲）。
++   - 通过 Node 实跑 `web/tw-buildings/form/layout.mjs` + `finish/bake.mjs` 提取真实乡间斜屋顶（`lakeside_cottage@11`、`gable_inn_2f@11`：各 7 个屋顶/山墙构件、2 个斜坡面、156 顶点、76 三角）。
++   - 依真实 `lakeside_cottage` 足迹生成 7 构件封闭二流形斜屋顶候选（4 坡面 + 1 脊帽 + 2 檐口封板），严格对齐 `bake.mjs` 的世界米尺度 `faceBasis` UV 基、线性反照率色板公式及 `rng.mjs` 的 `unit(member_id)`（`aSem.y`）。
++   - **晶格编译器适配器（`adapt_to_vector_structure_shapes`）**：对照 `engine/vector_structure_shapes.py` 仅支持轴对齐整格体的限制，对连续斜坡屋顶明确返回 `UNSUPPORTED` 及原因，不填假方块。
++2. **零信任逐构件全属性校验器（[validator.py](../../tools/vw_straight_skeleton_478/validator.py)）**：
++   - 强制类型与有限性检查：拒绝 `NaN`/`Inf`/`bool`/越界坐标、法线、UV、颜色与语义值。
++   - 强制严格整数索引与整数语义：`index`、`triangle_member`、`index_range` 不允许浮点/布尔/负数/越界；`aSem.x` 不允许分数值（如 `3.5`）或未知语义 ID，且必须与 `role` 一一对应。
++   - 强制封闭二流形与去重：拒绝退化零面积三角、重复顶点索引、丢三角、重复/LOD 重叠三角（按量化几何签名全局查重）、非单位法线、反绕/翻转法线。
++   - 强制 UV/颜色/来源绑定：逐三角重算世界米尺度 UV 与线性反照率色板值；实时核对真实仓库源文件字节数与 SHA-256 及 `source_bundle_sha256`、`building_id`、`member_id` 与 `aSem.y`；禁止 `DisplayGeometry` 宣称写入权威/物理/碰撞。
++
++## 2. 实测结果（CPU 离线）
++
++| 案例 | 调色板 | 构件数 | 斜面构件 | 顶点数 | 三角数 | 耗时 (ms) | 晶格适配 | 校验 |
++| --- | --- | ---: | ---: | ---: | ---: | ---: | --- | --- |
++| `real_city_nw01_roof_7buf` | `city` | 20 | 0 | 480 | 240 | 199.334 | `UNSUPPORTED` | PASS |
++| `real_rural_lakeside_cottage` | `rural` | 7 | 2 | 156 | 76 | 172.313 | `UNSUPPORTED` | PASS |
++| `real_rural_gable_inn_2f` | `rural` | 7 | 2 | 156 | 76 | 157.220 | `UNSUPPORTED` | PASS |
++| `generated_hipped_lakeside_footprint` | `rural` | 7 | 4 | 156 | 76 | 32.414 | `UNSUPPORTED` | PASS（含 Y 轴旋转 `0.73 rad` PASS） |
++
++源 bundle SHA-256：
++- `city`: `8b6f73a5e31ad2b040e5e922d6941f9fabcbfb9982962890a9d9b1fae73019fb`
++- `rural`: `aa4f8548a17c7f66b92a18698e245c6bd402b3f48e33a1e2f0a57468fbc45622`
++
++## 3. 复跑命令
++
++```bash
++python3 -B -m tools.vw_straight_skeleton_478 .
++python3 -B -m unittest tests/test_vw_straight_skeleton_478.py -v
++```
++
++## 4. 不支持边界与 WAIT_INPUT
++
++- `engine/vector_structure_shapes.py` 不支持连续斜坡直骨架多边形，适配器只返回 `UNSUPPORTED`。
++- `WAIT_INPUT`：未来玩家编辑、WebGL 预览、原生 GPU、生产碰撞/物理权威、多人联机同步。
+diff --git a/tests/test_vw_straight_skeleton_478.py b/tests/test_vw_straight_skeleton_478.py
+new file mode 100644
+index 0000000..8a719c7
+--- /dev/null
++++ b/tests/test_vw_straight_skeleton_478.py
+@@ -0,0 +1,230 @@
++"""Standalone unit & adversarial contract tests for VW-478."""
++
++from __future__ import annotations
++
++import copy
++import math
++import pathlib
++import unittest
++
++from tools.vw_straight_skeleton_478 import (
++    ContractValidationError,
++    adapt_to_vector_structure_shapes,
++    build_roof_member_bundle,
++    extract_real_city_roof_bundle,
++    extract_real_rural_roof_bundle,
++    rotate_roof_bundle_y,
++    validate_roof_member_bundle,
++)
++
++REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
++
++
++class TestStraightSkeleton478Positive(unittest.TestCase):
++    def test_real_city_nw01_7buffer_roof(self) -> None:
++        bundle = extract_real_city_roof_bundle(REPO_ROOT, seed=11, building_id="nw_01")
++        res = validate_roof_member_bundle(bundle, REPO_ROOT)
++        self.assertTrue(res["ok"])
++        self.assertEqual(res["member_count"], 20)
++        self.assertEqual(res["triangle_count"], 240)
++        self.assertEqual(res["vertex_count"], 480)
++        adapter = adapt_to_vector_structure_shapes(bundle)
++        self.assertFalse(adapter["supported"])
++        self.assertEqual(adapter["status"], "UNSUPPORTED")
++
++    def test_real_rural_pitched_roofs(self) -> None:
++        for sample in ("lakeside_cottage", "gable_inn_2f"):
++            with self.subTest(sample=sample):
++                bundle = extract_real_rural_roof_bundle(REPO_ROOT, sample_id=sample, seed=11)
++                res = validate_roof_member_bundle(bundle, REPO_ROOT)
++                self.assertTrue(res["ok"])
++                self.assertEqual(res["member_count"], 7)
++                self.assertEqual(res["oblique_member_count"], 2)
++                self.assertEqual(res["triangle_count"], 76)
++                adapter = adapt_to_vector_structure_shapes(bundle)
++                self.assertFalse(adapter["supported"])
++                self.assertEqual(adapter["oblique_member_count"], 2)
++
++    def test_generated_hipped_roof_and_rotation_invariance(self) -> None:
++        bundle = build_roof_member_bundle(
++            REPO_ROOT,
++            building_id="lakeside_cottage_hip",
++            palette_kind="rural",
++            footprint_xz=[(-3.35, -0.35), (3.35, -0.35), (3.35, 4.35), (-3.35, 4.35)],
++            eave_y=4.5,
++            slope=0.65,
++        )
++        res = validate_roof_member_bundle(bundle, REPO_ROOT)
++        self.assertTrue(res["ok"])
++        self.assertEqual(res["oblique_member_count"], 4)
++        for angle in (0.37, 1.5707963, 2.41, -0.95):
++            rot = rotate_roof_bundle_y(bundle, angle)
++            rres = validate_roof_member_bundle(rot, REPO_ROOT)
++            self.assertTrue(rres["ok"])
++
++
++class TestStraightSkeleton478Negative(unittest.TestCase):
++    @classmethod
++    def setUpClass(cls) -> None:
++        cls.base = build_roof_member_bundle(
++            REPO_ROOT,
++            building_id="lakeside_cottage_hip",
++            palette_kind="rural",
++            footprint_xz=[(-3.35, -0.35), (3.35, -0.35), (3.35, 4.35), (-3.35, 4.35)],
++            eave_y=4.5,
++            slope=0.65,
++        )
++        cls.city_base = extract_real_city_roof_bundle(REPO_ROOT, seed=11, building_id="nw_01")
++
++    def _expect_fail(self, bundle: dict, expected_code: str) -> None:
++        with self.assertRaises(ContractValidationError) as ctx:
++            validate_roof_member_bundle(bundle, REPO_ROOT)
++        self.assertEqual(ctx.exception.code, expected_code)
++
++    def test_reject_nan_inf_bool_positions_and_normals(self) -> None:
++        b = copy.deepcopy(self.base)
++        b["buffers"]["position"][0][0] = math.nan
++        self._expect_fail(b, "INVALID_POSITION")
++
++        b = copy.deepcopy(self.base)
++        b["buffers"]["position"][0][1] = math.inf
++        self._expect_fail(b, "INVALID_POSITION")
++
++        b = copy.deepcopy(self.base)
++        b["buffers"]["position"][0][2] = True
++        self._expect_fail(b, "INVALID_POSITION")
++
++        b = copy.deepcopy(self.base)
++        b["buffers"]["normal"][0][0] = math.nan
++        self._expect_fail(b, "INVALID_NORMAL")
++
++        b = copy.deepcopy(self.base)
++        b["buffers"]["normal"][0] = [2.0, 0.0, 0.0]
++        self._expect_fail(b, "NON_UNIT_NORMAL")
++
++        b = copy.deepcopy(self.base)
++        n0 = b["buffers"]["normal"][0]
++        b["buffers"]["normal"][0] = [-n0[0], -n0[1], -n0[2]]
++        self._expect_fail(b, "FLIPPED_OR_BAD_NORMAL")
++
++    def test_reject_out_of_bounds_and_fractional_indices_and_semantics(self) -> None:
++        b = copy.deepcopy(self.base)
++        b["buffers"]["index"][0] = 99999
++        self._expect_fail(b, "INDEX_OUT_OF_BOUNDS")
++
++        b = copy.deepcopy(self.base)
++        b["buffers"]["index"][0] = -1
++        self._expect_fail(b, "INDEX_OUT_OF_BOUNDS")
++
++        b = copy.deepcopy(self.base)
++        b["buffers"]["index"][0] = 1.5
++        self._expect_fail(b, "FRACTIONAL_OR_BAD_INDEX")
++
++        b = copy.deepcopy(self.base)
++        b["buffers"]["index"][0] = True
++        self._expect_fail(b, "FRACTIONAL_OR_BAD_INDEX")
++
++        b = copy.deepcopy(self.base)
++        b["buffers"]["triangle_member"][0] = 99
++        self._expect_fail(b, "TRIANGLE_MEMBER_MISMATCH")
++
++        b = copy.deepcopy(self.base)
++        b["members"][0]["index_range"] = [0, 9999]
++        self._expect_fail(b, "INDEX_RANGE_OUT_OF_BOUNDS")
++
++        b = copy.deepcopy(self.base)
++        b["buffers"]["aSem"][0][0] = 3.5
++        self._expect_fail(b, "FRACTIONAL_SEMANTIC")
++
++        b = copy.deepcopy(self.base)
++        b["buffers"]["aSem"][0][0] = 99.0
++        self._expect_fail(b, "UNKNOWN_SEMANTIC")
++
++        b = copy.deepcopy(self.base)
++        b["members"][0]["role"] = "stone"  # disagrees with roof sem=3 and albedo!
++        self._expect_fail(b, "ROLE_SEM_MISMATCH")
++
++        b = copy.deepcopy(self.base)
++        b["members"][0]["role"] = "unobtanium"
++        self._expect_fail(b, "UNKNOWN_ROLE")
++
++    def test_reject_degenerate_duplicate_dropped_triangles(self) -> None:
++        # Duplicate vertex index inside a triangle
++        b = copy.deepcopy(self.base)
++        b["buffers"]["index"][1] = b["buffers"]["index"][0]
++        self._expect_fail(b, "DUPLICATE_VERTEX_INDEX")
++
++        # Degenerate zero-area triangle (collapse two vertices to same point)
++        b = copy.deepcopy(self.base)
++        i0, i1 = b["buffers"]["index"][0], b["buffers"]["index"][1]
++        b["buffers"]["position"][i1] = list(b["buffers"]["position"][i0])
++        self._expect_fail(b, "DEGENERATE_TRIANGLE")
++
++        # Dropped triangle (shrink member 0 range by 1 tri)
++        b = copy.deepcopy(self.base)
++        b["members"][0]["index_range"][1] -= 3
++        b["members"][0]["triangle_range"][1] -= 1
++        self._expect_fail(b, "OPEN_SHELL_OR_DROPPED_TRIANGLE")
++
++        # Duplicate triangle / LOD overlap (append copy of tri 0 as extra member)
++        b = copy.deepcopy(self.base)
++        orig_len = len(b["buffers"]["index"])
++        b["buffers"]["index"].extend(b["buffers"]["index"][0:3])
++        b["buffers"]["triangle_member"].append(len(b["members"]))
++        dup_m = copy.deepcopy(b["members"][0])
++        dup_m["member_index"] = len(b["members"])
++        dup_m["member_id"] = dup_m["member_id"] + "_lod_dup"
++        dup_m["index_range"] = [orig_len, orig_len + 3]
++        dup_m["triangle_range"] = [orig_len // 3, orig_len // 3 + 1]
++        b["members"].append(dup_m)
++        self._expect_fail(b, "DUPLICATE_TRIANGLE_LOD_OVERLAP")
++
++    def test_reject_wrong_uv_out_of_range_uv_wrong_color(self) -> None:
++        b = copy.deepcopy(self.base)
++        b["buffers"]["aUv"][0][0] += 0.75
++        self._expect_fail(b, "WRONG_UV")
++
++        b = copy.deepcopy(self.base)
++        b["buffers"]["aUv"][0][0] = 99999.0
++        self._expect_fail(b, "INVALID_UV")
++
++        b = copy.deepcopy(self.base)
++        b["buffers"]["aUv"][0][1] = math.nan
++        self._expect_fail(b, "INVALID_UV")
++
++        b = copy.deepcopy(self.base)
++        b["buffers"]["aCol"][0] = [0.1, 0.9, 0.1]
++        self._expect_fail(b, "WRONG_COLOR")
++
++        b = copy.deepcopy(self.base)
++        b["buffers"]["aCol"][0] = [1.5, 0.1, 0.1]
++        self._expect_fail(b, "INVALID_COLOR")
++
++    def test_reject_fake_source_tampered_seed_and_illegal_authority(self) -> None:
++        b = copy.deepcopy(self.base)
++        b["source_files"][0]["sha256"] = "0" * 64
++        self._expect_fail(b, "FAKE_SOURCE_HASH")
++
++        b = copy.deepcopy(self.base)
++        b["source_bundle_sha256"] = "f" * 64
++        self._expect_fail(b, "FAKE_SOURCE_HASH")
++
++        b = copy.deepcopy(self.city_base)
++        b["members"][0]["member_id"] = "fake_building/roof/deck"
++        self._expect_fail(b, "FAKE_SOURCE_ID")
++
++        b = copy.deepcopy(self.base)
++        b["buffers"]["aSem"][0][1] = 0.123456
++        self._expect_fail(b, "WRONG_SEED_VAL")
++
++        b = copy.deepcopy(self.base)
++        b["may_write_authoritative"] = True
++        self._expect_fail(b, "ILLEGAL_AUTHORITY")
++
++        b = copy.deepcopy(self.base)
++        b["authority"] = "PHYSICS_COLLISION_WRITER"
++        self._expect_fail(b, "ILLEGAL_AUTHORITY")
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/tools/vw_straight_skeleton_478/__init__.py b/tools/vw_straight_skeleton_478/__init__.py
+new file mode 100644
+index 0000000..3bce9f7
+--- /dev/null
++++ b/tools/vw_straight_skeleton_478/__init__.py
+@@ -0,0 +1,32 @@
++"""VW-478: Standalone roof ridge/slope/eave vector member & material contract."""
++
++from .member_builder import (
++    CITY_ROLE_SEM,
++    CITY_SEM,
++    RURAL_ROLE_SEM,
++    RURAL_SEM,
++    adapt_to_vector_structure_shapes,
++    build_roof_member_bundle,
++    extract_real_city_roof_bundle,
++    extract_real_rural_roof_bundle,
++    hash32_js,
++    rotate_roof_bundle_y,
++    unit_js,
++)
++from .validator import ContractValidationError, validate_roof_member_bundle
++
++__all__ = [
++    "CITY_ROLE_SEM",
++    "CITY_SEM",
++    "ContractValidationError",
++    "RURAL_ROLE_SEM",
++    "RURAL_SEM",
++    "adapt_to_vector_structure_shapes",
++    "build_roof_member_bundle",
++    "extract_real_city_roof_bundle",
++    "extract_real_rural_roof_bundle",
++    "hash32_js",
++    "rotate_roof_bundle_y",
++    "unit_js",
++    "validate_roof_member_bundle",
++]
+diff --git a/tools/vw_straight_skeleton_478/__main__.py b/tools/vw_straight_skeleton_478/__main__.py
+new file mode 100644
+index 0000000..c2ec047
+--- /dev/null
++++ b/tools/vw_straight_skeleton_478/__main__.py
+@@ -0,0 +1,7 @@
++"""Module entrypoint for `python3 -m tools.vw_straight_skeleton_478`."""
++
++import sys
++
++from .cli import main
++
++raise SystemExit(main(sys.argv[1:]))
+diff --git a/tools/vw_straight_skeleton_478/cli.py b/tools/vw_straight_skeleton_478/cli.py
+new file mode 100644
+index 0000000..baf4af5
+--- /dev/null
++++ b/tools/vw_straight_skeleton_478/cli.py
+@@ -0,0 +1,77 @@
++"""CLI runner for VW-478 roof member & material contract verification."""
++
++from __future__ import annotations
++
++import json
++import pathlib
++import sys
++import time
++from typing import Any
++
++from .member_builder import (
++    adapt_to_vector_structure_shapes,
++    build_roof_member_bundle,
++    extract_real_city_roof_bundle,
++    extract_real_rural_roof_bundle,
++    rotate_roof_bundle_y,
++)
++from .validator import validate_roof_member_bundle
++
++
++def run_all(repo_root: pathlib.Path) -> dict[str, Any]:
++    results = []
++    # 1) Real urban flat roof (nw_01 seed=11, 25 real roof parts from bakeSector 7 buffers)
++    t0 = time.perf_counter()
++    city_bundle = extract_real_city_roof_bundle(repo_root, seed=11, building_id="nw_01")
++    city_res = validate_roof_member_bundle(city_bundle, repo_root)
++    city_ms = (time.perf_counter() - t0) * 1000.0
++    results.append({"case": "real_city_nw01_roof_7buf", "elapsed_ms": round(city_ms, 3), **city_res, "lattice_adapter": adapt_to_vector_structure_shapes(city_bundle)})
++
++    # 2) Real rural pitched roof (lakeside_cottage seed=11)
++    t0 = time.perf_counter()
++    rural_bundle = extract_real_rural_roof_bundle(repo_root, sample_id="lakeside_cottage", seed=11)
++    rural_res = validate_roof_member_bundle(rural_bundle, repo_root)
++    rural_ms = (time.perf_counter() - t0) * 1000.0
++    results.append({"case": "real_rural_lakeside_cottage", "elapsed_ms": round(rural_ms, 3), **rural_res, "lattice_adapter": adapt_to_vector_structure_shapes(rural_bundle)})
++
++    # 3) Real rural pitched roof (gable_inn_2f seed=11)
++    t0 = time.perf_counter()
++    inn_bundle = extract_real_rural_roof_bundle(repo_root, sample_id="gable_inn_2f", seed=11)
++    inn_res = validate_roof_member_bundle(inn_bundle, repo_root)
++    inn_ms = (time.perf_counter() - t0) * 1000.0
++    results.append({"case": "real_rural_gable_inn_2f", "elapsed_ms": round(inn_ms, 3), **inn_res, "lattice_adapter": adapt_to_vector_structure_shapes(inn_bundle)})
++
++    # 4) Generated straight-skeleton hipped roof candidate (from real lakeside_cottage footprint)
++    t0 = time.perf_counter()
++    gen_bundle = build_roof_member_bundle(
++        repo_root,
++        building_id="lakeside_cottage_hip",
++        palette_kind="rural",
++        footprint_xz=[(-3.35, -0.35), (3.35, -0.35), (3.35, 4.35), (-3.35, 4.35)],
++        eave_y=4.5,
++        slope=0.65,
++        source_part_id="lakeside_cottage_hip/roof/source",
++    )
++    gen_res = validate_roof_member_bundle(gen_bundle, repo_root)
++    rot_res = validate_roof_member_bundle(rotate_roof_bundle_y(gen_bundle, 0.73), repo_root)
++    gen_ms = (time.perf_counter() - t0) * 1000.0
++    results.append({
++        "case": "generated_hipped_lakeside_footprint",
++        "elapsed_ms": round(gen_ms, 3),
++        **gen_res,
++        "rotated_0_73rad_ok": rot_res["ok"],
++        "lattice_adapter": adapt_to_vector_structure_shapes(gen_bundle),
++    })
++
++    return {
++        "task": "VW-478",
++        "cases": results,
++        "wait_input": ["player_editing", "webgl_preview", "native_gpu", "production_collision", "multiplayer_sync"],
++    }
++
++
++def main(argv: list[str] | None = None) -> int:
++    repo = pathlib.Path(argv[0]) if argv else pathlib.Path(".")
++    json.dump(run_all(repo.resolve()), sys.stdout, indent=2, ensure_ascii=False)
++    sys.stdout.write("\n")
++    return 0
+diff --git a/tools/vw_straight_skeleton_478/member_builder.py b/tools/vw_straight_skeleton_478/member_builder.py
+new file mode 100644
+index 0000000..f5a5fba
+--- /dev/null
++++ b/tools/vw_straight_skeleton_478/member_builder.py
+@@ -0,0 +1,753 @@
++"""Roof member & material builder grounded in Vector World 9b03fe4 sources.
++
++Zero cross-imports from sibling VW-475/479/480 packages.
++Reads real city roof/7-buffer captures via Node (`web/tw-buildings/city/`) and
++real pitched rural roofs (`web/tw-buildings/form/` + `finish/`), builds thin
++closed 2-manifold 3D vector roof members (`slope`, `ridge`, `eave_fascia`) with
++world-meter UV basis matching `bake.mjs`, and checks `engine/vector_structure_shapes.py`
++compatibility (explicitly returning UNSUPPORTED for oblique slopes).
++"""
++
++from __future__ import annotations
++
++import hashlib
++import json
++import math
++import pathlib
++import subprocess
++import tempfile
++from typing import Any
++
++# Mirror of web/tw-buildings/city/palette.mjs (read-only verification table)
++CITY_SEM = {
++    "CONCRETE": 0, "CLADDING": 1, "METAL": 2, "GLASS": 3, "SPANDREL": 4,
++    "ASPHALT": 5, "SIDEWALK": 6, "TACTILE": 7, "PAINT": 8, "AWNING": 9,
++    "SIGN_EMIS": 10, "LAMP_EMIS": 11, "ROOF_MEMBRANE": 12, "WOOD_ACCENT": 13,
++    "BARK": 14, "VEHICLE_BODY": 15,
++}
++CITY_ROLE_SEM = {
++    "concrete": 0, "precast": 0, "parapet": 0, "cladding": 1, "tile": 1, "stone": 1,
++    "metal": 2, "mullion": 2, "railing": 2, "hvac": 2, "frame": 2,
++    "glass": 3, "storefront": 3, "spandrel": 4, "asphalt": 5,
++    "sidewalk": 6, "curb": 6, "tactile": 7, "paint": 8, "awning": 9,
++    "sign": 10, "vending_face": 10, "beacon": 11, "lamp": 11,
++    "roof": 12, "wood": 13, "bark": 14, "vehicle": 15,
++}
++_CITY_SAT = {
++    "concrete": 0.78, "precast": 0.80, "parapet": 0.78, "cladding": 0.88, "tile": 0.90, "stone": 0.84,
++    "metal": 0.65, "mullion": 0.60, "railing": 0.65, "hvac": 0.60, "frame": 0.68,
++    "glass": 0.86, "storefront": 0.86, "spandrel": 0.82, "asphalt": 0.60,
++    "sidewalk": 0.72, "curb": 0.74, "tactile": 0.96, "paint": 0.90, "awning": 0.92,
++    "sign": 0.98, "beacon": 1.0, "lamp": 1.0, "vending_face": 0.96,
++    "roof": 0.72, "wood": 0.90, "bark": 0.85, "vehicle": 0.92,
++}
++_CITY_KEY = {
++    "concrete": 0.08, "precast": 0.08, "parapet": 0.10, "cladding": 0.06, "tile": 0.06, "stone": 0.08,
++    "metal": 0.08, "mullion": 0.06, "railing": 0.06, "hvac": 0.05, "frame": 0.08,
++    "glass": 0.04, "storefront": 0.04, "spandrel": 0.06, "asphalt": 0.0,
++    "sidewalk": 0.02, "curb": 0.02, "tactile": 0.0, "paint": 0.0, "awning": 0.04,
++    "sign": 0.0, "beacon": 0.0, "lamp": 0.0, "vending_face": 0.0,
++    "roof": 0.06, "wood": 0.06, "bark": 0.0, "vehicle": 0.0,
++}
++_CITY_GAIN = {
++    "concrete": 0.76, "precast": 0.78, "parapet": 0.74, "cladding": 0.80, "tile": 0.80, "stone": 0.78,
++    "metal": 0.74, "mullion": 0.70, "railing": 0.72, "hvac": 0.74, "frame": 0.72,
++    "glass": 0.72, "storefront": 0.74, "spandrel": 0.68, "asphalt": 0.56,
++    "sidewalk": 0.72, "curb": 0.70, "tactile": 0.88, "paint": 0.88, "awning": 0.82,
++    "sign": 0.92, "beacon": 1.0, "lamp": 1.0, "vending_face": 0.90,
++    "roof": 0.68, "wood": 0.80, "bark": 0.74, "vehicle": 0.84,
++}
++_CITY_LONG_AXIS = {CITY_SEM["METAL"], CITY_SEM["WOOD_ACCENT"], CITY_SEM["BARK"]}
++
++# Mirror of web/tw-buildings/finish/palette.mjs (read-only verification table)
++RURAL_SEM = {
++    "PLASTER": 0, "STONE": 1, "WOOD": 2, "TILE": 3, "TRIM": 4, "SHUTTER": 5,
++    "METAL": 6, "EARTH": 7, "PAVE": 8, "WATER": 9, "DRESSED": 10, "CAP": 11,
++    "RAIL": 12, "LANTERN": 13,
++}
++RURAL_ROLE_SEM = {
++    "plaster": 0, "stone": 1, "wood": 2, "roof": 3, "tile": 3, "trim": 4,
++    "fascia": 4, "shutter": 5, "shutterRail": 12, "metal": 6, "earth": 7,
++    "pave": 8, "water": 9, "sill": 10, "base": 10, "cap": 11, "lantern": 13,
++    "post": 2, "step": 8,
++}
++_RURAL_SAT = {
++    "plaster": 0.92, "stone": 0.86, "wood": 0.92, "roof": 0.98, "tile": 0.98,
++    "trim": 0.90, "fascia": 0.92, "shutter": 0.86, "shutterRail": 0.84, "metal": 0.55,
++    "earth": 0.96, "pave": 0.82, "water": 1.0, "sill": 0.88, "base": 0.85,
++    "cap": 0.98, "lantern": 1.0, "post": 0.90, "step": 0.84,
++}
++_RURAL_KEY = {
++    "plaster": 0.05, "stone": 0.10, "wood": 0.10, "roof": 0.05, "tile": 0.05,
++    "trim": 0.10, "fascia": 0.12, "shutter": 0.07, "shutterRail": 0.08, "metal": 0.12,
++    "earth": 0.04, "pave": 0.10, "water": 0.0, "sill": 0.07, "base": 0.10,
++    "cap": 0.05, "lantern": 0.0, "post": 0.10, "step": 0.10,
++}
++_RURAL_GAIN = {
++    "plaster": 0.82, "stone": 0.78, "wood": 0.86, "roof": 0.84, "tile": 0.84,
++    "trim": 0.82, "fascia": 0.84, "shutter": 0.84, "shutterRail": 0.82, "metal": 0.72,
++    "earth": 0.78, "pave": 0.66, "water": 1.0, "sill": 0.76, "base": 0.78,
++    "cap": 0.84, "lantern": 1.0, "post": 0.86, "step": 0.74,
++}
++_RURAL_LONG_AXIS = {RURAL_SEM["WOOD"], RURAL_SEM["TRIM"], RURAL_SEM["RAIL"], RURAL_SEM["METAL"]}
++
++CITY_SOURCE_FILES = (
++    "web/tw-buildings/city/district.mjs",
++    "web/tw-buildings/city/grammar.mjs",
++    "web/tw-buildings/city/bake.mjs",
++    "web/tw-buildings/city/palette.mjs",
++    "web/tw-buildings/finish/rng.mjs",
++    "web/tw-buildings/finish/palette.mjs",
++)
++RURAL_SOURCE_FILES = (
++    "web/tw-buildings/form/sources.json",
++    "web/tw-buildings/form/layout.mjs",
++    "web/tw-buildings/finish/geometry.mjs",
++    "web/tw-buildings/finish/bake.mjs",
++    "web/tw-buildings/finish/palette.mjs",
++    "web/tw-buildings/finish/rng.mjs",
++)
++
++def hash32_js(text: str) -> int:
++    h = 2166136261
++    raw = text.encode("utf-16-le")
++    for i in range(0, len(raw), 2):
++        code = raw[i] | (raw[i + 1] << 8)
++        h = ((h ^ code) * 16777619) & 0xFFFFFFFF
++    h = ((h ^ (h >> 16)) * 0x85EBCA6B) & 0xFFFFFFFF
++    h = ((h ^ (h >> 13)) * 0xC2B2AE35) & 0xFFFFFFFF
++    h = (h ^ (h >> 16)) & 0xFFFFFFFF
++    return h
++
++
++def unit_js(*keys: str) -> float:
++    return hash32_js("|".join(keys)) / 4294967296.0
++
++
++def hex_to_linear(hex_col: int) -> tuple[float, float, float]:
++    return (
++        math.pow(((hex_col >> 16) & 255) / 255.0, 2.2),
++        math.pow(((hex_col >> 8) & 255) / 255.0, 2.2),
++        math.pow((hex_col & 255) / 255.0, 2.2),
++    )
++
++
++def _lum(c: tuple[float, float, float]) -> float:
++    return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
++
++
++def expected_albedo(palette_kind: str, role: str, hex_col: int, key: tuple[float, float, float]) -> tuple[float, float, float]:
++    c = hex_to_linear(hex_col)
++    y = _lum(c)
++    if palette_kind == "city":
++        s = _CITY_SAT[role]
++        k = _CITY_KEY[role]
++        g = _CITY_GAIN[role]
++        sem = CITY_ROLE_SEM[role]
++        max_c = 0.96 if sem in (CITY_SEM["SIGN_EMIS"], CITY_SEM["LAMP_EMIS"]) else 0.74
++    elif palette_kind == "rural":
++        s = _RURAL_SAT[role]
++        k = _RURAL_KEY[role]
++        g = _RURAL_GAIN[role]
++        max_c = 0.72
++    else:
++        raise ValueError(f"unknown palette_kind: {palette_kind}")
++    out = [y + (v - y) * s for v in c]
++    out = [(out[i] * (1.0 - k) + key[i] * y * k) * g for i in range(3)]
++    return (
++        min(max_c, max(0.012, out[0])),
++        min(max_c, max(0.012, out[1])),
++        min(max_c, max(0.012, out[2])),
++    )
++
++
++def _cross3(a: tuple[float, float, float], b: tuple[float, float, float]) -> tuple[float, float, float]:
++    return (a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0])
++
++
++def _dot3(a: tuple[float, float, float], b: tuple[float, float, float]) -> float:
++    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
++
++
++def _sub3(a: tuple[float, float, float], b: tuple[float, float, float]) -> tuple[float, float, float]:
++    return (a[0] - b[0], a[1] - b[1], a[2] - b[2])
++
++
++def face_basis(
++    n: tuple[float, float, float],
++    sem: int,
++    pts: list[tuple[float, float, float]],
++    palette_kind: str,
++) -> tuple[tuple[float, float, float], tuple[float, float, float]]:
++    if abs(n[1]) > 0.9:
++        u: tuple[float, float, float] = (1.0, 0.0, 0.0)
++        v: tuple[float, float, float] = (0.0, 0.0, 1.0)
++    else:
++        h = math.hypot(n[0], n[2])
++        u = (n[2] / h, 0.0, -n[0] / h)
++        v = _cross3(n, u)
++        if v[1] < 0.0:
++            v = (-v[0], -v[1], -v[2])
++    long_set = _CITY_LONG_AXIS if palette_kind == "city" else _RURAL_LONG_AXIS
++    if sem in long_set:
++        def ext(d: tuple[float, float, float]) -> float:
++            ds = [_dot3(p, d) for p in pts]
++            return max(ds) - min(ds)
++        if ext(v) > ext(u) * 1.05:
++            u, v = v, (-u[0], -u[1], -u[2])
++    return u, v
++
++
++def _sha256_file(path: pathlib.Path) -> str:
++    return hashlib.sha256(path.read_bytes()).hexdigest()
++
++
++def _source_manifest(repo_root: pathlib.Path, rel_paths: tuple[str, ...]) -> list[dict[str, Any]]:
++    out = []
++    for rel in rel_paths:
++        p = repo_root / rel
++        data = p.read_bytes()
++        out.append({
++            "path": rel,
++            "bytes": len(data),
++            "sha256": hashlib.sha256(data).hexdigest(),
++        })
++    return out
++
++
++def _source_bundle_sha(manifest: list[dict[str, Any]]) -> str:
++    h = hashlib.sha256()
++    for item in manifest:
++        h.update(f"{item['path']}\0{item['bytes']}\0{item['sha256']}\n".encode("utf-8"))
++    return h.hexdigest()
++
++
++def _pack_prism_faces(
++    pos: list[list[float]],
++    nor: list[list[float]],
++    col: list[list[float]],
++    uv: list[list[float]],
++    sem: list[list[float]],
++    idx: list[int],
++    tri_member: list[int],
++    *,
++    member_index: int,
++    bottom_pts: list[tuple[float, float, float]],
++    top_pts: list[tuple[float, float, float]],
++    alb: tuple[float, float, float],
++    sem_id: int,
++    seed01: float,
++    emis: float,
++    room: float,
++    palette_kind: str,
++) -> tuple[int, int]:
++    """Emit closed 2-manifold prism (bottom reversed, top, sides) matching bake.mjs."""
++    start_idx = len(idx)
++    n = len(bottom_pts)
++
++    def emit_face(pts: list[tuple[float, float, float]]) -> None:
++        a, b, c = pts[0], pts[1], pts[2]
++        nn = _cross3(_sub3(b, a), _sub3(c, a))
++        ln = math.sqrt(_dot3(nn, nn))
++        if ln < 1e-8:
++            raise ValueError(f"Degenerate face in member {member_index}")
++        nv = (nn[0] / ln, nn[1] / ln, nn[2] / ln)
++        u_vec, v_vec = face_basis(nv, sem_id, pts, palette_kind)
++        base = len(pos)
++        for pt in pts:
++            pos.append([pt[0], pt[1], pt[2]])
++            nor.append([nv[0], nv[1], nv[2]])
++            col.append([alb[0], alb[1], alb[2]])
++            uv.append([_dot3(pt, u_vec), _dot3(pt, v_vec)])
++            sem.append([float(sem_id), seed01, emis, room])
++        for i in range(1, len(pts) - 1):
++            idx.extend([base, base + i, base + i + 1])
++            tri_member.append(member_index)
++
++    emit_face(list(reversed(bottom_pts)))
++    emit_face(top_pts)
++    for i in range(n):
++        k = (i + 1) % n
++        emit_face([bottom_pts[i], bottom_pts[k], top_pts[k], top_pts[i]])
++    return start_idx, len(idx)
++
++
++def build_roof_member_bundle(
++    repo_root: pathlib.Path,
++    *,
++    building_id: str,
++    palette_kind: str,
++    footprint_xz: list[tuple[float, float]],
++    eave_y: float = 4.5,
++    slope: float = 0.65,
++    slab_thickness: float = 0.22,
++    roof_color_hex: int = 0xA85942,
++    cap_color_hex: int = 0xBA7052,
++    fascia_color_hex: int = 0x5D4636,
++    key_tint: tuple[float, float, float] = (1.0, 1.0, 1.0),
++    source_part_id: str | None = None,
++    yaw: float = 0.0,
++) -> dict[str, Any]:
++    """Build thin closed 2-manifold hipped/gabled roof vector members from a convex/L CCW footprint.
++
++    Generates `slope`, `ridge`, and `eave_fascia` members with exact world-meter UVs,
++    authoritative palette albedo, semantic IDs, and deterministic `unit(member_id)` seeds.
++    """
++    src_files = RURAL_SOURCE_FILES if palette_kind == "rural" else CITY_SOURCE_FILES
++    manifest = _source_manifest(repo_root, src_files)
++    bundle_sha = _source_bundle_sha(manifest)
++    role_map = RURAL_ROLE_SEM if palette_kind == "rural" else CITY_ROLE_SEM
++
++    # Compute simple rectangle roof (with ridge along longer axis) for arbitrary CCW rect
++    xs = [p[0] for p in footprint_xz]
++    zs = [p[1] for p in footprint_xz]
++    x0, x1 = min(xs), max(xs)
++    z0, z1 = min(zs), max(zs)
++    w, d = x1 - x0, z1 - z0
++    if len(footprint_xz) != 4 or w <= 0.1 or d <= 0.1:
++        raise ValueError("build_roof_member_bundle requires a 4-corner non-degenerate rectangular footprint")
++    cx, cz = 0.5 * (x0 + x1), 0.5 * (z0 + z1)
++
++    co, si = math.cos(yaw), math.sin(yaw)
++
++    def xform(x: float, y: float, z: float) -> tuple[float, float, float]:
++        rx, rz = x - cx, z - cz
++        return (cx + co * rx + si * rz, y, cz - si * rx + co * rz)
++
++    # Ridge runs along the longer horizontal dimension (hipped ends!)
++    pos: list[list[float]] = []
++    nor: list[list[float]] = []
++    col: list[list[float]] = []
++    uv: list[list[float]] = []
++    sem: list[list[float]] = []
++    idx: list[int] = []
++    tri_member: list[int] = []
++    members: list[dict[str, Any]] = []
++
++    if w >= d:
++        inset = 0.5 * d
++        crest_y = eave_y + slope * inset
++        r0 = (x0 + inset, crest_y, cz)
++        r1 = (x1 - inset, crest_y, cz)
++        # 4 roof faces (south/east/north/west)
++        slope_defs = [
++            ("edge_0", "slope", "roof", roof_color_hex, [(x0, eave_y, z0), (x1, eave_y, z0), r1, r0]),
++            ("edge_1", "slope", "roof", roof_color_hex, [(x1, eave_y, z0), (x1, eave_y, z1), r1]),
++            ("edge_2", "slope", "roof", roof_color_hex, [(x1, eave_y, z1), (x0, eave_y, z1), r0, r1]),
++            ("edge_3", "slope", "roof", roof_color_hex, [(x0, eave_y, z1), (x0, eave_y, z0), r0]),
++        ]
++        # Remove degenerate triangle when w == d (pyramid peak)
++        if abs(r1[0] - r0[0]) < 1e-6:
++            slope_defs[0] = ("edge_0", "slope", "roof", roof_color_hex, [(x0, eave_y, z0), (x1, eave_y, z0), r0])
++            slope_defs[2] = ("edge_2", "slope", "roof", roof_color_hex, [(x1, eave_y, z1), (x0, eave_y, z1), r0])
++            ridge_box = None
++        else:
++            ridge_box = (r0[0], r1[0], crest_y + slab_thickness - 0.04, crest_y + slab_thickness + 0.14, cz - 0.12, cz + 0.12)
++        eave_boxes = [
++            ("edge_0", (x0, x1, eave_y - 0.18, eave_y + 0.02, z0 - 0.06, z0)),
++            ("edge_2", (x0, x1, eave_y - 0.18, eave_y + 0.02, z1, z1 + 0.06)),
++        ]
++    else:
++        inset = 0.5 * w
++        crest_y = eave_y + slope * inset
++        r0 = (cx, crest_y, z0 + inset)
++        r1 = (cx, crest_y, z1 - inset)
++        slope_defs = [
++            ("edge_0", "slope", "roof", roof_color_hex, [(x0, eave_y, z0), (x1, eave_y, z0), r0]),
++            ("edge_1", "slope", "roof", roof_color_hex, [(x1, eave_y, z0), (x1, eave_y, z1), r1, r0]),
++            ("edge_2", "slope", "roof", roof_color_hex, [(x1, eave_y, z1), (x0, eave_y, z1), r1]),
++            ("edge_3", "slope", "roof", roof_color_hex, [(x0, eave_y, z1), (x0, eave_y, z0), r0, r1]),
++        ]
++        ridge_box = (cx - 0.12, cx + 0.12, crest_y + slab_thickness - 0.04, crest_y + slab_thickness + 0.14, r0[2], r1[2])
++        eave_boxes = [
++            ("edge_1", (x1, x1 + 0.06, eave_y - 0.18, eave_y + 0.02, z0, z1)),
++            ("edge_3", (x0 - 0.06, x0, eave_y - 0.18, eave_y + 0.02, z0, z1)),
++        ]
++
++    # Note: In right-handed Y-up (X right, Y up, Z out), for a polygon in XZ ordered so bottom normal points -Y
++    # and top normal points +Y, the top face must be CCW when viewed from +Y (i.e. cross(p1-p0, p2-p0).y > 0!).
++    def ensure_upward(pts_3d: list[tuple[float, float, float]]) -> list[tuple[float, float, float]]:
++        nn = _cross3(_sub3(pts_3d[1], pts_3d[0]), _sub3(pts_3d[2], pts_3d[0]))
++        return list(reversed(pts_3d)) if nn[1] < 0.0 else pts_3d
++
++    # Emit slope members
++    for edge_id, mkind, role, hex_col, raw_bot in slope_defs:
++        bot = ensure_upward([xform(*p) for p in raw_bot])
++        top = [(p[0], p[1] + slab_thickness, p[2]) for p in bot]
++        mid = f"{building_id}/roof/{mkind}/{edge_id}"
++        sem_id = role_map[role]
++        alb = expected_albedo(palette_kind, role, hex_col, key_tint)
++        seed01 = unit_js(mid)
++        mi = len(members)
++        s_idx, e_idx = _pack_prism_faces(
++            pos, nor, col, uv, sem, idx, tri_member,
++            member_index=mi, bottom_pts=bot, top_pts=top,
++            alb=alb, sem_id=sem_id, seed01=seed01, emis=0.0, room=0.0,
++            palette_kind=palette_kind,
++        )
++        members.append({
++            "member_index": mi,
++            "member_id": mid,
++            "member_kind": mkind,
++            "source_edge_id": edge_id,
++            "source_part_id": source_part_id or f"{building_id}/roof/source",
++            "building_id": building_id,
++            "role": role,
++            "sem_id": sem_id,
++            "color_hex": hex_col,
++            "albedo_linear": list(alb),
++            "emis": 0.0,
++            "room": 0.0,
++            "seed_val": seed01,
++            "lod_tier": "macro",
++            "index_range": [s_idx, e_idx],
++            "triangle_range": [s_idx // 3, e_idx // 3],
++            "is_oblique": True,
++        })
++
++    # Emit ridge cap member
++    if ridge_box is not None:
++        rx0, rx1, ry0, ry1, rz0, rz1 = ridge_box
++        bot = ensure_upward([xform(rx0, ry0, rz0), xform(rx1, ry0, rz0), xform(rx1, ry0, rz1), xform(rx0, ry0, rz1)])
++        top = [(p[0], ry1, p[2]) for p in bot]
++        cap_role = "cap" if palette_kind == "rural" else "metal"
++        mid = f"{building_id}/roof/ridge/cap"
++        sem_id = role_map[cap_role]
++        alb = expected_albedo(palette_kind, cap_role, cap_color_hex, key_tint)
++        seed01 = unit_js(mid)
++        mi = len(members)
++        s_idx, e_idx = _pack_prism_faces(
++            pos, nor, col, uv, sem, idx, tri_member,
++            member_index=mi, bottom_pts=bot, top_pts=top,
++            alb=alb, sem_id=sem_id, seed01=seed01, emis=0.0, room=0.0,
++            palette_kind=palette_kind,
++        )
++        members.append({
++            "member_index": mi,
++            "member_id": mid,
++            "member_kind": "ridge",
++            "source_edge_id": "ridge_0",
++            "source_part_id": source_part_id or f"{building_id}/roof/source",
++            "building_id": building_id,
++            "role": cap_role,
++            "sem_id": sem_id,
++            "color_hex": cap_color_hex,
++            "albedo_linear": list(alb),
++            "emis": 0.0,
++            "room": 0.0,
++            "seed_val": seed01,
++            "lod_tier": "macro",
++            "index_range": [s_idx, e_idx],
++            "triangle_range": [s_idx // 3, e_idx // 3],
++            "is_oblique": False,
++        })
++
++    # Emit eave fascia members
++    eave_role = "fascia" if palette_kind == "rural" else "parapet"
++    for edge_id, (ex0, ex1, ey0, ey1, ez0, ez1) in eave_boxes:
++        bot = ensure_upward([xform(ex0, ey0, ez0), xform(ex1, ey0, ez0), xform(ex1, ey0, ez1), xform(ex0, ey0, ez1)])
++        top = [(p[0], ey1, p[2]) for p in bot]
++        mid = f"{building_id}/roof/eave_fascia/{edge_id}"
++        sem_id = role_map[eave_role]
++        alb = expected_albedo(palette_kind, eave_role, fascia_color_hex, key_tint)
++        seed01 = unit_js(mid)
++        mi = len(members)
++        s_idx, e_idx = _pack_prism_faces(
++            pos, nor, col, uv, sem, idx, tri_member,
++            member_index=mi, bottom_pts=bot, top_pts=top,
++            alb=alb, sem_id=sem_id, seed01=seed01, emis=0.0, room=0.0,
++            palette_kind=palette_kind,
++        )
++        members.append({
++            "member_index": mi,
++            "member_id": mid,
++            "member_kind": "eave_fascia",
++            "source_edge_id": edge_id,
++            "source_part_id": source_part_id or f"{building_id}/roof/source",
++            "building_id": building_id,
++            "role": eave_role,
++            "sem_id": sem_id,
++            "color_hex": fascia_color_hex,
++            "albedo_linear": list(alb),
++            "emis": 0.0,
++            "room": 0.0,
++            "seed_val": seed01,
++            "lod_tier": "detail",
++            "index_range": [s_idx, e_idx],
++            "triangle_range": [s_idx // 3, e_idx // 3],
++            "is_oblique": False,
++        })
++
++    return {
++        "schema": "vw-478-roof-member-bundle-v1",
++        "stage": "DisplayGeometry",
++        "authority": "OFFLINE_PREP_DISPLAY_DERIVED",
++        "may_write_authoritative": False,
++        "palette_kind": palette_kind,
++        "key_tint": list(key_tint),
++        "building_id": building_id,
++        "source_files": manifest,
++        "source_bundle_sha256": bundle_sha,
++        "buffers": {
++            "position": pos,
++            "normal": nor,
++            "aCol": col,
++            "aUv": uv,
++            "aSem": sem,
++            "index": idx,
++            "triangle_member": tri_member,
++        },
++        "members": members,
++    }
++
++
++def extract_real_city_roof_bundle(repo_root: pathlib.Path, *, seed: int = 11, building_id: str = "nw_01") -> dict[str, Any]:
++    """Capture real city building via Node bakeSector and extract its 7-buffer roof members."""
++    manifest = _source_manifest(repo_root, CITY_SOURCE_FILES)
++    bundle_sha = _source_bundle_sha(manifest)
++
++    js = r"""
++import * as moduleNs from 'node:module';
++import { pathToFileURL } from 'node:url';
++import { resolve } from 'node:path';
++const [repoRoot, seedStr, bid] = process.argv.slice(1);
++const threeUrl = pathToFileURL(resolve(repoRoot, 'web/vendor/three/build/three.module.min.js')).href;
++moduleNs.registerHooks({
++  resolve(spec, ctx, next) {
++    if (spec === 'three') return { url: threeUrl, format: 'module', shortCircuit: true };
++    return next(spec, ctx);
++  }
++});
++const { planDistrict } = await import(pathToFileURL(resolve(repoRoot, 'web/tw-buildings/city/district.mjs')).href);
++const { generateBuilding } = await import(pathToFileURL(resolve(repoRoot, 'web/tw-buildings/city/grammar.mjs')).href);
++const { bakeSector } = await import(pathToFileURL(resolve(repoRoot, 'web/tw-buildings/city/bake.mjs')).href);
++const { CITY_ROLE_SEM, buildingKey } = await import(pathToFileURL(resolve(repoRoot, 'web/tw-buildings/city/palette.mjs')).href);
++const seed = Number(seedStr);
++const d = planDistrict(seed, 1);
++const lot = d.lots.find(l => l.id === bid);
++if (!lot) throw new Error('missing lot ' + bid);
++const b = generateBuilding(lot, seed);
++const roofParts = b.parts.filter(p => p.id.includes('/roof/'));
++const key = buildingKey(b.paletteColors);
++const baked = bakeSector(roofParts, { keyColors: b.paletteColors, owner: lot.id });
++const g = baked.geometry;
++const posA = g.getAttribute('position').array;
++const norA = g.getAttribute('normal').array;
++const colA = g.getAttribute('aCol').array;
++const uvA = g.getAttribute('aUv').array;
++const semA = g.getAttribute('aSem').array;
++const idxA = g.getIndex().array;
++const macroLen = baked.lists.macro.length;
++const pos = [], nor = [], col = [], uv = [], sem = [];
++for (let i = 0; i < posA.length; i += 3) pos.push([posA[i], posA[i+1], posA[i+2]]);
++for (let i = 0; i < norA.length; i += 3) nor.push([norA[i], norA[i+1], norA[i+2]]);
++for (let i = 0; i < colA.length; i += 3) col.push([colA[i], colA[i+1], colA[i+2]]);
++for (let i = 0; i < uvA.length; i += 2) uv.push([uvA[i], uvA[i+1]]);
++for (let i = 0; i < semA.length; i += 4) sem.push([semA[i], semA[i+1], semA[i+2], semA[i+3]]);
++const idx = Array.from(idxA);
++const triMember = new Array(idx.length / 3).fill(-1);
++const members = roofParts.map((p, mi) => {
++  const r = baked.ranges[mi];
++  const off = r.tier === 'macro' ? 0 : macroLen;
++  const gs = off + r.start, ge = off + r.end;
++  for (let j = gs; j < ge; j += 3) triMember[j / 3] = mi;
++  const s = CITY_ROLE_SEM[p.role];
++  const pOff = idx[gs] * 3;
++  return {
++    member_index: mi,
++    member_id: p.id,
++    member_kind: p.id.endsWith('/deck') ? 'flat_deck' : (p.id.includes('/par') ? 'parapet' : (p.id.includes('/cap') ? 'coping_cap' : 'roof_equipment')),
++    source_edge_id: p.id.split('/').pop(),
++    source_part_id: p.id,
++    building_id: lot.id,
++    role: p.role,
++    sem_id: s,
++    color_hex: p.color,
++    albedo_linear: [colA[pOff], colA[pOff+1], colA[pOff+2]],
++    emis: p.emis ?? 0,
++    room: p.room ?? 0,
++    seed_val: sem[idx[gs]][1],
++    lod_tier: r.tier,
++    index_range: [gs, ge],
++    triangle_range: [gs / 3, ge / 3],
++    is_oblique: false,
++  };
++});
++baked.geometry.dispose();
++process.stdout.write(JSON.stringify({ building_id: lot.id, key_tint: key, buffers: { position: pos, normal: nor, aCol: col, aUv: uv, aSem: sem, index: idx, triangle_member: triMember }, members }));
++"""
++    proc = subprocess.run(
++        ["node", "--input-type=module", "-e", js, str(repo_root), str(seed), building_id],
++        capture_output=True,
++        text=True,
++        check=True,
++    )
++    payload = json.loads(proc.stdout)
++    return {
++        "schema": "vw-478-roof-member-bundle-v1",
++        "stage": "DisplayGeometry",
++        "authority": "OFFLINE_PREP_DISPLAY_DERIVED",
++        "may_write_authoritative": False,
++        "palette_kind": "city",
++        "key_tint": payload["key_tint"],
++        "building_id": payload["building_id"],
++        "source_files": manifest,
++        "source_bundle_sha256": bundle_sha,
++        "buffers": payload["buffers"],
++        "members": payload["members"],
++    }
++
++
++def extract_real_rural_roof_bundle(repo_root: pathlib.Path, *, sample_id: str = "lakeside_cottage", seed: int = 11) -> dict[str, Any]:
++    """Capture real rural pitched roof via Node form/layout.mjs + finish/bake.mjs."""
++    manifest = _source_manifest(repo_root, RURAL_SOURCE_FILES)
++    bundle_sha = _source_bundle_sha(manifest)
++
++    js = r"""
++import * as moduleNs from 'node:module';
++import { pathToFileURL } from 'node:url';
++import { resolve } from 'node:path';
++import fs from 'node:fs';
++const [repoRoot, sampleId, seedStr] = process.argv.slice(1);
++const threeUrl = pathToFileURL(resolve(repoRoot, 'web/vendor/three/build/three.module.min.js')).href;
++moduleNs.registerHooks({
++  resolve(spec, ctx, next) {
++    if (spec === 'three') return { url: threeUrl, format: 'module', shortCircuit: true };
++    return next(spec, ctx);
++  }
++});
++const { compose } = await import(pathToFileURL(resolve(repoRoot, 'web/tw-buildings/form/layout.mjs')).href);
++const { deriveOpenings, finishMembers } = await import(pathToFileURL(resolve(repoRoot, 'web/tw-buildings/finish/geometry.mjs')).href);
++const { bakeFinish } = await import(pathToFileURL(resolve(repoRoot, 'web/tw-buildings/finish/bake.mjs')).href);
++const { ROLE_SEM, houseKey } = await import(pathToFileURL(resolve(repoRoot, 'web/tw-buildings/finish/palette.mjs')).href);
++const srcs = JSON.parse(fs.readFileSync(resolve(repoRoot, 'web/tw-buildings/form/sources.json'), 'utf8'));
++const src = srcs.find(s => s.id === sampleId);
++if (!src) throw new Error('missing sample ' + sampleId);
++const seed = Number(seedStr);
++const c = compose(src, seed);
++const ops = deriveOpenings(c.parts, src);
++const fin = finishMembers(src, c, ops);
++const roofParts = c.parts.filter(p => /\/(roof|gable)\//.test(p.id));
++const key = houseKey(c.parts);
++// Override key via bakeFinish by passing a synthetic list? No, bakeFinish computes houseKey from non-finish parts!
++// Bake roofParts directly using bakeFinish so key matches roofParts OR compute exact key returned by bakeFinish.
++const baked = bakeFinish(roofParts, { owner: c.owner });
++baked.apply({ base: true, geo: true, props: true });
++const g = baked.geometry;
++const posA = g.getAttribute('position').array;
++const norA = g.getAttribute('normal').array;
++const colA = g.getAttribute('aCol').array;
++const uvA = g.getAttribute('aUv').array;
++const semA = g.getAttribute('aSem').array;
++const idxA = g.getIndex().array;
++const pos = [], nor = [], col = [], uv = [], sem = [];
++for (let i = 0; i < posA.length; i += 3) pos.push([posA[i], posA[i+1], posA[i+2]]);
++for (let i = 0; i < norA.length; i += 3) nor.push([norA[i], norA[i+1], norA[i+2]]);
++for (let i = 0; i < colA.length; i += 3) col.push([colA[i], colA[i+1], colA[i+2]]);
++for (let i = 0; i < uvA.length; i += 2) uv.push([uvA[i], uvA[i+1]]);
++for (let i = 0; i < semA.length; i += 4) sem.push([semA[i], semA[i+1], semA[i+2], semA[i+3]]);
++const idx = Array.from(idxA);
++const triMember = new Array(idx.length / 3).fill(-1);
++const members = roofParts.map((p, mi) => {
++  const r = baked.ranges[mi];
++  const gs = r.start, ge = r.end;
++  for (let j = gs; j < ge; j += 3) triMember[j / 3] = mi;
++  const s = ROLE_SEM[p.role];
++  const pOff = idx[gs] * 3;
++  return {
++    member_index: mi,
++    member_id: p.id,
++    member_kind: p.id.endsWith('/ridge') ? 'ridge' : (p.id.includes('/roof/') ? 'slope' : 'gable'),
++    source_edge_id: p.id.split('/').pop(),
++    source_part_id: p.id,
++    building_id: c.owner,
++    role: p.role,
++    sem_id: s,
++    color_hex: p.color,
++    albedo_linear: [colA[pOff], colA[pOff+1], colA[pOff+2]],
++    emis: 0,
++    room: 0,
++    seed_val: sem[idx[gs]][1],
++    lod_tier: 'macro',
++    index_range: [gs, ge],
++    triangle_range: [gs / 3, ge / 3],
++    is_oblique: p.id.endsWith('/front') || p.id.endsWith('/back'),
++  };
++});
++baked.geometry.dispose();
++process.stdout.write(JSON.stringify({ building_id: c.owner, key_tint: baked.key, buffers: { position: pos, normal: nor, aCol: col, aUv: uv, aSem: sem, index: idx, triangle_member: triMember }, members }));
++"""
++    proc = subprocess.run(
++        ["node", "--input-type=module", "-e", js, str(repo_root), sample_id, str(seed)],
++        capture_output=True,
++        text=True,
++        check=True,
++    )
++    payload = json.loads(proc.stdout)
++    return {
++        "schema": "vw-478-roof-member-bundle-v1",
++        "stage": "DisplayGeometry",
++        "authority": "OFFLINE_PREP_DISPLAY_DERIVED",
++        "may_write_authoritative": False,
++        "palette_kind": "rural",
++        "key_tint": payload["key_tint"],
++        "building_id": payload["building_id"],
++        "source_files": manifest,
++        "source_bundle_sha256": bundle_sha,
++        "buffers": payload["buffers"],
++        "members": payload["members"],
++    }
++
++
++def rotate_roof_bundle_y(bundle: dict[str, Any], angle_rad: float) -> dict[str, Any]:
++    """Rotate bundle rigidly around Y and coherently recompute world-meter UVs."""
++    import copy
++    out = copy.deepcopy(bundle)
++    co, si = math.cos(angle_rad), math.sin(angle_rad)
++    buf = out["buffers"]
++    pos = buf["position"]
++    nor = buf["normal"]
++    sem = buf["aSem"]
++    uv = buf["aUv"]
++    idx = buf["index"]
++    pk = out["palette_kind"]
++
++    new_pos = [[co * p[0] + si * p[2], p[1], -si * p[0] + co * p[2]] for p in pos]
++    new_nor = [[co * n[0] + si * n[2], n[1], -si * n[0] + co * n[2]] for n in nor]
++    buf["position"] = new_pos
++    buf["normal"] = new_nor
++
++    # Recompute world-meter UVs per face vertex group using rotated positions/normals
++    for t in range(0, len(idx), 3):
++        i0, i1, i2 = idx[t], idx[t + 1], idx[t + 2]
++        n = (new_nor[i0][0], new_nor[i0][1], new_nor[i0][2])
++        s = int(round(sem[i0][0]))
++        pts = [(new_pos[i0][0], new_pos[i0][1], new_pos[i0][2]), (new_pos[i1][0], new_pos[i1][1], new_pos[i1][2]), (new_pos[i2][0], new_pos[i2][1], new_pos[i2][2])]
++        u_vec, v_vec = face_basis(n, s, pts, pk)
++        for vi, pt in zip((i0, i1, i2), pts):
++            uv[vi] = [_dot3(pt, u_vec), _dot3(pt, v_vec)]
++    return out
++
++
++def adapt_to_vector_structure_shapes(bundle: dict[str, Any]) -> dict[str, Any]:
++    """Explicit adapter against engine/vector_structure_shapes.py lattice compiler."""
++    oblique = [m["member_id"] for m in bundle.get("members", []) if m.get("is_oblique")]
++    if oblique:
++        return {
++            "supported": False,
++            "status": "UNSUPPORTED",
++            "compiler": "engine/vector_structure_shapes.py",
++            "oblique_member_count": len(oblique),
++            "oblique_members": oblique[:8],
++            "reason": (
++                "engine.vector_structure_shapes compiles integer axis-aligned lattice cells only; "
++                "continuous oblique straight-skeleton roof slopes cannot be represented without staircase loss."
++            ),
++        }
++    return {
++        "supported": False,
++        "status": "UNSUPPORTED",
++        "compiler": "engine/vector_structure_shapes.py",
++        "oblique_member_count": 0,
++        "reason": "Continuous float32 meter-scale roof buffers require explicit voxelization contract before lattice import.",
++    }
+diff --git a/tools/vw_straight_skeleton_478/validator.py b/tools/vw_straight_skeleton_478/validator.py
+new file mode 100644
+index 0000000..21d8b0f
+--- /dev/null
++++ b/tools/vw_straight_skeleton_478/validator.py
+@@ -0,0 +1,287 @@
++"""Strict zero-trust validator for VW-478 roof member & material bundles.
++
++Blocks every 21:28 review defect:
++- NaN/Inf/bool/str in any buffer or metadata field
++- Out-of-bounds indices, triangle_member, or member index_range
++- Fractional indices or fractional semantic IDs (strict integer enforcement)
++- Unknown roles, unknown semantics, role/semantic mismatch, wrong aSem.y seed
++- Degenerate triangles, duplicate vertex indices, duplicate/LOD-overlapping triangles, dropped triangles
++- Non-unit or flipped normals vs geometric winding
++- Non-manifold / unclosed prism shells
++- Wrong / out-of-range / discontinuous world-meter UVs
++- Wrong / out-of-range linear albedo colors vs authoritative palette math
++- Fake source file hashes, fake source bundle hash, missing member identity links
++- DisplayGeometry claiming authoritative collision/physics writeback
++"""
++
++from __future__ import annotations
++
++import hashlib
++import math
++import pathlib
++from collections import Counter
++from typing import Any
++
++from .member_builder import (
++    CITY_ROLE_SEM,
++    CITY_SOURCE_FILES,
++    RURAL_ROLE_SEM,
++    RURAL_SOURCE_FILES,
++    _cross3,
++    _dot3,
++    _sub3,
++    expected_albedo,
++    face_basis,
++    unit_js,
++)
++
++MAX_ABS_COORD = 1e5
++MAX_ABS_UV = 1e4
++FORBIDDEN_AUTHORITY_TOKENS = ("AUTHORITATIVE", "COLLISION", "PHYSICS", "DESTRUCTION", "RUNTIME_WRITE")
++
++
++class ContractValidationError(ValueError):
++    """Fail-closed contract validation error with machine-readable code."""
++
++    def __init__(self, code: str, message: str, *, member_id: str | None = None) -> None:
++        self.code = code
++        self.member_id = member_id
++        suffix = f" [member={member_id}]" if member_id else ""
++        super().__init__(f"{code}: {message}{suffix}")
++
++
++def _req(cond: bool, code: str, message: str, *, member_id: str | None = None) -> None:
++    if not cond:
++        raise ContractValidationError(code, message, member_id=member_id)
++
++
++def _is_strict_int(v: Any) -> bool:
++    return type(v) is int
++
++
++def _is_strict_num(v: Any) -> bool:
++    return type(v) in (int, float) and math.isfinite(float(v))
++
++
++def _is_sha256(v: Any) -> bool:
++    return type(v) is str and len(v) == 64 and all(c in "0123456789abcdef" for c in v)
++
++
++def _vec_close(a: tuple[float, float, float], b: tuple[float, float, float], tol: float) -> bool:
++    return all(abs(x - y) <= tol for x, y in zip(a, b))
++
++
++def _quant_pos(p: list[float]) -> tuple[int, int, int]:
++    return (int(round(p[0] * 1e4)), int(round(p[1] * 1e4)), int(round(p[2] * 1e4)))
++
++
++def validate_roof_member_bundle(bundle: dict[str, Any], repo_root: pathlib.Path) -> dict[str, Any]:
++    _req(isinstance(bundle, dict), "INVALID_BUNDLE", "Bundle must be a dict")
++    _req(bundle.get("schema") == "vw-478-roof-member-bundle-v1", "BAD_SCHEMA", f"Unexpected schema {bundle.get('schema')!r}")
++    _req(bundle.get("stage") == "DisplayGeometry", "BAD_STAGE", f"Expected DisplayGeometry stage, got {bundle.get('stage')!r}")
++    _req(bundle.get("may_write_authoritative") is False, "ILLEGAL_AUTHORITY", "DisplayGeometry must not write authoritative state")
++    authority = str(bundle.get("authority", ""))
++    _req(
++        all(tok not in authority.upper() for tok in FORBIDDEN_AUTHORITY_TOKENS),
++        "ILLEGAL_AUTHORITY",
++        f"Forbidden authority token in {authority!r}",
++    )
++
++    pk = bundle.get("palette_kind")
++    _req(pk in ("city", "rural"), "UNKNOWN_PALETTE", f"Unsupported palette_kind {pk!r}")
++    role_map = CITY_ROLE_SEM if pk == "city" else RURAL_ROLE_SEM
++    required_sources = CITY_SOURCE_FILES if pk == "city" else RURAL_SOURCE_FILES
++    valid_sems = set(role_map.values())
++
++    raw_key = bundle.get("key_tint")
++    _req(isinstance(raw_key, list) and len(raw_key) == 3 and all(_is_strict_num(v) and float(v) > 0.0 for v in raw_key), "INVALID_KEY_TINT", "Invalid key_tint")
++    key_tint = (float(raw_key[0]), float(raw_key[1]), float(raw_key[2]))
++
++    # 1) Verify real source files & hashes against repo_root
++    src_files = bundle.get("source_files")
++    _req(isinstance(src_files, list) and len(src_files) >= len(required_sources), "BAD_SOURCE", "Missing source_files")
++    seen_src: dict[str, dict[str, Any]] = {}
++    h = hashlib.sha256()
++    for entry in src_files:
++        _req(isinstance(entry, dict), "BAD_SOURCE", "Source entry must be dict")
++        rel = entry.get("path")
++        b_len = entry.get("bytes")
++        sha = entry.get("sha256")
++        _req(type(rel) is str and rel not in seen_src, "BAD_SOURCE", f"Invalid or duplicate source path {rel!r}")
++        _req(_is_strict_int(b_len) and b_len > 0, "BAD_SOURCE", f"Invalid byte size for {rel}")
++        _req(_is_sha256(sha), "BAD_SOURCE", f"Invalid SHA256 for {rel}")
++        abs_p = (repo_root / rel).resolve()
++        _req(abs_p.is_file(), "BAD_SOURCE", f"Source file does not exist: {rel}")
++        data = abs_p.read_bytes()
++        _req(len(data) == b_len, "FAKE_SOURCE_HASH", f"Byte count mismatch for {rel}: {b_len} != {len(data)}")
++        actual_sha = hashlib.sha256(data).hexdigest()
++        _req(sha == actual_sha, "FAKE_SOURCE_HASH", f"SHA256 mismatch for {rel}")
++        seen_src[rel] = entry
++        h.update(f"{rel}\0{b_len}\0{sha}\n".encode("utf-8"))
++    for req_rel in required_sources:
++        _req(req_rel in seen_src, "BAD_SOURCE", f"Missing required source file {req_rel}")
++    _req(bundle.get("source_bundle_sha256") == h.hexdigest(), "FAKE_SOURCE_HASH", "source_bundle_sha256 mismatch")
++
++    # 2) Validate all 7 buffers strictly (types, finiteness, bounds, lengths)
++    buf = bundle.get("buffers")
++    _req(isinstance(buf, dict), "MISSING_BUFFERS", "Bundle missing buffers dict")
++    req_bufs = ("position", "normal", "aCol", "aUv", "aSem", "index", "triangle_member")
++    for k in req_bufs:
++        _req(k in buf and isinstance(buf[k], list) and len(buf[k]) > 0, "MISSING_BUFFERS", f"Missing or empty buffer {k}")
++
++    pos, nor, col, uv, sem, idx, tri_member = (buf[k] for k in req_bufs)
++    v_count = len(pos)
++    _req(len(nor) == v_count and len(col) == v_count and len(uv) == v_count and len(sem) == v_count, "BUFFER_LENGTH_MISMATCH", "Vertex attribute buffer lengths disagree")
++    _req(len(idx) % 3 == 0, "INVALID_INDEX_COUNT", f"Index count {len(idx)} not divisible by 3")
++    tri_count = len(idx) // 3
++    _req(len(tri_member) == tri_count, "BUFFER_LENGTH_MISMATCH", "triangle_member length must match triangle count")
++
++    for vi in range(v_count):
++        p = pos[vi]
++        _req(isinstance(p, list) and len(p) == 3 and all(_is_strict_num(x) and abs(float(x)) <= MAX_ABS_COORD for x in p), "INVALID_POSITION", f"Bad position at vertex {vi}: {p!r}")
++        n = nor[vi]
++        _req(isinstance(n, list) and len(n) == 3 and all(_is_strict_num(x) for x in n), "INVALID_NORMAL", f"Bad normal at vertex {vi}: {n!r}")
++        nlen = math.sqrt(float(n[0]) ** 2 + float(n[1]) ** 2 + float(n[2]) ** 2)
++        _req(abs(nlen - 1.0) <= 1e-3, "NON_UNIT_NORMAL", f"Normal at vertex {vi} has length {nlen:.6f}")
++        c = col[vi]
++        _req(isinstance(c, list) and len(c) == 3 and all(_is_strict_num(x) and 0.0 <= float(x) <= 1.0 for x in c), "INVALID_COLOR", f"Bad color at vertex {vi}: {c!r}")
++        t = uv[vi]
++        _req(isinstance(t, list) and len(t) == 2 and all(_is_strict_num(x) and abs(float(x)) <= MAX_ABS_UV for x in t), "INVALID_UV", f"Bad/out-of-range UV at vertex {vi}: {t!r}")
++        s = sem[vi]
++        _req(isinstance(s, list) and len(s) == 4 and all(_is_strict_num(x) for x in s), "INVALID_SEMANTIC", f"Bad aSem at vertex {vi}: {s!r}")
++        # Strict integer semantic ID check (no fractional semantics like 12.5!)
++        sem_x = s[0]
++        _req(_is_strict_int(sem_x) or (type(sem_x) is float and sem_x.is_integer()), "FRACTIONAL_SEMANTIC", f"Fractional semantic ID at vertex {vi}: {sem_x!r}")
++        _req(int(sem_x) in valid_sems, "UNKNOWN_SEMANTIC", f"Unknown semantic ID {sem_x!r} at vertex {vi}")
++        _req(0.0 <= float(s[1]) <= 1.0, "INVALID_SEMANTIC", f"aSem.y seed out of [0,1] at vertex {vi}")
++        _req(float(s[2]) >= 0.0 and float(s[2]) <= 1.5, "INVALID_SEMANTIC", f"aSem.z emissive out of range at vertex {vi}")
++
++    for j, vi in enumerate(idx):
++        _req(_is_strict_int(vi), "FRACTIONAL_OR_BAD_INDEX", f"Index[{j}] must be strict int, got {vi!r}")
++        _req(0 <= vi < v_count, "INDEX_OUT_OF_BOUNDS", f"Index[{j}]={vi} out of [0, {v_count})")
++
++    # 3) Validate members, exact index_range partition, materials, and per-member topology
++    members = bundle.get("members")
++    _req(isinstance(members, list) and len(members) > 0, "EMPTY_MEMBERS", "Members list must be non-empty")
++    m_count = len(members)
++    expected_bid = bundle.get("building_id")
++    _req(type(expected_bid) is str and len(expected_bid) > 0, "BAD_SOURCE", "Missing building_id")
++
++    seen_mids: set[str] = set()
++    tri_covered = [False] * tri_count
++    global_tri_sigs: set[tuple[tuple[int, int, int], ...]] = set()
++    oblique_count = 0
++
++    for mi, m in enumerate(members):
++        _req(isinstance(m, dict), "INVALID_MEMBER", f"Member {mi} must be dict")
++        mid = m.get("member_id")
++        _req(type(mid) is str and mid.startswith(f"{expected_bid}/"), "FAKE_SOURCE_ID", f"Member ID {mid!r} does not belong to {expected_bid!r}")
++        _req(mid not in seen_mids, "DUPLICATE_MEMBER_ID", f"Duplicate member_id {mid}", member_id=mid)
++        seen_mids.add(mid)
++        _req(_is_strict_int(m.get("member_index")) and m["member_index"] == mi, "BAD_MEMBER_INDEX", f"member_index mismatch at {mi}", member_id=mid)
++        _req(m.get("building_id") == expected_bid, "FAKE_SOURCE_ID", "member building_id mismatch", member_id=mid)
++        _req(type(m.get("source_edge_id")) is str and len(m["source_edge_id"]) > 0, "MISSING_SOURCE_EDGE", "Missing source_edge_id", member_id=mid)
++        _req(type(m.get("source_part_id")) is str and m["source_part_id"].startswith(f"{expected_bid}/"), "FAKE_SOURCE_ID", "Invalid source_part_id", member_id=mid)
++        _req(m.get("lod_tier") in ("macro", "detail"), "BAD_LOD_TIER", f"Invalid lod_tier {m.get('lod_tier')!r}", member_id=mid)
++
++        role = m.get("role")
++        _req(type(role) is str and role in role_map, "UNKNOWN_ROLE", f"Unknown role {role!r}", member_id=mid)
++        sem_id = m.get("sem_id")
++        _req(_is_strict_int(sem_id) and sem_id == role_map[role], "ROLE_SEM_MISMATCH", f"role={role} expects sem={role_map[role]}, got {sem_id!r}", member_id=mid)
++        hex_col = m.get("color_hex")
++        _req(_is_strict_int(hex_col) and 0 <= hex_col <= 0xFFFFFF, "INVALID_COLOR", f"Invalid color_hex {hex_col!r}", member_id=mid)
++        exp_alb = expected_albedo(pk, role, hex_col, key_tint)
++        if m.get("is_oblique"):
++            oblique_count += 1
++
++        ir = m.get("index_range")
++        _req(isinstance(ir, list) and len(ir) == 2 and all(_is_strict_int(x) for x in ir), "INVALID_INDEX_RANGE", f"Bad index_range {ir!r}", member_id=mid)
++        gs, ge = ir
++        _req(0 <= gs < ge <= len(idx) and gs % 3 == 0 and ge % 3 == 0, "INDEX_RANGE_OUT_OF_BOUNDS", f"Invalid global index_range [{gs}, {ge}] for len={len(idx)}", member_id=mid)
++        tr = m.get("triangle_range")
++        _req(isinstance(tr, list) and tr == [gs // 3, ge // 3], "INVALID_INDEX_RANGE", f"triangle_range mismatch {tr!r}", member_id=mid)
++
++        expected_seed = unit_js(mid)
++        directed_edges: Counter[tuple[tuple[int, int, int], tuple[int, int, int]]] = Counter()
++        member_tri_sigs: set[tuple[tuple[int, int, int], ...]] = set()
++
++        for j in range(gs, ge, 3):
++            t_idx = j // 3
++            _req(not tri_covered[t_idx], "DUPLICATE_TRIANGLE_RANGE", f"Triangle {t_idx} covered by multiple members", member_id=mid)
++            tri_covered[t_idx] = True
++            tm = tri_member[t_idx]
++            _req(_is_strict_int(tm) and tm == mi, "TRIANGLE_MEMBER_MISMATCH", f"triangle_member[{t_idx}]={tm!r} != {mi}", member_id=mid)
++
++            i0, i1, i2 = idx[j], idx[j + 1], idx[j + 2]
++            _req(len({i0, i1, i2}) == 3, "DUPLICATE_VERTEX_INDEX", f"Repeated vertex index in tri {t_idx}: {(i0, i1, i2)}", member_id=mid)
++
++            p0 = (float(pos[i0][0]), float(pos[i0][1]), float(pos[i0][2]))
++            p1 = (float(pos[i1][0]), float(pos[i1][1]), float(pos[i1][2]))
++            p2 = (float(pos[i2][0]), float(pos[i2][1]), float(pos[i2][2]))
++            cross_n = _cross3(_sub3(p1, p0), _sub3(p2, p0))
++            area2 = math.sqrt(_dot3(cross_n, cross_n))
++            _req(area2 > 1e-6, "DEGENERATE_TRIANGLE", f"Triangle {t_idx} area2={area2:.3e} <= 1e-6", member_id=mid)
++            gn = (cross_n[0] / area2, cross_n[1] / area2, cross_n[2] / area2)
++
++            # Check duplicate geometric triangle (coincident vertices even with different indices/LOD!)
++            sig = tuple(sorted((_quant_pos(pos[i0]), _quant_pos(pos[i1]), _quant_pos(pos[i2]))))
++            _req(sig not in member_tri_sigs, "DUPLICATE_TRIANGLE", f"Duplicate geometric triangle inside member at tri {t_idx}", member_id=mid)
++            member_tri_sigs.add(sig)
++            _req(sig not in global_tri_sigs, "DUPLICATE_TRIANGLE_LOD_OVERLAP", f"Duplicate geometric triangle across members at tri {t_idx}", member_id=mid)
++            global_tri_sigs.add(sig)
++
++            # Closed 2-manifold directed half-edges by quantized position
++            qp0, qp1, qp2 = _quant_pos(pos[i0]), _quant_pos(pos[i1]), _quant_pos(pos[i2])
++            directed_edges[(qp0, qp1)] += 1
++            directed_edges[(qp1, qp2)] += 1
++            directed_edges[(qp2, qp0)] += 1
++
++            # Verify stored attributes against exact oracle per vertex!
++            pts_tri = [p0, p1, p2]
++            # Wait: for long-axis swap roles (metal/wood/trim), a quad face's extent must match
++            # the face normals; compute basis with member's triangles on the same normal? For
++            # oblique/quad roofs, let's accept EITHER straight face_basis OR swapped (v, -u) only
++            # when sem is in long-axis set!
++            stored_n0 = (float(nor[i0][0]), float(nor[i0][1]), float(nor[i0][2]))
++            u_b, v_b = face_basis(stored_n0, sem_id, pts_tri, pk)
++            u_alt, v_alt = v_b, (-u_b[0], -u_b[1], -u_b[2])
++            long_axis = (pk == "city" and sem_id in (2, 13, 14)) or (pk == "rural" and sem_id in (2, 4, 6, 12))
++
++            uv_match_primary = True
++            uv_match_alt = long_axis
++            for vi, pt in zip((i0, i1, i2), pts_tri):
++                sn = (float(nor[vi][0]), float(nor[vi][1]), float(nor[vi][2]))
++                _req(_dot3(gn, sn) > 1.0 - 1e-3, "FLIPPED_OR_BAD_NORMAL", f"Normal mismatch at tri {t_idx} v={vi}: dot={_dot3(gn, sn):.5f}", member_id=mid)
++                # Semantic binding
++                _req(int(sem[vi][0]) == sem_id, "ROLE_SEM_MISMATCH", f"aSem.x={sem[vi][0]} != member sem={sem_id}", member_id=mid)
++                _req(abs(float(sem[vi][1]) - expected_seed) <= 1e-5, "WRONG_SEED_VAL", f"aSem.y mismatch at v={vi}", member_id=mid)
++                _req(abs(float(sem[vi][2]) - float(m.get("emis", 0.0))) <= 1e-5, "INVALID_SEMANTIC", f"aSem.z emissive mismatch at v={vi}", member_id=mid)
++                # Color binding against exact palette math
++                sc = (float(col[vi][0]), float(col[vi][1]), float(col[vi][2]))
++                _req(_vec_close(sc, exp_alb, 1e-3), "WRONG_COLOR", f"aCol {sc} != expected {exp_alb} for role={role}", member_id=mid)
++                # World-meter UV binding
++                su, sv = float(uv[vi][0]), float(uv[vi][1])
++                if abs(su - _dot3(pt, u_b)) > 2e-3 or abs(sv - _dot3(pt, v_b)) > 2e-3:
++                    uv_match_primary = False
++                if long_axis and (abs(su - _dot3(pt, u_alt)) > 2e-3 or abs(sv - _dot3(pt, v_alt)) > 2e-3):
++                    uv_match_alt = False
++
++            _req(uv_match_primary or uv_match_alt, "WRONG_UV", f"World-meter UV mismatch at tri {t_idx}", member_id=mid)
++
++        # Verify closed 2-manifold orientation pairing for this prism member
++        for (a, b), count in directed_edges.items():
++            _req(count == 1, "NON_MANIFOLD_EDGE", f"Directed edge {a}->{b} appears {count} times", member_id=mid)
++            _req(directed_edges.get((b, a), 0) == 1, "OPEN_SHELL_OR_DROPPED_TRIANGLE", f"Missing opposite half-edge {b}->{a}", member_id=mid)
++
++    _req(all(tri_covered), "DROPPED_TRIANGLE", "At least one triangle in index buffer is uncovered by members")
++
++    return {
++        "ok": True,
++        "palette_kind": pk,
++        "building_id": expected_bid,
++        "member_count": m_count,
++        "oblique_member_count": oblique_count,
++        "vertex_count": v_count,
++        "triangle_count": tri_count,
++        "source_bundle_sha256": bundle["source_bundle_sha256"],
++    }

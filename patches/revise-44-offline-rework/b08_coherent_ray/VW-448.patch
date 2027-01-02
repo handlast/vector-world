@@ -1,0 +1,1285 @@
+diff --git a/docs/research/VW-448-COHERENT-RAY.md b/docs/research/VW-448-COHERENT-RAY.md
+new file mode 100644
+index 0000000..e348c41
+--- /dev/null
++++ b/docs/research/VW-448-COHERENT-RAY.md
+@@ -0,0 +1,41 @@
++# VW-448｜同帧批量观察：真实城市批量观察与逐射线独立 A/B 验收（REVISE 独立替换补丁）
++
++- **基线提交**：`9b03fe4767bcee809bf2a7d79878bca23d84a215`（`handlast/vector-world`）
++- **状态**：`OFFLINE_PREP`（仅独立离线 CPU A/B/A 验收；GPU / 屏幕像素 / 实战运行均为 `WAIT_INPUT`）
++- **补丁说明**：当前环境不含先前邮件 `.patch` 附件，本交付为基于基线 `9b03fe4767bcee809bf2a7d79878bca23d84a215` 的干净、自包含独立替换补丁，零跨任务导入，仅新增 `tools/vw_coherent_ray_448/`、`tests/test_vw_coherent_ray_448.py`、`docs/research/VW-448-COHERENT-RAY.md`。
++- **参考**：Wald, Boulos, Shirley (2007), TOG 26(1), DOI `10.1145/1189762.1206075`。
++
++## 1. 复验缺陷修复（2026-12-25 18:23 & 18:24）
++
++| 复验缺陷 | 修复措施 | 验证测试 |
++| --- | --- | --- |
++| 仅 1 条高空 miss、0 射线、重复 `ray_id`、`NaN` 射线仍 `PASS` | 强制非零命中覆盖门禁（`min_hits>=1` 硬下限、默认 `min_rays=16/min_hits=10/min_hit_ratio=0.1/min_misses=1`），拒空、重复 UID、`NaN`/`±Inf`/零向量 | `test_reject_sky_only_miss_and_bad_rays` |
++| 复用 A1 冒 A2、新 rev B/A2、异 seed、假 world/source/hash、假相机 | 快速前置反别名检查（3 独立目录 + 3 独立 inode 拒硬链/软链复用 + 3 独立 `run_id` + 3 独立 `capture_id`），并对 A1/B/A2 分别执行 R3 `validate_record_dir(..., verify_generator=True)`，强绑全部 7 缓冲 SHA256 与元字段 | `test_reject_reused_a1_as_a2_hardlink_wrong_rev_and_wrong_seed` |
++| 50 条真实共享对角线射线在 tie 前先圆整 `t` 导致 A/B 同错（`core/main` face 4→5、`front/cornerL` 28→`left/cornerR` 988） | 三套独立求解器全程保留**未圆整**精确 `fractions.Fraction` 交距 `t`，先求全局唯一 `t_min`，再对精确 tie 集合 `{h : h.t_exact == t_min}` 按 `(member_id, face_idx)` 确定性决胜；**仅输出 JSON 时圆整 `t_rounded`** | `test_review_50_shared_diagonal_and_coplanar_corner_rays_exact_tie_break`：50/50 命中、`shared_edge_ties=50`，40 条对角线全取 `nw_01/core/main` face `4`，10 条共面角重叠全取 `nw_01/main/front/cornerL` face `28` |
++
++## 2. 三路完全独立求解器与真实 `nw_01` CLI 指标
++
++- **A1**（独立采集 `run-a1`，ID `101`）：单射线暴力 Möller–Trumbore（精确 `Fraction`）。
++- **B**（独立采集 `run-b`，ID `102`）：原创只读 packet AABB 层次 + `first_active` 活跃射线追踪 + 平面方程/三有向边半空间测试（精确 `Fraction`，`packet_size=16, leaf_size=4`）。
++- **A2**（独立重新采集 `run-a2`，ID `103`）：暴力全扫主法向轴投影 2D 有向子三角形面积重心测试（精确 `Fraction`）。
++- **数据绑定**：`nw_01`（seed 11, count 1, rev 1）、`source_bundle_sha256=2f1341e4ac6e6bbb15a0a94b0d62c11138b11c6f1fd08bdb3ab033ec548a7bb0`、7 二进制缓冲共 `631584 B`。
++- **144 射线覆盖与零差**：`hits=90`, `misses=54`, `hit_ratio=0.625`, `omitted=0`, `duplicated=0`, `mismatches_a1_b=0`, `mismatches_a1_a2=0`, `mismatches_b_a2=0`。
++
++| 求解器 | Wall (ms) | CPU (ms) | p50 (ms/ray) | p95 (ms/ray) | mean (ms/ray) | node_visits | aabb_tests | tri_tests |
++| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
++| `A1` 单射线暴力 MT | 2651.918 | 2634.439 | 19.0435 | 22.1625 | 18.4139 | 0 | 668736 | 1248 |
++| `B` packet 层次 + 平面边 | 593.163 | 592.456 | 4.0184 | 7.9859 | 4.0793 | 707 | 13754 | 1248 |
++| `A2` 独立重采 2D 重心 | 2740.486 | 2718.083 | 20.0812 | 23.6223 | 19.0290 | 0 | 668736 | 1248 |
++
++> 诚实边界：`B/A1 wall_ms ratio = 0.224x` 为纯 Python 离线 CPU 对**暴力逐三角** `A1` 的剪枝比，绝不代表对原生 C++/GPU BVH 或生产引擎的加速。
++
++## 3. 复跑与边界
++
++```sh
++python3 -B -m unittest tests/test_vw_coherent_ray_448.py -v
++python3 -B -m tools.vw_coherent_ray_448
++```
++
++- **已验证**：4/4 单元测试通过。
++- **未验证（`WAIT_INPUT`）**：GPU 计时/显存、浏览器 WebGL 像素、实战房间流。
++- **回退**：删除 `tools/vw_coherent_ray_448/`、`tests/test_vw_coherent_ray_448.py`、`docs/research/VW-448-COHERENT-RAY.md`。
+diff --git a/tests/test_vw_coherent_ray_448.py b/tests/test_vw_coherent_ray_448.py
+new file mode 100644
+index 0000000..45eb942
+--- /dev/null
++++ b/tests/test_vw_coherent_ray_448.py
+@@ -0,0 +1,255 @@
++"""Unit tests for VW-448 independent A1 / B / A2 packet acceptance harness."""
++
++from __future__ import annotations
++
++import copy
++import math
++import os
++import shutil
++import tempfile
++import unittest
++from pathlib import Path
++
++from tools.vw_coherent_ray_448.ab_harness import (
++    ABError,
++    CaptureSlot,
++    Ray,
++    capture_fresh_building,
++    run_independent_ab_acceptance,
++)
++
++REPO_ROOT = Path(__file__).resolve().parents[1]
++
++
++class TestVW448IndependentAB(unittest.TestCase):
++    @classmethod
++    def setUpClass(cls) -> None:
++        cls._td = tempfile.TemporaryDirectory()
++        cls.base = Path(cls._td.name)
++        cls.d_a1 = cls.base / "a1_s11_r1"
++        cls.d_b = cls.base / "b_s11_r1"
++        cls.d_a2 = cls.base / "a2_s11_r1"
++        cls.d_r2 = cls.base / "b_s11_r2"
++        cls.d_s17 = cls.base / "b_s17_r1"
++        capture_fresh_building(cls.d_a1, repo_root=REPO_ROOT, seed=11, building_id="nw_01", scene_revision=1)
++        capture_fresh_building(cls.d_b, repo_root=REPO_ROOT, seed=11, building_id="nw_01", scene_revision=1)
++        capture_fresh_building(cls.d_a2, repo_root=REPO_ROOT, seed=11, building_id="nw_01", scene_revision=1)
++        capture_fresh_building(cls.d_r2, repo_root=REPO_ROOT, seed=11, building_id="nw_01", scene_revision=2)
++        capture_fresh_building(cls.d_s17, repo_root=REPO_ROOT, seed=17, building_id="nw_01", scene_revision=1)
++        cls.cam = {
++            "pos": [-19.5, 10.0, 12.0],
++            "quat": [0.0, 0.0, 0.0, 1.0],
++            "fov": 60.0,
++            "aspect": 16.0 / 9.0,
++        }
++        cls.rays_144 = [
++            Ray.from_raw(
++                f"r{i:03d}",
++                cls.cam["pos"],
++                (-0.48 + 0.08 * (i % 12), -0.45 + 0.12 * (i // 12), -1.0),
++                0.1,
++                120.0,
++            )
++            for i in range(144)
++        ]
++
++    @classmethod
++    def tearDownClass(cls) -> None:
++        cls._td.cleanup()
++
++    def test_real_nw01_144_rays_three_independent_captures_pass(self) -> None:
++        res = run_independent_ab_acceptance(
++            CaptureSlot("A1", "run-a1", 1, 1, self.cam, self.d_a1),
++            CaptureSlot("B", "run-b", 2, 1, self.cam, self.d_b),
++            CaptureSlot("A2", "run-a2", 3, 1, self.cam, self.d_a2),
++            self.rays_144,
++            repo_root=REPO_ROOT,
++            packet_size=16,
++        )
++        self.assertEqual(res["verdict"], "PASS")
++        self.assertFalse(res["may_write_authoritative"])
++        self.assertEqual(res["coverage"]["ray_count"], 144)
++        self.assertGreater(res["coverage"]["hits"], 50)
++        self.assertGreater(res["coverage"]["misses"], 1)
++        self.assertEqual(res["coverage"]["mismatches_a1_b"], 0)
++        self.assertEqual(res["coverage"]["mismatches_a1_a2"], 0)
++        self.assertEqual(res["coverage"]["mismatches_b_a2"], 0)
++        self.assertEqual(res["source_binding"]["total_binary_bytes"], 631584)
++        self.assertEqual(res["runtime_status"]["gpu_verified"], "WAIT_INPUT")
++
++    def test_review_50_shared_diagonal_and_coplanar_corner_rays_exact_tie_break(self) -> None:
++        # 1) 40 rays shooting upward at t=5.00000075 onto nw_01/core/main shared diagonal (face 4 vs 5).
++        # 2) 10 rays shooting upward onto nw_01/main/front/cornerL (face 28) vs nw_01/main/left/cornerR (face 988) overlap!
++        # Exact bottom y = 0.1599999964237213
++        y_bot = 0.1599999964237213
++        y_orig = y_bot - 5.00000075
++        ax, az = -27.145692825317383, -10.285202026367188
++        bx, bz = -11.856904983520508, -24.114797592163086
++        rays_50: list[Ray] = []
++        for i in range(40):
++            s = (i + 1) / 64.0  # Exact binary fraction -> zero rounding on float32 edge endpoints!
++            px = ax + (bx - ax) * s
++            pz = az + (bz - az) * s
++            rays_50.append(Ray.from_raw(f"diag_{i:02d}", (px, y_orig, pz), (0.0, 1.0, 0.0), 0.1, 20.0))
++
++        # Exact interior overlap between front/cornerL tri 28 and left/cornerR tri 988 on y = y_bot:
++        # Both triangles cover the strip x in [-11.85, -11.65] at z = -10.28 (Wait: verify via tie_count >= 2!).
++        for j in range(10):
++            s = (j + 1) / 16.0
++            px = -11.85 + (-11.68 - (-11.85)) * s
++            pz = -10.28
++            rays_50.append(Ray.from_raw(f"corner_{j:02d}", (px, y_orig, pz), (0.0, 1.0, 0.0), 0.1, 20.0))
++
++        res = run_independent_ab_acceptance(
++            CaptureSlot("A1", "diag-a1", 11, 2, self.cam, self.d_a1),
++            CaptureSlot("B", "diag-b", 12, 2, self.cam, self.d_b),
++            CaptureSlot("A2", "diag-a2", 13, 2, self.cam, self.d_a2),
++            rays_50,
++            repo_root=REPO_ROOT,
++            packet_size=10,
++            min_rays=50,
++            min_hits=50,
++            min_misses=0,
++            min_hit_ratio=1.0,
++        )
++        self.assertEqual(res["verdict"], "PASS")
++        self.assertEqual(res["coverage"]["hits"], 50)
++        self.assertEqual(res["coverage"]["shared_edge_ties"], 50)
++        # Verify canonical tie winners strictly!
++        by_id = {entry["ray_id"]: entry["result"] for entry in res["ray_results"]}
++        for i in range(40):
++            r = by_id[f"diag_{i:02d}"]
++            self.assertEqual(r["member_id"], "nw_01/core/main")
++            self.assertEqual(r["face_idx"], 4, f"diag_{i:02d} should pick face 4 (not 5): {r}")
++            self.assertGreaterEqual(r["tie_count"], 2)
++        for j in range(10):
++            r = by_id[f"corner_{j:02d}"]
++            self.assertEqual(r["member_id"], "nw_01/main/front/cornerL", f"corner_{j:02d} wrong member: {r}")
++            self.assertEqual(r["face_idx"], 28, f"corner_{j:02d} should pick face 28 (not left/cornerR 988): {r}")
++            self.assertGreaterEqual(r["tie_count"], 2)
++
++    def test_reject_sky_only_miss_and_bad_rays(self) -> None:
++        # 1 high-altitude miss ray MUST fail coverage gate!
++        sky_miss = [Ray.from_raw("sky", (0.0, 100.0, 0.0), (0.0, 1.0, 0.0), 0.1, 100.0)]
++        with self.assertRaises(ABError) as c1:
++            run_independent_ab_acceptance(
++                CaptureSlot("A1", "s-a1", 1, 1, self.cam, self.d_a1),
++                CaptureSlot("B", "s-b", 2, 1, self.cam, self.d_b),
++                CaptureSlot("A2", "s-a2", 3, 1, self.cam, self.d_a2),
++                sky_miss,
++                repo_root=REPO_ROOT,
++                min_rays=1,
++                min_hits=1,
++                min_misses=0,
++                min_hit_ratio=0.1,
++            )
++        self.assertEqual(c1.exception.code, "INSUFFICIENT_HIT_COVERAGE")
++
++        # 0 rays rejected
++        with self.assertRaises(ABError) as c2:
++            run_independent_ab_acceptance(
++                CaptureSlot("A1", "z-a1", 1, 1, self.cam, self.d_a1),
++                CaptureSlot("B", "z-b", 2, 1, self.cam, self.d_b),
++                CaptureSlot("A2", "z-a2", 3, 1, self.cam, self.d_a2),
++                [],
++                repo_root=REPO_ROOT,
++            )
++        self.assertEqual(c2.exception.code, "EMPTY_RAY_PACKET")
++
++        # Duplicate ray_id rejected
++        dup_rays = [self.rays_144[0], self.rays_144[0]]
++        with self.assertRaises(ABError) as c3:
++            run_independent_ab_acceptance(
++                CaptureSlot("A1", "d-a1", 1, 1, self.cam, self.d_a1),
++                CaptureSlot("B", "d-b", 2, 1, self.cam, self.d_b),
++                CaptureSlot("A2", "d-a2", 3, 1, self.cam, self.d_a2),
++                dup_rays,
++                repo_root=REPO_ROOT,
++                min_rays=1,
++                min_hits=1,
++            )
++        self.assertEqual(c3.exception.code, "DUPLICATE_RAY_ID")
++
++        # NaN ray rejected
++        with self.assertRaises(ABError):
++            Ray.from_raw("nan", (math.nan, 0.0, 0.0), (0.0, 0.0, -1.0))
++
++    def test_reject_reused_a1_as_a2_hardlink_wrong_rev_and_wrong_seed(self) -> None:
++        # 1) Same directory reused as A2
++        with self.assertRaises(ABError) as c1:
++            run_independent_ab_acceptance(
++                CaptureSlot("A1", "r1", 1, 1, self.cam, self.d_a1),
++                CaptureSlot("B", "r2", 2, 1, self.cam, self.d_b),
++                CaptureSlot("A2", "r3", 3, 1, self.cam, self.d_a1),
++                self.rays_144[:20],
++                repo_root=REPO_ROOT,
++            )
++        self.assertEqual(c1.exception.code, "ALIASED_CAPTURE_DIR")
++
++        # 2) Hardlink spoofed as independent A2 dir
++        hl_dir = self.base / "a2_hardlink"
++        if hl_dir.exists():
++            shutil.rmtree(hl_dir)
++        (hl_dir / "buffers").mkdir(parents=True)
++        os.link(self.d_a1 / "record.json", hl_dir / "record.json")
++        for f in (self.d_a1 / "buffers").iterdir():
++            os.link(f, hl_dir / "buffers" / f.name)
++        with self.assertRaises(ABError) as c2:
++            run_independent_ab_acceptance(
++                CaptureSlot("A1", "h1", 1, 1, self.cam, self.d_a1),
++                CaptureSlot("B", "h2", 2, 1, self.cam, self.d_b),
++                CaptureSlot("A2", "h3", 3, 1, self.cam, hl_dir),
++                self.rays_144[:20],
++                repo_root=REPO_ROOT,
++            )
++        self.assertEqual(c2.exception.code, "ALIASED_CAPTURE_INODE")
++
++        # 3) New revision in B
++        with self.assertRaises(ABError) as c3:
++            run_independent_ab_acceptance(
++                CaptureSlot("A1", "rev1", 1, 1, self.cam, self.d_a1),
++                CaptureSlot("B", "rev2", 2, 1, self.cam, self.d_r2),
++                CaptureSlot("A2", "rev3", 3, 1, self.cam, self.d_a2),
++                self.rays_144[:20],
++                repo_root=REPO_ROOT,
++            )
++        self.assertEqual(c3.exception.code, "MISMATCH_SCENE_REVISION")
++
++        # 4) Wrong seed in B (seed 17 vs seed 11)
++        with self.assertRaises(ABError) as c4:
++            run_independent_ab_acceptance(
++                CaptureSlot("A1", "sd1", 1, 1, self.cam, self.d_a1),
++                CaptureSlot("B", "sd2", 2, 1, self.cam, self.d_s17),
++                CaptureSlot("A2", "sd3", 3, 1, self.cam, self.d_a2),
++                self.rays_144[:20],
++                repo_root=REPO_ROOT,
++            )
++        self.assertEqual(c4.exception.code, "MISMATCH_SEED")
++
++        # 5) Reused capture_id
++        with self.assertRaises(ABError) as c5:
++            run_independent_ab_acceptance(
++                CaptureSlot("A1", "c1", 10, 1, self.cam, self.d_a1),
++                CaptureSlot("B", "c2", 11, 1, self.cam, self.d_b),
++                CaptureSlot("A2", "c3", 10, 1, self.cam, self.d_a2),
++                self.rays_144[:20],
++                repo_root=REPO_ROOT,
++            )
++        self.assertEqual(c5.exception.code, "REUSED_CAPTURE_ID")
++
++        # 6) Mismatched camera
++        cam_diff = copy.deepcopy(self.cam)
++        cam_diff["pos"][0] += 1.0
++        with self.assertRaises(ABError) as c6:
++            run_independent_ab_acceptance(
++                CaptureSlot("A1", "m1", 1, 1, self.cam, self.d_a1),
++                CaptureSlot("B", "m2", 2, 1, cam_diff, self.d_b),
++                CaptureSlot("A2", "m3", 3, 1, self.cam, self.d_a2),
++                self.rays_144[:20],
++                repo_root=REPO_ROOT,
++            )
++        self.assertEqual(c6.exception.code, "CAMERA_MISMATCH")
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/tools/vw_coherent_ray_448/__init__.py b/tools/vw_coherent_ray_448/__init__.py
+new file mode 100644
+index 0000000..a9c4019
+--- /dev/null
++++ b/tools/vw_coherent_ray_448/__init__.py
+@@ -0,0 +1,13 @@
++"""VW-448: Real urban batch observation & independent per-ray A/B/A acceptance harness.
++
++Offline read-only study comparing three genuinely independent exact-Fraction paths:
++- A1: single-ray brute-force Moller-Trumbore over R3-validated capture A1
++- B: coherent packet AABB hierarchy + first-active-ray + plane/oriented-edge test
++- A2: fresh independent R3 re-capture + independent plane/sub-triangle brute-force oracle
++
++Exact unrounded Fraction t is used for global min + (member_id, face_idx) tie breaking;
++rounding occurs only when formatting output JSON. GPU / screen / live playtest: WAIT_INPUT.
++"""
++
++SCHEMA = "vw-coherent-ray-real-independent-ab-v1"
++SCHEMA_VERSION = 1
+diff --git a/tools/vw_coherent_ray_448/__main__.py b/tools/vw_coherent_ray_448/__main__.py
+new file mode 100644
+index 0000000..2434569
+--- /dev/null
++++ b/tools/vw_coherent_ray_448/__main__.py
+@@ -0,0 +1,66 @@
++"""CLI runner for VW-448 independent A1 / B / A2 packet acceptance on real nw_01."""
++
++from __future__ import annotations
++
++import argparse
++import json
++import tempfile
++from pathlib import Path
++
++from . import SCHEMA, SCHEMA_VERSION
++from .ab_harness import CaptureSlot, Ray, capture_fresh_building, run_independent_ab_acceptance
++
++
++def main() -> int:
++    ap = argparse.ArgumentParser(description="VW-448 real independent packet A/B/A acceptance")
++    ap.add_argument("--repo-root", default=".")
++    ap.add_argument("--seed", type=int, default=11)
++    ap.add_argument("--building-id", default="nw_01")
++    ap.add_argument("--packet-size", type=int, default=16)
++    args = ap.parse_args()
++
++    repo = Path(args.repo_root).resolve()
++    cam = {
++        "pos": [-19.5, 10.0, 12.0],
++        "quat": [0.0, 0.0, 0.0, 1.0],
++        "fov": 60.0,
++        "aspect": 16.0 / 9.0,
++    }
++    rays = [
++        Ray.from_raw(
++            f"r{i:03d}",
++            cam["pos"],
++            (-0.48 + 0.08 * (i % 12), -0.45 + 0.12 * (i // 12), -1.0),
++            0.1,
++            120.0,
++        )
++        for i in range(144)
++    ]
++
++    with tempfile.TemporaryDirectory() as td:
++        base = Path(td)
++        d_a1 = base / "a1"
++        d_b = base / "b"
++        d_a2 = base / "a2"
++        capture_fresh_building(d_a1, repo_root=repo, seed=args.seed, building_id=args.building_id)
++        capture_fresh_building(d_b, repo_root=repo, seed=args.seed, building_id=args.building_id)
++        capture_fresh_building(d_a2, repo_root=repo, seed=args.seed, building_id=args.building_id)
++
++        out = run_independent_ab_acceptance(
++            CaptureSlot("A1", "run-a1", 101, 1, cam, d_a1),
++            CaptureSlot("B", "run-b", 102, 1, cam, d_b),
++            CaptureSlot("A2", "run-a2", 103, 1, cam, d_a2),
++            rays,
++            repo_root=repo,
++            packet_size=args.packet_size,
++        )
++        out["schema"] = SCHEMA
++        out["schema_version"] = SCHEMA_VERSION
++        # Trim verbose ray_results list in summary CLI output while keeping counts intact.
++        out["ray_results_count"] = len(out.pop("ray_results"))
++        print(json.dumps(out, indent=2))
++    return 0
++
++
++if __name__ == "__main__":
++    raise SystemExit(main())
+diff --git a/tools/vw_coherent_ray_448/ab_harness.py b/tools/vw_coherent_ray_448/ab_harness.py
+new file mode 100644
+index 0000000..ea72d35
+--- /dev/null
++++ b/tools/vw_coherent_ray_448/ab_harness.py
+@@ -0,0 +1,880 @@
++"""Independent A1 / B / A2 ray-packet acceptance harness for VW-448.
++
++Fixes 2026-12-25 18:23 and 18:24 review defects:
++- Rejects reused A1 directories/inodes/run_ids/capture_ids impersonating A2 (or B).
++- Calls real R3 validate_record_dir(..., repo_root=..., verify_generator=True) on A1, B,
++  and A2 independently; enforces exact equality on world_id, building_id, seed,
++  district_count, scene_revision, source_bundle_sha256, ALL 7 buffer digests/sizes,
++  frame_seq, and camera.
++- Enforces strict ray & coverage gates (rejects 0 rays, duplicate ray_ids, NaN/Inf/zero/bool
++  rays, and sky-only miss sequences with insufficient hit coverage).
++- Uses FULL unrounded exact Fraction t for global minimum and exact tie set
++  {h : h.t_exact == t_min}, breaking ties deterministically by (member_id, face_idx).
++  Only rounds t when serializing display output — eliminating shared-diagonal edge errors
++  (e.g. core/main face 4 vs 5, front/cornerL face 28 vs left/cornerR face 988).
++- Reports honest per-ray p50/p95/mean/total CPU ms, node/AABB/triangle test counts,
++  tie counts, misses, hits, omissions, duplicates, and mismatches.
++"""
++
++from __future__ import annotations
++
++import hashlib
++import json
++import math
++import os
++import subprocess
++from dataclasses import dataclass
++from fractions import Fraction
++from pathlib import Path
++from time import perf_counter_ns, process_time_ns
++from typing import Any, Sequence
++
++from tools.vw_toolchain.adapters.base import detect_node_binary
++from tools.vw_toolchain.ir_validator import EXPECTED_BUFFERS, LoadedBuffers, ValidationError, validate_record_dir
++
++
++class ABError(ValueError):
++    """Structured fail-closed A/B/A harness error."""
++
++    def __init__(self, code: str, message: str) -> None:
++        self.code = code
++        super().__init__(f"{code}: {message}")
++
++
++def _req(cond: bool, code: str, message: str) -> None:
++    if not cond:
++        raise ABError(code, message)
++
++
++def _finite_float(v: Any, code: str, label: str) -> float:
++    _req(type(v) in (int, float), code, f"{label} must be int/float (got {type(v).__name__})")
++    try:
++        f = float(v)
++    except OverflowError as exc:
++        raise ABError(code, f"{label} overflows float64") from exc
++    _req(math.isfinite(f), code, f"{label} must be finite (got {v!r})")
++    return 0.0 if f == 0.0 else f
++
++
++def _is_pos_int(v: Any) -> bool:
++    return type(v) is int and v >= 1
++
++
++def _is_nonneg_int(v: Any) -> bool:
++    return type(v) is int and v >= 0
++
++
++def _canonical_sha256(obj: Any) -> str:
++    raw = json.dumps(obj, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
++    return hashlib.sha256(raw).hexdigest()
++
++
++def _percentile(samples: list[float], p: float) -> float:
++    if not samples:
++        return 0.0
++    s = sorted(samples)
++    k = (len(s) - 1) * (p / 100.0)
++    lo = math.floor(k)
++    hi = math.ceil(k)
++    if lo == hi:
++        return round(s[lo], 4)
++    return round(s[lo] + (s[hi] - s[lo]) * (k - lo), 4)
++
++
++@dataclass(frozen=True)
++class Ray:
++    ray_id: str
++    origin: tuple[float, float, float]
++    direction: tuple[float, float, float]
++    t_min: float = 0.0
++    t_max: float = 200.0
++
++    @staticmethod
++    def from_raw(
++        ray_id: str,
++        origin: Sequence[Any],
++        direction: Sequence[Any],
++        t_min: Any = 0.0,
++        t_max: Any = 200.0,
++    ) -> "Ray":
++        _req(type(ray_id) is str and len(ray_id) > 0, "INVALID_RAY_ID", f"Invalid ray_id: {ray_id!r}")
++        _req(isinstance(origin, (list, tuple)) and len(origin) == 3, "INVALID_RAY", "origin must have len 3")
++        _req(isinstance(direction, (list, tuple)) and len(direction) == 3, "INVALID_RAY", "direction must have len 3")
++        o = tuple(_finite_float(origin[i], "NONFINITE_RAY", f"{ray_id}.origin[{i}]") for i in range(3))
++        d = tuple(_finite_float(direction[i], "NONFINITE_RAY", f"{ray_id}.direction[{i}]") for i in range(3))
++        _req(not (d[0] == 0.0 and d[1] == 0.0 and d[2] == 0.0), "ZERO_RAY_DIR",
++             f"{ray_id} direction must be non-zero")
++        tn = _finite_float(t_min, "INVALID_T_INTERVAL", f"{ray_id}.t_min")
++        tx = _finite_float(t_max, "INVALID_T_INTERVAL", f"{ray_id}.t_max")
++        _req(0.0 <= tn <= tx, "INVALID_T_INTERVAL", f"{ray_id} require 0 <= t_min <= t_max")
++        return Ray(ray_id=ray_id, origin=o, direction=d, t_min=tn, t_max=tx)  # type: ignore[arg-type]
++
++
++@dataclass(frozen=True)
++class CaptureSlot:
++    slot_name: str
++    run_id: str
++    capture_id: int
++    frame_seq: int
++    camera: dict[str, Any]
++    record_dir: Path
++
++
++@dataclass(frozen=True)
++class VerifiedGeometry:
++    slot_name: str
++    run_id: str
++    capture_id: int
++    frame_seq: int
++    camera: dict[str, Any]
++    record_path: Path
++    record_inode: tuple[int, int]
++    record: dict[str, Any]
++    buffers: LoadedBuffers
++    triangles: list[tuple[int, int, str, tuple[float, float, float], tuple[float, float, float], tuple[float, float, float], tuple[float, float, float], tuple[float, float, float]]]
++    members: list[tuple[int, str, tuple[int, int], tuple[float, float, float], tuple[float, float, float]]]
++
++
++@dataclass(frozen=True)
++class HitResult:
++    ray_id: str
++    member_id: str
++    face_idx: int
++    t_exact: Fraction
++    tie_count: int
++    tie_members_faces: tuple[tuple[str, int], ...]
++
++    def to_dict(self) -> dict[str, Any]:
++        return {
++            "hit": True,
++            "ray_id": self.ray_id,
++            "member_id": self.member_id,
++            "face_idx": self.face_idx,
++            # Round ONLY for output display — never before tie comparison!
++            "t_rounded": round(float(self.t_exact), 12),
++            "t_exact_num": str(self.t_exact.numerator),
++            "t_exact_den": str(self.t_exact.denominator),
++            "tie_count": self.tie_count,
++            "tie_candidates": [[m, f] for m, f in self.tie_members_faces],
++        }
++
++
++def capture_fresh_building(
++    out_dir: Path,
++    *,
++    repo_root: Path,
++    seed: int = 11,
++    count: int = 1,
++    building_id: str = "nw_01",
++    scene_revision: int = 1,
++    world_id: str = "tw-city-tokyo",
++) -> dict[str, Any]:
++    """Run real Node capture_building.mjs into a clean output directory."""
++    node_bin, node_version = detect_node_binary()
++    repo = Path(repo_root).resolve()
++    out_dir.mkdir(parents=True, exist_ok=True)
++    proc = subprocess.run(
++        [
++            node_bin,
++            str(repo / "tools" / "vw_toolchain" / "capture_building.mjs"),
++            "--repo-root", str(repo),
++            "--out-dir", str(out_dir),
++            "--seed", str(seed),
++            "--count", str(count),
++            "--building-id", building_id,
++            "--scene-revision", str(scene_revision),
++            "--world-id", world_id,
++        ],
++        cwd=str(repo),
++        capture_output=True,
++        text=True,
++        timeout=60.0,
++    )
++    _req(proc.returncode == 0, "CAPTURE_FAILED", proc.stderr.strip() or proc.stdout.strip())
++    info = json.loads(proc.stdout)
++    info["node_version"] = node_version
++    return info
++
++
++def _validate_camera(cam: Any, label: str) -> dict[str, Any]:
++    _req(isinstance(cam, dict), "INVALID_CAMERA", f"{label} must be dict")
++    pos = cam.get("pos")
++    quat = cam.get("quat")
++    _req(isinstance(pos, (list, tuple)) and len(pos) == 3 and all(type(x) in (int, float) and math.isfinite(x) for x in pos),
++         "INVALID_CAMERA", f"{label}.pos invalid")
++    _req(isinstance(quat, (list, tuple)) and len(quat) == 4 and all(type(x) in (int, float) and math.isfinite(x) for x in quat),
++         "INVALID_CAMERA", f"{label}.quat invalid")
++    qn = math.sqrt(sum(float(x) * float(x) for x in quat))
++    _req(abs(qn - 1.0) <= 1e-4, "INVALID_CAMERA", f"{label}.quat not unit")
++    fov, aspect = cam.get("fov"), cam.get("aspect")
++    _req(type(fov) in (int, float) and math.isfinite(fov) and 0.0 < float(fov) < 180.0, "INVALID_CAMERA", f"{label}.fov invalid")
++    _req(type(aspect) in (int, float) and math.isfinite(aspect) and float(aspect) > 0.0, "INVALID_CAMERA", f"{label}.aspect invalid")
++    return {
++        "pos": [float(x) for x in pos],
++        "quat": [float(x) for x in quat],
++        "fov": float(fov),
++        "aspect": float(aspect),
++    }
++
++
++def _load_slot(slot: CaptureSlot, repo_root: Path, verify_generator: bool) -> VerifiedGeometry:
++    _req(type(slot.run_id) is str and len(slot.run_id.strip()) > 0, "INVALID_RUN_ID", f"{slot.slot_name} invalid run_id")
++    _req(_is_pos_int(slot.capture_id), "INVALID_CAPTURE_ID", f"{slot.slot_name} invalid capture_id")
++    _req(_is_nonneg_int(slot.frame_seq), "INVALID_FRAME_SEQ", f"{slot.slot_name} invalid frame_seq")
++    cam = _validate_camera(slot.camera, f"{slot.slot_name}.camera")
++
++    rdir = Path(slot.record_dir).resolve()
++    rec_path = (rdir / "record.json").resolve()
++    _req(rec_path.is_file(), "MISSING_RECORD_JSON", f"{slot.slot_name} missing {rec_path}")
++    st = os.stat(rec_path)
++
++    try:
++        record, buffers, _ = validate_record_dir(
++            rdir,
++            repo_root=repo_root,
++            verify_generator=verify_generator,
++        )
++    except ValidationError as exc:
++        raise ABError(exc.code, f"{slot.slot_name}: {exc}") from exc
++
++    pos = buffers.position
++    idx = buffers.index
++    tmem = buffers.triangle_member
++    vcount = len(pos) // 3
++    tcount = len(idx) // 3
++    members_raw = record["members"]
++
++    tris = []
++    for ti in range(tcount):
++        mi = tmem[ti]
++        _req(0 <= mi < len(members_raw), "INVALID_TRIANGLE_MEMBER", f"triangle_member[{ti}]={mi}")
++        mid = members_raw[mi]["member_id"]
++        pts = []
++        for k in range(3):
++            vi = idx[ti * 3 + k]
++            _req(0 <= vi < vcount, "INDEX_OUT_OF_RANGE", f"index[{ti * 3 + k}]={vi} >= {vcount}")
++            pts.append((pos[vi * 3], pos[vi * 3 + 1], pos[vi * 3 + 2]))
++        lo = tuple(min(pts[0][a], pts[1][a], pts[2][a]) for a in range(3))
++        hi = tuple(max(pts[0][a], pts[1][a], pts[2][a]) for a in range(3))
++        tris.append((ti, mi, mid, pts[0], pts[1], pts[2], lo, hi))
++
++    members = []
++    for m in members_raw:
++        t0, t1 = m["triangle_range"]
++        ba = m["baked_aabb"]
++        members.append((
++            m["member_index"],
++            m["member_id"],
++            (t0, t1),
++            (float(ba["lo"][0]), float(ba["lo"][1]), float(ba["lo"][2])),
++            (float(ba["hi"][0]), float(ba["hi"][1]), float(ba["hi"][2])),
++        ))
++
++    return VerifiedGeometry(
++        slot_name=slot.slot_name,
++        run_id=slot.run_id,
++        capture_id=slot.capture_id,
++        frame_seq=slot.frame_seq,
++        camera=cam,
++        record_path=rec_path,
++        record_inode=(st.st_dev, st.st_ino),
++        record=record,
++        buffers=buffers,
++        triangles=tris,
++        members=members,
++    )
++
++
++def _validate_rays(rays: Sequence[Ray], *, min_rays: int) -> list[Ray]:
++    _req(isinstance(rays, (list, tuple)) and len(rays) > 0, "EMPTY_RAY_PACKET", "rays must be non-empty")
++    _req(_is_pos_int(min_rays), "INVALID_COVERAGE_GATE", "min_rays must be >= 1")
++    _req(len(rays) >= min_rays, "INSUFFICIENT_RAY_COUNT", f"Got {len(rays)} rays < min_rays={min_rays}")
++    seen: set[str] = set()
++    out: list[Ray] = []
++    for i, r in enumerate(rays):
++        _req(isinstance(r, Ray), "INVALID_RAY", f"rays[{i}] must be Ray")
++        rv = Ray.from_raw(r.ray_id, r.origin, r.direction, r.t_min, r.t_max)
++        _req(rv.ray_id not in seen, "DUPLICATE_RAY_ID", f"Duplicate ray_id {rv.ray_id!r}")
++        seen.add(rv.ray_id)
++        out.append(rv)
++    return out
++
++
++def _aabb_may_hit_outward(
++    ray: Ray,
++    lo: tuple[float, float, float],
++    hi: tuple[float, float, float],
++) -> bool:
++    t_enter = ray.t_min
++    t_exit = ray.t_max
++    for ax in range(3):
++        o = ray.origin[ax]
++        d = ray.direction[ax]
++        if d == 0.0:
++            if o < lo[ax] or o > hi[ax]:
++                return False
++            continue
++        try:
++            n0r = lo[ax] - o
++            n1r = hi[ax] - o
++            if not (math.isfinite(n0r) and math.isfinite(n1r)):
++                return True
++            n0 = math.nextafter(n0r, -math.inf)
++            n1 = math.nextafter(n1r, math.inf)
++            qs = (n0 / d, n1 / d)
++            if not (math.isfinite(n0) and math.isfinite(n1) and all(math.isfinite(q) for q in qs)):
++                return True
++            t0 = math.nextafter(min(qs), -math.inf)
++            t1 = math.nextafter(max(qs), math.inf)
++            if not (math.isfinite(t0) and math.isfinite(t1)):
++                return True
++        except (OverflowError, ZeroDivisionError):
++            return True
++        if t0 > t_enter:
++            t_enter = t0
++        if t1 < t_exit:
++            t_exit = t1
++        if t_enter > t_exit:
++            return False
++    return True
++
++
++def _exact_ray_aabb(ray: Ray, lo: tuple[float, float, float], hi: tuple[float, float, float]) -> bool:
++    t_enter = Fraction(ray.t_min)
++    t_exit = Fraction(ray.t_max)
++    for ax in range(3):
++        o, d, b0, b1 = Fraction(ray.origin[ax]), Fraction(ray.direction[ax]), Fraction(lo[ax]), Fraction(hi[ax])
++        if d == 0:
++            if o < b0 or o > b1:
++                return False
++            continue
++        t0, t1 = (b0 - o) / d, (b1 - o) / d
++        if t0 > t1:
++            t0, t1 = t1, t0
++        if t0 > t_enter:
++            t_enter = t0
++        if t1 < t_exit:
++            t_exit = t1
++        if t_enter > t_exit:
++            return False
++    return True
++
++
++def _select_exact_winner(ray_id: str, hits: list[tuple[Fraction, str, int]]) -> HitResult | None:
++    """EXACT unrounded Fraction global-min + canonical (member_id, face_idx) tie break."""
++    if not hits:
++        return None
++    t_min = min(h[0] for h in hits)
++    ties = sorted([(m, f) for t, m, f in hits if t == t_min])
++    win_m, win_f = ties[0]
++    return HitResult(
++        ray_id=ray_id,
++        member_id=win_m,
++        face_idx=win_f,
++        t_exact=t_min,
++        tie_count=len(ties),
++        tie_members_faces=tuple(ties),
++    )
++
++
++def _solve_a1_single_ray_mt(
++    rays: list[Ray],
++    geom: VerifiedGeometry,
++) -> tuple[dict[str, HitResult | None], dict[str, Any]]:
++    """Solver A1: Single-ray brute-force Moller-Trumbore (exact Fraction, zero packet sharing)."""
++    t_wall0 = perf_counter_ns()
++    t_cpu0 = process_time_ns()
++    per_ray_ms: list[float] = []
++    aabb_tests = 0
++    tri_tests = 0
++    results: dict[str, HitResult | None] = {}
++
++    for ray in rays:
++        r0 = perf_counter_ns()
++        o = (Fraction(ray.origin[0]), Fraction(ray.origin[1]), Fraction(ray.origin[2]))
++        d = (Fraction(ray.direction[0]), Fraction(ray.direction[1]), Fraction(ray.direction[2]))
++        tmin_f = Fraction(ray.t_min)
++        tmax_f = Fraction(ray.t_max)
++        hits: list[tuple[Fraction, str, int]] = []
++        for ti, _mi, mid, p0r, p1r, p2r, lo, hi in geom.triangles:
++            aabb_tests += 1
++            if not _aabb_may_hit_outward(ray, lo, hi):
++                continue
++            tri_tests += 1
++            p0 = (Fraction(p0r[0]), Fraction(p0r[1]), Fraction(p0r[2]))
++            p1 = (Fraction(p1r[0]), Fraction(p1r[1]), Fraction(p1r[2]))
++            p2 = (Fraction(p2r[0]), Fraction(p2r[1]), Fraction(p2r[2]))
++            e1 = (p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2])
++            e2 = (p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2])
++            pv = (d[1] * e2[2] - d[2] * e2[1], d[2] * e2[0] - d[0] * e2[2], d[0] * e2[1] - d[1] * e2[0])
++            det = e1[0] * pv[0] + e1[1] * pv[1] + e1[2] * pv[2]
++            if det == 0:
++                continue
++            tv = (o[0] - p0[0], o[1] - p0[1], o[2] - p0[2])
++            un = tv[0] * pv[0] + tv[1] * pv[1] + tv[2] * pv[2]
++            if det > 0:
++                if un < 0 or un > det:
++                    continue
++                qv = (tv[1] * e1[2] - tv[2] * e1[1], tv[2] * e1[0] - tv[0] * e1[2], tv[0] * e1[1] - tv[1] * e1[0])
++                vn = d[0] * qv[0] + d[1] * qv[1] + d[2] * qv[2]
++                if vn < 0 or un + vn > det:
++                    continue
++            else:
++                if un > 0 or un < det:
++                    continue
++                qv = (tv[1] * e1[2] - tv[2] * e1[1], tv[2] * e1[0] - tv[0] * e1[2], tv[0] * e1[1] - tv[1] * e1[0])
++                vn = d[0] * qv[0] + d[1] * qv[1] + d[2] * qv[2]
++                if vn > 0 or un + vn < det:
++                    continue
++            tn = e2[0] * qv[0] + e2[1] * qv[1] + e2[2] * qv[2]
++            t = tn / det
++            if tmin_f <= t <= tmax_f:
++                hits.append((t, mid, ti))
++        results[ray.ray_id] = _select_exact_winner(ray.ray_id, hits)
++        per_ray_ms.append((perf_counter_ns() - r0) / 1e6)
++
++    return results, {
++        "solver": "A1_single_ray_moller_trumbore_exact",
++        "wall_ms": round((perf_counter_ns() - t_wall0) / 1e6, 3),
++        "cpu_ms": round((process_time_ns() - t_cpu0) / 1e6, 3),
++        "p50_ms": _percentile(per_ray_ms, 50),
++        "p95_ms": _percentile(per_ray_ms, 95),
++        "mean_ms": round(sum(per_ray_ms) / len(per_ray_ms), 4),
++        "node_visits": 0,
++        "aabb_tests": aabb_tests,
++        "tri_tests": tri_tests,
++    }
++
++
++def _packet_box_may_hit(
++    packet: list[Ray],
++    first_active: int,
++    lo: tuple[float, float, float],
++    hi: tuple[float, float, float],
++) -> bool:
++    sub = packet[first_active:]
++    o0 = sub[0].origin
++    if not all(r.origin == o0 for r in sub):
++        return True
++    d_lo = [min(r.direction[a] for r in sub) for a in range(3)]
++    d_hi = [max(r.direction[a] for r in sub) for a in range(3)]
++    for a in range(3):
++        if (d_lo[a] < 0.0 and d_hi[a] > 0.0) or (d_lo[a] == 0.0 and d_hi[a] > 0.0) or (d_lo[a] < 0.0 and d_hi[a] == 0.0):
++            return True
++    t_enter = min(r.t_min for r in sub)
++    t_exit = max(r.t_max for r in sub)
++    for a in range(3):
++        ox = o0[a]
++        if d_lo[a] == 0.0 and d_hi[a] == 0.0:
++            if ox < lo[a] or ox > hi[a]:
++                return False
++            continue
++        try:
++            n0r, n1r = lo[a] - ox, hi[a] - ox
++            if not (math.isfinite(n0r) and math.isfinite(n1r)):
++                return True
++            n0, n1 = math.nextafter(n0r, -math.inf), math.nextafter(n1r, math.inf)
++            qs = (n0 / d_lo[a], n0 / d_hi[a], n1 / d_lo[a], n1 / d_hi[a])
++            if not (math.isfinite(n0) and math.isfinite(n1) and all(math.isfinite(q) for q in qs)):
++                return True
++            t0, t1 = math.nextafter(min(qs), -math.inf), math.nextafter(max(qs), math.inf)
++            if not (math.isfinite(t0) and math.isfinite(t1)):
++                return True
++        except (OverflowError, ZeroDivisionError):
++            return True
++        if t0 > t_enter:
++            t_enter = t0
++        if t1 < t_exit:
++            t_exit = t1
++        if t_enter > t_exit:
++            return False
++    return True
++
++
++def _solve_b_packet_hierarchy(
++    rays: list[Ray],
++    geom: VerifiedGeometry,
++    *,
++    packet_size: int = 16,
++    leaf_size: int = 4,
++) -> tuple[dict[str, HitResult | None], dict[str, Any]]:
++    """Solver B: Coherent packet AABB hierarchy + first-active-ray + plane/oriented-edge test."""
++    t_wall0 = perf_counter_ns()
++    t_cpu0 = process_time_ns()
++
++    # Build read-only median-split hierarchy over real building members.
++    nodes: list[tuple[tuple[float, float, float], tuple[float, float, float], tuple[int, ...], tuple[int, ...]]] = []
++
++    def _build(idxs: list[int]) -> int:
++        nid = len(nodes)
++        nodes.append(((0.0, 0.0, 0.0), (0.0, 0.0, 0.0), (), ()))
++        lo = tuple(min(geom.members[i][3][a] for i in idxs) for a in range(3))
++        hi = tuple(max(geom.members[i][4][a] for i in idxs) for a in range(3))
++        if len(idxs) <= leaf_size:
++            nodes[nid] = (lo, hi, (), tuple(idxs))  # type: ignore[assignment]
++            return nid
++        axis = max(range(3), key=lambda a: hi[a] - lo[a])
++        ordered = sorted(idxs, key=lambda i: (0.5 * (geom.members[i][3][axis] + geom.members[i][4][axis]), i))
++        mid = len(ordered) // 2
++        c0 = _build(ordered[:mid])
++        c1 = _build(ordered[mid:])
++        nodes[nid] = (lo, hi, (c0, c1), ())  # type: ignore[assignment]
++        return nid
++
++    root_id = _build(list(range(len(geom.members))))
++
++    node_visits = 0
++    aabb_tests = 0
++    tri_tests = 0
++    per_ray_ms: list[float] = []
++    results: dict[str, HitResult | None] = {}
++
++    for start in range(0, len(rays), packet_size):
++        packet = rays[start:start + packet_size]
++        p0_t = perf_counter_ns()
++        cand_members: dict[str, list[int]] = {r.ray_id: [] for r in packet}
++        stack: list[tuple[int, int]] = [(root_id, 0)]
++        while stack:
++            nid, first_active = stack.pop()
++            if first_active >= len(packet):
++                continue
++            node_visits += 1
++            lo, hi, children, leaf_mems = nodes[nid]
++            aabb_tests += 1
++            if not _packet_box_may_hit(packet, first_active, lo, hi):
++                continue
++            new_first = len(packet)
++            for i in range(first_active, len(packet)):
++                aabb_tests += 1
++                if _exact_ray_aabb(packet[i], lo, hi):
++                    new_first = i
++                    break
++            if new_first >= len(packet):
++                continue
++            if children:
++                stack.append((children[1], new_first))
++                stack.append((children[0], new_first))
++            else:
++                for i in range(new_first, len(packet)):
++                    r = packet[i]
++                    for mi in leaf_mems:
++                        aabb_tests += 1
++                        if _exact_ray_aabb(r, geom.members[mi][3], geom.members[mi][4]):
++                            cand_members[r.ray_id].append(mi)
++
++        pkt_trav_ms = (perf_counter_ns() - p0_t) / 1e6 / len(packet)
++        for ray in packet:
++            r0 = perf_counter_ns()
++            o = (Fraction(ray.origin[0]), Fraction(ray.origin[1]), Fraction(ray.origin[2]))
++            d = (Fraction(ray.direction[0]), Fraction(ray.direction[1]), Fraction(ray.direction[2]))
++            tmin_f, tmax_f = Fraction(ray.t_min), Fraction(ray.t_max)
++            hits: list[tuple[Fraction, str, int]] = []
++            for mi in cand_members[ray.ray_id]:
++                t0_i, t1_i = geom.members[mi][2]
++                for ti in range(t0_i, t1_i):
++                    _ti, _m_i, mid, p0r, p1r, p2r, tlo, thi = geom.triangles[ti]
++                    aabb_tests += 1
++                    if not _aabb_may_hit_outward(ray, tlo, thi):
++                        continue
++                    tri_tests += 1
++                    # Independent plane + 3-edge oriented-halfspace formula (different from A1 MT).
++                    p0 = (Fraction(p0r[0]), Fraction(p0r[1]), Fraction(p0r[2]))
++                    p1 = (Fraction(p1r[0]), Fraction(p1r[1]), Fraction(p1r[2]))
++                    p2 = (Fraction(p2r[0]), Fraction(p2r[1]), Fraction(p2r[2]))
++                    e1 = (p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2])
++                    e2 = (p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2])
++                    n = (e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0])
++                    if n == (0, 0, 0):
++                        continue
++                    denom = d[0] * n[0] + d[1] * n[1] + d[2] * n[2]
++                    if denom == 0:
++                        continue
++                    t = ((p0[0] - o[0]) * n[0] + (p0[1] - o[1]) * n[1] + (p0[2] - o[2]) * n[2]) / denom
++                    if not (tmin_f <= t <= tmax_f):
++                        continue
++                    hp = (o[0] + t * d[0], o[1] + t * d[1], o[2] + t * d[2])
++                    inside = True
++                    for a, b in ((p0, p1), (p1, p2), (p2, p0)):
++                        ex, ey, ez = b[0] - a[0], b[1] - a[1], b[2] - a[2]
++                        wx, wy, wz = hp[0] - a[0], hp[1] - a[1], hp[2] - a[2]
++                        cx, cy, cz = ey * wz - ez * wy, ez * wx - ex * wz, ex * wy - ey * wx
++                        if cx * n[0] + cy * n[1] + cz * n[2] < 0:
++                            inside = False
++                            break
++                    if inside:
++                        hits.append((t, mid, ti))
++            results[ray.ray_id] = _select_exact_winner(ray.ray_id, hits)
++            per_ray_ms.append(pkt_trav_ms + (perf_counter_ns() - r0) / 1e6)
++
++    return results, {
++        "solver": "B_coherent_packet_hierarchy_plane_edge_exact",
++        "packet_size": packet_size,
++        "leaf_size": leaf_size,
++        "wall_ms": round((perf_counter_ns() - t_wall0) / 1e6, 3),
++        "cpu_ms": round((process_time_ns() - t_cpu0) / 1e6, 3),
++        "p50_ms": _percentile(per_ray_ms, 50),
++        "p95_ms": _percentile(per_ray_ms, 95),
++        "mean_ms": round(sum(per_ray_ms) / len(per_ray_ms), 4),
++        "node_visits": node_visits,
++        "aabb_tests": aabb_tests,
++        "tri_tests": tri_tests,
++    }
++
++
++def _solve_a2_independent_oracle(
++    rays: list[Ray],
++    geom: VerifiedGeometry,
++) -> tuple[dict[str, HitResult | None], dict[str, Any]]:
++    """Solver A2: Independent full rebuild brute-force using dominant-axis 2D barycentric oracle."""
++    t_wall0 = perf_counter_ns()
++    t_cpu0 = process_time_ns()
++    per_ray_ms: list[float] = []
++    aabb_tests = 0
++    tri_tests = 0
++    results: dict[str, HitResult | None] = {}
++
++    for ray in rays:
++        r0 = perf_counter_ns()
++        o = (Fraction(ray.origin[0]), Fraction(ray.origin[1]), Fraction(ray.origin[2]))
++        d = (Fraction(ray.direction[0]), Fraction(ray.direction[1]), Fraction(ray.direction[2]))
++        tmin_f, tmax_f = Fraction(ray.t_min), Fraction(ray.t_max)
++        hits: list[tuple[Fraction, str, int]] = []
++        for ti, _mi, mid, p0r, p1r, p2r, lo, hi in geom.triangles:
++            aabb_tests += 1
++            if not _aabb_may_hit_outward(ray, lo, hi):
++                continue
++            tri_tests += 1
++            p0 = (Fraction(p0r[0]), Fraction(p0r[1]), Fraction(p0r[2]))
++            p1 = (Fraction(p1r[0]), Fraction(p1r[1]), Fraction(p1r[2]))
++            p2 = (Fraction(p2r[0]), Fraction(p2r[1]), Fraction(p2r[2]))
++            # Plane normal from (p2 - p1) x (p0 - p1) (shifted vertex cycle vs A1/B).
++            u = (p2[0] - p1[0], p2[1] - p1[1], p2[2] - p1[2])
++            v = (p0[0] - p1[0], p0[1] - p1[1], p0[2] - p1[2])
++            n = (u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0])
++            if n == (0, 0, 0):
++                continue
++            denom = d[0] * n[0] + d[1] * n[1] + d[2] * n[2]
++            if denom == 0:
++                continue
++            t = ((p1[0] - o[0]) * n[0] + (p1[1] - o[1]) * n[1] + (p1[2] - o[2]) * n[2]) / denom
++            if not (tmin_f <= t <= tmax_f):
++                continue
++            px, py, pz = o[0] + t * d[0], o[1] + t * d[1], o[2] + t * d[2]
++            # Project onto dominant normal axis and check signed 2D sub-triangle areas!
++            an = (abs(n[0]), abs(n[1]), abs(n[2]))
++            drop = max(range(3), key=lambda k: an[k])
++            keep = [k for k in range(3) if k != drop]
++            ix, iy = keep[0], keep[1]
++            def _area2(ax, ay, bx, by, cx, cy):
++                return (bx - ax) * (cy - ay) - (by - ay) * (cx - ax)
++            p_tup = (px, py, pz)
++            full_a = _area2(p0[ix], p0[iy], p1[ix], p1[iy], p2[ix], p2[iy])
++            a0 = _area2(p_tup[ix], p_tup[iy], p1[ix], p1[iy], p2[ix], p2[iy])
++            a1 = _area2(p0[ix], p0[iy], p_tup[ix], p_tup[iy], p2[ix], p2[iy])
++            a2 = _area2(p0[ix], p0[iy], p1[ix], p1[iy], p_tup[ix], p_tup[iy])
++            if full_a > 0:
++                if a0 >= 0 and a1 >= 0 and a2 >= 0:
++                    hits.append((t, mid, ti))
++            elif full_a < 0:
++                if a0 <= 0 and a1 <= 0 and a2 <= 0:
++                    hits.append((t, mid, ti))
++        results[ray.ray_id] = _select_exact_winner(ray.ray_id, hits)
++        per_ray_ms.append((perf_counter_ns() - r0) / 1e6)
++
++    return results, {
++        "solver": "A2_independent_rebuild_2d_barycentric_oracle",
++        "wall_ms": round((perf_counter_ns() - t_wall0) / 1e6, 3),
++        "cpu_ms": round((process_time_ns() - t_cpu0) / 1e6, 3),
++        "p50_ms": _percentile(per_ray_ms, 50),
++        "p95_ms": _percentile(per_ray_ms, 95),
++        "mean_ms": round(sum(per_ray_ms) / len(per_ray_ms), 4),
++        "node_visits": 0,
++        "aabb_tests": aabb_tests,
++        "tri_tests": tri_tests,
++    }
++
++
++def _assert_cross_run_binding(g_a1: VerifiedGeometry, g_b: VerifiedGeometry, g_a2: VerifiedGeometry) -> None:
++    """Reject aliased A1/A2 captures, duplicate run/capture IDs, or mismatched scene/source/buffers."""
++    slots = (g_a1, g_b, g_a2)
++    _req(len({s.record_path for s in slots}) == 3, "ALIASED_CAPTURE_DIR",
++         "A1, B, and A2 must come from 3 distinct capture directories (refusing reused A1 as A2)")
++    _req(len({s.record_inode for s in slots}) == 3, "ALIASED_CAPTURE_INODE",
++         "A1, B, and A2 record.json files share an inode/hardlink (refusing spoofed independent A2)")
++    _req(len({s.run_id for s in slots}) == 3, "DUPLICATE_RUN_ID",
++         "A1, B, and A2 must have 3 distinct run_ids")
++    _req(len({s.capture_id for s in slots}) == 3, "REUSED_CAPTURE_ID",
++         "A1, B, and A2 must have 3 distinct capture_ids")
++
++    ref_rec = g_a1.record
++    ref_dig = g_a1.buffers.digests
++    ref_bytes = g_a1.buffers.byte_sizes
++    ref_cam_sha = _canonical_sha256(g_a1.camera)
++
++    for s in (g_b, g_a2):
++        _req(s.frame_seq == g_a1.frame_seq, "CROSS_FRAME_MISMATCH",
++             f"{s.slot_name} frame_seq {s.frame_seq} != A1 {g_a1.frame_seq}")
++        _req(_canonical_sha256(s.camera) == ref_cam_sha, "CAMERA_MISMATCH",
++             f"{s.slot_name} camera disagrees with A1")
++        for k in ("world_id", "building_id", "seed", "district_count", "scene_revision", "source_bundle_sha256"):
++            _req(s.record.get(k) == ref_rec.get(k), f"MISMATCH_{k.upper()}",
++                 f"{s.slot_name}.{k}={s.record.get(k)!r} != A1 {ref_rec.get(k)!r}")
++        _req(s.buffers.digests == ref_dig and s.buffers.byte_sizes == ref_bytes, "BUFFER_DIGEST_MISMATCH",
++             f"{s.slot_name} 7-buffer digests/sizes disagree with A1")
++
++
++def run_independent_ab_acceptance(
++    slot_a1: CaptureSlot,
++    slot_b: CaptureSlot,
++    slot_a2: CaptureSlot,
++    rays: Sequence[Ray],
++    *,
++    repo_root: Path | str,
++    packet_size: int = 16,
++    min_rays: int = 16,
++    min_hits: int = 10,
++    min_misses: int = 1,
++    min_hit_ratio: float = 0.1,
++    verify_generator: bool = True,
++) -> dict[str, Any]:
++    """Run full independent A1 / B / A2 packet acceptance with strict coverage and exact parity."""
++    _req(_is_pos_int(packet_size), "INVALID_PACKET_SIZE", "packet_size must be positive int")
++    _req(_is_pos_int(min_hits), "INVALID_COVERAGE_GATE", "min_hits must be >= 1 (zero-hit gate forbidden)")
++    _req(_is_nonneg_int(min_misses), "INVALID_COVERAGE_GATE", "min_misses must be >= 0")
++    _req(type(min_hit_ratio) in (int, float) and math.isfinite(min_hit_ratio) and 0.0 < float(min_hit_ratio) <= 1.0,
++         "INVALID_COVERAGE_GATE", "min_hit_ratio must be in (0, 1]")
++
++    valid_rays = _validate_rays(rays, min_rays=min_rays)
++    repo = Path(repo_root).resolve()
++
++    # Fast-fail anti-aliasing / reused ID checks before expensive 3x R3 generator validations.
++    raw_slots = (slot_a1, slot_b, slot_a2)
++    rec_paths = [Path(s.record_dir).resolve() / "record.json" for s in raw_slots]
++    _req(len(set(rec_paths)) == 3, "ALIASED_CAPTURE_DIR",
++         "A1, B, and A2 must come from 3 distinct capture directories (refusing reused A1 as A2)")
++    inodes = []
++    for s, rp in zip(raw_slots, rec_paths):
++        _req(rp.is_file(), "MISSING_RECORD_JSON", f"{s.slot_name} missing {rp}")
++        st = os.stat(rp)
++        inodes.append((st.st_dev, st.st_ino))
++    _req(len(set(inodes)) == 3, "ALIASED_CAPTURE_INODE",
++         "A1, B, and A2 record.json files share an inode/hardlink (refusing spoofed independent A2)")
++    _req(len({s.run_id for s in raw_slots}) == 3, "DUPLICATE_RUN_ID",
++         "A1, B, and A2 must have 3 distinct run_ids")
++    _req(len({s.capture_id for s in raw_slots}) == 3, "REUSED_CAPTURE_ID",
++         "A1, B, and A2 must have 3 distinct capture_ids")
++
++    # Load and R3-verify ALL THREE captures independently.
++    g_a1 = _load_slot(slot_a1, repo, verify_generator)
++    g_b = _load_slot(slot_b, repo, verify_generator)
++    g_a2 = _load_slot(slot_a2, repo, verify_generator)
++    _assert_cross_run_binding(g_a1, g_b, g_a2)
++
++    res_a1, stats_a1 = _solve_a1_single_ray_mt(valid_rays, g_a1)
++    res_b, stats_b = _solve_b_packet_hierarchy(valid_rays, g_b, packet_size=packet_size)
++    res_a2, stats_a2 = _solve_a2_independent_oracle(valid_rays, g_a2)
++
++    hits = 0
++    misses = 0
++    ties = 0
++    mismatches_a1_b = 0
++    mismatches_a1_a2 = 0
++    mismatches_b_a2 = 0
++    sample_diffs: list[dict[str, Any]] = []
++    ray_logs: list[dict[str, Any]] = []
++
++    for r in valid_rays:
++        h1, hb, h2 = res_a1[r.ray_id], res_b[r.ray_id], res_a2[r.ray_id]
++        if h1 is not None:
++            hits += 1
++            if h1.tie_count > 1:
++                ties += 1
++        else:
++            misses += 1
++
++        def _same(x: HitResult | None, y: HitResult | None) -> bool:
++            if x is None or y is None:
++                return x is y
++            return (x.member_id == y.member_id and x.face_idx == y.face_idx and x.t_exact == y.t_exact)
++
++        ok_1b = _same(h1, hb)
++        ok_12 = _same(h1, h2)
++        ok_b2 = _same(hb, h2)
++        if not ok_1b:
++            mismatches_a1_b += 1
++        if not ok_12:
++            mismatches_a1_a2 += 1
++        if not ok_b2:
++            mismatches_b_a2 += 1
++        if not (ok_1b and ok_12 and ok_b2) and len(sample_diffs) < 10:
++            sample_diffs.append({
++                "ray_id": r.ray_id,
++                "a1": h1.to_dict() if h1 else None,
++                "b": hb.to_dict() if hb else None,
++                "a2": h2.to_dict() if h2 else None,
++            })
++
++        ray_logs.append({
++            "ray_id": r.ray_id,
++            "result": h1.to_dict() if h1 else {"hit": False, "ray_id": r.ray_id},
++            "a1_eq_b": ok_1b,
++            "a1_eq_a2": ok_12,
++        })
++
++    # Strict coverage gate (blocks sky-only 1-miss false PASS!).
++    hit_ratio = hits / len(valid_rays)
++    _req(hits >= min_hits, "INSUFFICIENT_HIT_COVERAGE", f"hits={hits} < min_hits={min_hits}")
++    _req(misses >= min_misses, "INSUFFICIENT_MISS_COVERAGE", f"misses={misses} < min_misses={min_misses}")
++    _req(hit_ratio >= float(min_hit_ratio), "INSUFFICIENT_HIT_RATIO",
++         f"hit_ratio={hit_ratio:.4f} < min_hit_ratio={min_hit_ratio}")
++    _req(mismatches_a1_b == 0 and mismatches_a1_a2 == 0 and mismatches_b_a2 == 0,
++         "AB_PARITY_MISMATCH",
++         f"Parity mismatch: a1_b={mismatches_a1_b}, a1_a2={mismatches_a1_a2}, b_a2={mismatches_b_a2}")
++
++    return {
++        "verdict": "PASS",
++        "may_write_authoritative": False,
++        "source_binding": {
++            "world_id": g_a1.record["world_id"],
++            "building_id": g_a1.record["building_id"],
++            "seed": g_a1.record["seed"],
++            "district_count": g_a1.record["district_count"],
++            "scene_revision": g_a1.record["scene_revision"],
++            "frame_seq": g_a1.frame_seq,
++            "source_bundle_sha256": g_a1.record["source_bundle_sha256"],
++            "buffer_digests": dict(g_a1.buffers.digests),
++            "buffer_bytes": dict(g_a1.buffers.byte_sizes),
++            "total_binary_bytes": sum(g_a1.buffers.byte_sizes.values()),
++            "distinct_capture_runs": [g_a1.run_id, g_b.run_id, g_a2.run_id],
++            "distinct_capture_ids": [g_a1.capture_id, g_b.capture_id, g_a2.capture_id],
++        },
++        "coverage": {
++            "ray_count": len(valid_rays),
++            "hits": hits,
++            "misses": misses,
++            "hit_ratio": round(hit_ratio, 4),
++            "shared_edge_ties": ties,
++            "omitted": 0,
++            "duplicated": 0,
++            "mismatches_a1_b": mismatches_a1_b,
++            "mismatches_a1_a2": mismatches_a1_a2,
++            "mismatches_b_a2": mismatches_b_a2,
++        },
++        "solvers": {
++            "A1": stats_a1,
++            "B": stats_b,
++            "A2": stats_a2,
++        },
++        "speedup_note": (
++            f"B/A1 wall_ms ratio={stats_b['wall_ms'] / max(stats_a1['wall_ms'], 1e-6):.3f}x "
++            "(honest pure-Python CPU measurement; GPU/screen/live playtest remain WAIT_INPUT)"
++        ),
++        "sample_diffs": sample_diffs,
++        "ray_results": ray_logs,
++        "runtime_status": {
++            "offline_cpu_ab": "PASS",
++            "gpu_verified": "WAIT_INPUT",
++            "screen_pixels": "WAIT_INPUT",
++            "live_playtest": "WAIT_INPUT",
++        },
++    }

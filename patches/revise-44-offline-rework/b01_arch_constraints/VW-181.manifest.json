@@ -1,0 +1,44 @@
+{
+  "task": "VW-181",
+  "baseline_commit": "7a505ccd74d3570e982eacd9a4bc7ee198f22bf1",
+  "baseline_tree": "7a696376d99f1b9769154c491538d8d9df3795bc",
+  "candidate_tree": "51fc973917698eb7f35418a15e9c0aad2bba9ea8",
+  "patch_file": "VW-181.patch",
+  "patch_bytes": 74118,
+  "patch_sha256": "f22722ce1bb728414b674ec0c0b18691e00a052a3e98c017e2ac83c97590b05e",
+  "apply_check": "PASS",
+  "applied_tree_match": true,
+  "existing_files_modified": 0,
+  "files": [
+    {
+      "path": "docs/research/VW-181-EDITOR-FEEDBACK.md",
+      "bytes": 5410,
+      "sha256": "a363c4e0a1c1065ea43a1f8410f4cb7f08c793325d66f1ef1011d5f49084158d"
+    },
+    {
+      "path": "tests/test_vw_editor_feedback_181.py",
+      "bytes": 9642,
+      "sha256": "7bcbe5d797bd91aa1718ce65602f805dcf1b6970f651ae6ceee14db592e98d83"
+    },
+    {
+      "path": "tools/vw_editor_feedback_181/__init__.py",
+      "bytes": 493,
+      "sha256": "f41942e722fe08426321ef4b2f4026a1f8b9056073951a202f759bc2ebc6fcae"
+    },
+    {
+      "path": "tools/vw_editor_feedback_181/__main__.py",
+      "bytes": 1380,
+      "sha256": "d683203b1a2df7b2e45ad6150b952858af1833d841dcb3d3ab3f60de79b44cbb"
+    },
+    {
+      "path": "tools/vw_editor_feedback_181/editor.py",
+      "bytes": 43696,
+      "sha256": "acfd9084fdb1135e9a640fe58b8d8d09cb9f1ebf938645088e666185640eb949"
+    },
+    {
+      "path": "tools/vw_editor_feedback_181/fixtures.py",
+      "bytes": 10766,
+      "sha256": "831fc55e1307da636f7165747206a751307c5e528121bfe9a7907e201fd95f4c"
+    }
+  ]
+}

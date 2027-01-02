@@ -1,0 +1,1493 @@
+diff --git a/docs/research/VW-182-CONSTRAINT-GATE.md b/docs/research/VW-182-CONSTRAINT-GATE.md
+new file mode 100644
+index 0000000..ea8051b
+--- /dev/null
++++ b/docs/research/VW-182-CONSTRAINT-GATE.md
+@@ -0,0 +1,50 @@
++# VW-182｜统一建筑约束验收与反例矩阵（独立重做版）
++
++> **声明（基线与附件缺失）**：本次返工环境不存在历史邮件 `.patch` 附件（早期复验曾引用基线 `10a9fb36`）。本交付为基于仓库当前精确基线 `7a505ccd74d3570e982eacd9a4bc7ee198f22bf1` 从零重建的**纯离线、自包含、可独立应用的替换补丁**，不修改生产代码或核心碰撞/支撑逻辑。
++
++## 1. 仓库真实文件与精确格心约定
++
++| 仓库文件 | 关键符号/常量 | 复用方式 |
++|---|---|---|
++| `engine/vector_structure_shapes.py` | `compile_shape`, `LatticeShape`, `physical_bounds`, `KINDS`, `MAX_BOX_CELLS = 32_768`, `_transform` | **直接 import 权威编译器与边界函数（无回退）** |
++| `engine/bonded_structure.py` | `MATERIAL`, `MAX_MEMBERS = 48`, `MAX_EDGES = 128`, `MAX_SAMPLES = 512` | 优先直接 import；无 `numpy` 的纯 stdlib 环境下回退到原文逐字常量 |
++| `engine/voxel_scale_tiers.py` | `ENV_MAX_SCALE = 6.0`, `encode_env_scale_byte` | 优先直接 import；无 `numpy` 的纯 stdlib 环境下回退到原文逐字实现 |
++| `engine/world_game.py` | `PLAYER_RADIUS = 0.55` | 门净宽下限 `≥ 2 * 0.55 = 1.10 m`（只读引用，避免导入 GUI） |
++| `engine/web_movement.py` | `blocked(..., height=1.8)`, `_MAX_STEP = 0.6` | 门净高下限 `≥ 1.80 m`、楼梯垂直连续步高上限 `0.6 m` |
++
++### 关键修复：与 `LatticeShape.physical_bounds` 严格一致（零半格误差）
++
++仓库 `engine/vector_structure_shapes.py:134-146` 定义整数格坐标 `(ix, iy, iz)` 为**格心**，每格物理外包为：
++
++\[
++\text{bounds}(c) = \big[\,o + (c - 0.5)\cdot s,\;\; o + (c + 0.5)\cdot s\,\big]
++\]
++
++本门禁直接通过 `LatticeShape((c,)).physical_bounds(cell_size_m, zero_center=zero_center)` 逐格计算占据盒。针对 `compile_shape("frame", (6, 8, 1), origin=(0, 0, 0), door=True)`（`20` 格，`s = 0.4 m`, `o = (0, 0, 0)`）：
++- 左门框柱 `x = 0` 占 `[-0.2, 0.2]`，右门框柱 `x = 5` 占 `[1.8, 2.2]`。
++- 合法孔洞 `x = [0.2, 1.4], y = [0.0, 2.4], z = [-0.2, 0.2]` 与实心格 **0 相交 → PASS**。
++- 合法孔洞 `x = [0.4, 1.6], y = [0.0, 2.4], z = [-0.2, 0.2]` 与实心格 **0 相交 → PASS**。
++- 非法孔洞 `x = [0.6, 2.0], y = [0.0, 2.4], z = [-0.2, 0.2]` 与右柱 `x = 5, y = 0..6` **精准相交 7 格 → FAIL (`OPENING_BLOCKED`, `blocked_cell_count=7`)**。
++
++## 2. L1–L6 分层验收矩阵
++
++- **L1（输入与来源）**：禁关闭量化（`quantization=False`）、容差 `≤ 1 µm`、严格类型（拒 `door="false"`、`bool` 冒充整数、4 元 `origin`）、`NaN/Inf` 防御、`sources` 实表绑定（拒伪造 `source_id`）。
++- **L2（编译几何与轮廓）**：调用 `compile_shape`；校验 `declared_cell_count == len(compiled.cells)`（拦截 `40 m` 虚报 `1` 格与 `frame(6,8,1)` 虚报 `48` 格）；校验轮廓环与庭院洞口无自交、洞口互不相交且不越界；全局逐格无重叠。
++- **L3（孔洞与真实净空）**：以 `LatticeShape.physical_bounds` 逐格求交；强制门净宽 `≥ 2 * 0.55 m`、净高 `≥ 1.8 m`；至少一个首层未阻挡外门。
++- **L4（楼层与实几何连接器）**：楼层标高严格递增、无重叠/间隙；多层建筑 `connectors` 必须绑定真实已编译实心 `member_ids`、落于双层轮廓内、垂直覆盖双层标高且相邻格带间隙 `≤ 0.6 m`，并从首层做 BFS 校验全部楼层可达。
++- **L5（完整身份摘要与随机属性测试）**：`canonical_digest` 覆盖 `schema_version`, `bldg_id`, `target_scene`, `tier`, `cell_size_m`, `cell_byte`, `zero_center_m`, `sources`, `levels`, `members`（含 `kind`, `door`, `door_no_sill` 与编译格集）, `openings`, `connectors`, `ward_used_slots`, `budget`；`run_random_edit_properties` 拒 `--trials <= 0`，验证失败编辑零状态改动、高水位单调与撤销/重做精确恢复。
++- **L6（预算诚实与运行隔离）**：缺省 `ward_used_slots` 必须标 `UNKNOWN`（绝不默认 `0`）；传入历史 `91,999` 即实测触发 `WARD_SLOT_BUDGET_EXCEEDED`（上限 `92,000`）；`runtime_status` 永远为 `WAIT_INPUT`。
++
++## 3. 六个真实多构件正例原型（非同一样板重复）
++
++`POS-COTTAGE-1F`（小屋）、`POS-CORNER-SHOP-1F`（街角店铺）、`POS-APARTMENT-2F`（公寓，含 `brace` 实心梯 `0→1`）、`POS-OFFICE-TOWER-3F`（办公楼，含双段 `brace` 实心梯 `0→1→2`）、`POS-PODIUM-TOWER-2F`（裙楼塔楼退台）、`POS-COURTYARD-1F`（庭院，含非相交内孔）。
++
++## 4. 复跑命令与边界
++
++```bash
++python3 -B -m unittest tests/test_vw_constraint_gate_182.py -v
++python3 -B -m tools.vw_constraint_gate_182 --seed 182 --trials 60
++```
++
++- **离线门禁（本补丁范围）**：`OFFLINE_GATE_PASS` / `REJECT`。
++- **WAIT_INPUT**：`/playtest` 同源对齐、真实 Ward owner 注册、实时刚体/胶囊体走图、GPU 帧率与破坏后回访，均不可用离线预览或 HTTP 200 代替。
+diff --git a/tests/test_vw_constraint_gate_182.py b/tests/test_vw_constraint_gate_182.py
+new file mode 100644
+index 0000000..7caf594
+--- /dev/null
++++ b/tests/test_vw_constraint_gate_182.py
+@@ -0,0 +1,119 @@
++"""Comprehensive unit tests for VW-182 independent L1-L6 constraint gate."""
++from __future__ import annotations
++
++import copy
++import sys
++import unittest
++from pathlib import Path
++
++ROOT = Path(__file__).resolve().parents[1]
++if str(ROOT) not in sys.path:
++    sys.path.insert(0, str(ROOT))
++
++from tools.vw_constraint_gate_182 import (  # noqa: E402
++    canonical_digest,
++    negative_fixtures,
++    positive_archetypes,
++    run_random_edit_properties,
++    verify_building_gate,
++)
++
++
++class TestVW182ConstraintGate(unittest.TestCase):
++    def test_six_distinct_positive_archetypes_pass_with_distinct_cell_counts(self) -> None:
++        pos = positive_archetypes()
++        self.assertEqual(len(pos), 6)
++        counts = set()
++        for name, payload in pos.items():
++            with self.subTest(archetype=name):
++                res = verify_building_gate(payload)
++                self.assertTrue(res["accepted"], f"{name} failed: {res['errors']}")
++                self.assertEqual(res["status"], "OFFLINE_GATE_PASS")
++                self.assertEqual(res["runtime_status"], "WAIT_INPUT")
++                self.assertEqual(res["layers"]["L6"], "UNKNOWN")  # ward_used_slots omitted -> UNKNOWN, never 0!
++                counts.add(res["compiled_cell_count"])
++        self.assertGreaterEqual(len(counts), 5, f"expected distinct compiled cell counts, got {counts}")
++
++    def test_all_negative_fixtures_rejected(self) -> None:
++        cases = negative_fixtures()
++        self.assertGreaterEqual(len(cases), 14)
++        for name, payload, expected in cases:
++            with self.subTest(case=name):
++                res = verify_building_gate(payload)
++                self.assertFalse(res["accepted"], f"{name} unexpectedly passed: {res}")
++                got = {e["code"] for e in res["errors"]}
++                self.assertTrue(expected.issubset(got), f"{name}: expected {expected}, got {got}")
++
++    def test_r4_exact_half_cell_frame_aperture_checks(self) -> None:
++        # frame(6,8,1,origin=(0,0,0),door=True) at 0.4m, zero_center=(0,0,0):
++        #   left jamb cell 0 occupies x=[-0.2, 0.2]
++        #   right jamb cell 5 occupies x=[1.8, 2.2]
++        #   exact cell count = 20
++        base = positive_archetypes()["POS-COTTAGE-1F"]
++
++        # Legal x=[0.2, 1.4], y=[0.0, 2.4] -> 0 overlap with jambs -> PASS!
++        ok1 = copy.deepcopy(base)
++        ok1["openings"][0]["min_m"] = [0.2, 0.0, -0.2]
++        ok1["openings"][0]["max_m"] = [1.4, 2.4, 0.2]
++        r_ok1 = verify_building_gate(ok1)
++        self.assertTrue(r_ok1["accepted"], r_ok1["errors"])
++        self.assertEqual(r_ok1["members"]["c-door"]["compiled_cell_count"], 20)
++
++        # Legal x=[0.4, 1.6], y=[0.0, 2.4] -> 0 overlap -> PASS!
++        ok2 = copy.deepcopy(base)
++        ok2["openings"][0]["min_m"] = [0.4, 0.0, -0.2]
++        ok2["openings"][0]["max_m"] = [1.6, 2.4, 0.2]
++        r_ok2 = verify_building_gate(ok2)
++        self.assertTrue(r_ok2["accepted"], r_ok2["errors"])
++
++        # Illegal x=[0.6, 2.0], y=[0.0, 2.4] -> overlaps right jamb cell x=5, y=0..6 (EXACTLY 7 cells!)
++        bad = copy.deepcopy(base)
++        bad["openings"][0]["min_m"] = [0.6, 0.0, -0.2]
++        bad["openings"][0]["max_m"] = [2.0, 2.4, 0.2]
++        r_bad = verify_building_gate(bad)
++        self.assertFalse(r_bad["accepted"])
++        blocked = [e for e in r_bad["errors"] if e["code"] == "OPENING_BLOCKED"]
++        self.assertEqual(len(blocked), 1)
++        self.assertEqual(blocked[0]["blocked_cell_count"], 7)
++
++    def test_canonical_digest_sensitive_to_every_identity_field(self) -> None:
++        base = positive_archetypes()["POS-APARTMENT-2F"]
++        d0 = canonical_digest(base)
++
++        def mutate(fn) -> str:
++            c = copy.deepcopy(base)
++            fn(c)
++            return canonical_digest(c)
++
++        self.assertNotEqual(d0, mutate(lambda c: c.update(target_scene="other_scene")))
++        self.assertNotEqual(d0, mutate(lambda c: c.update(tier="T6_1.28m")))
++        self.assertNotEqual(d0, mutate(lambda c: c.update(cell_byte=18)))
++        self.assertNotEqual(d0, mutate(lambda c: c.update(budget={"slots": 1})))
++        self.assertNotEqual(d0, mutate(lambda c: c["connectors"].clear()))
++        self.assertNotEqual(d0, mutate(lambda c: c["openings"][0].update(max_m=[1.6, 2.6, 0.2])))
++        self.assertNotEqual(d0, mutate(lambda c: c["members"][1].update(door_no_sill=False)))
++        self.assertNotEqual(d0, mutate(lambda c: c["members"][1].update(kind="panel")))
++
++    def test_random_edit_properties_and_invalid_trials_rejected(self) -> None:
++        base = positive_archetypes()["POS-COTTAGE-1F"]
++        prop = run_random_edit_properties(base, seed=182, trials=60)
++        self.assertEqual(prop["status"], "PASS")
++        self.assertGreater(prop["negative_rejected"], 0)
++        self.assertGreater(prop["valid_applied"], 0)
++        with self.assertRaises(ValueError):
++            run_random_edit_properties(base, seed=182, trials=0)
++        with self.assertRaises(ValueError):
++            run_random_edit_properties(base, seed=182, trials=True)  # type: ignore[arg-type]
++
++    def test_ward_used_slots_explicit_overflow_and_unknown_distinction(self) -> None:
++        b = positive_archetypes()["POS-COTTAGE-1F"]
++        # Historical 91,999 / 92,000 -> overflow when adding real building cells!
++        b["ward_used_slots"] = 91_999
++        res = verify_building_gate(b)
++        self.assertFalse(res["accepted"])
++        self.assertEqual(res["layers"]["L6"], "FAIL")
++        self.assertIn("WARD_SLOT_BUDGET_EXCEEDED", {e["code"] for e in res["errors"]})
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/tools/vw_constraint_gate_182/__init__.py b/tools/vw_constraint_gate_182/__init__.py
+new file mode 100644
+index 0000000..c65d051
+--- /dev/null
++++ b/tools/vw_constraint_gate_182/__init__.py
+@@ -0,0 +1,25 @@
++"""[VW-182] Independent layered building constraint gate (L1-L6) and property harness."""
++
++from .gate import (
++    CELL_SIZE_M,
++    PLAYER_HEIGHT_M,
++    PLAYER_RADIUS_M,
++    canonical_digest,
++    run_random_edit_properties,
++    verify_building_gate,
++)
++from .fixtures import (
++    negative_fixtures,
++    positive_archetypes,
++)
++
++__all__ = [
++    "CELL_SIZE_M",
++    "PLAYER_HEIGHT_M",
++    "PLAYER_RADIUS_M",
++    "canonical_digest",
++    "negative_fixtures",
++    "positive_archetypes",
++    "run_random_edit_properties",
++    "verify_building_gate",
++]
+diff --git a/tools/vw_constraint_gate_182/__main__.py b/tools/vw_constraint_gate_182/__main__.py
+new file mode 100644
+index 0000000..7d6192b
+--- /dev/null
++++ b/tools/vw_constraint_gate_182/__main__.py
+@@ -0,0 +1,63 @@
++"""CLI runner for VW-182 independent L1-L6 constraint gate & property harness."""
++from __future__ import annotations
++
++import argparse
++import json
++
++from .fixtures import negative_fixtures, positive_archetypes
++from .gate import run_random_edit_properties, verify_building_gate
++
++
++def main(argv: list[str] | None = None) -> int:
++    ap = argparse.ArgumentParser(description=__doc__)
++    ap.add_argument("--seed", type=int, default=182)
++    ap.add_argument("--trials", type=int, default=60)
++    args = ap.parse_args(argv)
++
++    if args.trials <= 0:
++        print(json.dumps({"error": f"--trials must be > 0, got {args.trials}"}))
++        return 2
++
++    all_ok = True
++    pos_out = {}
++    for name, payload in positive_archetypes().items():
++        res = verify_building_gate(payload)
++        pos_out[name] = {
++            "status": res["status"],
++            "runtime_status": res["runtime_status"],
++            "compiled_cell_count": res["compiled_cell_count"],
++            "layers": res["layers"],
++            "errors": res["errors"],
++        }
++        if not res["accepted"]:
++            all_ok = False
++
++    neg_out = {}
++    for name, payload, expected in negative_fixtures():
++        res = verify_building_gate(payload)
++        got = {e["code"] for e in res["errors"]}
++        matched = (not res["accepted"]) and expected.issubset(got)
++        neg_out[name] = {
++            "matched": matched,
++            "expected_codes": sorted(expected),
++            "actual_codes": sorted(got),
++        }
++        if not matched:
++            all_ok = False
++
++    prop = run_random_edit_properties(positive_archetypes()["POS-COTTAGE-1F"], seed=args.seed, trials=args.trials)
++    print(json.dumps({
++        "task": "VW-182",
++        "runtime_status": "WAIT_INPUT",
++        "all_ok": all_ok,
++        "positive_count": len(pos_out),
++        "negative_count": len(neg_out),
++        "positives": pos_out,
++        "negatives": neg_out,
++        "random_properties": prop,
++    }, indent=2, ensure_ascii=False))
++    return 0 if all_ok else 1
++
++
++if __name__ == "__main__":
++    raise SystemExit(main())
+diff --git a/tools/vw_constraint_gate_182/fixtures.py b/tools/vw_constraint_gate_182/fixtures.py
+new file mode 100644
+index 0000000..ab891c0
+--- /dev/null
++++ b/tools/vw_constraint_gate_182/fixtures.py
+@@ -0,0 +1,283 @@
++"""[VW-182] Six distinct real compiled multi-member positive archetypes and R1-R4 negative matrix."""
++from __future__ import annotations
++
++import copy
++import math
++from typing import Any
++
++
++def _rect(x0: float, x1: float, z0: float, z1: float) -> list[list[float]]:
++    return [[x0, z0], [x1, z0], [x1, z1], [x0, z1]]
++
++
++def cottage_1f() -> dict[str, Any]:
++    """POS-1: Cottage (1F, real frame(6,8,1,door=True)=20 cells + slab + walls + roof)."""
++    # At cell_size=0.4, zero_center=(0,0,0):
++    #   cell i spans [(i-0.5)*0.4, (i+0.5)*0.4]
++    #   slab y=-1 spans y in [-0.6, -0.2], x in [-0.2, 6.2] (origin=(0,-1,0), size=(16,1,12))
++    #   door_frame origin=(0,0,0), size=(6,8,1) -> 20 cells, x in [-0.2, 2.2], y in [-0.2, 3.0], z in [-0.2, 0.2]
++    #   door opening void: x in [0.2, 1.8], y in [-0.2, 2.6], z in [-0.2, 0.2]
++    return {
++        "schema_version": "vw-constraint-gate/2",
++        "bldg_id": "pos-cottage-1f",
++        "target_scene": "offline_fixture_rural",
++        "tier": "T5_0.4m",
++        "cell_size_m": 0.4,
++        "cell_byte": 17,
++        "zero_center_m": [0.0, 0.0, 0.0],
++        "sources": [{"source_id": "src-cottage", "origin_kind": "synthetic_fixture", "footprint_xz": _rect(-0.2, 6.2, -0.2, 4.6)}],
++        "levels": [{"level_index": 0, "elevation_m": -0.2, "floor_height_m": 4.0, "footprint_xz": _rect(-0.2, 6.2, -0.2, 4.6)}],
++        "members": [
++            {"member_id": "c-slab", "source_id": "src-cottage", "role": "slab", "kind": "panel", "material": "concrete", "origin": [0, -1, 0], "size": [16, 1, 12], "door": False},
++            {"member_id": "c-door", "source_id": "src-cottage", "role": "door_frame", "kind": "frame", "material": "steel", "origin": [0, 0, 0], "size": [6, 8, 1], "wall": 1, "door": True, "door_no_sill": True},
++            {"member_id": "c-east-wall", "source_id": "src-cottage", "role": "wall", "kind": "panel", "material": "brick", "origin": [6, 0, 0], "size": [10, 8, 1], "door": False},
++            {"member_id": "c-back-wall", "source_id": "src-cottage", "role": "wall", "kind": "panel", "material": "brick", "origin": [0, 0, 11], "size": [16, 8, 1], "door": False},
++            {"member_id": "c-roof", "source_id": "src-cottage", "role": "roof", "kind": "panel", "material": "concrete", "origin": [0, 8, 0], "size": [16, 1, 12], "door": False},
++        ],
++        "openings": [
++            {"opening_id": "c-main-door", "kind": "door", "member_id": "c-door", "level_index": 0, "exterior": True, "min_m": [0.2, -0.2, -0.2], "max_m": [1.8, 2.6, 0.2]},
++        ],
++        "connectors": [],
++    }
++
++
++def corner_shop_1f() -> dict[str, Any]:
++    """POS-2: Corner shop (1F, wide 8x8 door frame + 6x6 window frame + glazing)."""
++    return {
++        "schema_version": "vw-constraint-gate/2",
++        "bldg_id": "pos-corner-shop-1f",
++        "target_scene": "offline_fixture_urban",
++        "tier": "T5_0.4m",
++        "cell_size_m": 0.4,
++        "cell_byte": 17,
++        "zero_center_m": [0.0, 0.0, 0.0],
++        "sources": [{"source_id": "src-shop", "origin_kind": "synthetic_fixture", "footprint_xz": _rect(-0.2, 7.8, -0.2, 6.2)}],
++        "levels": [{"level_index": 0, "elevation_m": -0.2, "floor_height_m": 4.0, "footprint_xz": _rect(-0.2, 7.8, -0.2, 6.2)}],
++        "members": [
++            {"member_id": "s-slab", "source_id": "src-shop", "role": "slab", "kind": "panel", "material": "concrete", "origin": [0, -1, 0], "size": [20, 1, 16], "door": False},
++            {"member_id": "s-door", "source_id": "src-shop", "role": "door_frame", "kind": "frame", "material": "steel", "origin": [0, 0, 0], "size": [8, 8, 1], "wall": 1, "door": True, "door_no_sill": True},
++            {"member_id": "s-win", "source_id": "src-shop", "role": "window_frame", "kind": "frame", "material": "steel", "origin": [8, 1, 0], "size": [6, 6, 1], "wall": 1, "door": False, "door_no_sill": False},
++            {"member_id": "s-pier", "source_id": "src-shop", "role": "column", "kind": "beam", "material": "concrete", "origin": [14, 0, 0], "size": [6, 8, 1], "door": False},
++            {"member_id": "s-roof", "source_id": "src-shop", "role": "roof", "kind": "panel", "material": "concrete", "origin": [0, 8, 0], "size": [20, 1, 16], "door": False},
++        ],
++        "openings": [
++            {"opening_id": "s-entry", "kind": "door", "member_id": "s-door", "level_index": 0, "exterior": True, "min_m": [0.2, -0.2, -0.2], "max_m": [2.6, 2.6, 0.2]},
++            {"opening_id": "s-display-win", "kind": "window", "member_id": "s-win", "level_index": 0, "exterior": True, "min_m": [3.4, 0.6, -0.2], "max_m": [5.0, 2.2, 0.2]},
++        ],
++        "connectors": [],
++    }
++
++
++def apartment_2f() -> dict[str, Any]:
++    """POS-3: 2F Apartment with real compiled solid brace stair spanning y=-0.2..3.8."""
++    # Level 0: y = -0.2 .. 3.8 (slab at y=-1)
++    # Level 1: y = 3.8 .. 7.8 (slab at y=9, x in [0,15], z in [0,15] -> y in [3.4, 3.8], EXCEPT cutout for stair!)
++    # Stair brace(10,10,4) at origin=(0,0,6) spans x in [0..9] ([-0.2, 3.8]), y in [0..9] ([-0.2, 3.8]), z in [6..9] ([2.2, 3.8])
++    return {
++        "schema_version": "vw-constraint-gate/2",
++        "bldg_id": "pos-apartment-2f",
++        "target_scene": "offline_fixture_urban",
++        "tier": "T5_0.4m",
++        "cell_size_m": 0.4,
++        "cell_byte": 17,
++        "zero_center_m": [0.0, 0.0, 0.0],
++        "sources": [{"source_id": "src-apt", "origin_kind": "synthetic_fixture", "footprint_xz": _rect(-0.2, 7.8, -0.2, 6.2)}],
++        "levels": [
++            {"level_index": 0, "elevation_m": -0.2, "floor_height_m": 4.0, "footprint_xz": _rect(-0.2, 7.8, -0.2, 6.2)},
++            {"level_index": 1, "elevation_m": 3.8, "floor_height_m": 4.0, "footprint_xz": _rect(-0.2, 7.8, -0.2, 6.2)},
++        ],
++        "members": [
++            {"member_id": "a-slab0", "source_id": "src-apt", "role": "slab", "kind": "panel", "material": "concrete", "origin": [0, -1, 0], "size": [20, 1, 16], "door": False},
++            {"member_id": "a-door0", "source_id": "src-apt", "role": "door_frame", "kind": "frame", "material": "steel", "origin": [0, 0, 0], "size": [6, 8, 1], "wall": 1, "door": True, "door_no_sill": True},
++            {"member_id": "a-stair01", "source_id": "src-apt", "role": "stair", "kind": "brace", "material": "steel", "origin": [0, 0, 6], "size": [10, 10, 4], "door": False},
++            {"member_id": "a-slab1", "source_id": "src-apt", "role": "slab", "kind": "panel", "material": "concrete", "origin": [10, 9, 0], "size": [10, 1, 16], "door": False},
++            {"member_id": "a-wall1", "source_id": "src-apt", "role": "wall", "kind": "panel", "material": "concrete", "origin": [19, 10, 0], "size": [1, 8, 16], "door": False},
++        ],
++        "openings": [
++            {"opening_id": "a-main-door", "kind": "door", "member_id": "a-door0", "level_index": 0, "exterior": True, "min_m": [0.2, -0.2, -0.2], "max_m": [1.8, 2.6, 0.2]},
++        ],
++        "connectors": [
++            {"connector_id": "a-conn-01", "from_level": 0, "to_level": 1, "member_ids": ["a-stair01"]},
++        ],
++    }
++
++
++def office_tower_3f() -> dict[str, Any]:
++    """POS-4: 3F Office tower with two distinct real compiled stair flights (0->1->2)."""
++    return {
++        "schema_version": "vw-constraint-gate/2",
++        "bldg_id": "pos-office-tower-3f",
++        "target_scene": "offline_fixture_urban",
++        "tier": "T5_0.4m",
++        "cell_size_m": 0.4,
++        "cell_byte": 17,
++        "zero_center_m": [0.0, 0.0, 0.0],
++        "sources": [{"source_id": "src-off", "origin_kind": "synthetic_fixture", "footprint_xz": _rect(-0.2, 9.4, -0.2, 7.8)}],
++        "levels": [
++            {"level_index": 0, "elevation_m": -0.2, "floor_height_m": 4.0, "footprint_xz": _rect(-0.2, 9.4, -0.2, 7.8)},
++            {"level_index": 1, "elevation_m": 3.8, "floor_height_m": 4.0, "footprint_xz": _rect(-0.2, 9.4, -0.2, 7.8)},
++            {"level_index": 2, "elevation_m": 7.8, "floor_height_m": 4.0, "footprint_xz": _rect(-0.2, 9.4, -0.2, 7.8)},
++        ],
++        "members": [
++            {"member_id": "o-slab0", "source_id": "src-off", "role": "slab", "kind": "panel", "material": "concrete", "origin": [0, -1, 0], "size": [24, 1, 20], "door": False},
++            {"member_id": "o-door0", "source_id": "src-off", "role": "door_frame", "kind": "frame", "material": "steel", "origin": [0, 0, 0], "size": [6, 8, 1], "wall": 1, "door": True, "door_no_sill": True},
++            {"member_id": "o-stair01", "source_id": "src-off", "role": "stair", "kind": "brace", "material": "steel", "origin": [0, 0, 6], "size": [10, 10, 4], "door": False},
++            {"member_id": "o-stair12", "source_id": "src-off", "role": "stair", "kind": "brace", "material": "steel", "origin": [10, 10, 6], "size": [10, 10, 4], "door": False},
++            {"member_id": "o-slab2", "source_id": "src-off", "role": "slab", "kind": "panel", "material": "concrete", "origin": [0, 19, 12], "size": [24, 1, 8], "door": False},
++        ],
++        "openings": [
++            {"opening_id": "o-entry", "kind": "door", "member_id": "o-door0", "level_index": 0, "exterior": True, "min_m": [0.2, -0.2, -0.2], "max_m": [1.8, 2.6, 0.2]},
++        ],
++        "connectors": [
++            {"connector_id": "o-conn-01", "from_level": 0, "to_level": 1, "member_ids": ["o-stair01"]},
++            {"connector_id": "o-conn-12", "from_level": 1, "to_level": 2, "member_ids": ["o-stair12"]},
++        ],
++    }
++
++
++def podium_tower_2f() -> dict[str, Any]:
++    """POS-5: Wide podium (L0) + setback tower (L1) with compiled stair inside tower footprint."""
++    return {
++        "schema_version": "vw-constraint-gate/2",
++        "bldg_id": "pos-podium-tower-2f",
++        "target_scene": "offline_fixture_urban",
++        "tier": "T5_0.4m",
++        "cell_size_m": 0.4,
++        "cell_byte": 17,
++        "zero_center_m": [0.0, 0.0, 0.0],
++        "sources": [{"source_id": "src-pod", "origin_kind": "synthetic_fixture", "footprint_xz": _rect(-0.2, 11.8, -0.2, 9.4)}],
++        "levels": [
++            {"level_index": 0, "elevation_m": -0.2, "floor_height_m": 4.0, "footprint_xz": _rect(-0.2, 11.8, -0.2, 9.4)},
++            {"level_index": 1, "elevation_m": 3.8, "floor_height_m": 4.0, "footprint_xz": _rect(1.8, 9.8, 1.8, 7.8)},
++        ],
++        "members": [
++            {"member_id": "p-slab0", "source_id": "src-pod", "role": "slab", "kind": "panel", "material": "concrete", "origin": [0, -1, 0], "size": [30, 1, 24], "door": False},
++            {"member_id": "p-door0", "source_id": "src-pod", "role": "door_frame", "kind": "frame", "material": "steel", "origin": [0, 0, 0], "size": [6, 8, 1], "wall": 1, "door": True, "door_no_sill": True},
++            {"member_id": "p-stair01", "source_id": "src-pod", "role": "stair", "kind": "brace", "material": "steel", "origin": [6, 0, 8], "size": [10, 10, 4], "door": False},
++            {"member_id": "p-tower-wall", "source_id": "src-pod", "role": "wall", "kind": "panel", "material": "concrete", "origin": [18, 10, 6], "size": [6, 8, 1], "door": False},
++        ],
++        "openings": [
++            {"opening_id": "p-entry", "kind": "door", "member_id": "p-door0", "level_index": 0, "exterior": True, "min_m": [0.2, -0.2, -0.2], "max_m": [1.8, 2.6, 0.2]},
++        ],
++        "connectors": [
++            {"connector_id": "p-conn-01", "from_level": 0, "to_level": 1, "member_ids": ["p-stair01"]},
++        ],
++    }
++
++
++def courtyard_1f() -> dict[str, Any]:
++    """POS-6: Courtyard building with valid non-intersecting inner hole ring + door + window."""
++    return {
++        "schema_version": "vw-constraint-gate/2",
++        "bldg_id": "pos-courtyard-1f",
++        "target_scene": "offline_fixture_urban",
++        "tier": "T5_0.4m",
++        "cell_size_m": 0.4,
++        "cell_byte": 17,
++        "zero_center_m": [0.0, 0.0, 0.0],
++        "sources": [{"source_id": "src-ct", "origin_kind": "synthetic_fixture", "footprint_xz": _rect(-0.2, 9.4, -0.2, 9.4)}],
++        "levels": [{
++            "level_index": 0, "elevation_m": -0.2, "floor_height_m": 4.0,
++            "footprint_xz": _rect(-0.2, 9.4, -0.2, 9.4),
++            "holes_xz": [_rect(3.0, 6.2, 3.0, 6.2)],
++        }],
++        "members": [
++            {"member_id": "ct-south-wing", "source_id": "src-ct", "role": "slab", "kind": "panel", "material": "concrete", "origin": [0, -1, 0], "size": [24, 1, 7], "door": False},
++            {"member_id": "ct-north-wing", "source_id": "src-ct", "role": "slab", "kind": "panel", "material": "concrete", "origin": [0, -1, 17], "size": [24, 1, 7], "door": False},
++            {"member_id": "ct-door", "source_id": "src-ct", "role": "door_frame", "kind": "frame", "material": "steel", "origin": [0, 0, 0], "size": [6, 8, 1], "wall": 1, "door": True, "door_no_sill": True},
++            {"member_id": "ct-win", "source_id": "src-ct", "role": "window_frame", "kind": "frame", "material": "steel", "origin": [10, 1, 0], "size": [6, 6, 1], "wall": 1, "door": False, "door_no_sill": False},
++        ],
++        "openings": [
++            {"opening_id": "ct-entry", "kind": "door", "member_id": "ct-door", "level_index": 0, "exterior": True, "min_m": [0.2, -0.2, -0.2], "max_m": [1.8, 2.6, 0.2]},
++            {"opening_id": "ct-win-op", "kind": "window", "member_id": "ct-win", "level_index": 0, "exterior": True, "min_m": [4.2, 0.6, -0.2], "max_m": [5.8, 2.2, 0.2]},
++        ],
++        "connectors": [],
++    }
++
++
++def positive_archetypes() -> dict[str, dict[str, Any]]:
++    return {
++        "POS-COTTAGE-1F": cottage_1f(),
++        "POS-CORNER-SHOP-1F": corner_shop_1f(),
++        "POS-APARTMENT-2F": apartment_2f(),
++        "POS-OFFICE-TOWER-3F": office_tower_3f(),
++        "POS-PODIUM-TOWER-2F": podium_tower_2f(),
++        "POS-COURTYARD-1F": courtyard_1f(),
++    }
++
++
++def negative_fixtures() -> list[tuple[str, dict[str, Any], set[str]]]:
++    cases: list[tuple[str, dict[str, Any], set[str]]] = []
++
++    # R1: Empty members
++    b = cottage_1f()
++    b["members"] = []
++    cases.append(("NEG-R1-empty-members", b, {"EMPTY_MEMBERS"}))
++
++    # R1: Intersecting courtyard holes
++    b = courtyard_1f()
++    b["levels"][0]["holes_xz"] = [_rect(2.0, 5.0, 2.0, 5.0), _rect(4.0, 7.0, 4.0, 7.0)]
++    cases.append(("NEG-R1-intersecting-holes", b, {"COURTYARD_HOLES_INTERSECT"}))
++
++    # R1: 40m cube claiming 1 cell
++    b = cottage_1f()
++    b["members"].append({"member_id": "giant", "source_id": "src-cottage", "role": "wall", "kind": "panel", "material": "concrete", "origin": [0, 20, 0], "size": [10, 10, 9], "declared_cell_count": 1, "door": False})
++    cases.append(("NEG-R1-40m-claim-1-cell", b, {"CELL_COUNT_MISMATCH"}))
++
++    # R1: Quantization bypass
++    b = cottage_1f()
++    b["quantization"] = False
++    cases.append(("NEG-R1-quantization-bypass", b, {"QUANTIZATION_BYPASS_FORBIDDEN"}))
++
++    # R2: frame(6,8,1,door=True) is 20 cells, NOT 48 or 100
++    b = cottage_1f()
++    b["members"][1]["declared_cell_count"] = 48
++    cases.append(("NEG-R2-frame-count-48-fake", b, {"CELL_COUNT_MISMATCH"}))
++
++    # R3: NaN floor_height / elevation
++    b = cottage_1f()
++    b["levels"][0]["floor_height_m"] = math.nan
++    cases.append(("NEG-R3-nan-floor-height", b, {"INVALID_LEVEL_HEIGHT"}))
++
++    # R3: 4-tuple origin
++    b = cottage_1f()
++    b["members"][1]["origin"] = [0, 0, 0, 0]
++    cases.append(("NEG-R3-4tuple-origin", b, {"INVALID_ORIGIN"}))
++
++    # R3: door="false" string coercion attack
++    b = cottage_1f()
++    b["members"][1]["door"] = "false"
++    cases.append(("NEG-R3-door-string-false", b, {"INVALID_DOOR_FLAG"}))
++
++    # R3: Unbounded / overlapping levels
++    b = apartment_2f()
++    b["levels"][1]["elevation_m"] = 2.0
++    cases.append(("NEG-R3-overlapping-levels", b, {"LEVEL_ELEVATION_OVERLAP"}))
++
++    # R4-1: Exact half-cell right-jamb block x=0.6..2.0 (7 solid cells blocked in cell x=5, y=0..6!)
++    b = cottage_1f()
++    b["openings"][0]["min_m"] = [0.6, 0.0, -0.2]
++    b["openings"][0]["max_m"] = [2.0, 2.4, 0.2]
++    cases.append(("NEG-R4-right-jamb-blocked-7cells", b, {"OPENING_BLOCKED"}))
++
++    # R4-2: Fake/undeclared source_id
++    b = cottage_1f()
++    b["members"][1]["source_id"] = "fake-source-999"
++    cases.append(("NEG-R4-fake-source-id", b, {"UNBOUND_OR_FAKE_SOURCE"}))
++
++    # R4-3: Connector with no geometry
++    b = apartment_2f()
++    b["connectors"][0]["member_ids"] = []
++    cases.append(("NEG-R4-connector-no-geometry", b, {"CONNECTOR_NO_GEOMETRY", "LEVEL_UNREACHABLE"}))
++
++    # R4-4: Stair 1000m outside building
++    b = apartment_2f()
++    b["members"][2]["origin"] = [2500, 0, 6]  # 1000m away at cell_size=0.4
++    cases.append(("NEG-R4-stair-1000m-outdoors", b, {"MEMBER_OUTSIDE_SOURCE_FOOTPRINT", "CONNECTOR_OUT_OF_FOOTPRINT"}))
++
++    # R4-5: Duplicate connector
++    b = apartment_2f()
++    b["connectors"].append(copy.deepcopy(b["connectors"][0]))
++    cases.append(("NEG-R4-duplicate-connector", b, {"DUPLICATE_CONNECTOR_ID"}))
++
++    return cases
+diff --git a/tools/vw_constraint_gate_182/gate.py b/tools/vw_constraint_gate_182/gate.py
+new file mode 100644
+index 0000000..beb0474
+--- /dev/null
++++ b/tools/vw_constraint_gate_182/gate.py
+@@ -0,0 +1,917 @@
++"""[VW-182] Independent L1-L6 building constraint gate grounded directly in the
++authoritative repository lattice compiler (`engine/vector_structure_shapes.py`).
++
++Read-only reuse of baseline 7a505cc:
++- engine/vector_structure_shapes.py: compile_shape, LatticeShape, KINDS, MAX_BOX_CELLS, _transform
++- engine/bonded_structure.py: MATERIAL, MAX_MEMBERS, MAX_EDGES, MAX_SAMPLES
++- engine/voxel_scale_tiers.py: ENV_MAX_SCALE, encode_env_scale_byte
++- engine/world_game.py: PLAYER_RADIUS = 0.55 m (copied read-only to avoid GUI imports)
++- engine/web_movement.py: blocked height = 1.8 m, _MAX_STEP = 0.6 m (read-only constants)
++
++CRITICAL: Every solid cell physical box is derived directly via
++`LatticeShape.physical_bounds(cell_size_m, zero_center=zero_center_m)`, where integer
++indices are cell *centers* spanning [i - 0.5, i + 0.5] * cell_size + zero_center.
++Never invents an off-by-half-cell box convention, never trusts self-reported cell
++counts or reachability, and always reports `runtime_status = "WAIT_INPUT"`.
++"""
++from __future__ import annotations
++
++from collections import deque
++import copy
++import hashlib
++import json
++import math
++from pathlib import Path
++import random
++import sys
++from typing import Any
++
++REPO_ROOT = Path(__file__).resolve().parents[2]
++ENGINE_DIR = REPO_ROOT / "engine"
++if str(ENGINE_DIR) not in sys.path:
++    sys.path.insert(0, str(ENGINE_DIR))
++
++from vector_structure_shapes import KINDS as SHAPE_KINDS  # noqa: E402
++from vector_structure_shapes import MAX_BOX_CELLS, LatticeShape, _transform, compile_shape  # noqa: E402
++
++try:
++    from bonded_structure import MATERIAL as BONDED_MATERIALS  # noqa: E402
++    from bonded_structure import MAX_EDGES, MAX_MEMBERS, MAX_SAMPLES  # noqa: E402
++except ModuleNotFoundError:
++    # Exact read-only copies of engine/bonded_structure.py:12,16 for pure-stdlib runners without numpy.
++    MAX_MEMBERS, MAX_EDGES, MAX_SAMPLES = 48, 128, 512
++    BONDED_MATERIALS = {"glass": (0.35, 0.4), "steel": (1.20, 1.5), "concrete": (1.0, 0.95), "brick": (0.62, 0.33)}
++
++try:
++    from voxel_scale_tiers import ENV_MAX_SCALE, encode_env_scale_byte  # noqa: E402
++except ModuleNotFoundError:
++    # Exact read-only copies of engine/voxel_scale_tiers.py:18,69-80 for pure-stdlib runners without numpy.
++    ENV_MAX_SCALE = 6.0
++
++    def encode_env_scale_byte(size_m: float) -> int:
++        size = min(ENV_MAX_SCALE, max(0.0, float(size_m)))
++        return max(1, round(size / ENV_MAX_SCALE * 255.0))
++
++SCHEMA_VERSION = "vw-constraint-gate/2"
++CELL_SIZE_M = 0.4
++QUANT_TOL_M = 1e-6
++EPS = 1e-6
++PLAYER_RADIUS_M = 0.55  # engine/world_game.py:69
++PLAYER_HEIGHT_M = 1.8   # engine/web_movement.py:314
++MAX_STEP_M = 0.6        # engine/web_movement.py:20
++WARD_CAPACITY_SLOTS = 92_000
++
++ALLOWED_ROLES = frozenset({
++    "foundation", "slab", "wall", "column", "beam", "lintel", "roof",
++    "glazing", "door_frame", "window_frame", "stair", "brace", "wedge", "angle", "furniture",
++})
++ALLOWED_OPENING_KINDS = frozenset({"door", "window"})
++
++
++def _is_num(value: Any) -> bool:
++    if isinstance(value, bool) or not isinstance(value, (int, float)):
++        return False
++    try:
++        return math.isfinite(float(value))
++    except (OverflowError, ValueError):
++        return False
++
++
++def _is_strict_int(value: Any) -> bool:
++    return type(value) is int
++
++
++def _is_strict_str(value: Any) -> bool:
++    return type(value) is str and bool(value.strip())
++
++
++def _vec3_num(value: Any) -> tuple[float, float, float] | None:
++    if not isinstance(value, (list, tuple)) or len(value) != 3:
++        return None
++    if not all(_is_num(v) for v in value):
++        return None
++    return (float(value[0]), float(value[1]), float(value[2]))
++
++
++def _vec3_int(value: Any) -> tuple[int, int, int] | None:
++    if not isinstance(value, (list, tuple)) or len(value) != 3:
++        return None
++    if not all(_is_strict_int(v) for v in value):
++        return None
++    return (value[0], value[1], value[2])
++
++
++def _vec3_bool(value: Any) -> tuple[bool, bool, bool] | None:
++    if not isinstance(value, (list, tuple)) or len(value) != 3:
++        return None
++    if not all(type(v) is bool for v in value):
++        return None
++    return (value[0], value[1], value[2])
++
++
++def _parse_ring_xz(ring: Any) -> list[tuple[float, float]] | None:
++    if not isinstance(ring, (list, tuple)) or len(ring) < 3:
++        return None
++    pts: list[tuple[float, float]] = []
++    for p in ring:
++        if not isinstance(p, (list, tuple)) or len(p) != 2 or not _is_num(p[0]) or not _is_num(p[1]):
++            return None
++        pts.append((float(p[0]), float(p[1])))
++    return pts
++
++
++def _orient(a: tuple[float, float], b: tuple[float, float], c: tuple[float, float]) -> float:
++    return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
++
++
++def _on_segment(a: tuple[float, float], b: tuple[float, float], p: tuple[float, float]) -> bool:
++    return (
++        min(a[0], b[0]) - EPS <= p[0] <= max(a[0], b[0]) + EPS
++        and min(a[1], b[1]) - EPS <= p[1] <= max(a[1], b[1]) + EPS
++    )
++
++
++def _segments_intersect(
++    a1: tuple[float, float], a2: tuple[float, float],
++    b1: tuple[float, float], b2: tuple[float, float],
++) -> bool:
++    o1 = _orient(a1, a2, b1)
++    o2 = _orient(a1, a2, b2)
++    o3 = _orient(b1, b2, a1)
++    o4 = _orient(b1, b2, a2)
++    if (o1 > EPS and o2 < -EPS or o1 < -EPS and o2 > EPS) and (o3 > EPS and o4 < -EPS or o3 < -EPS and o4 > EPS):
++        return True
++    if abs(o1) <= EPS and _on_segment(a1, a2, b1):
++        return True
++    if abs(o2) <= EPS and _on_segment(a1, a2, b2):
++        return True
++    if abs(o3) <= EPS and _on_segment(b1, b2, a1):
++        return True
++    if abs(o4) <= EPS and _on_segment(b1, b2, a2):
++        return True
++    return False
++
++
++def _ring_self_intersects(pts: list[tuple[float, float]]) -> bool:
++    n = len(pts)
++    if n < 3:
++        return True
++    for i in range(n):
++        a1, a2 = pts[i], pts[(i + 1) % n]
++        if math.hypot(a2[0] - a1[0], a2[1] - a1[1]) <= EPS:
++            return True
++        for j in range(i + 1, n):
++            if j == i or j == (i + 1) % n or (i == 0 and j == n - 1):
++                continue
++            b1, b2 = pts[j], pts[(j + 1) % n]
++            if _segments_intersect(a1, a2, b1, b2):
++                return True
++    return False
++
++
++def _rings_intersect(r1: list[tuple[float, float]], r2: list[tuple[float, float]]) -> bool:
++    for i in range(len(r1)):
++        a1, a2 = r1[i], r1[(i + 1) % len(r1)]
++        for j in range(len(r2)):
++            b1, b2 = r2[j], r2[(j + 1) % len(r2)]
++            if _segments_intersect(a1, a2, b1, b2):
++                return True
++    return False
++
++
++def _point_in_ring(x: float, z: float, ring: list[tuple[float, float]]) -> bool:
++    """Ray-casting point-in-polygon (strictly finite coords)."""
++    inside = False
++    n = len(ring)
++    j = n - 1
++    for i in range(n):
++        xi, zi = ring[i]
++        xj, zj = ring[j]
++        # Treat on-edge as inside
++        if abs(_orient((xi, zi), (xj, zj), (x, z))) <= EPS and _on_segment((xi, zi), (xj, zj), (x, z)):
++            return True
++        if ((zi > z) != (zj > z)) and (x < (xj - xi) * (z - zi) / (zj - zi + 0.0) + xi):
++            inside = not inside
++        j = i
++    return inside
++
++
++def _ring_bbox_xz(ring: list[tuple[float, float]]) -> tuple[float, float, float, float]:
++    xs = [p[0] for p in ring]
++    zs = [p[1] for p in ring]
++    return (min(xs), max(xs), min(zs), max(zs))
++
++
++def _box_aabb_intersects(
++    a_lo: tuple[float, float, float], a_hi: tuple[float, float, float],
++    b_lo: tuple[float, float, float], b_hi: tuple[float, float, float],
++    eps: float = EPS,
++) -> bool:
++    return (
++        min(a_hi[0], b_hi[0]) - max(a_lo[0], b_lo[0]) > eps
++        and min(a_hi[1], b_hi[1]) - max(a_lo[1], b_lo[1]) > eps
++        and min(a_hi[2], b_hi[2]) - max(a_lo[2], b_lo[2]) > eps
++    )
++
++
++def _cell_box_from_lattice(
++    cell: tuple[int, int, int],
++    cell_size_m: float,
++    zero_center: tuple[float, float, float],
++) -> tuple[tuple[float, float, float], tuple[float, float, float]]:
++    """Exact single-cell outer faces matching LatticeShape.physical_bounds verbatim."""
++    return LatticeShape((cell,)).physical_bounds(cell_size_m, zero_center=zero_center)
++
++
++def _canonical_json(obj: Any) -> str:
++    return json.dumps(obj, sort_keys=True, separators=(",", ":"), allow_nan=False, ensure_ascii=False)
++
++
++def canonical_digest(payload: dict[str, Any], compiled_map: dict[str, LatticeShape] | None = None) -> str:
++    """Complete L5 identity SHA256 covering ALL semantic, spatial, member, opening,
++    connector, target_scene, tier, cell_byte, door_no_sill, and budget fields.
++    """
++    cell_size = payload.get("cell_size_m")
++    cell_byte = payload.get("cell_byte")
++    if cell_byte is None and _is_num(cell_size) and float(cell_size) > 0:
++        cell_byte = encode_env_scale_byte(float(cell_size))
++    canonical = {
++        "schema_version": payload.get("schema_version"),
++        "bldg_id": payload.get("bldg_id"),
++        "target_scene": payload.get("target_scene"),
++        "tier": payload.get("tier"),
++        "cell_size_m": cell_size,
++        "cell_byte": cell_byte,
++        "zero_center_m": payload.get("zero_center_m", [0.0, 0.0, 0.0]),
++        "ward_used_slots": payload.get("ward_used_slots"),
++        "budget": payload.get("budget"),
++        "sources": payload.get("sources"),
++        "levels": payload.get("levels"),
++        "members": payload.get("members"),
++        "openings": payload.get("openings"),
++        "connectors": payload.get("connectors"),
++    }
++    if compiled_map is not None:
++        canonical["compiled_cells"] = {
++            mid: [list(c) for c in compiled_map[mid].cells]
++            for mid in sorted(compiled_map)
++        }
++    return hashlib.sha256(_canonical_json(canonical).encode("utf-8")).hexdigest()
++
++
++def verify_building_gate(payload: dict[str, Any]) -> dict[str, Any]:
++    """Run independent L1-L6 constraint gate over a building bundle."""
++    layers: dict[str, str] = {f"L{i}": "UNKNOWN" for i in range(1, 7)}
++    errors: list[dict[str, Any]] = []
++    warnings: list[dict[str, Any]] = []
++
++    def err(layer: str, code: str, msg: str, **extra: Any) -> None:
++        rec = {"layer": layer, "code": code, "message": msg}
++        rec.update(extra)
++        errors.append(rec)
++
++    if not isinstance(payload, dict):
++        err("L1", "INVALID_ROOT", "payload must be a dict")
++        layers["L1"] = "FAIL"
++        return _finalize(payload, layers, errors, warnings, {}, None)
++
++    # ---- L1: Schema, strict types, finite numbers, quantization enforcement, sources ----
++    l1_start = len(errors)
++    if payload.get("quantization") is False:
++        err("L1", "QUANTIZATION_BYPASS_FORBIDDEN", "disabling quantization is forbidden")
++    qtol = payload.get("max_quant_error_m", QUANT_TOL_M)
++    if not _is_num(qtol) or not (0.0 <= float(qtol) <= QUANT_TOL_M):
++        err("L1", "INVALID_QUANT_TOLERANCE", f"max_quant_error_m must be finite in [0, {QUANT_TOL_M}]")
++
++    bldg_id = payload.get("bldg_id")
++    if not _is_strict_str(bldg_id):
++        err("L1", "INVALID_BLDG_ID", "bldg_id must be non-empty strict str")
++    target_scene = payload.get("target_scene")
++    if not _is_strict_str(target_scene):
++        err("L1", "MISSING_TARGET_SCENE", "target_scene must be non-empty strict str")
++
++    cell_size_m = payload.get("cell_size_m")
++    cell_byte = payload.get("cell_byte")
++    valid_cell_size = 0.0
++    if not _is_num(cell_size_m) or float(cell_size_m) <= 0.0:
++        err("L1", "INVALID_CELL_SIZE", "cell_size_m must be finite and positive")
++    else:
++        valid_cell_size = float(cell_size_m)
++        enc_byte = encode_env_scale_byte(valid_cell_size)
++        decoded = enc_byte * ENV_MAX_SCALE / 255.0
++        if abs(decoded - valid_cell_size) > QUANT_TOL_M:
++            err("L1", "VEC1_CELL_QUANTIZATION", f"cell_size_m {valid_cell_size} drifts from byte {enc_byte} ({decoded:.6f})")
++        if cell_byte is not None:
++            if not _is_strict_int(cell_byte) or cell_byte != enc_byte:
++                err("L1", "CELL_BYTE_MISMATCH", f"cell_byte {cell_byte!r} != encoded {enc_byte}")
++
++    zero_center = _vec3_num(payload.get("zero_center_m", [0.0, 0.0, 0.0]))
++    if zero_center is None:
++        err("L1", "INVALID_ZERO_CENTER", "zero_center_m must be 3 finite numbers")
++        zero_center = (0.0, 0.0, 0.0)
++
++    # Clearances grounded in real repo player collision constants
++    req_clear_w = payload.get("min_clear_width_m", 2.0 * PLAYER_RADIUS_M)
++    req_clear_h = payload.get("min_clear_height_m", PLAYER_HEIGHT_M)
++    if not _is_num(req_clear_w) or float(req_clear_w) < 2.0 * PLAYER_RADIUS_M - EPS:
++        err("L1", "INVALID_CLEARANCE", f"min_clear_width_m must be finite and >= {2.0 * PLAYER_RADIUS_M}")
++        req_clear_w = 2.0 * PLAYER_RADIUS_M
++    if not _is_num(req_clear_h) or float(req_clear_h) < PLAYER_HEIGHT_M - EPS:
++        err("L1", "INVALID_CLEARANCE", f"min_clear_height_m must be finite and >= {PLAYER_HEIGHT_M}")
++        req_clear_h = PLAYER_HEIGHT_M
++    req_clear_w_f, req_clear_h_f = float(req_clear_w), float(req_clear_h)
++
++    # Sources catalog binding (no fake/unregistered source_id)
++    raw_sources = payload.get("sources")
++    sources: dict[str, dict[str, Any]] = {}
++    if not isinstance(raw_sources, list) or len(raw_sources) == 0:
++        err("L1", "EMPTY_SOURCES", "sources must be a non-empty list binding real source_id entries")
++        raw_sources = []
++    for i, s in enumerate(raw_sources):
++        if not isinstance(s, dict):
++            err("L1", "INVALID_SOURCE", f"sources[{i}] must be an object")
++            continue
++        sid = s.get("source_id")
++        if not _is_strict_str(sid):
++            err("L1", "INVALID_SOURCE_ID", f"sources[{i}].source_id must be non-empty strict str")
++            continue
++        if sid in sources:
++            err("L1", "DUPLICATE_SOURCE_ID", f"duplicate source_id {sid!r}")
++            continue
++        sring = _parse_ring_xz(s.get("footprint_xz"))
++        if sring is None or _ring_self_intersects(sring):
++            err("L1", "INVALID_SOURCE_FOOTPRINT", f"source {sid!r} has invalid/self-intersecting footprint_xz")
++            continue
++        sources[sid] = {"source_id": sid, "footprint_xz": sring, "origin_kind": s.get("origin_kind")}
++
++    raw_members = payload.get("members")
++    if not isinstance(raw_members, list) or len(raw_members) == 0:
++        err("L1", "EMPTY_MEMBERS", "members must be non-empty")
++        layers["L1"] = "FAIL"
++        return _finalize(payload, layers, errors, warnings, {}, None)
++
++    layers["L1"] = "PASS" if len(errors) == l1_start else "FAIL"
++
++    # ---- L2: Footprint/courtyard rings + real compile_shape compilation & non-overlap ----
++    l2_start = len(errors)
++
++    # Check levels basic geometry first for L2/L4
++    raw_levels = payload.get("levels")
++    levels: dict[int, dict[str, Any]] = {}
++    if not isinstance(raw_levels, list) or len(raw_levels) == 0:
++        err("L4", "EMPTY_LEVELS", "levels must be a non-empty list")
++        raw_levels = []
++    for i, lv in enumerate(raw_levels):
++        if not isinstance(lv, dict):
++            err("L4", "INVALID_LEVEL", f"levels[{i}] must be an object")
++            continue
++        lidx = lv.get("level_index")
++        if not _is_strict_int(lidx):
++            err("L4", "INVALID_LEVEL_INDEX", f"levels[{i}].level_index must be strict int")
++            continue
++        if lidx in levels:
++            err("L4", "DUPLICATE_LEVEL_INDEX", f"duplicate level_index {lidx}")
++            continue
++        elev = lv.get("elevation_m")
++        fh = lv.get("floor_height_m")
++        if not _is_num(elev) or not _is_num(fh) or float(fh) <= 0.0:
++            err("L4", "INVALID_LEVEL_HEIGHT", f"level {lidx} elevation_m/floor_height_m must be finite, height>0")
++            continue
++        outer = _parse_ring_xz(lv.get("footprint_xz"))
++        if outer is None or _ring_self_intersects(outer):
++            err("L2", "INVALID_FOOTPRINT_RING", f"level {lidx} footprint_xz invalid or self-intersecting")
++            continue
++        holes: list[list[tuple[float, float]]] = []
++        raw_holes = lv.get("holes_xz", [])
++        if not isinstance(raw_holes, list):
++            err("L2", "INVALID_HOLES", f"level {lidx} holes_xz must be a list")
++            raw_holes = []
++        for hi, hraw in enumerate(raw_holes):
++            hring = _parse_ring_xz(hraw)
++            if hring is None or _ring_self_intersects(hring):
++                err("L2", "INVALID_HOLE_RING", f"level {lidx} hole[{hi}] invalid or self-intersecting")
++                continue
++            if _rings_intersect(outer, hring) or not all(_point_in_ring(px, pz, outer) for px, pz in hring):
++                err("L2", "HOLE_OUTSIDE_OR_INTERSECTS_FOOTPRINT", f"level {lidx} hole[{hi}] intersects or leaves outer footprint")
++            for prev_hi, prev_h in enumerate(holes):
++                if _rings_intersect(prev_h, hring):
++                    err("L2", "COURTYARD_HOLES_INTERSECT", f"level {lidx} holes {prev_hi} and {hi} intersect")
++            holes.append(hring)
++        levels[lidx] = {
++            "level_index": lidx,
++            "elevation_m": float(elev),
++            "floor_height_m": float(fh),
++            "footprint_xz": outer,
++            "bbox_xz": _ring_bbox_xz(outer),
++            "holes_xz": holes,
++        }
++
++    compiled_map: dict[str, LatticeShape] = {}
++    member_meta: dict[str, dict[str, Any]] = {}
++    cell_owner: dict[tuple[int, int, int], str] = {}
++    seen_member_ids: set[str] = set()
++    seen_source_member_bind: dict[str, list[str]] = {}
++
++    for i, m in enumerate(raw_members):
++        if not isinstance(m, dict):
++            err("L2", "INVALID_MEMBER", f"members[{i}] must be an object")
++            continue
++        mid = m.get("member_id")
++        if not _is_strict_str(mid):
++            err("L1", "INVALID_MEMBER_ID", f"members[{i}].member_id must be non-empty strict str")
++            continue
++        if mid in seen_member_ids:
++            err("L1", "DUPLICATE_MEMBER_ID", f"duplicate member_id {mid!r}", member_id=mid)
++            continue
++        seen_member_ids.add(mid)
++
++        sid = m.get("source_id")
++        if not _is_strict_str(sid) or sid not in sources:
++            err("L1", "UNBOUND_OR_FAKE_SOURCE", f"member {mid!r} source_id {sid!r} not declared in sources", member_id=mid)
++
++        role = m.get("role")
++        if not _is_strict_str(role) or role not in ALLOWED_ROLES:
++            err("L1", "INVALID_ROLE", f"member {mid!r} invalid role {role!r}", member_id=mid)
++
++        kind = m.get("kind")
++        if not _is_strict_str(kind) or kind not in SHAPE_KINDS:
++            err("L2", "UNSUPPORTED_KIND", f"member {mid!r} kind {kind!r} not in {SHAPE_KINDS}", member_id=mid)
++            continue
++
++        mat = m.get("material")
++        if not _is_strict_str(mat) or mat not in BONDED_MATERIALS:
++            err("L1", "INVALID_MATERIAL", f"member {mid!r} material {mat!r} not in bonded_structure.MATERIAL", member_id=mid)
++
++        size = _vec3_int(m.get("size"))
++        origin = _vec3_int(m.get("origin"))
++        turns = _vec3_int(m.get("turns", [0, 0, 0]))
++        mirror = _vec3_bool(m.get("mirror", [False, False, False]))
++        wall = m.get("wall", 1)
++        door = m.get("door", False)
++        door_no_sill = m.get("door_no_sill", door if kind == "frame" else False)
++
++        if size is None or any(v <= 0 for v in size):
++            err("L2", "INVALID_SIZE", f"member {mid!r} size must be 3 positive strict ints", member_id=mid)
++            continue
++        if origin is None:
++            err("L2", "INVALID_ORIGIN", f"member {mid!r} origin must be 3 strict ints (e.g. reject 4-tuples)", member_id=mid)
++            continue
++        if turns is None:
++            err("L2", "INVALID_TURNS", f"member {mid!r} turns must be 3 strict ints", member_id=mid)
++            continue
++        if mirror is None:
++            err("L2", "INVALID_MIRROR", f"member {mid!r} mirror must be 3 strict bools", member_id=mid)
++            continue
++        if not _is_strict_int(wall) or wall < 1:
++            err("L2", "INVALID_WALL", f"member {mid!r} wall must be positive strict int", member_id=mid)
++            continue
++        if type(door) is not bool:
++            err("L1", "INVALID_DOOR_FLAG", f"member {mid!r} door must be strict bool (got {door!r})", member_id=mid)
++            continue
++        if type(door_no_sill) is not bool or (kind == "frame" and door_no_sill != door):
++            err("L1", "INVALID_DOOR_NO_SILL", f"member {mid!r} door_no_sill mismatch with door flag", member_id=mid)
++            continue
++        if role == "door_frame" and (kind != "frame" or not door):
++            err("L2", "FAKE_DOOR_FRAME", f"door_frame {mid!r} must use kind='frame', door=True", member_id=mid)
++            continue
++        if role == "window_frame" and (kind != "frame" or door):
++            err("L2", "FAKE_WINDOW_FRAME", f"window_frame {mid!r} must use kind='frame', door=False", member_id=mid)
++            continue
++        if kind == "frame" and _transform((0, 1, 0), mirror, turns) != (0, 1, 0):
++            err("L2", "NON_UPRIGHT_OPENING", f"frame {mid!r} must preserve +Y upright orientation", member_id=mid)
++            continue
++
++        # Compile using the AUTHORITATIVE repository compiler!
++        try:
++            shape = compile_shape(
++                kind, size, origin=origin, turns=turns, mirror=mirror, wall=wall, door=door
++            )
++        except Exception as exc:
++            err("L2", "SHAPE_COMPILE_FAILED", f"member {mid!r}: {exc}", member_id=mid)
++            continue
++
++        # Isolate declared vs compiled cell_count
++        declared_cc = m.get("declared_cell_count")
++        if declared_cc is not None:
++            if not _is_strict_int(declared_cc) or declared_cc < 0:
++                err("L1", "INVALID_CELL_COUNT", f"member {mid!r} declared_cell_count invalid", member_id=mid)
++            elif declared_cc != len(shape.cells):
++                err(
++                    "L2",
++                    "CELL_COUNT_MISMATCH",
++                    f"member {mid!r} declared {declared_cc} != compiled {len(shape.cells)}",
++                    member_id=mid,
++                    declared=declared_cc,
++                    compiled=len(shape.cells),
++                )
++
++        # Global voxel occupancy non-overlap check
++        overlaps: dict[str, int] = {}
++        for c in shape.cells:
++            prev = cell_owner.get(c)
++            if prev is not None:
++                overlaps[prev] = overlaps.get(prev, 0) + 1
++            else:
++                cell_owner[c] = mid
++        for other_id, cnt in sorted(overlaps.items()):
++            err("L2", "MEMBER_VOXEL_OVERLAP", f"member {mid!r} overlaps {cnt} cell(s) with {other_id!r}", member_id=mid, other_member_id=other_id)
++
++        # Verify source spatial binding when cell_size valid
++        if valid_cell_size > 0:
++            p_lo, p_hi = shape.physical_bounds(valid_cell_size, zero_center=zero_center)
++            if _is_strict_str(sid) and sid in sources:
++                sb = _ring_bbox_xz(sources[sid]["footprint_xz"])
++                if not (p_lo[0] >= sb[0] - EPS and p_hi[0] <= sb[1] + EPS and p_lo[2] >= sb[2] - EPS and p_hi[2] <= sb[3] + EPS):
++                    err("L2", "MEMBER_OUTSIDE_SOURCE_FOOTPRINT", f"member {mid!r} physical bounds outside source {sid!r}", member_id=mid)
++                seen_source_member_bind.setdefault(sid, []).append(mid)
++        else:
++            p_lo, p_hi = ((0.0, 0.0, 0.0), (0.0, 0.0, 0.0))
++
++        compiled_map[mid] = shape
++        member_meta[mid] = {
++            "member_id": mid,
++            "source_id": sid,
++            "role": role,
++            "kind": kind,
++            "level_index": m.get("level_index"),
++            "physical_bounds": (p_lo, p_hi),
++            "compiled_cell_count": len(shape.cells),
++            "door": door,
++        }
++
++    layers["L2"] = "PASS" if (len(errors) == l2_start and len(compiled_map) > 0) else "FAIL"
++
++    # ---- L3: Exact LatticeShape.physical_bounds aperture blockage & clearance ----
++    l3_start = len(errors)
++    raw_openings = payload.get("openings")
++    if not isinstance(raw_openings, list) or len(raw_openings) == 0:
++        err("L3", "EMPTY_OPENINGS", "openings must be non-empty")
++        raw_openings = []
++
++    seen_opening_ids: set[str] = set()
++    valid_ground_doors: list[str] = []
++    min_level_idx = min(levels) if levels else 0
++    ground_level_idx = 0 if 0 in levels else min_level_idx
++
++    for i, op in enumerate(raw_openings):
++        if not isinstance(op, dict):
++            err("L3", "INVALID_OPENING", f"openings[{i}] must be an object")
++            continue
++        oid = op.get("opening_id")
++        if not _is_strict_str(oid):
++            err("L3", "INVALID_OPENING_ID", f"openings[{i}].opening_id must be non-empty strict str")
++            continue
++        if oid in seen_opening_ids:
++            err("L3", "DUPLICATE_OPENING_ID", f"duplicate opening_id {oid!r}", opening_id=oid)
++            continue
++        seen_opening_ids.add(oid)
++
++        okind = op.get("kind")
++        if not _is_strict_str(okind) or okind not in ALLOWED_OPENING_KINDS:
++            err("L3", "INVALID_OPENING_KIND", f"opening {oid!r} unknown kind {okind!r}", opening_id=oid)
++            continue
++
++        mid = op.get("member_id")
++        if not _is_strict_str(mid) or mid not in compiled_map:
++            err("L3", "OPENING_MISSING_MEMBER", f"opening {oid!r} references missing compiled member {mid!r}", opening_id=oid)
++            continue
++
++        lidx = op.get("level_index")
++        if not _is_strict_int(lidx) or lidx not in levels:
++            err("L3", "OPENING_INVALID_LEVEL", f"opening {oid!r} invalid level_index {lidx!r}", opening_id=oid)
++            continue
++
++        lo = _vec3_num(op.get("min_m"))
++        hi = _vec3_num(op.get("max_m"))
++        if lo is None or hi is None or any(hi[k] <= lo[k] + EPS for k in range(3)):
++            err("L3", "INVALID_OPENING_BOUNDS", f"opening {oid!r} min_m/max_m invalid or non-positive", opening_id=oid)
++            continue
++
++        # Check horizontal clear width & height grounded in PLAYER_RADIUS / PLAYER_HEIGHT
++        span_x, span_y, span_z = hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]
++        clear_w = max(span_x, span_z)
++        if okind == "door":
++            if clear_w < req_clear_w_f - EPS:
++                err("L3", "DOOR_CLEAR_WIDTH_TOO_SMALL", f"door {oid!r} width {clear_w:.4f} < {req_clear_w_f}", opening_id=oid)
++            if span_y < req_clear_h_f - EPS:
++                err("L3", "DOOR_CLEAR_HEIGHT_TOO_SMALL", f"door {oid!r} height {span_y:.4f} < {req_clear_h_f}", opening_id=oid)
++
++        # Ensure aperture lies within the referenced frame's outer physical_bounds
++        f_lo, f_hi = member_meta[mid]["physical_bounds"]
++        if valid_cell_size > 0:
++            if not (
++                lo[0] >= f_lo[0] - EPS and hi[0] <= f_hi[0] + EPS
++                and lo[1] >= f_lo[1] - EPS and hi[1] <= f_hi[1] + EPS
++                and lo[2] >= f_lo[2] - EPS and hi[2] <= f_hi[2] + EPS
++            ):
++                err("L3", "OPENING_OUTSIDE_FRAME_BOUNDS", f"opening {oid!r} lies outside member {mid!r} physical_bounds", opening_id=oid)
++
++            # Check EXACT cell-box intersection using LatticeShape.physical_bounds (NO off-by-half-cell!)
++            blockers: dict[str, int] = {}
++            for c, owner in cell_owner.items():
++                c_lo, c_hi = _cell_box_from_lattice(c, valid_cell_size, zero_center)
++                if _box_aabb_intersects(lo, hi, c_lo, c_hi, eps=EPS):
++                    blockers[owner] = blockers.get(owner, 0) + 1
++            if blockers:
++                err(
++                    "L3",
++                    "OPENING_BLOCKED",
++                    f"opening {oid!r} intersects solid cells: {blockers}",
++                    opening_id=oid,
++                    blocked_by=blockers,
++                    blocked_cell_count=sum(blockers.values()),
++                )
++            elif okind == "door" and op.get("exterior") is True and lidx == ground_level_idx:
++                valid_ground_doors.append(oid)
++
++    if not valid_ground_doors:
++        err("L3", "MISSING_GROUND_EXTERIOR_DOOR", "at least one unblocked ground exterior door is required")
++
++    layers["L3"] = "PASS" if len(errors) == l3_start else "FAIL"
++
++    # ---- L4: Multi-level elevation continuity & real-geometry solid connectors ----
++    l4_start = len(errors)
++    sorted_lvls = sorted(levels)
++    if sorted_lvls:
++        for a_i, b_i in zip(sorted_lvls, sorted_lvls[1:]):
++            la, lb = levels[a_i], levels[b_i]
++            top_a = la["elevation_m"] + la["floor_height_m"]
++            if lb["elevation_m"] <= la["elevation_m"] + EPS:
++                err("L4", "LEVEL_ELEVATION_NOT_INCREASING", f"level {b_i} <= level {a_i}")
++            elif top_a > lb["elevation_m"] + EPS:
++                err("L4", "LEVEL_ELEVATION_OVERLAP", f"level {a_i} top {top_a:.4f} overlaps level {b_i} base {lb['elevation_m']:.4f}")
++            elif lb["elevation_m"] - top_a > EPS:
++                err("L4", "LEVEL_ELEVATION_GAP", f"gap of {lb['elevation_m'] - top_a:.4f} m between level {a_i} and {b_i}")
++
++    raw_connectors = payload.get("connectors", [])
++    if not isinstance(raw_connectors, list):
++        err("L4", "INVALID_CONNECTORS", "connectors must be a list")
++        raw_connectors = []
++    if len(levels) > 1 and len(raw_connectors) == 0:
++        err("L4", "EMPTY_CONNECTORS", "multi-level building requires real compiled connectors")
++
++    seen_conn_ids: set[str] = set()
++    adj: dict[int, set[int]] = {k: set() for k in levels}
++    for i, cn in enumerate(raw_connectors):
++        if not isinstance(cn, dict):
++            err("L4", "INVALID_CONNECTOR", f"connectors[{i}] must be an object")
++            continue
++        cid = cn.get("connector_id")
++        if not _is_strict_str(cid):
++            err("L4", "INVALID_CONNECTOR_ID", f"connectors[{i}].connector_id must be non-empty strict str")
++            continue
++        if cid in seen_conn_ids:
++            err("L4", "DUPLICATE_CONNECTOR_ID", f"duplicate connector_id {cid!r}", connector_id=cid)
++            continue
++        seen_conn_ids.add(cid)
++
++        fl, tl = cn.get("from_level"), cn.get("to_level")
++        if not _is_strict_int(fl) or not _is_strict_int(tl) or fl not in levels or tl not in levels:
++            err("L4", "INVALID_CONNECTOR_LEVELS", f"connector {cid!r} invalid levels {fl!r}->{tl!r}", connector_id=cid)
++            continue
++        if tl != fl + 1:
++            err("L4", "INVALID_CONNECTOR_SPAN", f"connector {cid!r} must connect adjacent ascending levels", connector_id=cid)
++            continue
++
++        mids = cn.get("member_ids")
++        if not isinstance(mids, list) or len(mids) == 0 or any(not _is_strict_str(x) for x in mids):
++            err("L4", "CONNECTOR_NO_GEOMETRY", f"connector {cid!r} must bind real compiled solid member_ids", connector_id=cid)
++            continue
++        missing = [x for x in mids if x not in compiled_map]
++        if missing:
++            err("L4", "CONNECTOR_MISSING_MEMBER", f"connector {cid!r} references missing members {missing}", connector_id=cid)
++            continue
++
++        if valid_cell_size <= 0:
++            continue
++
++        # Check all connector solid cells lie inside BOTH level footprints and span vertically continuously
++        fp_from = levels[fl]["bbox_xz"]
++        fp_to = levels[tl]["bbox_xz"]
++        all_conn_cells: list[tuple[int, int, int]] = []
++        out_of_fp = False
++        for mid in mids:
++            p_lo, p_hi = member_meta[mid]["physical_bounds"]
++            for fp_box in (fp_from, fp_to):
++                if not (p_lo[0] >= fp_box[0] - EPS and p_hi[0] <= fp_box[1] + EPS and p_lo[2] >= fp_box[2] - EPS and p_hi[2] <= fp_box[3] + EPS):
++                    err("L4", "CONNECTOR_OUT_OF_FOOTPRINT", f"connector {cid!r} member {mid!r} lies outside footprint", connector_id=cid)
++                    out_of_fp = True
++                    break
++            all_conn_cells.extend(compiled_map[mid].cells)
++
++        if out_of_fp:
++            continue
++
++        # Verify physical vertical span and step continuity using LatticeShape.physical_bounds
++        y_intervals = sorted(_cell_box_from_lattice(c, valid_cell_size, zero_center) for c in all_conn_cells)
++        min_y = min(lo[1] for lo, _ in y_intervals)
++        max_y = max(hi[1] for _, hi in y_intervals)
++        from_y = levels[fl]["elevation_m"]
++        to_y = levels[tl]["elevation_m"]
++        if min_y > from_y + MAX_STEP_M + EPS or min_y < from_y - MAX_STEP_M - EPS:
++            err("L4", "CONNECTOR_VERTICAL_MISMATCH", f"connector {cid!r} bottom y={min_y:.3f} not connected to level {fl} y={from_y:.3f}", connector_id=cid)
++            continue
++        if max_y < to_y - MAX_STEP_M - EPS:
++            err("L4", "CONNECTOR_VERTICAL_MISMATCH", f"connector {cid!r} top y={max_y:.3f} short of level {tl} y={to_y:.3f}", connector_id=cid)
++            continue
++
++        # Check no vertical air gap > MAX_STEP_M between distinct Y bands
++        y_bands = sorted({(round(lo[1], 6), round(hi[1], 6)) for lo, hi in y_intervals})
++        gap_ok = True
++        cur_top = y_bands[0][1]
++        for b_lo, b_hi in y_bands[1:]:
++            if b_lo - cur_top > MAX_STEP_M + EPS:
++                err("L4", "CONNECTOR_VERTICAL_GAP", f"connector {cid!r} has vertical gap {b_lo - cur_top:.3f} m > {MAX_STEP_M}", connector_id=cid)
++                gap_ok = False
++                break
++            cur_top = max(cur_top, b_hi)
++        if gap_ok:
++            adj[fl].add(tl)
++            adj[tl].add(fl)
++
++    # BFS reachability across levels starting from ground_level_idx
++    if levels and valid_ground_doors:
++        visited = {ground_level_idx}
++        q = deque([ground_level_idx])
++        while q:
++            cur = q.popleft()
++            for nxt in adj.get(cur, ()):
++                if nxt not in visited:
++                    visited.add(nxt)
++                    q.append(nxt)
++        for lidx in sorted_lvls:
++            if lidx not in visited:
++                err("L4", "LEVEL_UNREACHABLE", f"level {lidx} unreachable from ground via real solid connectors")
++
++    layers["L4"] = "PASS" if (len(errors) == l4_start and len(levels) > 0) else "FAIL"
++
++    # ---- L5: Identity & full canonical SHA256 ----
++    try:
++        digest: str | None = canonical_digest(payload, compiled_map)
++    except (TypeError, ValueError):
++        digest = None
++        err("L5", "NON_FINITE_DIGEST_INPUT", "payload contains non-JSON-finite or unserializable data")
++    l5_ok = bool(digest) and _is_strict_str(bldg_id) and _is_strict_str(target_scene) and len(seen_source_member_bind) > 0 and layers["L1"] == "PASS"
++    layers["L5"] = "PASS" if l5_ok else "FAIL"
++
++    # ---- L6: Budget honesty (never default Ward used slots to 0!) ----
++    ward_used = payload.get("ward_used_slots")
++    total_cells = len(cell_owner)
++    if ward_used is None:
++        layers["L6"] = "UNKNOWN"
++        warnings.append({"layer": "L6", "code": "WARD_USED_SLOTS_UNKNOWN", "message": "ward_used_slots omitted; live budget is WAIT_INPUT"})
++    elif not _is_strict_int(ward_used) or ward_used < 0:
++        err("L6", "INVALID_WARD_USED_SLOTS", "ward_used_slots must be non-negative strict int")
++        layers["L6"] = "FAIL"
++    else:
++        if ward_used + total_cells > WARD_CAPACITY_SLOTS:
++            err("L6", "WARD_SLOT_BUDGET_EXCEEDED", f"{ward_used} + {total_cells} > {WARD_CAPACITY_SLOTS}")
++            layers["L6"] = "FAIL"
++        else:
++            layers["L6"] = "OFFLINE_ESTIMATE_ONLY"
++
++    return _finalize(payload, layers, errors, warnings, member_meta, digest, total_cells=total_cells)
++
++
++def _finalize(
++    payload: Any,
++    layers: dict[str, str],
++    errors: list[dict[str, Any]],
++    warnings: list[dict[str, Any]],
++    member_meta: dict[str, dict[str, Any]],
++    digest: str | None,
++    *,
++    total_cells: int = 0,
++) -> dict[str, Any]:
++    hard_pass = all(layers[k] == "PASS" for k in ("L1", "L2", "L3", "L4", "L5")) and not errors
++    return {
++        "accepted": hard_pass,
++        "status": "OFFLINE_GATE_PASS" if hard_pass else "REJECT",
++        "runtime_status": "WAIT_INPUT",
++        "layers": layers,
++        "canonical_digest": digest,
++        "compiled_member_count": len(member_meta),
++        "compiled_cell_count": total_cells,
++        "members": member_meta,
++        "errors": errors,
++        "warnings": warnings,
++    }
++
++
++def run_random_edit_properties(base_payload: dict[str, Any], *, seed: int = 182, trials: int = 60) -> dict[str, Any]:
++    """Stateful property-based edit/undo/redo test harness (rejects trials <= 0)."""
++    if not _is_strict_int(trials) or trials <= 0:
++        raise ValueError(f"trials must be a positive strict int, got {trials!r}")
++    if not _is_strict_int(seed):
++        raise ValueError(f"seed must be a strict int, got {seed!r}")
++
++    rng = random.Random(seed)
++    state = copy.deepcopy(base_payload)
++    undo_stack: list[dict[str, Any]] = []
++    redo_stack: list[dict[str, Any]] = []
++    high_water = len(state.get("members", []))
++    tombstones: set[str] = set()
++    used_ids: set[str] = {m["member_id"] for m in state.get("members", [])}
++
++    initial_res = verify_building_gate(state)
++    if not initial_res["accepted"]:
++        raise ValueError(f"base_payload failed gate: {initial_res['errors']}")
++    initial_digest = initial_res["canonical_digest"]
++    committed_digests: list[str] = [initial_digest]
++    neg_rejected = 0
++    valid_applied = 0
++
++    for step in range(trials):
++        choice = rng.choice(["add_valid", "neg_dup", "neg_nan", "neg_overlap", "undo_redo"])
++        if choice == "add_valid":
++            high_water += 1
++            new_id = f"prop-beam-{high_water}"
++            assert new_id not in used_ids and new_id not in tombstones
++            # Place non-overlapping beam outside existing X stack along safe rooftop edge inside footprint
++            src_id = state["sources"][0]["source_id"]
++            cand = copy.deepcopy(state)
++            cand["members"].append({
++                "member_id": new_id,
++                "source_id": src_id,
++                "role": "beam",
++                "kind": "beam",
++                "material": "steel",
++                "origin": [2 + (step % 4) * 3, 9, 2 + (step // 4 % 3) * 2],
++                "size": [2, 1, 1],
++                "turns": [0, 0, 0],
++                "mirror": [False, False, False],
++                "wall": 1,
++                "door": False,
++            })
++            # Check gate; only commit if accepted (no silent mutation on reject!)
++            d_before = canonical_digest(state)
++            res = verify_building_gate(cand)
++            if res["accepted"]:
++                undo_stack.append(copy.deepcopy(state))
++                redo_stack.clear()
++                state = cand
++                used_ids.add(new_id)
++                committed_digests.append(res["canonical_digest"])
++                valid_applied += 1
++            else:
++                assert canonical_digest(state) == d_before
++        elif choice == "neg_dup":
++            d_before = canonical_digest(state)
++            cand = copy.deepcopy(state)
++            cand["members"].append(copy.deepcopy(cand["members"][0]))
++            res = verify_building_gate(cand)
++            assert not res["accepted"], "duplicate member unexpectedly passed"
++            assert canonical_digest(state) == d_before
++            neg_rejected += 1
++        elif choice == "neg_nan":
++            d_before = canonical_digest(state)
++            cand = copy.deepcopy(state)
++            cand["levels"][0]["floor_height_m"] = math.nan
++            res = verify_building_gate(cand)
++            assert not res["accepted"], "NaN floor_height unexpectedly passed"
++            assert canonical_digest(state) == d_before
++            neg_rejected += 1
++        elif choice == "neg_overlap":
++            d_before = canonical_digest(state)
++            cand = copy.deepcopy(state)
++            dup = copy.deepcopy(cand["members"][0])
++            dup["member_id"] = f"overlap-{step}"
++            cand["members"].append(dup)
++            res = verify_building_gate(cand)
++            assert not res["accepted"], "overlapping member unexpectedly passed"
++            assert canonical_digest(state) == d_before
++            neg_rejected += 1
++        elif choice == "undo_redo" and undo_stack:
++            fwd = copy.deepcopy(state)
++            fwd_d = canonical_digest(fwd)
++            prev = undo_stack.pop()
++            redo_stack.append(fwd)
++            state = prev
++            # Redo must restore exact forward digest
++            undo_stack.append(copy.deepcopy(state))
++            state = redo_stack.pop()
++            assert canonical_digest(state) == fwd_d
++
++    # Unwind full undo stack and verify exact round-trip back to initial_digest
++    saved_redo = []
++    while undo_stack:
++        saved_redo.append(copy.deepcopy(state))
++        state = undo_stack.pop()
++    restored = verify_building_gate(state)
++    assert restored["accepted"] and restored["canonical_digest"] == initial_digest, "undo did not restore exact initial digest"
++    while saved_redo:
++        undo_stack.append(copy.deepcopy(state))
++        state = saved_redo.pop()
++
++    final_res = verify_building_gate(state)
++    return {
++        "status": "PASS",
++        "runtime_status": "WAIT_INPUT",
++        "seed": seed,
++        "trials": trials,
++        "valid_applied": valid_applied,
++        "negative_rejected": neg_rejected,
++        "high_water": high_water,
++        "initial_digest": initial_digest,
++        "final_digest": final_res["canonical_digest"],
++    }

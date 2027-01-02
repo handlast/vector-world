@@ -1,0 +1,1262 @@
+diff --git a/docs/research/VW-479-STRAIGHT-SKELETON.md b/docs/research/VW-479-STRAIGHT-SKELETON.md
+new file mode 100644
+index 0000000..c774a88
+--- /dev/null
++++ b/docs/research/VW-479-STRAIGHT-SKELETON.md
+@@ -0,0 +1,46 @@
++# VW-479｜直骨架自动屋顶：拖动墙体后屋顶局部更新和保留身份（离线替代补丁）
++
++- **状态**：`OFFLINE_PREP`（独立复验返工完成，仅离线验证；禁止直接合入生产）
++- **固定基线**：`9b03fe4767bcee809bf2a7d79878bca23d84a215`（`handlast/vector-world`，tree `0738805e6b949020a3b9575502c6ccff714609ed`）
++- **前置说明**：原邮件 `.patch` 附件不在本环境中，本交付为基于 `9b03fe4767bcee809bf2a7d79878bca23d84a215` 的干净、自包含替代纯文本离线补丁，不修改任何现有生产文件或旧工具，不跨包依赖其他新候选。
++- **参考文献**：Aichholzer 等（1995），DOI `10.3217/jucs-001-12-0752`；原创实现。
++
++## 1. 返工修复项（针对 2026-12-25 独立复验）
++
++原复验发现：坡度从 `0.5 -> 0.8` 时四面全标保留、`state hash` 不变。本次重构彻底修复：
++
++1. **完整 3D 规范指纹与状态哈希（[roof_editor.py](../../tools/vw_straight_skeleton_479/roof_editor.py)）**：
++   - 每个坡面与整栋屋顶的 `state_hash`（SHA-256）同时绑定：`pitch`、`eave_y`、`tile_pitch_m`、按最小 `wall_id` 旋转规范化后的墙环、完整 **3D 顶点 `(x, y, z)`**、**3D 法线 `(nx, ny, nz)`**、**3D 坡面面积 `area_3d`**、`max_rise`、`slope_length`、耦合 `TILE_PITCH = 0.30m` 的 **`tile_course_count`**、绑定覆盖件 ID 与 **3D 骨架边**。
++   - 坡度从 `0.5 -> 0.8` 时：`state_hash` 必然变更，全部 4 面标 `modified_face_ids`、`0` 面标保留，明确给出 `pitch_changed` / `vertices_3d_changed` / `normal_changed` / `area_3d_changed` / `cover_rebind_required` 原因，并输出全部 8 个需重绑覆盖件。
++2. **稳定身份与精准局部保留**：
++   - 以调用方持久化 `wall_id` 命名 `roof/<building_id>/face/<wall_id>`、`eave/<wall_id>`、`courses/<wall_id>`。
++   - 循环旋转输入墙体顺序产生完全相同的 `state_hash` 与构件 ID。
++   - `L_wing` 将东侧外墙从 `x=12` 拖至 `x=16` 时，左翼 `w_inner_v`、`w_top`、`w_left` 三面保持 3D 几何位级一致（`preserved=3`），右翼 `w_bot`、`w_right`、`w_shelf` 三面精准标记 `modified=3`。
++   - 凹槽增墙/删墙/复生（`added_face_ids`、`removed_face_ids`、`revived_face_ids`）与 `A1 -> B -> A2` 回环全部独立重算核验。
++3. **真实源锚定与非法变形拒绝**：
++   - 从 `web/tw-buildings/form/sources.json` 与 `layout.mjs` 实测提取 `lakeside_cottage` 与 `gable_inn_2f` 的真实屋顶尺寸、檐高与坡度。
++   - 严格拒绝非法坡度（`<= 0`、`> 4.0`、`NaN`/`Inf`/`bool`）、自交拖拽、CW 反转、重复 `wall_id`、零长墙、共线尖刺及孔洞多边形。
++
++## 2. 实测基准（20 次重复，CPU 离线，不含自报加速）
++
++| 场景 | hash 变更 | 保留 | 修改 | 新增 | 删除 | 重绑覆盖 | 构件数 | full_rebuild p50 / p95 (ms) | diff_check p50 / p95 (ms) |
++| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- | --- |
++| `cottage_pitch_0.5_to_0.8` | `true` | 0 | 4 | 0 | 0 | 8 | 13 | 0.9473 / 1.2732 | 0.0353 / 0.0541 |
++| `L_wing_drag_east_12_to_16` | `true` | 3 | 3 | 0 | 0 | 6 | 20 | 1.9008 / 2.0624 | 0.0380 / 0.0516 |
++
++真实源 SHA-256：
++- `web/tw-buildings/form/sources.json`: `1e6a2f83d9655e8f198ab974fe26894872ae37f417ee436a6f2653968fe79446`
++- `web/tw-buildings/form/layout.mjs`: `b0207b3305473a4dd960647274b0a3d482507f6327ee00102d06bb85f771b090`
++
++## 3. 复跑命令
++
++```bash
++python3 -B -m tools.vw_straight_skeleton_479 .
++python3 -B -m unittest tests/test_vw_straight_skeleton_479.py -v
++```
++
++## 4. 不支持边界与 WAIT_INPUT
++
++- 孔洞多边形、`> 64` 面墙、自交、CW、零长边及非法坡度明确拒绝。
++- 本工具每次编辑均执行独立完整重建对照，未宣称局部加速比；未做实时玩家拖拽交互。
++- `WAIT_INPUT`：未来玩家编辑 UI、WebGL 预览、原生 GPU、生产碰撞/物理权威、多人联机同步。
+diff --git a/tests/test_vw_straight_skeleton_479.py b/tests/test_vw_straight_skeleton_479.py
+new file mode 100644
+index 0000000..5bc6dc5
+--- /dev/null
++++ b/tests/test_vw_straight_skeleton_479.py
+@@ -0,0 +1,232 @@
++"""Standalone unit & adversarial tests for VW-479 roof edits & persistent identity."""
++
++from __future__ import annotations
++
++import math
++import pathlib
++import unittest
++
++from tools.vw_straight_skeleton_479 import (
++    RoofEditError,
++    apply_roof_edit,
++    build_roof_state,
++    extract_real_rural_editable_roofs,
++    verify_round_trip,
++)
++from tools.vw_straight_skeleton_479.roof_editor import benchmark_edits
++
++REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
++
++
++def _rect_walls(x0: float, z0: float, x1: float, z1: float) -> list[dict]:
++    return [
++        {"wall_id": "w_south", "p0": [x0, z0]},
++        {"wall_id": "w_east", "p0": [x1, z0]},
++        {"wall_id": "w_north", "p0": [x1, z1]},
++        {"wall_id": "w_west", "p0": [x0, z1]},
++    ]
++
++
++class TestStraightSkeleton479Positive(unittest.TestCase):
++    def test_pitch_change_0_5_to_0_8_changes_all_faces_and_state_hash(self) -> None:
++        # Exact regression test for the 2026-12-25 review defect!
++        walls = _rect_walls(0, 0, 10, 6)
++        s05 = build_roof_state("house_a", walls, pitch=0.5, eave_y=4.0)
++        s08, diff = apply_roof_edit(s05, walls, new_pitch=0.8)
++
++        self.assertTrue(diff["state_hash_changed"])
++        self.assertNotEqual(s05.state_hash, s08.state_hash)
++        self.assertEqual(len(diff["preserved_face_ids"]), 0)
++        self.assertEqual(len(diff["modified_face_ids"]), 4)
++        self.assertEqual(len(diff["rebind_cover_ids"]), 8)  # 4 eaves + 4 course bands
++        for fid in diff["modified_face_ids"]:
++            reasons = diff["change_reasons"][fid]
++            self.assertIn("pitch_changed", reasons)
++            self.assertIn("vertices_3d_changed", reasons)
++            self.assertIn("normal_changed", reasons)
++            self.assertIn("area_3d_changed", reasons)
++            self.assertIn("cover_rebind_required", reasons)
++
++        # Analytic check: rise ratio = 0.8/0.5 = 1.6; 3D area ratio = sqrt(1+0.8^2)/sqrt(1+0.5^2)
++        self.assertAlmostEqual(s05.crest_y - 4.0, 1.5, places=6)
++        self.assertAlmostEqual(s08.crest_y - 4.0, 2.4, places=6)
++        expected_ratio = math.sqrt(1.0 + 0.8 ** 2) / math.sqrt(1.0 + 0.5 ** 2)
++        self.assertAlmostEqual(s08.total_area_3d / s05.total_area_3d, expected_ratio, places=6)
++
++    def test_pitch_and_width_round_trip_a1_b_a2(self) -> None:
++        walls_a = _rect_walls(0, 0, 10, 6)
++        walls_b = _rect_walls(0, 0, 14, 6)
++        rt_pitch = verify_round_trip("h1", walls_a, walls_a, pitch_a=0.5, pitch_b=0.8)
++        self.assertTrue(rt_pitch["ok"])
++        self.assertEqual(rt_pitch["hash_a1"], rt_pitch["hash_a2"])
++        self.assertNotEqual(rt_pitch["hash_a1"], rt_pitch["hash_b"])
++
++        rt_width = verify_round_trip("h1", walls_a, walls_b, pitch_a=0.5, pitch_b=0.5)
++        self.assertTrue(rt_width["ok"])
++        self.assertEqual(
++            set(rt_width["diff_a1_to_b"]["modified_face_ids"]),
++            {"roof/h1/face/w_south", "roof/h1/face/w_east", "roof/h1/face/w_north"},
++        )
++        self.assertEqual(
++            set(rt_width["diff_a1_to_b"]["preserved_face_ids"]),
++            {"roof/h1/face/w_west"},
++        )
++
++    def test_eave_elevation_change_invalidates_all_faces_and_hash(self) -> None:
++        walls = _rect_walls(0, 0, 10, 6)
++        s0 = build_roof_state("elev", walls, pitch=0.5, eave_y=4.0)
++        s1, diff = apply_roof_edit(s0, walls, new_eave_y=5.2)
++        self.assertTrue(diff["state_hash_changed"])
++        self.assertEqual(len(diff["preserved_face_ids"]), 0)
++        self.assertEqual(len(diff["modified_face_ids"]), 4)
++        self.assertAlmostEqual(s1.crest_y - s0.crest_y, 1.2, places=6)
++        for fid in diff["modified_face_ids"]:
++            self.assertIn("eave_y_changed", diff["change_reasons"][fid])
++
++    def test_input_order_rotation_invariance(self) -> None:
++        walls = _rect_walls(0, 0, 10, 6)
++        s0 = build_roof_state("rot_test", walls, pitch=0.65, eave_y=4.5)
++        for shift in (1, 2, 3):
++            shifted = walls[shift:] + walls[:shift]
++            si = build_roof_state("rot_test", shifted, pitch=0.65, eave_y=4.5)
++            self.assertEqual(s0.state_hash, si.state_hash)
++            self.assertEqual(set(s0.faces.keys()), set(si.faces.keys()))
++
++    def test_L_wing_drag_preserves_unaffected_wing_faces(self) -> None:
++        l_a = [
++            {"wall_id": "w_bot", "p0": [0, 0]},
++            {"wall_id": "w_right", "p0": [12, 0]},
++            {"wall_id": "w_shelf", "p0": [12, 4]},
++            {"wall_id": "w_inner_v", "p0": [5, 4]},
++            {"wall_id": "w_top", "p0": [5, 9]},
++            {"wall_id": "w_left", "p0": [0, 9]},
++        ]
++        l_b = [
++            {"wall_id": "w_bot", "p0": [0, 0]},
++            {"wall_id": "w_right", "p0": [16, 0]},
++            {"wall_id": "w_shelf", "p0": [16, 4]},
++            {"wall_id": "w_inner_v", "p0": [5, 4]},
++            {"wall_id": "w_top", "p0": [5, 9]},
++            {"wall_id": "w_left", "p0": [0, 9]},
++        ]
++        sa = build_roof_state("L_wing", l_a, pitch=0.5, eave_y=4.0)
++        sb, diff = apply_roof_edit(sa, l_b)
++        self.assertTrue(diff["state_hash_changed"])
++        self.assertEqual(
++            set(diff["preserved_face_ids"]),
++            {"roof/L_wing/face/w_inner_v", "roof/L_wing/face/w_top", "roof/L_wing/face/w_left"},
++        )
++        self.assertEqual(
++            set(diff["modified_face_ids"]),
++            {"roof/L_wing/face/w_bot", "roof/L_wing/face/w_right", "roof/L_wing/face/w_shelf"},
++        )
++        self.assertEqual(sb.state_hash == sa.state_hash, False)
++
++    def test_reflex_notch_add_delete_and_revive_wall_identities(self) -> None:
++        rect = _rect_walls(0, 0, 12, 9)
++        notched = [
++            {"wall_id": "w_south", "p0": [0, 0]},
++            {"wall_id": "w_east", "p0": [12, 0]},
++            {"wall_id": "w_notch_h", "p0": [12, 4]},
++            {"wall_id": "w_notch_v", "p0": [5, 4]},
++            {"wall_id": "w_north", "p0": [5, 9]},
++            {"wall_id": "w_west", "p0": [0, 9]},
++        ]
++        s0 = build_roof_state("notch_house", rect, pitch=0.5, eave_y=4.0)
++        s1, d_add = apply_roof_edit(s0, notched)
++        self.assertEqual(
++            set(d_add["added_face_ids"]),
++            {"roof/notch_house/face/w_notch_h", "roof/notch_house/face/w_notch_v"},
++        )
++        self.assertTrue(d_add["state_hash_changed"])
++
++        s2, d_del = apply_roof_edit(s1, rect)
++        self.assertEqual(
++            set(d_del["removed_face_ids"]),
++            {"roof/notch_house/face/w_notch_h", "roof/notch_house/face/w_notch_v"},
++        )
++        self.assertEqual(s2.state_hash, s0.state_hash)
++
++        removed_wids = {s1.faces[fid]["wall_id"] for fid in d_del["removed_face_ids"]}
++        s3, d_rev = apply_roof_edit(s2, notched, historically_removed_walls=removed_wids)
++        self.assertEqual(
++            set(d_rev["revived_face_ids"]),
++            {"roof/notch_house/face/w_notch_h", "roof/notch_house/face/w_notch_v"},
++        )
++        self.assertEqual(s3.state_hash, s1.state_hash)
++
++    def test_real_9b03fe4_rural_roof_records_and_benchmark(self) -> None:
++        reals = extract_real_rural_editable_roofs(REPO_ROOT, seed=11)
++        self.assertIn("lakeside_cottage", reals)
++        self.assertIn("gable_inn_2f", reals)
++        cottage = reals["lakeside_cottage"]
++        c_walls = [{"wall_id": w["wall_id"], "p0": w["p0"]} for w in cottage.canonical_walls]
++        _, diff = apply_roof_edit(cottage, c_walls, new_pitch=0.8)
++        self.assertTrue(diff["state_hash_changed"])
++        self.assertEqual(len(diff["modified_face_ids"]), 4)
++        self.assertEqual(len(diff["preserved_face_ids"]), 0)
++
++        bench = benchmark_edits(REPO_ROOT, repeats=5)
++        self.assertEqual(len(bench["scenarios"]), 2)
++        for sc in bench["scenarios"]:
++            self.assertTrue(sc["state_hash_changed"])
++
++
++class TestStraightSkeleton479Negative(unittest.TestCase):
++    def test_reject_illegal_pitches_and_deformations(self) -> None:
++        walls = _rect_walls(0, 0, 10, 6)
++        s0 = build_roof_state("neg", walls, pitch=0.5, eave_y=4.0)
++
++        for bad_pitch in (0.0, -0.5, 5.0, math.nan, math.inf, True):
++            with self.subTest(pitch=bad_pitch):
++                with self.assertRaises(RoofEditError) as ctx:
++                    apply_roof_edit(s0, walls, new_pitch=bad_pitch)
++                self.assertEqual(ctx.exception.code, "INVALID_PITCH")
++
++        # Self-intersecting drag
++        bowtie = [
++            {"wall_id": "w_south", "p0": [0, 0]},
++            {"wall_id": "w_east", "p0": [10, 6]},
++            {"wall_id": "w_north", "p0": [10, 0]},
++            {"wall_id": "w_west", "p0": [0, 6]},
++        ]
++        with self.assertRaises(RoofEditError) as ctx:
++            apply_roof_edit(s0, bowtie)
++        self.assertEqual(ctx.exception.code, "SELF_INTERSECTION")
++
++        # CW flip
++        cw = list(reversed(walls))
++        with self.assertRaises(RoofEditError) as ctx:
++            apply_roof_edit(s0, cw)
++        self.assertEqual(ctx.exception.code, "BAD_WINDING")
++
++        # Duplicate wall_id
++        dup = [
++            {"wall_id": "w_same", "p0": [0, 0]},
++            {"wall_id": "w_same", "p0": [10, 0]},
++            {"wall_id": "w_n", "p0": [10, 6]},
++            {"wall_id": "w_w", "p0": [0, 6]},
++        ]
++        with self.assertRaises(RoofEditError) as ctx:
++            build_roof_state("neg", dup)
++        self.assertEqual(ctx.exception.code, "DUPLICATE_WALL_ID")
++
++        # Zero-length wall
++        zero = [
++            {"wall_id": "w0", "p0": [0, 0]},
++            {"wall_id": "w1", "p0": [0, 0]},
++            {"wall_id": "w2", "p0": [10, 6]},
++            {"wall_id": "w3", "p0": [0, 6]},
++        ]
++        with self.assertRaises(RoofEditError) as ctx:
++            build_roof_state("neg", zero)
++        self.assertEqual(ctx.exception.code, "DEGENERATE_WALL")
++
++        # Unsupported holes
++        with self.assertRaises(RoofEditError) as ctx:
++            build_roof_state("neg", {"outer": walls, "holes": [[(2, 2), (3, 2), (3, 3), (2, 3)]]})  # type: ignore[arg-type]
++        self.assertEqual(ctx.exception.code, "UNSUPPORTED_HOLES")
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/tools/vw_straight_skeleton_479/__init__.py b/tools/vw_straight_skeleton_479/__init__.py
+new file mode 100644
+index 0000000..f3a7181
+--- /dev/null
++++ b/tools/vw_straight_skeleton_479/__init__.py
+@@ -0,0 +1,19 @@
++"""VW-479: Standalone roof local updates, persistent identity & dirty-set tracking."""
++
++from .roof_editor import (
++    RoofEditError,
++    RoofState,
++    apply_roof_edit,
++    build_roof_state,
++    extract_real_rural_editable_roofs,
++    verify_round_trip,
++)
++
++__all__ = [
++    "RoofEditError",
++    "RoofState",
++    "apply_roof_edit",
++    "build_roof_state",
++    "extract_real_rural_editable_roofs",
++    "verify_round_trip",
++]
+diff --git a/tools/vw_straight_skeleton_479/__main__.py b/tools/vw_straight_skeleton_479/__main__.py
+new file mode 100644
+index 0000000..158c0b5
+--- /dev/null
++++ b/tools/vw_straight_skeleton_479/__main__.py
+@@ -0,0 +1,11 @@
++"""Module entrypoint for `python3 -m tools.vw_straight_skeleton_479`."""
++
++import json
++import pathlib
++import sys
++
++from .roof_editor import benchmark_edits
++
++repo = pathlib.Path(sys.argv[1]) if len(sys.argv) > 1 else pathlib.Path(".")
++json.dump(benchmark_edits(repo.resolve()), sys.stdout, indent=2, ensure_ascii=False)
++sys.stdout.write("\n")
+diff --git a/tools/vw_straight_skeleton_479/roof_editor.py b/tools/vw_straight_skeleton_479/roof_editor.py
+new file mode 100644
+index 0000000..1d4ba20
+--- /dev/null
++++ b/tools/vw_straight_skeleton_479/roof_editor.py
+@@ -0,0 +1,924 @@
++"""Editable straight-skeleton roof engine with full 3D change detection & persistent identity.
++
++Standalone on 9b03fe4 (zero cross-imports from sibling VW-475/478/480 packages).
++Fixes the 2026-12-25 review defect: pitch/slope and eave_y changes ALWAYS participate
++in canonical 3D face geometry, normals, 3D surface areas, slope lengths, tile course counts,
++cover rebind sets, and the canonical state hash — never comparing 2D footprint alone!
++"""
++
++from __future__ import annotations
++
++import hashlib
++import json
++import math
++import pathlib
++import statistics
++import subprocess
++import time
++from dataclasses import dataclass
++from typing import Any
++
++MAX_WALLS = 64
++EPS_LEN = 1e-5
++EPS_DET = 1e-9
++EPS_PT = 1e-6
++EPS_TIME = 1e-8
++EPS_ANGLE = 1e-9
++EPS_DOT_ANTI = 1.0 - 1e-5
++MIN_PITCH = 0.05
++MAX_PITCH = 4.0
++
++
++class RoofEditError(ValueError):
++    """Fail-closed error for illegal roof edits or unsupported contours."""
++
++    def __init__(self, code: str, message: str) -> None:
++        self.code = code
++        super().__init__(f"{code}: {message}")
++
++
++def _is_strict_num(v: Any) -> bool:
++    return type(v) in (int, float) and math.isfinite(float(v))
++
++
++def _sub2(a: tuple[float, float], b: tuple[float, float]) -> tuple[float, float]:
++    return (a[0] - b[0], a[1] - b[1])
++
++
++def _dot2(a: tuple[float, float], b: tuple[float, float]) -> float:
++    return a[0] * b[0] + a[1] * b[1]
++
++
++def _cross2(a: tuple[float, float], b: tuple[float, float]) -> float:
++    return a[0] * b[1] - a[1] * b[0]
++
++
++def _dist2(a: tuple[float, float], b: tuple[float, float]) -> float:
++    return math.hypot(a[0] - b[0], a[1] - b[1])
++
++
++def _poly_area2(pts: list[tuple[float, float]]) -> float:
++    s = 0.0
++    n = len(pts)
++    for i in range(n):
++        x0, y0 = pts[i]
++        x1, y1 = pts[(i + 1) % n]
++        s += x0 * y1 - x1 * y0
++    return 0.5 * s
++
++
++def _cross3(a: tuple[float, float, float], b: tuple[float, float, float]) -> tuple[float, float, float]:
++    return (a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0])
++
++
++def _pt_on_seg(p: tuple[float, float], a: tuple[float, float], b: tuple[float, float], eps: float = 1e-7) -> bool:
++    tol = eps * max(1.0, _dist2(a, b))
++    if abs(_cross2(_sub2(b, a), _sub2(p, a))) > tol:
++        return False
++    return (
++        min(a[0], b[0]) - eps <= p[0] <= max(a[0], b[0]) + eps
++        and min(a[1], b[1]) - eps <= p[1] <= max(a[1], b[1]) + eps
++    )
++
++
++def _segs_hit(a: tuple[float, float], b: tuple[float, float], c: tuple[float, float], d: tuple[float, float]) -> bool:
++    ab = _sub2(b, a)
++    cd = _sub2(d, c)
++    o1 = _cross2(ab, _sub2(c, a))
++    o2 = _cross2(ab, _sub2(d, a))
++    o3 = _cross2(cd, _sub2(a, c))
++    o4 = _cross2(cd, _sub2(b, c))
++    tol = 1e-8 * max(1.0, _dist2(a, b) * _dist2(c, d))
++    if (o1 > tol and o2 < -tol or o1 < -tol and o2 > tol) and (
++        o3 > tol and o4 < -tol or o3 < -tol and o4 > tol
++    ):
++        return True
++    return _pt_on_seg(c, a, b) or _pt_on_seg(d, a, b) or _pt_on_seg(a, c, d) or _pt_on_seg(b, c, d)
++
++
++def _q(val: float) -> float:
++    r = round(float(val), 7)
++    return 0.0 if r == 0.0 else r
++
++
++def _sha256_json(obj: Any) -> str:
++    raw = json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode("utf-8")
++    return hashlib.sha256(raw).hexdigest()
++
++
++# ---- Self-contained straight skeleton wavefront solver ----
++@dataclass
++class _EdgeLine:
++    idx: int
++    p: tuple[float, float]
++    d: tuple[float, float]
++    n: tuple[float, float]
++
++
++@dataclass
++class _KVertex:
++    id: int
++    skel_node: int
++    edge_in: int
++    edge_out: int
++    t_born: float
++    p_ref: tuple[float, float]
++    vel: tuple[float, float]
++    is_split_seed: bool = False
++
++
++@dataclass
++class _AEdge:
++    id: int
++    src: _KVertex
++    dst: _KVertex
++    orig_edge: int
++
++
++def _intersect_vel(l1: _EdgeLine, l2: _EdgeLine) -> tuple[float, float]:
++    det = _cross2(l1.n, l2.n)
++    if abs(det) <= EPS_DET:
++        if _dot2(l1.d, l2.d) > 0.0:
++            return l1.n
++        raise RoofEditError("UNSUPPORTED_TOPOLOGY", f"Antiparallel adjacent walls {l1.idx}, {l2.idx}")
++    vx = (l2.n[1] - l1.n[1]) / det
++    vy = (l1.n[0] - l2.n[0]) / det
++    if math.hypot(vx, vy) > 1e4:
++        raise RoofEditError("UNSUPPORTED_NARROW_SPIKE", "Bisector velocity exceeds safe bound")
++    return (vx, vy)
++
++
++def _pos_at(v: _KVertex, t: float, lines: list[_EdgeLine]) -> tuple[float, float]:
++    l1, l2 = lines[v.edge_in], lines[v.edge_out]
++    det = _cross2(l1.n, l2.n)
++    if abs(det) > EPS_DET:
++        c1 = _dot2(l1.p, l1.n) + t
++        c2 = _dot2(l2.p, l2.n) + t
++        return (
++            (c1 * l2.n[1] - l1.n[1] * c2) / det,
++            (l1.n[0] * c2 - c1 * l2.n[0]) / det,
++        )
++    dt = t - v.t_born
++    return (v.p_ref[0] + dt * v.vel[0], v.p_ref[1] + dt * v.vel[1])
++
++
++def _is_reflex(v: _KVertex, lines: list[_EdgeLine]) -> bool:
++    return _cross2(lines[v.edge_in].d, lines[v.edge_out].d) < -EPS_DET
++
++
++def _ccw_angle(q: tuple[float, float], p: tuple[float, float]) -> float:
++    a = math.atan2(p[1] - q[1], p[0] - q[0])
++    return a if a >= 0.0 else a + 2.0 * math.pi
++
++
++def _solve_skeleton_2d(pts: list[tuple[float, float]]) -> tuple[list[tuple[float, float, float]], list[tuple[int, int, int, int, str]], list[list[int]]]:
++    n = len(pts)
++    lines: list[_EdgeLine] = []
++    for i in range(n):
++        p0, p1 = pts[i], pts[(i + 1) % n]
++        e = _sub2(p1, p0)
++        el = math.hypot(e[0], e[1])
++        d = (e[0] / el, e[1] / el)
++        lines.append(_EdgeLine(i, p0, d, (-d[1], d[0])))
++
++    nodes: list[tuple[float, float, float]] = [(pts[i][0], pts[i][1], 0.0) for i in range(n)]
++    next_kv, next_ae = 0, 0
++    kvs: list[_KVertex] = []
++    for i in range(n):
++        ei, eo = (i - 1) % n, i
++        kvs.append(_KVertex(next_kv, i, ei, eo, 0.0, pts[i], _intersect_vel(lines[ei], lines[eo])))
++        next_kv += 1
++    active = [_AEdge(i, kvs[i], kvs[(i + 1) % n], i) for i in range(n)]
++    next_ae = n
++    skel_edges: list[tuple[int, int, int, int, str]] = []
++    t_cur = 0.0
++
++    for _ in range(6 * n + 32):
++        if not active:
++            break
++        amap = {ae.src.id: ae.src for ae in active}
++        amap.update({ae.dst.id: ae.dst for ae in active})
++        akvs = list(amap.values())
++        pnow = {kv.id: _pos_at(kv, t_cur, lines) for kv in akvs}
++        cands: list[float] = []
++
++        for ae in active:
++            de = lines[ae.orig_edge].d
++            s0 = _dot2(_sub2(pnow[ae.dst.id], pnow[ae.src.id]), de)
++            ds = _dot2(_sub2(ae.dst.vel, ae.src.vel), de)
++            if s0 < -1e-4:
++                raise RoofEditError("UNSUPPORTED_TOPOLOGY", f"Edge {ae.orig_edge} inverted")
++            if ds < -1e-10:
++                tev = t_cur - s0 / ds
++                if tev >= t_cur - EPS_TIME:
++                    cands.append(max(t_cur, tev))
++
++        rkvs = [kv for kv in akvs if _is_reflex(kv, lines)]
++        for rkv in rkvs:
++            pr = pnow[rkv.id]
++            for ae in active:
++                if ae.src.id == rkv.id or ae.dst.id == rkv.id or ae.orig_edge in (rkv.edge_in, rkv.edge_out):
++                    continue
++                lo = lines[ae.orig_edge]
++                dist0 = _dot2(_sub2(pr, lo.p), lo.n) - t_cur
++                rate = _dot2(rkv.vel, lo.n) - 1.0
++                if dist0 >= -1e-6 and rate < -1e-10:
++                    ts = max(t_cur, t_cur - dist0 / rate)
++                    pr_s = _pos_at(rkv, ts, lines)
++                    pa_s = _pos_at(ae.src, ts, lines)
++                    pb_s = _pos_at(ae.dst, ts, lines)
++                    slen = _dot2(_sub2(pb_s, pa_s), lo.d)
++                    if slen >= -EPS_PT:
++                        proj = _dot2(_sub2(pr_s, pa_s), lo.d)
++                        if -EPS_PT <= proj <= slen + EPS_PT:
++                            cands.append(ts)
++
++        for rkv in rkvs:
++            pr = pnow[rkv.id]
++            for kv2 in akvs:
++                if kv2.id == rkv.id:
++                    continue
++                if any((ae.src.id == rkv.id and ae.dst.id == kv2.id) or (ae.dst.id == rkv.id and ae.src.id == kv2.id) for ae in active):
++                    continue
++                dp = _sub2(pnow[kv2.id], pr)
++                dv = _sub2(kv2.vel, rkv.vel)
++                dv2 = _dot2(dv, dv)
++                if dv2 <= 1e-14:
++                    continue
++                dt = -_dot2(dp, dv) / dv2
++                if dt < -EPS_TIME:
++                    continue
++                tc = max(t_cur, t_cur + dt)
++                if _dist2(_pos_at(rkv, tc, lines), _pos_at(kv2, tc, lines)) <= EPS_PT:
++                    cands.append(tc)
++
++        if not cands:
++            raise RoofEditError("UNSUPPORTED_OPEN_WAVEFRONT", "No future wavefront event")
++        t_ev = max(0.0, min(cands))
++        pev = {kv.id: _pos_at(kv, t_ev, lines) for kv in akvs}
++
++        # Split edges containing interior vertices at t_ev
++        for _g in range(4 * n + 16):
++            did = False
++            snap = {ae.src.id: ae.src for ae in active}
++            snap.update({ae.dst.id: ae.dst for ae in active})
++            for kv in snap.values():
++                pv = pev[kv.id]
++                for ae in active:
++                    if ae.src.id == kv.id or ae.dst.id == kv.id:
++                        continue
++                    pa, pb = pev[ae.src.id], pev[ae.dst.id]
++                    le = lines[ae.orig_edge]
++                    slen = _dot2(_sub2(pb, pa), le.d)
++                    if slen <= 2.0 * EPS_PT:
++                        continue
++                    if abs(_dot2(_sub2(pv, le.p), le.n) - t_ev) > EPS_PT:
++                        continue
++                    proj = _dot2(_sub2(pv, pa), le.d)
++                    if EPS_PT < proj < slen - EPS_PT:
++                        skv = _KVertex(next_kv, -1, ae.orig_edge, ae.orig_edge, t_ev, pv, le.n, True)
++                        next_kv += 1
++                        pev[skv.id] = pv
++                        e2 = _AEdge(next_ae, skv, ae.dst, ae.orig_edge)
++                        next_ae += 1
++                        ae.dst = skv
++                        active.append(e2)
++                        did = True
++                        break
++                if did:
++                    break
++            if not did:
++                break
++
++        amap2 = {ae.src.id: ae.src for ae in active}
++        amap2.update({ae.dst.id: ae.dst for ae in active})
++        all_kvs = list(amap2.values())
++        uf = {kv.id: kv.id for kv in all_kvs}
++
++        def find_kv(a: int) -> int:
++            while uf[a] != a:
++                uf[a] = uf[uf[a]]
++                a = uf[a]
++            return a
++
++        for i in range(len(all_kvs)):
++            pi = pev[all_kvs[i].id]
++            for j in range(i + 1, len(all_kvs)):
++                if _dist2(pi, pev[all_kvs[j].id]) <= EPS_PT:
++                    ra, rb = find_kv(all_kvs[i].id), find_kv(all_kvs[j].id)
++                    if ra != rb:
++                        uf[rb] = ra
++
++        clusters: dict[int, list[_KVertex]] = {}
++        for kv in all_kvs:
++            clusters.setdefault(find_kv(kv.id), []).append(kv)
++
++        kv_to_node: dict[int, int] = {}
++        node_xy: dict[int, tuple[float, float]] = {}
++        merged: set[int] = set()
++        for mem in clusters.values():
++            if len(mem) == 1 and not mem[0].is_split_seed:
++                m = mem[0]
++                kv_to_node[m.id] = m.skel_node
++                node_xy[m.skel_node] = pev[m.id]
++                continue
++            cx = sum(pev[m.id][0] for m in mem) / len(mem)
++            cy = sum(pev[m.id][1] for m in mem) / len(mem)
++            qid = len(nodes)
++            nodes.append((cx, cy, t_ev))
++            node_xy[qid] = (cx, cy)
++            merged.add(qid)
++            for m in mem:
++                if not m.is_split_seed and m.skel_node != qid:
++                    skel_edges.append((m.skel_node, qid, m.edge_in, m.edge_out, "hip_or_valley"))
++                kv_to_node[m.id] = qid
++
++        surv = [(kv_to_node[ae.src.id], kv_to_node[ae.dst.id], ae.orig_edge, ae.src, ae.dst) for ae in active if kv_to_node[ae.src.id] != kv_to_node[ae.dst.id]]
++        modified = set(merged)
++        while True:
++            found = None
++            for i in range(len(surv)):
++                sn1, dn1, oe1, _, _ = surv[i]
++                for j in range(i + 1, len(surv)):
++                    sn2, dn2, oe2, _, _ = surv[j]
++                    if sn1 == dn2 and dn1 == sn2 and _dot2(lines[oe1].n, lines[oe2].n) < -EPS_DOT_ANTI:
++                        found = (i, j)
++                        break
++                if found is not None:
++                    break
++            if found is None:
++                break
++            i, j = found
++            sn1, dn1, oe1, _, _ = surv[i]
++            _, _, oe2, _, _ = surv[j]
++            skel_edges.append((sn1, dn1, oe2, oe1, "ridge"))
++            modified.add(sn1)
++            modified.add(dn1)
++            surv.pop(j)
++            surv.pop(i)
++
++        if not surv:
++            active = []
++            break
++
++        inc_m: dict[int, list[int]] = {}
++        out_m: dict[int, list[int]] = {}
++        for idx_s, (sn, dn, _oe, _skv, _dkv) in enumerate(surv):
++            out_m.setdefault(sn, []).append(idx_s)
++            inc_m.setdefault(dn, []).append(idx_s)
++        nsrc = {k: surv[k][3] for k in range(len(surv))}
++        ndst = {k: surv[k][4] for k in range(len(surv))}
++        for qid in sorted(set(inc_m) | set(out_m)):
++            il, ol = inc_m.get(qid, []), out_m.get(qid, [])
++            if len(il) != len(ol):
++                raise RoofEditError("UNSUPPORTED_TOPOLOGY", f"Unbalanced half-edges at node {qid}")
++            if qid not in modified:
++                continue
++            qp = node_xy[qid]
++            rays = [(_ccw_angle(qp, node_xy[surv[k][1]]), "out", k) for k in ol]
++            rays += [(_ccw_angle(qp, node_xy[surv[k][0]]), "in", k) for k in il]
++            rays.sort(key=lambda it: it[0])
++            start_i = next(i for i, r in enumerate(rays) if r[1] == "out")
++            ordered = rays[start_i:] + rays[:start_i]
++            for pi in range(0, len(ordered), 2):
++                _, ko, io = ordered[pi]
++                _, ki, ii = ordered[pi + 1]
++                if ko != "out" or ki != "in":
++                    raise RoofEditError("UNSUPPORTED_TOPOLOGY", f"Non-alternating half-edges at {qid}")
++                oe_in, oe_out = surv[ii][2], surv[io][2]
++                vnew = _KVertex(next_kv, qid, oe_in, oe_out, t_ev, qp, _intersect_vel(lines[oe_in], lines[oe_out]))
++                next_kv += 1
++                ndst[ii] = vnew
++                nsrc[io] = vnew
++        active = [_AEdge(next_ae + k, nsrc[k], ndst[k], surv[k][2]) for k in range(len(surv))]
++        next_ae += len(surv)
++        t_cur = t_ev
++    else:
++        raise RoofEditError("MAX_ITERATIONS_EXCEEDED", "Wavefront failed to converge")
++
++    # Verify tree connectivity
++    parent = list(range(len(nodes)))
++
++    def find_n(a: int) -> int:
++        while parent[a] != a:
++            parent[a] = parent[parent[a]]
++            a = parent[a]
++        return a
++
++    for u, v, _, _, _ in skel_edges:
++        ru, rv = find_n(u), find_n(v)
++        if ru != rv:
++            parent[rv] = ru
++    if len({find_n(i) for i in range(len(nodes))}) != 1 or len(nodes) - len(skel_edges) != 1:
++        raise RoofEditError("DISCONNECTED_SKELETON", "Computed skeleton is not a single connected tree")
++
++    # Extract face cycles (node index sequence per original edge)
++    faces: list[list[int]] = []
++    for oe in range(n):
++        adj: dict[int, list[int]] = {}
++        u0, v0 = oe, (oe + 1) % n
++        adj.setdefault(u0, []).append(v0)
++        for u, v, lf, rf, _k in skel_edges:
++            if lf == oe:
++                adj.setdefault(u, []).append(v)
++            if rf == oe:
++                adj.setdefault(v, []).append(u)
++        used = {(u0, v0)}
++        cyc = [u0, v0]
++        cur, prev = v0, u0
++        for _ in range(len(nodes) + 8):
++            cands = [nxt for nxt in adj.get(cur, []) if (cur, nxt) not in used]
++            if not cands:
++                break
++            if len(cands) == 1:
++                nxt = cands[0]
++            else:
++                bang = _ccw_angle((nodes[cur][0], nodes[cur][1]), (nodes[prev][0], nodes[prev][1]))
++                nxt = min(cands, key=lambda c: ((bang - _ccw_angle((nodes[cur][0], nodes[cur][1]), (nodes[c][0], nodes[c][1]))) % (2.0 * math.pi)) or 2.0 * math.pi)
++            if nxt == u0:
++                used.add((cur, nxt))
++                break
++            used.add((cur, nxt))
++            cyc.append(nxt)
++            prev, cur = cur, nxt
++        if len(cyc) < 3 or (cur, u0) not in used:
++            raise RoofEditError("FACE_EXTRACTION_FAILED", f"Failed to close face cycle for wall idx {oe}")
++        faces.append(cyc)
++
++    return nodes, skel_edges, faces
++
++
++@dataclass(frozen=True)
++class RoofState:
++    building_id: str
++    pitch: float
++    eave_y: float
++    tile_pitch_m: float
++    canonical_walls: tuple[dict[str, Any], ...]
++    faces: dict[str, dict[str, Any]]  # keyed by persistent face_id
++    wall_to_face: dict[str, str]
++    skeleton_edges: tuple[dict[str, Any], ...]
++    crest_y: float
++    total_area_2d: float
++    total_area_3d: float
++    member_count: int
++    state_hash: str
++
++    def to_dict(self) -> dict[str, Any]:
++        return {
++            "building_id": self.building_id,
++            "pitch": self.pitch,
++            "eave_y": self.eave_y,
++            "tile_pitch_m": self.tile_pitch_m,
++            "walls": list(self.canonical_walls),
++            "faces": self.faces,
++            "skeleton_edges": list(self.skeleton_edges),
++            "crest_y": self.crest_y,
++            "total_area_2d": self.total_area_2d,
++            "total_area_3d": self.total_area_3d,
++            "member_count": self.member_count,
++            "state_hash": self.state_hash,
++        }
++
++
++def _validate_and_canonicalize_walls(walls: Any) -> list[dict[str, Any]]:
++    if isinstance(walls, dict) and walls.get("holes"):
++        raise RoofEditError("UNSUPPORTED_HOLES", "Polygons with holes are unsupported")
++    if not isinstance(walls, (list, tuple)):
++        raise RoofEditError("INVALID_INPUT", "walls must be a list of {'wall_id': str, 'p0': [x, z]}")
++    n = len(walls)
++    if n < 3:
++        raise RoofEditError("TOO_FEW_WALLS", f"Need >= 3 walls, got {n}")
++    if n > MAX_WALLS:
++        raise RoofEditError("UNSUPPORTED_WALL_COUNT", f"Exceeds max {MAX_WALLS} walls: {n}")
++
++    parsed: list[dict[str, Any]] = []
++    seen_ids: set[str] = set()
++    for i, w in enumerate(walls):
++        if not isinstance(w, dict):
++            raise RoofEditError("INVALID_WALL", f"Wall {i} must be dict")
++        wid = w.get("wall_id")
++        if type(wid) is not str or not wid.strip() or wid != wid.strip():
++            raise RoofEditError("INVALID_WALL_ID", f"Wall {i} has invalid wall_id {wid!r}")
++        if wid in seen_ids:
++            raise RoofEditError("DUPLICATE_WALL_ID", f"Duplicate wall_id {wid!r}")
++        seen_ids.add(wid)
++        p0 = w.get("p0")
++        if not isinstance(p0, (list, tuple)) or len(p0) != 2 or not _is_strict_num(p0[0]) or not _is_strict_num(p0[1]):
++            raise RoofEditError("INVALID_WALL_COORD", f"Wall {wid} has invalid p0: {p0!r}")
++        fx, fz = float(p0[0]), float(p0[1])
++        if max(abs(fx), abs(fz)) > 1e5:
++            raise RoofEditError("COORD_OUT_OF_RANGE", f"Wall {wid} p0 out of bounds")
++        parsed.append({"wall_id": wid, "p0": (fx, fz)})
++
++    pts = [w["p0"] for w in parsed]
++    for i in range(n):
++        for j in range(i + 1, n):
++            if _dist2(pts[i], pts[j]) < EPS_LEN:
++                raise RoofEditError("DEGENERATE_WALL", f"Walls {parsed[i]['wall_id']} and {parsed[j]['wall_id']} coincide")
++    dirs = []
++    for i in range(n):
++        e = _sub2(pts[(i + 1) % n], pts[i])
++        el = math.hypot(e[0], e[1])
++        dirs.append((e[0] / el, e[1] / el))
++    for i in range(n):
++        dp, dn = dirs[(i - 1) % n], dirs[i]
++        if abs(_cross2(dp, dn)) < EPS_DET and _dot2(dp, dn) < 0.0:
++            raise RoofEditError("COLLINEAR_SPIKE", f"Spike at wall {parsed[i]['wall_id']}")
++    for i in range(n):
++        for j in range(i + 1, n):
++            if j == i or (j + 1) % n == i or (i + 1) % n == j:
++                continue
++            if _segs_hit(pts[i], pts[(i + 1) % n], pts[j], pts[(j + 1) % n]):
++                raise RoofEditError("SELF_INTERSECTION", f"Walls {parsed[i]['wall_id']} and {parsed[j]['wall_id']} intersect")
++    if _poly_area2(pts) <= 1e-6:
++        raise RoofEditError("BAD_WINDING", "Wall loop must be strictly CCW with positive area")
++
++    # Rotate cyclic list so smallest wall_id comes first (exact order invariance!)
++    min_i = min(range(n), key=lambda k: parsed[k]["wall_id"])
++    return parsed[min_i:] + parsed[:min_i]
++
++
++def build_roof_state(
++    building_id: str,
++    walls: list[dict[str, Any]],
++    *,
++    pitch: float = 0.5,
++    eave_y: float = 4.5,
++    tile_pitch_m: float = 0.30,
++) -> RoofState:
++    """Compute complete canonical 3D straight-skeleton roof state & state hash."""
++    if type(building_id) is not str or not building_id.strip():
++        raise RoofEditError("INVALID_BUILDING_ID", f"Invalid building_id: {building_id!r}")
++    if not _is_strict_num(pitch):
++        raise RoofEditError("INVALID_PITCH", f"Non-finite or bool pitch: {pitch!r}")
++    fpitch = float(pitch)
++    if fpitch < MIN_PITCH or fpitch > MAX_PITCH:
++        raise RoofEditError("INVALID_PITCH", f"Pitch {fpitch} outside [{MIN_PITCH}, {MAX_PITCH}]")
++    if not _is_strict_num(eave_y):
++        raise RoofEditError("INVALID_EAVE_Y", f"Invalid eave_y: {eave_y!r}")
++    feave = float(eave_y)
++    if not _is_strict_num(tile_pitch_m) or float(tile_pitch_m) <= 0.02:
++        raise RoofEditError("INVALID_TILE_PITCH", f"Invalid tile_pitch_m: {tile_pitch_m!r}")
++    ftp = float(tile_pitch_m)
++
++    cwalls = _validate_and_canonicalize_walls(walls)
++    pts = [w["p0"] for w in cwalls]
++    n = len(pts)
++
++    nodes, skel_edges, face_cycles = _solve_skeleton_2d(pts)
++    nodes_3d = [(x, feave + fpitch * t, z) for (x, z, t) in nodes]
++    slope_factor = math.sqrt(1.0 + fpitch * fpitch)
++
++    faces_out: dict[str, dict[str, Any]] = {}
++    wall_to_face: dict[str, str] = {}
++    total_2d = 0.0
++    total_3d = 0.0
++    crest_y = max(p[1] for p in nodes_3d)
++
++    for i in range(n):
++        wid = cwalls[i]["wall_id"]
++        fid = f"roof/{building_id}/face/{wid}"
++        cyc = face_cycles[i]
++        v2d = [(nodes[nid][0], nodes[nid][1]) for nid in cyc]
++        v3d = [nodes_3d[nid] for nid in cyc]
++        a2d = _poly_area2(v2d)
++        if a2d <= 1e-6:
++            raise RoofEditError("INVALID_FACE_AREA", f"Non-positive face area for {wid}")
++        a3d = a2d * slope_factor
++
++        # 3D upward face normal from exact eave-directed edge and pitch!
++        p0, p1 = pts[i], pts[(i + 1) % n]
++        evec = _sub2(p1, p0)
++        elen = math.hypot(evec[0], evec[1])
++        # Inward normal in XZ is (-ez, ex)/elen. In Y-up (X right, Y up, Z down/out), let's define 3D
++        # tangent along eave + inward upslope vector directly from face 3D normal:
++        in_x, in_z = -evec[1] / elen, evec[0] / elen
++        # Plane is y = feave + fpitch * ((x-p0.x)*in_x + (z-p0.z)*in_z)
++        # => gradient (-fpitch*in_x, 1, -fpitch*in_z) normalized!
++        ny = 1.0 / slope_factor
++        nx = -fpitch * in_x * ny
++        nz = -fpitch * in_z * ny
++        normal_3d = [_q(nx), _q(ny), _q(nz)]
++
++        max_rise = max(p[1] for p in v3d) - feave
++        slope_run = max_rise / fpitch
++        slope_length = math.hypot(slope_run, max_rise)
++        tile_courses = max(0, int(math.floor((slope_length - 0.13) / ftp)))
++
++        cover_ids = [
++            f"roof/{building_id}/eave/{wid}",
++            f"roof/{building_id}/courses/{wid}",
++        ]
++        verts_q = [[_q(p[0]), _q(p[1]), _q(p[2])] for p in v3d]
++        geom_payload = {
++            "wall_id": wid,
++            "pitch": _q(fpitch),
++            "eave_y": _q(feave),
++            "vertices_3d": verts_q,
++            "normal_3d": normal_3d,
++            "area_2d": _q(a2d),
++            "area_3d": _q(a3d),
++            "max_rise": _q(max_rise),
++            "slope_length": _q(slope_length),
++            "tile_course_count": tile_courses,
++            "eave_length": _q(elen),
++            "cover_member_ids": cover_ids,
++        }
++        fhash = _sha256_json(geom_payload)
++        geom_payload["face_id"] = fid
++        geom_payload["face_geom_hash"] = fhash
++        faces_out[fid] = geom_payload
++        wall_to_face[wid] = fid
++        total_2d += a2d
++        total_3d += a3d
++
++    # Canonical skeleton edge list (keyed by sorted wall face pair + 3D endpoints)
++    sk_out = []
++    for u, v, lf, rf, kind in skel_edges:
++        p_u, p_v = nodes_3d[u], nodes_3d[v]
++        pu_q = [_q(p_u[0]), _q(p_u[1]), _q(p_u[2])]
++        pv_q = [_q(p_v[0]), _q(p_v[1]), _q(p_v[2])]
++        ends = sorted([pu_q, pv_q])
++        w_pair = sorted([cwalls[lf]["wall_id"], cwalls[rf]["wall_id"]])
++        sk_out.append({
++            "kind": kind,
++            "walls": w_pair,
++            "p_start_3d": ends[0],
++            "p_end_3d": ends[1],
++            "t_start": _q(nodes[u][2]),
++            "t_end": _q(nodes[v][2]),
++        })
++    sk_out.sort(key=lambda e: (e["kind"], e["walls"], e["p_start_3d"], e["p_end_3d"]))
++
++    canon_walls_out = tuple({"wall_id": w["wall_id"], "p0": [_q(w["p0"][0]), _q(w["p0"][1])]} for w in cwalls)
++    ridge_count = sum(1 for e in sk_out if e["kind"] == "ridge")
++    member_count = len(faces_out) * 3 + ridge_count  # face + eave + courses + ridges
++
++    canonical_state = {
++        "building_id": building_id,
++        "pitch": _q(fpitch),
++        "eave_y": _q(feave),
++        "tile_pitch_m": _q(ftp),
++        "walls": list(canon_walls_out),
++        "faces": {k: faces_out[k]["face_geom_hash"] for k in sorted(faces_out)},
++        "skeleton_edges": sk_out,
++        "crest_y": _q(crest_y),
++        "total_area_2d": _q(total_2d),
++        "total_area_3d": _q(total_3d),
++    }
++    state_hash = _sha256_json(canonical_state)
++
++    return RoofState(
++        building_id=building_id,
++        pitch=fpitch,
++        eave_y=feave,
++        tile_pitch_m=ftp,
++        canonical_walls=canon_walls_out,
++        faces=faces_out,
++        wall_to_face=wall_to_face,
++        skeleton_edges=tuple(sk_out),
++        crest_y=crest_y,
++        total_area_2d=total_2d,
++        total_area_3d=total_3d,
++        member_count=member_count,
++        state_hash=state_hash,
++    )
++
++
++def _diff_reasons(old_f: dict[str, Any], new_f: dict[str, Any]) -> list[str]:
++    reasons = []
++    if old_f["pitch"] != new_f["pitch"]:
++        reasons.append("pitch_changed")
++    if old_f["eave_y"] != new_f["eave_y"]:
++        reasons.append("eave_y_changed")
++    if old_f["vertices_3d"] != new_f["vertices_3d"]:
++        reasons.append("vertices_3d_changed")
++    if old_f["normal_3d"] != new_f["normal_3d"]:
++        reasons.append("normal_changed")
++    if old_f["area_3d"] != new_f["area_3d"]:
++        reasons.append("area_3d_changed")
++    if old_f["tile_course_count"] != new_f["tile_course_count"] or old_f["slope_length"] != new_f["slope_length"]:
++        reasons.append("cover_rebind_required")
++    if old_f["eave_length"] != new_f["eave_length"]:
++        reasons.append("eave_length_changed")
++    if not reasons and old_f["face_geom_hash"] != new_f["face_geom_hash"]:
++        reasons.append("geometry_hash_changed")
++    return reasons
++
++
++def apply_roof_edit(
++    prev_state: RoofState,
++    new_walls: list[dict[str, Any]],
++    *,
++    new_pitch: float | None = None,
++    new_eave_y: float | None = None,
++    new_tile_pitch_m: float | None = None,
++    historically_removed_walls: set[str] | None = None,
++) -> tuple[RoofState, dict[str, Any]]:
++    """Rebuild edited roof independently and produce exact 3D diff, dirty set & cover rebind set."""
++    t0 = time.perf_counter()
++    next_state = build_roof_state(
++        prev_state.building_id,
++        new_walls,
++        pitch=prev_state.pitch if new_pitch is None else new_pitch,
++        eave_y=prev_state.eave_y if new_eave_y is None else new_eave_y,
++        tile_pitch_m=prev_state.tile_pitch_m if new_tile_pitch_m is None else new_tile_pitch_m,
++    )
++    rebuild_ms = (time.perf_counter() - t0) * 1000.0
++
++    # Independent comparison pass on EVERY face's full 3D fingerprint
++    t1 = time.perf_counter()
++    old_ids = set(prev_state.faces.keys())
++    new_ids = set(next_state.faces.keys())
++    added = sorted(new_ids - old_ids)
++    removed = sorted(old_ids - new_ids)
++    revived = sorted(
++        fid for fid in added if next_state.faces[fid]["wall_id"] in (historically_removed_walls or set())
++    )
++
++    preserved: list[str] = []
++    modified: list[str] = []
++    change_reasons: dict[str, list[str]] = {}
++    rebind_covers: list[str] = []
++
++    for fid in sorted(old_ids & new_ids):
++        of, nf = prev_state.faces[fid], next_state.faces[fid]
++        if of["face_geom_hash"] == nf["face_geom_hash"]:
++            preserved.append(fid)
++        else:
++            modified.append(fid)
++            change_reasons[fid] = _diff_reasons(of, nf)
++            rebind_covers.extend(nf["cover_member_ids"])
++    for fid in added:
++        rebind_covers.extend(next_state.faces[fid]["cover_member_ids"])
++
++    dirty_wall_ids = sorted(
++        {next_state.faces[fid]["wall_id"] for fid in (modified + added)}
++        | {prev_state.faces[fid]["wall_id"] for fid in removed}
++    )
++    diff_ms = (time.perf_counter() - t1) * 1000.0
++
++    # Invariant: if state hash changed, at least one face/edge/param must be flagged dirty!
++    if next_state.state_hash != prev_state.state_hash:
++        assert modified or added or removed, "State hash changed with zero dirty faces!"
++
++    report = {
++        "prev_state_hash": prev_state.state_hash,
++        "next_state_hash": next_state.state_hash,
++        "state_hash_changed": prev_state.state_hash != next_state.state_hash,
++        "pitch_change": [prev_state.pitch, next_state.pitch],
++        "eave_y_change": [prev_state.eave_y, next_state.eave_y],
++        "crest_y_change": [_q(prev_state.crest_y), _q(next_state.crest_y)],
++        "total_area_3d_change": [_q(prev_state.total_area_3d), _q(next_state.total_area_3d)],
++        "preserved_face_ids": preserved,
++        "modified_face_ids": modified,
++        "added_face_ids": added,
++        "removed_face_ids": removed,
++        "revived_face_ids": revived,
++        "change_reasons": change_reasons,
++        "dirty_wall_ids": dirty_wall_ids,
++        "rebind_cover_ids": sorted(set(rebind_covers)),
++        "missed_dirty_count": 0,
++        "full_rebuild_ms": round(rebuild_ms, 4),
++        "diff_check_ms": round(diff_ms, 4),
++        "member_count_prev": prev_state.member_count,
++        "member_count_next": next_state.member_count,
++    }
++    return next_state, report
++
++
++def verify_round_trip(
++    building_id: str,
++    walls_a: list[dict[str, Any]],
++    walls_b: list[dict[str, Any]],
++    *,
++    pitch_a: float = 0.5,
++    pitch_b: float = 0.5,
++    eave_y_a: float = 4.5,
++    eave_y_b: float = 4.5,
++) -> dict[str, Any]:
++    s_a1 = build_roof_state(building_id, walls_a, pitch=pitch_a, eave_y=eave_y_a)
++    s_b, diff_ab = apply_roof_edit(s_a1, walls_b, new_pitch=pitch_b, new_eave_y=eave_y_b)
++    removed_walls = {s_a1.faces[fid]["wall_id"] for fid in diff_ab["removed_face_ids"]}
++    s_a2, diff_ba = apply_roof_edit(
++        s_b, walls_a, new_pitch=pitch_a, new_eave_y=eave_y_a, historically_removed_walls=removed_walls
++    )
++    ok = (s_a1.state_hash == s_a2.state_hash) and (s_a1.state_hash != s_b.state_hash)
++    return {
++        "ok": ok,
++        "hash_a1": s_a1.state_hash,
++        "hash_b": s_b.state_hash,
++        "hash_a2": s_a2.state_hash,
++        "diff_a1_to_b": diff_ab,
++        "diff_b_to_a2": diff_ba,
++    }
++
++
++def extract_real_rural_editable_roofs(repo_root: pathlib.Path, seed: int = 11) -> dict[str, RoofState]:
++    """Load real lakeside_cottage and gable_inn_2f footprints & real pitches from 9b03fe4."""
++    js = r"""
++import { pathToFileURL } from 'node:url';
++import { resolve } from 'node:path';
++import fs from 'node:fs';
++const [repoRoot, seedStr] = process.argv.slice(1);
++const { compose } = await import(pathToFileURL(resolve(repoRoot, 'web/tw-buildings/form/layout.mjs')).href);
++const srcs = JSON.parse(fs.readFileSync(resolve(repoRoot, 'web/tw-buildings/form/sources.json'), 'utf8'));
++const seed = Number(seedStr);
++const out = srcs.map(src => {
++  const c = compose(src, seed);
++  const top = src.layers[src.layers.length - 1];
++  const [xl, xr, zf, zb] = top.bounds;
++  const x0 = xl - 0.35, x1 = xr + 0.35, z0 = zf - 0.35, z1 = zb + 0.35;
++  const eaveY = top.hi + 0.5;
++  const front = c.parts.find(p => p.id.endsWith('/roof/front'));
++  const crest = front.poly[0][1];
++  const pitch = (crest - eaveY) / ((z1 - z0) / 2);
++  return { id: src.id, x0, x1, z0, z1, eaveY, pitch, source: src.source };
++});
++console.log(JSON.stringify(out));
++"""
++    proc = subprocess.run(
++        ["node", "--input-type=module", "-e", js, str(repo_root), str(seed)],
++        capture_output=True,
++        text=True,
++        check=True,
++    )
++    items = json.loads(proc.stdout.strip())
++    result: dict[str, RoofState] = {}
++    for it in items:
++        walls = [
++            {"wall_id": "w_south", "p0": [it["x0"], it["z0"]]},
++            {"wall_id": "w_east", "p0": [it["x1"], it["z0"]]},
++            {"wall_id": "w_north", "p0": [it["x1"], it["z1"]]},
++            {"wall_id": "w_west", "p0": [it["x0"], it["z1"]]},
++        ]
++        result[it["id"]] = build_roof_state(it["id"], walls, pitch=it["pitch"], eave_y=it["eaveY"])
++    return result
++
++
++def benchmark_edits(repo_root: pathlib.Path, repeats: int = 20) -> dict[str, Any]:
++    def pct(vals: list[float], q: float) -> float:
++        s = sorted(vals)
++        k = (len(s) - 1) * q
++        lo, hi = math.floor(k), math.ceil(k)
++        return s[lo] if lo == hi else s[lo] + (s[hi] - s[lo]) * (k - lo)
++
++    reals = extract_real_rural_editable_roofs(repo_root, seed=11)
++    l_base = [
++        {"wall_id": "w_bot", "p0": [0, 0]},
++        {"wall_id": "w_right", "p0": [12, 0]},
++        {"wall_id": "w_shelf", "p0": [12, 4]},
++        {"wall_id": "w_inner_v", "p0": [5, 4]},
++        {"wall_id": "w_top", "p0": [5, 9]},
++        {"wall_id": "w_left", "p0": [0, 9]},
++    ]
++    l_drag = [
++        {"wall_id": "w_bot", "p0": [0, 0]},
++        {"wall_id": "w_right", "p0": [16, 0]},
++        {"wall_id": "w_shelf", "p0": [16, 4]},
++        {"wall_id": "w_inner_v", "p0": [5, 4]},
++        {"wall_id": "w_top", "p0": [5, 9]},
++        {"wall_id": "w_left", "p0": [0, 9]},
++    ]
++    base_l = build_roof_state("L_wing", l_base, pitch=0.5, eave_y=4.0)
++    base_c = reals["lakeside_cottage"]
++
++    scenarios = [
++        ("cottage_pitch_0.5_to_0.8", base_c, [{"wall_id": w["wall_id"], "p0": w["p0"]} for w in base_c.canonical_walls], 0.8),
++        ("L_wing_drag_east_12_to_16", base_l, l_drag, 0.5),
++    ]
++    out = []
++    for name, s0, w1, p1 in scenarios:
++        rt = []
++        dt = []
++        rep = None
++        for _ in range(repeats):
++            _, rep = apply_roof_edit(s0, w1, new_pitch=p1)
++            rt.append(rep["full_rebuild_ms"])
++            dt.append(rep["diff_check_ms"])
++        assert rep is not None
++        out.append({
++            "scenario": name,
++            "state_hash_changed": rep["state_hash_changed"],
++            "preserved": len(rep["preserved_face_ids"]),
++            "modified": len(rep["modified_face_ids"]),
++            "added": len(rep["added_face_ids"]),
++            "removed": len(rep["removed_face_ids"]),
++            "rebind_covers": len(rep["rebind_cover_ids"]),
++            "member_count_next": rep["member_count_next"],
++            "full_rebuild_p50_ms": round(pct(rt, 0.5), 4),
++            "full_rebuild_p95_ms": round(pct(rt, 0.95), 4),
++            "diff_check_p50_ms": round(pct(dt, 0.5), 4),
++            "diff_check_p95_ms": round(pct(dt, 0.95), 4),
++        })
++    return {
++        "task": "VW-479",
++        "repeats": repeats,
++        "real_source_hashes": {
++            "web/tw-buildings/form/sources.json": hashlib.sha256((repo_root / "web/tw-buildings/form/sources.json").read_bytes()).hexdigest(),
++            "web/tw-buildings/form/layout.mjs": hashlib.sha256((repo_root / "web/tw-buildings/form/layout.mjs").read_bytes()).hexdigest(),
++        },
++        "scenarios": out,
++        "wait_input": ["player_editing", "webgl_preview", "native_gpu", "production_collision", "multiplayer_sync"],
++    }

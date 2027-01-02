@@ -1,0 +1,1021 @@
+{
+  "schema": "vw395-lscm-benchmark-report-v1",
+  "baseline_commit": "10a9fb36c11c9680e0d15a9a3065eeae7227d437",
+  "baseline_tree": "77e8153db50ebd29e1e8df15560552b031bc1dcd",
+  "source_tree_hash": "afece541285230d78ee1d089e82deadf380cd8e1179adea5d232be79adbb0563",
+  "seed": 11,
+  "prior_patch_note": "Prior email .patch attachments were not present in this rework environment; this is a clean, self-contained replacement offline patch from baseline 10a9fb36c11c9680e0d15a9a3065eeae7227d437.",
+  "external_gates": {
+    "browser_pixel_ab_visual": "WAIT_INPUT",
+    "native_gpu_timers_and_vram": "WAIT_INPUT",
+    "live_deathmatch_playtest": "WAIT_INPUT",
+    "production_integration": "NOT_MODIFIED"
+  },
+  "a1_a2_independence": {
+    "a1_pid": 29861,
+    "a2_pid": 30876,
+    "a1_run_nonce": "f79ffee4a0a110843bb7080df438cfbb",
+    "a2_run_nonce": "6ff05e665a49f5900936bfc92ab1fc83",
+    "a1_capture_wall_ms": 669.012893,
+    "a2_capture_wall_ms": 610.9506180000001,
+    "a1_capture_cpu_ms": 915.06,
+    "a2_capture_cpu_ms": 861.023,
+    "distinct_process_and_nonce": true,
+    "domains": {
+      "city_5arch": {
+        "digests_exact_match": true,
+        "buffer_digest": "fd85aa2c11316ae89297b4158a55dc60b0a14d9e0b6507ee3e3ec3cf62773eaf",
+        "a1_uv_digest": "0a213fccd607d0b9559a2a35cff497632761b15898195892758d456b73fda14d",
+        "a2_uv_digest": "0a213fccd607d0b9559a2a35cff497632761b15898195892758d456b73fda14d"
+      },
+      "streetscape": {
+        "digests_exact_match": true,
+        "buffer_digest": "3a89a30c809ef64b2e614becd02b4d40a767c7fe7a317974205f99a5d7f293ad",
+        "a1_uv_digest": "cff8724e2c0d5c1a480d3820a62df410e75983e97ab4931a93f0d6ca44cea46a",
+        "a2_uv_digest": "cff8724e2c0d5c1a480d3820a62df410e75983e97ab4931a93f0d6ca44cea46a"
+      },
+      "finish_gable_inn_2f": {
+        "digests_exact_match": true,
+        "buffer_digest": "8bac9ff7ff56658de31f8a83a87e0674564d86c73ee7b890adb7d2c8898e2d37",
+        "a1_uv_digest": "afa128d040de571282749020a305a6e779c746d6666dab4cfd6515352998f79e",
+        "a2_uv_digest": "afa128d040de571282749020a305a6e779c746d6666dab4cfd6515352998f79e"
+      },
+      "finish_lakeside_cottage": {
+        "digests_exact_match": true,
+        "buffer_digest": "c7e7ad65649e62a062b7c5107b4a3965bb9ef7ba9efeef7aa2230bd46ec6408f",
+        "a1_uv_digest": "a2d25eff453bbc34f3a482b2f61b7d6495fb56ca8d89629d19a837da4bb0ccbc",
+        "a2_uv_digest": "a2d25eff453bbc34f3a482b2f61b7d6495fb56ca8d89629d19a837da4bb0ccbc"
+      }
+    }
+  },
+  "totals_three_js_domains": {
+    "member_count": 3206,
+    "vertex_count": 76896,
+    "triangle_count": 38440,
+    "vertex_bytes_total": 4613760,
+    "acol_bytes_total": 922752,
+    "index_bytes_total": 461280,
+    "uv_a_bytes_total": 615168,
+    "extra_uv_bytes_if_coexisting": 615168,
+    "extra_uv_bytes_if_replacing": 0,
+    "cpu_chart_metadata_bytes": 421829,
+    "b_wall_ms": 25867.086562000164,
+    "b_cpu_ms": 25524.41703,
+    "adopted_members": 833,
+    "adopted_members_clean_all_non_up": 756,
+    "adopted_members_with_partial_chart_fallback": 77,
+    "fallback_unsupported_role_members": 2373,
+    "fallback_unchanged_members": 0,
+    "fallback_gate_rejected_members": 0,
+    "packed_tris": 8124,
+    "fallback_preserved_up_face_tris": 1542,
+    "fallback_gate_rejected_tris": 314,
+    "fallback_unsupported_role_tris": 28460,
+    "introduced_zero_area": 0,
+    "relative_winding_flips": 0,
+    "atlas_overlap_pairs_b": 0,
+    "broken_continuous_edges": 0
+  },
+  "domains": {
+    "city_5arch": {
+      "uv_b_digest": "30289586459cd2d7f9ce0cd68a9ee93a167832d81352992b4d18f43415e68fb9",
+      "uv_a_digest": "0a213fccd607d0b9559a2a35cff497632761b15898195892758d456b73fda14d",
+      "uv_b_differs_from_a": true,
+      "timing": {
+        "b_wall_ms": 20203.321643000207,
+        "b_cpu_ms": 19983.923736,
+        "python_tracemalloc_peak_bytes": 18672796
+      },
+      "cpu_chart_metadata_bytes": 335867,
+      "atlas": {
+        "scale_uv_per_m": 0.007199061499155175,
+        "atlas_w_m": 135.5983982086184,
+        "atlas_h_m": 138.9069950461393,
+        "atlas_side_m": 138.9069950461393,
+        "gutter_world_m": 0.05,
+        "gutter_norm_uv": 0.0003599530749577588,
+        "rect_efficiency": 0.80677886384697,
+        "accepted_charts": 2714,
+        "rejected_charts": 56,
+        "rejected_chart_tris_total": 224,
+        "rejected_reason_counts": {
+          "intra_chart_overlap": 56
+        },
+        "multi_tri_charts_gt2": 420,
+        "max_chart_tris": 6,
+        "solver_counts": {
+          "direct_gauss": 2770
+        },
+        "total_free_vertices": 6560,
+        "max_normal_residual": 2.6150562181946254e-12
+      },
+      "skipped_tris_before_pack": {
+        "unsupported_role_tris": 22752,
+        "preserved_negative_or_up_face_tris": 1312
+      },
+      "rejected_chart_samples": [
+        {
+          "chart_id": 11,
+          "reason": "intra_chart_overlap:3",
+          "tri_count": 4,
+          "members": [
+            "nw_01/main/front/cornerL",
+            "nw_01/main/left/cornerR"
+          ]
+        },
+        {
+          "chart_id": 14,
+          "reason": "intra_chart_overlap:3",
+          "tri_count": 4,
+          "members": [
+            "nw_01/main/front/cornerL",
+            "nw_01/main/left/cornerR"
+          ]
+        },
+        {
+          "chart_id": 16,
+          "reason": "intra_chart_overlap:3",
+          "tri_count": 4,
+          "members": [
+            "nw_01/main/front/cornerR",
+            "nw_01/main/right/cornerL"
+          ]
+        },
+        {
+          "chart_id": 18,
+          "reason": "intra_chart_overlap:3",
+          "tri_count": 4,
+          "members": [
+            "nw_01/main/front/cornerR",
+            "nw_01/main/right/cornerL"
+          ]
+        },
+        {
+          "chart_id": 111,
+          "reason": "intra_chart_overlap:3",
+          "tri_count": 4,
+          "members": [
+            "nw_01/main/back/cornerL",
+            "nw_01/main/right/cornerR"
+          ]
+        },
+        {
+          "chart_id": 114,
+          "reason": "intra_chart_overlap:3",
+          "tri_count": 4,
+          "members": [
+            "nw_01/main/back/cornerL",
+            "nw_01/main/right/cornerR"
+          ]
+        },
+        {
+          "chart_id": 219,
+          "reason": "intra_chart_overlap:3",
+          "tri_count": 4,
+          "members": [
+            "nw_01/main/back/cornerR",
+            "nw_01/main/left/cornerL"
+          ]
+        },
+        {
+          "chart_id": 223,
+          "reason": "intra_chart_overlap:3",
+          "tri_count": 4,
+          "members": [
+            "nw_01/main/back/cornerR",
+            "nw_01/main/left/cornerL"
+          ]
+        },
+        {
+          "chart_id": 447,
+          "reason": "intra_chart_overlap:3",
+          "tri_count": 4,
+          "members": [
+            "nw_01/setback/front/cornerL",
+            "nw_01/setback/left/cornerR"
+          ]
+        },
+        {
+          "chart_id": 450,
+          "reason": "intra_chart_overlap:3",
+          "tri_count": 4,
+          "members": [
+            "nw_01/setback/front/cornerL",
+            "nw_01/setback/left/cornerR"
+          ]
+        }
+      ],
+      "verification": {
+        "domain": "city_5arch",
+        "member_count": 2552,
+        "triangle_count": 30624,
+        "status_counts": {
+          "adopted": 656,
+          "fallback_unsupported_role": 1896
+        },
+        "adopted_members_clean_all_non_up": 600,
+        "adopted_members_with_partial_chart_fallback": 56,
+        "tri_status_counts_by_member": {
+          "adopted": 7872,
+          "fallback_unsupported_role": 22752
+        },
+        "tri_exact_status_counts": {
+          "adopted_lscm_packed": 6336,
+          "fallback_gate_rejected": 224,
+          "fallback_preserved_up_face_winding": 1312,
+          "fallback_unsupported_role": 22752
+        },
+        "adopted_ratio_members": 0.25705329153605017,
+        "adopted_ratio_tris_changed": 0.20689655172413793,
+        "adopted_ratio_tris_packed": 0.20689655172413793,
+        "changed_members": 656,
+        "changed_tris": 6336,
+        "adopted_but_unchanged": 0,
+        "all_zero_b": false,
+        "identical_ab": false,
+        "zero_area_a": 0,
+        "zero_area_b": 0,
+        "zero_area_b_packed": 0,
+        "introduced_zero_area": 0,
+        "negative_area_a": 5104,
+        "negative_area_b": 5104,
+        "negative_area_b_packed": 0,
+        "relative_winding_flips": 0,
+        "out_of_unit_bounds_packed_verts": 0,
+        "packed_tris": 6336,
+        "packed_area_3d_m2": 15566.92183514079,
+        "total_area_3d_m2": 43493.64217103481,
+        "area_uv_a_packed": 15566.92183514079,
+        "area_uv_b_packed": 0.8067789875083013,
+        "max_angle_err_deg_a": 3.7192471324942744e-13,
+        "max_angle_err_deg_b": 0.0008537076518209119,
+        "max_conformal_ratio_a": 1.0000000000000118,
+        "max_conformal_ratio_b": 1.0000684888859004,
+        "l2_stretch_area_weighted_a": 0.999999999999996,
+        "l2_stretch_area_weighted_b": 1.0000000766432182,
+        "lscm_energy_a_packed": 7.61519222810434e-25,
+        "lscm_energy_b_packed": 5.343391364278634e-07,
+        "atlas_overlap_check_b": {
+          "overlap_pairs": 0,
+          "truncated": false,
+          "checked_pairs": 3168
+        },
+        "atlas_overlap_check_a_same_subset": {
+          "overlap_pairs": 50000,
+          "truncated": true,
+          "checked_pairs": 61297
+        },
+        "continuous_edges": {
+          "shared_same_role_normal_edges": 16660,
+          "continuous_in_a": 16512,
+          "broken_in_b": 0,
+          "discontinuous_in_a": 148,
+          "repaired_in_b": 0,
+          "max_continuous_jump_b": 0.0,
+          "max_discontinuous_jump_a": 92.01332801714756,
+          "broken_examples": []
+        },
+        "bytes": {
+          "vertex_bytes_total": 3674880,
+          "attr_bytes": {
+            "position": 734976,
+            "normal": 734976,
+            "aCol": 734976,
+            "aUv": 489984,
+            "aSem": 979968
+          },
+          "index_bytes": 367488,
+          "uv_a_bytes": 489984,
+          "uv_b_bytes": 489984,
+          "extra_uv_bytes_if_coexisting_with_a": 489984,
+          "extra_uv_bytes_if_replacing_a": 0
+        },
+        "source_immutable_verified": true
+      }
+    },
+    "streetscape": {
+      "uv_b_digest": "cff8724e2c0d5c1a480d3820a62df410e75983e97ab4931a93f0d6ca44cea46a",
+      "uv_a_digest": "cff8724e2c0d5c1a480d3820a62df410e75983e97ab4931a93f0d6ca44cea46a",
+      "uv_b_differs_from_a": false,
+      "timing": {
+        "b_wall_ms": 8.38802799989935,
+        "b_cpu_ms": 8.372944000001326,
+        "python_tracemalloc_peak_bytes": 343077
+      },
+      "cpu_chart_metadata_bytes": 2,
+      "atlas": {
+        "scale_uv_per_m": 1.0,
+        "accepted_charts": 0,
+        "rejected_charts": 0,
+        "rejected_chart_tris_total": 0,
+        "rejected_reason_counts": {},
+        "rect_efficiency": 0.0,
+        "multi_tri_charts_gt2": 0,
+        "max_chart_tris": 0,
+        "solver_counts": {},
+        "total_free_vertices": 0,
+        "max_normal_residual": 0.0
+      },
+      "skipped_tris_before_pack": {
+        "unsupported_role_tris": 1644,
+        "preserved_negative_or_up_face_tris": 0
+      },
+      "rejected_chart_samples": [],
+      "verification": {
+        "domain": "streetscape",
+        "member_count": 137,
+        "triangle_count": 1644,
+        "status_counts": {
+          "fallback_unsupported_role": 137
+        },
+        "adopted_members_clean_all_non_up": 0,
+        "adopted_members_with_partial_chart_fallback": 0,
+        "tri_status_counts_by_member": {
+          "fallback_unsupported_role": 1644
+        },
+        "tri_exact_status_counts": {
+          "fallback_unsupported_role": 1644
+        },
+        "adopted_ratio_members": 0.0,
+        "adopted_ratio_tris_changed": 0.0,
+        "adopted_ratio_tris_packed": 0.0,
+        "changed_members": 0,
+        "changed_tris": 0,
+        "adopted_but_unchanged": 0,
+        "all_zero_b": false,
+        "identical_ab": true,
+        "zero_area_a": 0,
+        "zero_area_b": 0,
+        "zero_area_b_packed": 0,
+        "introduced_zero_area": 0,
+        "negative_area_a": 274,
+        "negative_area_b": 274,
+        "negative_area_b_packed": 0,
+        "relative_winding_flips": 0,
+        "out_of_unit_bounds_packed_verts": 0,
+        "packed_tris": 0,
+        "packed_area_3d_m2": 0.0,
+        "total_area_3d_m2": 259332.92665167502,
+        "area_uv_a_packed": 0.0,
+        "area_uv_b_packed": 0.0,
+        "max_angle_err_deg_a": 0.0,
+        "max_angle_err_deg_b": 0.0,
+        "max_conformal_ratio_a": 1.0,
+        "max_conformal_ratio_b": 1.0,
+        "l2_stretch_area_weighted_a": 1.0,
+        "l2_stretch_area_weighted_b": 1.0,
+        "lscm_energy_a_packed": 0.0,
+        "lscm_energy_b_packed": 0.0,
+        "atlas_overlap_check_b": {
+          "overlap_pairs": 0,
+          "truncated": false,
+          "checked_pairs": 0
+        },
+        "atlas_overlap_check_a_same_subset": null,
+        "continuous_edges": {
+          "shared_same_role_normal_edges": 842,
+          "continuous_in_a": 842,
+          "broken_in_b": 0,
+          "discontinuous_in_a": 0,
+          "repaired_in_b": 0,
+          "max_continuous_jump_b": 0.0,
+          "max_discontinuous_jump_a": 0.0,
+          "broken_examples": []
+        },
+        "bytes": {
+          "vertex_bytes_total": 197280,
+          "attr_bytes": {
+            "position": 39456,
+            "normal": 39456,
+            "aCol": 39456,
+            "aUv": 26304,
+            "aSem": 52608
+          },
+          "index_bytes": 19728,
+          "uv_a_bytes": 26304,
+          "uv_b_bytes": 26304,
+          "extra_uv_bytes_if_coexisting_with_a": 26304,
+          "extra_uv_bytes_if_replacing_a": 0
+        },
+        "source_immutable_verified": true
+      }
+    },
+    "finish_gable_inn_2f": {
+      "uv_b_digest": "409a6d7d6a24e9c6e086ef47e477487e18f9fb963f51d046e50264e2d846d778",
+      "uv_a_digest": "afa128d040de571282749020a305a6e779c746d6666dab4cfd6515352998f79e",
+      "uv_b_differs_from_a": true,
+      "timing": {
+        "b_wall_ms": 3608.7383789999876,
+        "b_cpu_ms": 3573.8610689999996,
+        "python_tracemalloc_peak_bytes": 2877949
+      },
+      "cpu_chart_metadata_bytes": 54412,
+      "atlas": {
+        "scale_uv_per_m": 0.029760284288772268,
+        "atlas_w_m": 31.194170010089913,
+        "atlas_h_m": 33.601829548962755,
+        "atlas_side_m": 33.601829548962755,
+        "gutter_world_m": 0.05,
+        "gutter_norm_uv": 0.0014880142144386135,
+        "rect_efficiency": 0.7049411823718025,
+        "accepted_charts": 476,
+        "rejected_charts": 14,
+        "rejected_chart_tris_total": 60,
+        "rejected_reason_counts": {
+          "intra_chart_overlap": 14
+        },
+        "multi_tri_charts_gt2": 22,
+        "max_chart_tris": 28,
+        "solver_counts": {
+          "direct_gauss": 488,
+          "sparse_pcg": 2
+        },
+        "total_free_vertices": 1204,
+        "max_normal_residual": 1.9888061128897e-12
+      },
+      "skipped_tris_before_pack": {
+        "unsupported_role_tris": 2380,
+        "preserved_negative_or_up_face_tris": 156
+      },
+      "rejected_chart_samples": [
+        {
+          "chart_id": 6,
+          "reason": "intra_chart_overlap:4",
+          "tri_count": 4,
+          "members": [
+            "gable_inn_2f@11/level/0/front/panel/0/0",
+            "gable_inn_2f@11/level/0/right/panel/4/0"
+          ]
+        },
+        {
+          "chart_id": 9,
+          "reason": "intra_chart_overlap:4",
+          "tri_count": 4,
+          "members": [
+            "gable_inn_2f@11/level/0/front/panel/0/0",
+            "gable_inn_2f@11/level/0/right/panel/4/0"
+          ]
+        },
+        {
+          "chart_id": 43,
+          "reason": "intra_chart_overlap:4",
+          "tri_count": 4,
+          "members": [
+            "gable_inn_2f@11/level/0/front/panel/6/0",
+            "gable_inn_2f@11/level/0/left/panel/0/0"
+          ]
+        },
+        {
+          "chart_id": 44,
+          "reason": "intra_chart_overlap:4",
+          "tri_count": 4,
+          "members": [
+            "gable_inn_2f@11/level/0/front/panel/6/0",
+            "gable_inn_2f@11/level/0/left/panel/0/0"
+          ]
+        },
+        {
+          "chart_id": 108,
+          "reason": "intra_chart_overlap:8",
+          "tri_count": 6,
+          "members": [
+            "gable_inn_2f@11/level/0/back/panel/0/0",
+            "gable_inn_2f@11/level/0/left/panel/4/0",
+            "gable_inn_2f@11/level/0/right/panel/0/0"
+          ]
+        },
+        {
+          "chart_id": 110,
+          "reason": "intra_chart_overlap:4",
+          "tri_count": 4,
+          "members": [
+            "gable_inn_2f@11/level/0/back/panel/0/0",
+            "gable_inn_2f@11/level/0/right/panel/0/0"
+          ]
+        },
+        {
+          "chart_id": 111,
+          "reason": "intra_chart_overlap:4",
+          "tri_count": 4,
+          "members": [
+            "gable_inn_2f@11/level/0/back/panel/0/0",
+            "gable_inn_2f@11/level/0/left/panel/4/0"
+          ]
+        },
+        {
+          "chart_id": 192,
+          "reason": "intra_chart_overlap:4",
+          "tri_count": 4,
+          "members": [
+            "gable_inn_2f@11/level/1/front/panel/0/0",
+            "gable_inn_2f@11/level/1/right/panel/2/0"
+          ]
+        },
+        {
+          "chart_id": 195,
+          "reason": "intra_chart_overlap:4",
+          "tri_count": 4,
+          "members": [
+            "gable_inn_2f@11/level/1/front/panel/0/0",
+            "gable_inn_2f@11/level/1/right/panel/2/0"
+          ]
+        },
+        {
+          "chart_id": 206,
+          "reason": "intra_chart_overlap:4",
+          "tri_count": 4,
+          "members": [
+            "gable_inn_2f@11/level/1/front/panel/2/0",
+            "gable_inn_2f@11/level/1/left/panel/0/0"
+          ]
+        }
+      ],
+      "verification": {
+        "domain": "finish_gable_inn_2f",
+        "member_count": 313,
+        "triangle_count": 3740,
+        "status_counts": {
+          "adopted": 114,
+          "fallback_unsupported_role": 199
+        },
+        "adopted_members_clean_all_non_up": 100,
+        "adopted_members_with_partial_chart_fallback": 14,
+        "tri_status_counts_by_member": {
+          "adopted": 1360,
+          "fallback_unsupported_role": 2380
+        },
+        "tri_exact_status_counts": {
+          "adopted_lscm_packed": 1144,
+          "fallback_gate_rejected": 60,
+          "fallback_preserved_up_face_winding": 156,
+          "fallback_unsupported_role": 2380
+        },
+        "adopted_ratio_members": 0.36421725239616615,
+        "adopted_ratio_tris_changed": 0.3058823529411765,
+        "adopted_ratio_tris_packed": 0.3058823529411765,
+        "changed_members": 114,
+        "changed_tris": 1144,
+        "adopted_but_unchanged": 0,
+        "all_zero_b": false,
+        "identical_ab": false,
+        "zero_area_a": 0,
+        "zero_area_b": 0,
+        "zero_area_b_packed": 0,
+        "introduced_zero_area": 0,
+        "negative_area_a": 546,
+        "negative_area_b": 546,
+        "negative_area_b_packed": 0,
+        "relative_winding_flips": 0,
+        "out_of_unit_bounds_packed_verts": 0,
+        "packed_tris": 1144,
+        "packed_area_3d_m2": 714.316349885736,
+        "total_area_3d_m2": 1581.2936072426128,
+        "area_uv_a_packed": 714.2028661646458,
+        "area_uv_b_packed": 0.6326392531986351,
+        "max_angle_err_deg_a": 2.839459274516429,
+        "max_angle_err_deg_b": 0.008023880034656372,
+        "max_conformal_ratio_a": 1.1099170859107026,
+        "max_conformal_ratio_b": 1.000240999159759,
+        "l2_stretch_area_weighted_a": 0.9999231833882437,
+        "l2_stretch_area_weighted_b": 0.9999900910349535,
+        "lscm_energy_a_packed": 0.014980850726575162,
+        "lscm_energy_b_packed": 2.3838755439018577e-08,
+        "atlas_overlap_check_b": {
+          "overlap_pairs": 0,
+          "truncated": false,
+          "checked_pairs": 614
+        },
+        "atlas_overlap_check_a_same_subset": {
+          "overlap_pairs": 28332,
+          "truncated": false,
+          "checked_pairs": 39310
+        },
+        "continuous_edges": {
+          "shared_same_role_normal_edges": 2142,
+          "continuous_in_a": 2142,
+          "broken_in_b": 0,
+          "discontinuous_in_a": 0,
+          "repaired_in_b": 0,
+          "max_continuous_jump_b": 0.0,
+          "max_discontinuous_jump_a": 0.0,
+          "broken_examples": []
+        },
+        "bytes": {
+          "vertex_bytes_total": 449280,
+          "attr_bytes": {
+            "position": 89856,
+            "normal": 89856,
+            "aCol": 89856,
+            "aUv": 59904,
+            "aSem": 119808
+          },
+          "index_bytes": 44880,
+          "uv_a_bytes": 59904,
+          "uv_b_bytes": 59904,
+          "extra_uv_bytes_if_coexisting_with_a": 59904,
+          "extra_uv_bytes_if_replacing_a": 0
+        },
+        "source_immutable_verified": true
+      }
+    },
+    "finish_lakeside_cottage": {
+      "uv_b_digest": "383600cd75bec1f75ae15fcaed543e74de6b7d156a0cb32de1f07a66d9a11ed0",
+      "uv_a_digest": "a2d25eff453bbc34f3a482b2f61b7d6495fb56ca8d89629d19a837da4bb0ccbc",
+      "uv_b_differs_from_a": true,
+      "timing": {
+        "b_wall_ms": 2046.6385120000723,
+        "b_cpu_ms": 1958.259281,
+        "python_tracemalloc_peak_bytes": 1579335
+      },
+      "cpu_chart_metadata_bytes": 31548,
+      "atlas": {
+        "scale_uv_per_m": 0.04012761635304051,
+        "atlas_w_m": 23.439999866485596,
+        "atlas_h_m": 24.92049343778749,
+        "atlas_side_m": 24.92049343778749,
+        "gutter_world_m": 0.05,
+        "gutter_norm_uv": 0.002006380817652026,
+        "rect_efficiency": 0.7206516690407698,
+        "accepted_charts": 270,
+        "rejected_charts": 7,
+        "rejected_chart_tris_total": 30,
+        "rejected_reason_counts": {
+          "intra_chart_overlap": 7
+        },
+        "multi_tri_charts_gt2": 14,
+        "max_chart_tris": 20,
+        "solver_counts": {
+          "direct_gauss": 275,
+          "sparse_pcg": 2
+        },
+        "total_free_vertices": 674,
+        "max_normal_residual": 7.804350343622507e-13
+      },
+      "skipped_tris_before_pack": {
+        "unsupported_role_tris": 1684,
+        "preserved_negative_or_up_face_tris": 74
+      },
+      "rejected_chart_samples": [
+        {
+          "chart_id": 6,
+          "reason": "intra_chart_overlap:4",
+          "tri_count": 4,
+          "members": [
+            "lakeside_cottage@11/level/0/front/panel/0/0",
+            "lakeside_cottage@11/level/0/right/panel/2/0"
+          ]
+        },
+        {
+          "chart_id": 9,
+          "reason": "intra_chart_overlap:4",
+          "tri_count": 4,
+          "members": [
+            "lakeside_cottage@11/level/0/front/panel/0/0",
+            "lakeside_cottage@11/level/0/right/panel/2/0"
+          ]
+        },
+        {
+          "chart_id": 43,
+          "reason": "intra_chart_overlap:4",
+          "tri_count": 4,
+          "members": [
+            "lakeside_cottage@11/level/0/front/panel/6/0",
+            "lakeside_cottage@11/level/0/left/panel/0/0"
+          ]
+        },
+        {
+          "chart_id": 44,
+          "reason": "intra_chart_overlap:4",
+          "tri_count": 4,
+          "members": [
+            "lakeside_cottage@11/level/0/front/panel/6/0",
+            "lakeside_cottage@11/level/0/left/panel/0/0"
+          ]
+        },
+        {
+          "chart_id": 108,
+          "reason": "intra_chart_overlap:8",
+          "tri_count": 6,
+          "members": [
+            "lakeside_cottage@11/level/0/back/panel/0/0",
+            "lakeside_cottage@11/level/0/left/panel/2/0",
+            "lakeside_cottage@11/level/0/right/panel/0/0"
+          ]
+        },
+        {
+          "chart_id": 110,
+          "reason": "intra_chart_overlap:4",
+          "tri_count": 4,
+          "members": [
+            "lakeside_cottage@11/level/0/back/panel/0/0",
+            "lakeside_cottage@11/level/0/right/panel/0/0"
+          ]
+        },
+        {
+          "chart_id": 111,
+          "reason": "intra_chart_overlap:4",
+          "tri_count": 4,
+          "members": [
+            "lakeside_cottage@11/level/0/back/panel/0/0",
+            "lakeside_cottage@11/level/0/left/panel/2/0"
+          ]
+        }
+      ],
+      "verification": {
+        "domain": "finish_lakeside_cottage",
+        "member_count": 204,
+        "triangle_count": 2432,
+        "status_counts": {
+          "adopted": 63,
+          "fallback_unsupported_role": 141
+        },
+        "adopted_members_clean_all_non_up": 56,
+        "adopted_members_with_partial_chart_fallback": 7,
+        "tri_status_counts_by_member": {
+          "adopted": 748,
+          "fallback_unsupported_role": 1684
+        },
+        "tri_exact_status_counts": {
+          "adopted_lscm_packed": 644,
+          "fallback_gate_rejected": 30,
+          "fallback_preserved_up_face_winding": 74,
+          "fallback_unsupported_role": 1684
+        },
+        "adopted_ratio_members": 0.3088235294117647,
+        "adopted_ratio_tris_changed": 0.26480263157894735,
+        "adopted_ratio_tris_packed": 0.26480263157894735,
+        "changed_members": 63,
+        "changed_tris": 644,
+        "adopted_but_unchanged": 0,
+        "all_zero_b": false,
+        "identical_ab": false,
+        "zero_area_a": 0,
+        "zero_area_b": 0,
+        "zero_area_b_packed": 0,
+        "introduced_zero_area": 0,
+        "negative_area_a": 348,
+        "negative_area_b": 348,
+        "negative_area_b_packed": 0,
+        "relative_winding_flips": 0,
+        "out_of_unit_bounds_packed_verts": 0,
+        "packed_tris": 644,
+        "packed_area_3d_m2": 404.61769065232096,
+        "total_area_3d_m2": 1029.9691526998326,
+        "area_uv_a_packed": 404.52154222364425,
+        "area_uv_b_packed": 0.6515029247008346,
+        "max_angle_err_deg_a": 2.8394575348784343,
+        "max_angle_err_deg_b": 0.004058597891457794,
+        "max_conformal_ratio_a": 1.1099169795779573,
+        "max_conformal_ratio_b": 1.0001172777136749,
+        "l2_stretch_area_weighted_a": 0.9998850702066907,
+        "l2_stretch_area_weighted_b": 0.9999824743420572,
+        "lscm_energy_a_packed": 0.012594072405757786,
+        "lscm_energy_b_packed": 2.2585308994906582e-08,
+        "atlas_overlap_check_b": {
+          "overlap_pairs": 0,
+          "truncated": false,
+          "checked_pairs": 342
+        },
+        "atlas_overlap_check_a_same_subset": {
+          "overlap_pairs": 18323,
+          "truncated": false,
+          "checked_pairs": 23042
+        },
+        "continuous_edges": {
+          "shared_same_role_normal_edges": 1466,
+          "continuous_in_a": 1466,
+          "broken_in_b": 0,
+          "discontinuous_in_a": 0,
+          "repaired_in_b": 0,
+          "max_continuous_jump_b": 0.0,
+          "max_discontinuous_jump_a": 0.0,
+          "broken_examples": []
+        },
+        "bytes": {
+          "vertex_bytes_total": 292320,
+          "attr_bytes": {
+            "position": 58464,
+            "normal": 58464,
+            "aCol": 58464,
+            "aUv": 38976,
+            "aSem": 77952
+          },
+          "index_bytes": 29184,
+          "uv_a_bytes": 38976,
+          "uv_b_bytes": 38976,
+          "extra_uv_bytes_if_coexisting_with_a": 38976,
+          "extra_uv_bytes_if_replacing_a": 0
+        },
+        "source_immutable_verified": true
+      }
+    }
+  },
+  "real_interior_furniture": {
+    "schema": "vw395-real-furniture-v1",
+    "item_count": 10,
+    "vertex_count": 3256,
+    "triangle_count": 1628,
+    "source_uv_present": false,
+    "strict_ab_adoption_status": "fallback_unsupported_no_source_uv",
+    "adopted_in_ab_table": 0,
+    "fallback_in_ab_table": 10,
+    "standalone_exposed_quad_lscm_probe": {
+      "quads_tested": 814,
+      "quads_passed": 814,
+      "max_angle_err_deg": 6.110667527536862e-12,
+      "max_conformal_energy": 2.069971015299935e-27
+    },
+    "items": [
+      {
+        "id": "shibuya2025-layout-v1:557eda346632/furniture/entrance-bench",
+        "owner": "shibuya2025-layout-v1:557eda346632",
+        "room_name": "QFRONT Ground Lobby",
+        "source_file": "engine/data/interiors/qfront_lobby.json",
+        "kind": "bench",
+        "role": "interior-wood",
+        "width_cells": 6,
+        "depth_cells": 2,
+        "occupied_cells": 22,
+        "exposed_quads": 66,
+        "combined_start": 0,
+        "combined_end": 396,
+        "tri_count": 132,
+        "vertex_start": 0,
+        "vertex_count": 264,
+        "source_uv": null,
+        "status": "fallback_unsupported_no_source_uv"
+      },
+      {
+        "id": "shibuya2025-layout-v1:557eda346632/furniture/east-counter",
+        "owner": "shibuya2025-layout-v1:557eda346632",
+        "room_name": "QFRONT Ground Lobby",
+        "source_file": "engine/data/interiors/qfront_lobby.json",
+        "kind": "counter",
+        "role": "interior-wood",
+        "width_cells": 8,
+        "depth_cells": 2,
+        "occupied_cells": 48,
+        "exposed_quads": 92,
+        "combined_start": 396,
+        "combined_end": 948,
+        "tri_count": 184,
+        "vertex_start": 264,
+        "vertex_count": 368,
+        "source_uv": null,
+        "status": "fallback_unsupported_no_source_uv"
+      },
+      {
+        "id": "shibuya2025-layout-v1:557eda346632/furniture/north-shelf",
+        "owner": "shibuya2025-layout-v1:557eda346632",
+        "room_name": "QFRONT Ground Lobby",
+        "source_file": "engine/data/interiors/qfront_lobby.json",
+        "kind": "shelf",
+        "role": "interior-wood",
+        "width_cells": 5,
+        "depth_cells": 2,
+        "occupied_cells": 24,
+        "exposed_quads": 72,
+        "combined_start": 948,
+        "combined_end": 1380,
+        "tri_count": 144,
+        "vertex_start": 632,
+        "vertex_count": 288,
+        "source_uv": null,
+        "status": "fallback_unsupported_no_source_uv"
+      },
+      {
+        "id": "shibuya2025-layout-v1:7f2b5a232aed/furniture/center-display-counter",
+        "owner": "shibuya2025-layout-v1:7f2b5a232aed",
+        "room_name": "MAGNET Streetfront Shop",
+        "source_file": "engine/data/interiors/magnet_street_shop.json",
+        "kind": "counter",
+        "role": "interior-wood",
+        "width_cells": 2,
+        "depth_cells": 8,
+        "occupied_cells": 48,
+        "exposed_quads": 92,
+        "combined_start": 1380,
+        "combined_end": 1932,
+        "tri_count": 184,
+        "vertex_start": 920,
+        "vertex_count": 368,
+        "source_uv": null,
+        "status": "fallback_unsupported_no_source_uv"
+      },
+      {
+        "id": "shibuya2025-layout-v1:7f2b5a232aed/furniture/west-checkout-counter",
+        "owner": "shibuya2025-layout-v1:7f2b5a232aed",
+        "room_name": "MAGNET Streetfront Shop",
+        "source_file": "engine/data/interiors/magnet_street_shop.json",
+        "kind": "counter",
+        "role": "interior-wood",
+        "width_cells": 6,
+        "depth_cells": 2,
+        "occupied_cells": 36,
+        "exposed_quads": 72,
+        "combined_start": 1932,
+        "combined_end": 2364,
+        "tri_count": 144,
+        "vertex_start": 1288,
+        "vertex_count": 288,
+        "source_uv": null,
+        "status": "fallback_unsupported_no_source_uv"
+      },
+      {
+        "id": "shibuya2025-layout-v1:7f2b5a232aed/furniture/east-merch-shelf",
+        "owner": "shibuya2025-layout-v1:7f2b5a232aed",
+        "room_name": "MAGNET Streetfront Shop",
+        "source_file": "engine/data/interiors/magnet_street_shop.json",
+        "kind": "shelf",
+        "role": "interior-wood",
+        "width_cells": 6,
+        "depth_cells": 2,
+        "occupied_cells": 28,
+        "exposed_quads": 84,
+        "combined_start": 2364,
+        "combined_end": 2868,
+        "tri_count": 168,
+        "vertex_start": 1576,
+        "vertex_count": 336,
+        "source_uv": null,
+        "status": "fallback_unsupported_no_source_uv"
+      },
+      {
+        "id": "shibuya2025-layout-v1:7f2b5a232aed/furniture/south-bench",
+        "owner": "shibuya2025-layout-v1:7f2b5a232aed",
+        "room_name": "MAGNET Streetfront Shop",
+        "source_file": "engine/data/interiors/magnet_street_shop.json",
+        "kind": "bench",
+        "role": "interior-wood",
+        "width_cells": 5,
+        "depth_cells": 2,
+        "occupied_cells": 19,
+        "exposed_quads": 58,
+        "combined_start": 2868,
+        "combined_end": 3216,
+        "tri_count": 116,
+        "vertex_start": 1912,
+        "vertex_count": 232,
+        "source_uv": null,
+        "status": "fallback_unsupported_no_source_uv"
+      },
+      {
+        "id": "bldg_840056c1-4ff3-45cb-9401-4973f8fd5ed1/furniture/central-island-counter",
+        "owner": "bldg_840056c1-4ff3-45cb-9401-4973f8fd5ed1",
+        "room_name": "Koen-dori Streetfront Arcade",
+        "source_file": "engine/data/interiors/koen_dori_arcade.json",
+        "kind": "counter",
+        "role": "interior-wood",
+        "width_cells": 4,
+        "depth_cells": 8,
+        "occupied_cells": 96,
+        "exposed_quads": 136,
+        "combined_start": 3216,
+        "combined_end": 4032,
+        "tri_count": 272,
+        "vertex_start": 2144,
+        "vertex_count": 544,
+        "source_uv": null,
+        "status": "fallback_unsupported_no_source_uv"
+      },
+      {
+        "id": "bldg_840056c1-4ff3-45cb-9401-4973f8fd5ed1/furniture/north-display-shelf",
+        "owner": "bldg_840056c1-4ff3-45cb-9401-4973f8fd5ed1",
+        "room_name": "Koen-dori Streetfront Arcade",
+        "source_file": "engine/data/interiors/koen_dori_arcade.json",
+        "kind": "shelf",
+        "role": "interior-wood",
+        "width_cells": 6,
+        "depth_cells": 2,
+        "occupied_cells": 28,
+        "exposed_quads": 84,
+        "combined_start": 4032,
+        "combined_end": 4536,
+        "tri_count": 168,
+        "vertex_start": 2688,
+        "vertex_count": 336,
+        "source_uv": null,
+        "status": "fallback_unsupported_no_source_uv"
+      },
+      {
+        "id": "bldg_840056c1-4ff3-45cb-9401-4973f8fd5ed1/furniture/south-bench-cover",
+        "owner": "bldg_840056c1-4ff3-45cb-9401-4973f8fd5ed1",
+        "room_name": "Koen-dori Streetfront Arcade",
+        "source_file": "engine/data/interiors/koen_dori_arcade.json",
+        "kind": "bench",
+        "role": "interior-wood",
+        "width_cells": 5,
+        "depth_cells": 2,
+        "occupied_cells": 19,
+        "exposed_quads": 58,
+        "combined_start": 4536,
+        "combined_end": 4884,
+        "tri_count": 116,
+        "vertex_start": 3024,
+        "vertex_count": 232,
+        "source_uv": null,
+        "status": "fallback_unsupported_no_source_uv"
+      }
+    ]
+  }
+}

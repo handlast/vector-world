@@ -1,0 +1,44 @@
+{
+  "task": "VW-428",
+  "baseline_commit": "10a9fb36c11c9680e0d15a9a3065eeae7227d437",
+  "baseline_tree": "77e8153db50ebd29e1e8df15560552b031bc1dcd",
+  "candidate_tree": "e760f29637ce73e79d441ca2af69e200983ae956",
+  "patch_file": "VW-428.patch",
+  "patch_bytes": 50285,
+  "patch_sha256": "a638241c5883440c898344a064d75cbdfecd274fad55a16575adb497ac1bc0cc",
+  "apply_check": "PASS",
+  "applied_tree_match": true,
+  "existing_files_modified": 0,
+  "files": [
+    {
+      "path": "docs/research/VW-428-SURFACE-GRADIENT.md",
+      "bytes": 4463,
+      "sha256": "2704017b2364121a7aafdef419c4f1db12f1559eee8bbf319c1c6ebe12fd4d75"
+    },
+    {
+      "path": "tests/test_vw_surface_gradient_428.py",
+      "bytes": 12443,
+      "sha256": "68e940a49fb8e5a59c798cc3969490d85a360133cbf897d4e0de80d1d1b868e5"
+    },
+    {
+      "path": "tools/vw_surface_gradient_428/__init__.py",
+      "bytes": 882,
+      "sha256": "58249e13076d1334bf7451eb11364d6ee3b547f12dbc69920596dc3dd475df4b"
+    },
+    {
+      "path": "tools/vw_surface_gradient_428/__main__.py",
+      "bytes": 1141,
+      "sha256": "e807517eacce9ed9e1bcef5b8e4d9c08dc40fce00e8fbfbdfa48e6459f8080c1"
+    },
+    {
+      "path": "tools/vw_surface_gradient_428/basis.py",
+      "bytes": 20830,
+      "sha256": "0a158abbde92d408dad471c59ee274d5437355fd067234bdf439a7f78a2509c6"
+    },
+    {
+      "path": "tools/vw_surface_gradient_428/capture_basis.mjs",
+      "bytes": 8123,
+      "sha256": "6086a3c71a17d4da63ad98ccf58a0cfa0ab0fd710278da2d7edd79c7c1867e9f"
+    }
+  ]
+}

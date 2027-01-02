@@ -1,0 +1,1882 @@
+diff --git a/docs/research/VW-480-STRAIGHT-SKELETON.md b/docs/research/VW-480-STRAIGHT-SKELETON.md
+new file mode 100644
+index 0000000..514901e
+--- /dev/null
++++ b/docs/research/VW-480-STRAIGHT-SKELETON.md
+@@ -0,0 +1,69 @@
++# VW-480｜直骨架自动屋顶：自动屋顶独立几何验收与现有建筑兼容（离线替代补丁）
++
++- **状态**：`OFFLINE_PREP`（独立复验返工完成，仅离线验证；禁止直接合入生产）
++- **固定基线**：`9b03fe4767bcee809bf2a7d79878bca23d84a215`（`handlast/vector-world`，tree `0738805e6b949020a3b9575502c6ccff714609ed`）
++- **前置说明**：原邮件 `.patch` 附件不在本环境中，本交付为基于 `9b03fe4767bcee809bf2a7d79878bca23d84a215` 的干净、自包含替代纯文本离线补丁，不修改任何现有生产文件或旧工具，不跨包依赖其他新候选。
++- **参考文献**：Aichholzer、Aurenhammer、Alberts、Gärtner（1995），*A Novel Type of Skeleton for Polygons*，J.UCS 1(12):752–761（DOI `10.3217/jucs-001-12-0752`）。原创实现，未复制论文代码或原图。
++
++## 1. 返工修复项（针对 2026-12-25 独立复验）
++
++原复验发现：`A/B/A` 只抓源元数据，几何验收固定合成 `10×6` 矩形；全体三角平移 `100m`、倒绕、空/负时间、断开骨架、假 footprint 仍 PASS。本次重构彻底封堵：
++
++1. **真实 `9b03fe4` 捕获与三轨独立 `A1 -> B -> A2` 验收（[capture_and_build.py](../../tools/vw_straight_skeleton_480/capture_and_build.py)）**：
++   - **轨道 1（都市真实平屋顶 `city_flat_roof`）**：通过 Node 实跑 `planDistrict -> generateBuilding -> bakeSector` 捕获 `nw_01`（`seed=11 -> 17 -> 11`，480v/240t → 504v/252t → 480v/240t），世界 XZ 足迹直接来自真实 `roof/deck` 顶点，严格保持现行平顶方案。
++   - **轨道 2（乡间真实斜屋顶 `rural_pitched_roof`）**：通过 Node 实跑 `form/layout.mjs + finish/bake.mjs` 捕获 `lakeside_cottage@11 -> gable_inn_2f@11 -> lakeside_cottage@11`（各 156v/76t，不同足迹与几何哈希）。
++   - **轨道 3（基于真实足迹的直骨架 3D 候选 `skeleton_candidate`）**：使用真实捕获的 `lakeside_cottage` 足迹（非固定 `10×6` 合成矩形），独立求解 `pitch = 0.5 -> 0.8 -> 0.5` 三次版本；另附解析斜凸五边形 `oblique_convex_pentagon` 与触发真实 `reflex_split` 的非对称凹 L 形 `L_asymmetric_concave`。
++2. **零信任独立验证器（[independent_verifier.py](../../tools/vw_straight_skeleton_480/independent_verifier.py)）**：
++   - 对真实城市/乡间轨道实时重跑独立 Node oracle，逐项比对 `source_files`（含路径越界防护、字节数、SHA-256、Git blob SHA-1、`source_bundle_sha256`、`source_sha256`）、`footprint_xz`、全部 7 缓冲（`position`/`normal`/`aCol`/`aUv`/`aSem`/`index`/`triangle_member`）以及 `members` 元数据，直接拦截 `100m` 平移（`TRANSLATION_OR_VERTEX_DRIFT`）、倒绕（`FLIPPED_WINDING`）、重复面（`DUPLICATE_FACE`）、丢面（`NON_MANIFOLD_SHELL`）、假 `10×6` 足迹（`FAKE_FOOTPRINT`）、平/斜错配（`ROOF_KIND_MISMATCH`）及伪造归属（`MEMBER_ATTRIBUTION_MISMATCH`/`FAKE_SOURCE_METADATA`）。
++   - 对直骨架候选验证树连通性（`components == 1`、`V−E == 1`、叶度 `== 1`、内部度 `>= 3`）、无交叉、非空/非负/单调且绑定节点的事件时间（`EMPTY_EVENTS`/`INVALID_EVENT_TIME`/`NON_MONOTONIC_EVENTS`/`EVENT_TIME_MISMATCH`/`INVALID_EVENT_NODE`）、等距波前方程与有效 `source_edges`、完整 3D 坡面法线与高度平面（拦截 `100m` X/Y/Z 平移与侧偏法线）、世界米尺度 UV 边长、共享脊 3D 重合与水平反向法线、逐面投影面积以及 `15×15` 域内网格覆盖（拦截空洞+重叠抵消）。
++   - 对 `A1 -> B -> A2` 强制要求不同对象实例、不共享 `buffers` 引用、三个非空且互异的 `run_id`、相同 `track`、`hash_a1 != hash_b`（拦截 `NO_OP_B`）且 `hash_a1 == hash_a2`（拦截 `ROLLBACK_MISMATCH`）。
++   - 对孔洞（`UNSUPPORTED_HOLES`）、CW 绕向（`BAD_WINDING`）与自交（`SELF_INTERSECTION`）明确拒绝。
++
++## 2. 真实基线源文件与哈希
++
++- `city` source bundle SHA-256：`2f1341e4ac6e6bbb15a0a94b0d62c11138b11c6f1fd08bdb3ab033ec548a7bb0`
++- `rural` source bundle SHA-256：`c00b0f476eed725039bf4f8169daf6cb343aa41cad9991b7f47a442c0dfcfb30`
++
++| 文件路径 | 字节 | SHA-256 | Git blob SHA-1 |
++| --- | ---: | --- | --- |
++| `web/tw-buildings/city/district.mjs` | 11707 | `fa773f56c3b01a8238d0ec62a96495f675eb2024253fb522bdc325456fc3b56d` | `ddd7ed231efb6a1d12bfd3e8899e80552be68612` |
++| `web/tw-buildings/city/grammar.mjs` | 40184 | `7dbf45b76f875f3e8fa5768120f39d9265b8b483b97b69594f2cd662760107fd` | `a8f231227b1c4b67efc72ab22436382ed85f3807` |
++| `web/tw-buildings/city/bake.mjs` | 11886 | `5d13ca2def918ee7951048d3e3ecb5a2432212daddc71a434ec523d11911e729` | `88c72dbd63438fd17412c57f30dc124673f04b04` |
++| `web/tw-buildings/city/palette.mjs` | 5935 | `5f85f9d266f2af1412486e9090f408dd0d470ef4269aead41ba77050bd43a693` | `57e7f1b6201a138795c04d344ab9ca950e5b674d` |
++| `web/tw-buildings/form/sources.json` | 6531 | `1e6a2f83d9655e8f198ab974fe26894872ae37f417ee436a6f2653968fe79446` | `1ee855e3b56661f088b680caccd17a441945b734` |
++| `web/tw-buildings/form/layout.mjs` | 7783 | `b0207b3305473a4dd960647274b0a3d482507f6327ee00102d06bb85f771b090` | `7c1f46c68a91344e2020a42b5684d110c2d0f354` |
++| `web/tw-buildings/finish/geometry.mjs` | 11359 | `6abd0b4899659e116b5e0850acc6748345afc76c1631bd9233801d87b501d18d` | `d19c3477f9b3c8814b8ed71a65fe56e7168b8573` |
++| `web/tw-buildings/finish/bake.mjs` | 5054 | `902bb77d69afbf46bdad3f19c5d96827a6b05b5e686122a5fe734ef28b309fce` | `837471d4cc99f1e0cf4912723ce876b4e34ab32e` |
++| `web/tw-buildings/finish/palette.mjs` | 3025 | `b69238f447708abd66a4f62aaa19dc913233c4aa203d19b1813923a7ff2cea51` | `223a86398f24cde7964c10bef7667a9164da1176` |
++| `web/tw-buildings/finish/rng.mjs` | 1493 | `b1d49972b18d059168288c1a5e97265fabe778bce3b518a1e0ea746438372151` | `77ffef2c75f202b3064db7d530de55dc28292cd2` |
++| `web/vendor/three/build/three.module.min.js` | 338908 | `e2b5ee6bccd38fd6d8a2428546b83c5f2426d84b152ef82be8055556e3b40eb6` | `20d3c112761a519c7780a5ccc9f72a40937fa83b` |
++| `web/vendor/three/build/three.core.min.js` | 381124 | `61ba0df005b05991361d040d8ff670e1aadfd0ce7aeebd1fdb0725957a8957de` | `70c40977daa0f6e1e312c6b58e9bfe49cb5a87a4` |
++
++## 3. 实测结果（CPU 离线全链路总耗时 `1981.85 ms`）
++
++### 三轨独立 A1 → B → A2
++
++| 轨道 | A1 / B / A2 | 顶点数 / 三角数 | `hash_a1 == hash_a2` | `hash_b`（已变更） | 结果 |
++| --- | --- | --- | --- | --- | --- |
++| `city_flat_roof_aba` | `nw_01` seed `11 -> 17 -> 11` | `480/240 -> 504/252 -> 480/240` | `02ac192b3ae508149701449648b6044e7e48723a98914a0aa872acfd7f4af018` | `42d494291b8ab6080e41622899b9524218496fa4dc158e51310f91ecaba40ac6` | PASS |
++| `rural_pitched_roof_aba` | `lakeside_cottage@11 -> gable_inn_2f@11 -> lakeside_cottage@11` | `156/76 -> 156/76 -> 156/76` | `291ff74e9487369f0040e26cef647562d1b6a54758e1173ff040e7a2da0ae0f1` | `5f4934591f4ba419178ee605453766abbe781f71b3993e216a0ed752ad6fa889` | PASS |
++| `skeleton_lakeside_pitch_aba` | 真实 `lakeside_cottage` 足迹，pitch `0.5 -> 0.8 -> 0.5` | `18/6 -> 18/6 -> 18/6`（`196` 网格点） | `d66ef9d0f548c76be301a4d8dd536092ac1cd396ee0818a1a0d372a324a60704` | `ac4ce5570d1b077ed5706f2b26ebb7b7def6b0d5408686e1a907e60b509046f5` | PASS |
++
++### 解析候选核验
++
++| 候选 | V / E / V−E | 连通分量 | 事件数 | 足迹面积 / 投影面积 | 网格采样点 | 顶点 / 三角 | `canonical_geometry_sha256` | 结果 |
++| --- | --- | ---: | ---: | --- | ---: | --- | --- | --- |
++| `oblique_convex_pentagon` (pitch=0.6) | `8 / 7 / 1` | 1 | 3 | `58.625 / 58.625` | 154 | `27 / 9` | `a5e4550ab35aa7e6297bd1d14ee75dd36d660902a34ffd6fdea7a85ec06fff44` | PASS |
++| `L_asymmetric_concave` (pitch=0.55) | `10 / 9 / 1` | 1 | 6（含 `reflex_split`） | `73.0 / 73.0` | 132 | `36 / 12` | `65961ccefaee9d6bd77cd04c862520bc9303df8dfc2ff4cff806bfce0f2d1104` | PASS |
++
++## 4. 复跑命令
++
++```bash
++python3 -B -m tools.vw_straight_skeleton_480 .
++python3 -B -m unittest tests/test_vw_straight_skeleton_480.py -v
++```
++
++## 5. 不支持边界与 WAIT_INPUT
++
++- 孔洞多边形、自交、CW 绕向、退化足迹、`100m` 平移、倒绕、重复/漏面、假源/伪造归属、篡改事件时刻、断开骨架、共享脊断裂、UV 比例篡改、复用 `A1` 作 `A2` 及无操作 `B` 均明确拒绝。
++- `WAIT_INPUT`（未在本次离线测试中覆盖）：未来玩家编辑 UI、WebGL/编辑器显示预览、原生 GPU 性能与像素、生产碰撞/物理权威、多人联机同步。
+diff --git a/tests/test_vw_straight_skeleton_480.py b/tests/test_vw_straight_skeleton_480.py
+new file mode 100644
+index 0000000..94c5a08
+--- /dev/null
++++ b/tests/test_vw_straight_skeleton_480.py
+@@ -0,0 +1,361 @@
++"""Standalone unit & adversarial acceptance tests for VW-480."""
++
++from __future__ import annotations
++
++import copy
++import math
++import pathlib
++import unittest
++
++from tools.vw_straight_skeleton_480 import (
++    AcceptanceError,
++    build_skeleton_roof_artifact,
++    capture_real_city_roof_artifact,
++    capture_real_rural_roof_artifact,
++    run_full_aba_acceptance,
++    verify_aba_triple,
++    verify_real_building_roof_artifact,
++    verify_skeleton_roof_artifact,
++)
++
++REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
++
++
++class TestStraightSkeleton480Positive(unittest.TestCase):
++    @classmethod
++    def setUpClass(cls) -> None:
++        cls.city_a1 = capture_real_city_roof_artifact(REPO_ROOT, building_id="nw_01", seed=11, slot="A1")
++        cls.city_b = capture_real_city_roof_artifact(REPO_ROOT, building_id="nw_01", seed=17, slot="B")
++        cls.city_a2 = capture_real_city_roof_artifact(REPO_ROOT, building_id="nw_01", seed=11, slot="A2")
++
++        cls.rural_a1 = capture_real_rural_roof_artifact(REPO_ROOT, sample_id="lakeside_cottage", seed=11, slot="A1")
++        cls.rural_b = capture_real_rural_roof_artifact(REPO_ROOT, sample_id="gable_inn_2f", seed=11, slot="B")
++        cls.rural_a2 = capture_real_rural_roof_artifact(REPO_ROOT, sample_id="lakeside_cottage", seed=11, slot="A2")
++
++        real_fp = cls.rural_a1["footprint_xz"]
++        cls.skel_a1 = build_skeleton_roof_artifact(
++            REPO_ROOT, name="lakeside_cottage_skel", footprint_xz=real_fp, pitch=0.5, eave_y=4.5, slot="A1", source_label="lakeside_cottage"
++        )
++        cls.skel_b = build_skeleton_roof_artifact(
++            REPO_ROOT, name="lakeside_cottage_skel", footprint_xz=real_fp, pitch=0.8, eave_y=4.5, slot="B", source_label="lakeside_cottage"
++        )
++        cls.skel_a2 = build_skeleton_roof_artifact(
++            REPO_ROOT, name="lakeside_cottage_skel", footprint_xz=real_fp, pitch=0.5, eave_y=4.5, slot="A2", source_label="lakeside_cottage"
++        )
++
++    def test_real_city_flat_roof_aba(self) -> None:
++        res = verify_aba_triple(self.city_a1, self.city_b, self.city_a2, REPO_ROOT)
++        self.assertTrue(res["ok"])
++        self.assertEqual(res["hash_a1"], res["hash_a2"])
++        self.assertNotEqual(res["hash_a1"], res["hash_b"])
++        self.assertEqual(res["A1"]["vertex_count"], 480)
++        self.assertEqual(res["B"]["vertex_count"], 504)
++        self.assertEqual(len(set(res["run_ids"].values())), 3)
++
++    def test_real_rural_pitched_roof_aba(self) -> None:
++        res = verify_aba_triple(self.rural_a1, self.rural_b, self.rural_a2, REPO_ROOT)
++        self.assertTrue(res["ok"])
++        self.assertEqual(res["hash_a1"], res["hash_a2"])
++        self.assertNotEqual(res["hash_a1"], res["hash_b"])
++        self.assertEqual(res["A1"]["building_id"], "lakeside_cottage@11")
++        self.assertEqual(res["B"]["building_id"], "gable_inn_2f@11")
++
++    def test_skeleton_real_footprint_pitch_aba(self) -> None:
++        res = verify_aba_triple(self.skel_a1, self.skel_b, self.skel_a2, REPO_ROOT)
++        self.assertTrue(res["ok"])
++        self.assertEqual(res["hash_a1"], res["hash_a2"])
++        self.assertNotEqual(res["hash_a1"], res["hash_b"])
++        self.assertEqual(res["A1"]["connected_components"], 1)
++        self.assertEqual(res["A1"]["euler_v_minus_e"], 1)
++        self.assertGreater(res["A1"]["grid_samples_checked"], 100)
++        self.assertAlmostEqual(res["A1"]["projected_area_sum"], res["A1"]["footprint_area"], places=6)
++
++    def test_analytic_oblique_pentagon_and_L_reflex_split(self) -> None:
++        pent = build_skeleton_roof_artifact(
++            REPO_ROOT,
++            name="oblique_convex_pentagon",
++            footprint_xz=[(0.0, 0.0), (8.0, 0.5), (9.5, 5.5), (4.0, 8.0), (-1.0, 4.0)],
++            pitch=0.6,
++            eave_y=3.5,
++            source_label="analytic_oblique_convex",
++        )
++        vp = verify_skeleton_roof_artifact(pent, REPO_ROOT)
++        self.assertTrue(vp["ok"])
++        self.assertEqual(vp["euler_v_minus_e"], 1)
++        self.assertEqual(vp["connected_components"], 1)
++        self.assertGreater(vp["grid_samples_checked"], 100)
++
++        l_shape = build_skeleton_roof_artifact(
++            REPO_ROOT,
++            name="L_asymmetric_concave",
++            footprint_xz=[(0.0, 0.0), (12.0, 0.0), (12.0, 4.0), (5.0, 4.0), (5.0, 9.0), (0.0, 9.0)],
++            pitch=0.55,
++            eave_y=4.0,
++            source_label="analytic_L_concave",
++        )
++        self.assertTrue(any(ev["kind"] == "reflex_split" for ev in l_shape["skeleton"]["events"]))
++        vl = verify_skeleton_roof_artifact(l_shape, REPO_ROOT)
++        self.assertTrue(vl["ok"])
++        self.assertEqual(vl["euler_v_minus_e"], 1)
++        self.assertEqual(vl["connected_components"], 1)
++        self.assertGreater(vl["grid_samples_checked"], 100)
++
++    def test_full_aba_acceptance_cli_entrypoint(self) -> None:
++        report = run_full_aba_acceptance(REPO_ROOT)
++        self.assertEqual(report["task"], "VW-480")
++        for key in ("city_flat_roof_aba", "rural_pitched_roof_aba", "skeleton_lakeside_pitch_aba"):
++            self.assertTrue(report["tracks"][key]["ok"])
++        for key in ("oblique_convex_pentagon", "L_asymmetric_concave"):
++            self.assertTrue(report["analytic_candidates"][key]["ok"])
++
++
++class TestStraightSkeleton480Negative(unittest.TestCase):
++    @classmethod
++    def setUpClass(cls) -> None:
++        cls.city_a1 = capture_real_city_roof_artifact(REPO_ROOT, building_id="nw_01", seed=11, slot="A1")
++        cls.city_b = capture_real_city_roof_artifact(REPO_ROOT, building_id="nw_01", seed=17, slot="B")
++        cls.city_a2 = capture_real_city_roof_artifact(REPO_ROOT, building_id="nw_01", seed=11, slot="A2")
++        cls.rural_a1 = capture_real_rural_roof_artifact(REPO_ROOT, sample_id="lakeside_cottage", seed=11, slot="A1")
++        cls.skel_a1 = build_skeleton_roof_artifact(
++            REPO_ROOT, name="lakeside_cottage_skel", footprint_xz=cls.rural_a1["footprint_xz"], pitch=0.5, eave_y=4.5, slot="A1", source_label="lakeside_cottage"
++        )
++        cls.skel_b = build_skeleton_roof_artifact(
++            REPO_ROOT, name="lakeside_cottage_skel", footprint_xz=cls.rural_a1["footprint_xz"], pitch=0.8, eave_y=4.5, slot="B", source_label="lakeside_cottage"
++        )
++        cls.skel_a2 = build_skeleton_roof_artifact(
++            REPO_ROOT, name="lakeside_cottage_skel", footprint_xz=cls.rural_a1["footprint_xz"], pitch=0.5, eave_y=4.5, slot="A2", source_label="lakeside_cottage"
++        )
++
++    def _fail_real(self, art: dict, code: str) -> None:
++        with self.assertRaises(AcceptanceError) as ctx:
++            verify_real_building_roof_artifact(art, REPO_ROOT)
++        self.assertEqual(ctx.exception.code, code)
++
++    def _fail_skel(self, art: dict, code: str) -> None:
++        with self.assertRaises(AcceptanceError) as ctx:
++            verify_skeleton_roof_artifact(art, REPO_ROOT)
++        self.assertEqual(ctx.exception.code, code)
++
++    def test_reject_100m_translation_on_real_and_skeleton(self) -> None:
++        c = copy.deepcopy(self.city_a1)
++        for p in c["buffers"]["position"]:
++            p[0] += 100.0
++        self._fail_real(c, "TRANSLATION_OR_VERTEX_DRIFT")
++
++        r = copy.deepcopy(self.rural_a1)
++        for p in r["buffers"]["position"]:
++            p[2] -= 100.0
++        self._fail_real(r, "TRANSLATION_OR_VERTEX_DRIFT")
++
++        sx = copy.deepcopy(self.skel_a1)
++        for p in sx["buffers"]["position"]:
++            p[0] += 100.0
++        self._fail_skel(sx, "VERTEX_OUTSIDE_POLYGON")
++
++        sy = copy.deepcopy(self.skel_a1)
++        for p in sy["buffers"]["position"]:
++            p[1] += 100.0
++        self._fail_skel(sy, "WRONG_SLOPE_HEIGHT")
++
++    def test_reject_flipped_winding_and_duplicate_or_dropped_faces(self) -> None:
++        # Flipped winding on real city roof
++        c_flip = copy.deepcopy(self.city_a1)
++        idx = c_flip["buffers"]["index"]
++        for t in range(0, len(idx), 3):
++            idx[t + 1], idx[t + 2] = idx[t + 2], idx[t + 1]
++        self._fail_real(c_flip, "FLIPPED_WINDING")
++
++        # Flipped winding on skeleton candidate
++        s_flip = copy.deepcopy(self.skel_a1)
++        idx = s_flip["buffers"]["index"]
++        idx[1], idx[2] = idx[2], idx[1]
++        self._fail_skel(s_flip, "FLIPPED_WINDING")
++
++        # Duplicate face on real city roof
++        c_dup = copy.deepcopy(self.city_a1)
++        c_dup["buffers"]["index"].extend(c_dup["buffers"]["index"][0:3])
++        c_dup["buffers"]["triangle_member"].append(c_dup["buffers"]["triangle_member"][0])
++        self._fail_real(c_dup, "DUPLICATE_FACE")
++
++        # Duplicate face on skeleton candidate
++        s_dup = copy.deepcopy(self.skel_a1)
++        s_dup["buffers"]["index"].extend(s_dup["buffers"]["index"][0:3])
++        s_dup["buffers"]["triangle_member"].append(s_dup["buffers"]["triangle_member"][0])
++        self._fail_skel(s_dup, "DUPLICATE_FACE")
++
++        # Dropped triangle on skeleton candidate
++        s_drop = copy.deepcopy(self.skel_a1)
++        s_drop["buffers"]["index"] = s_drop["buffers"]["index"][:-3]
++        s_drop["buffers"]["triangle_member"] = s_drop["buffers"]["triangle_member"][:-1]
++        self._fail_skel(s_drop, "PROJECTION_COVERAGE_MISMATCH")
++
++        # Dropped triangle on real city roof
++        c_drop = copy.deepcopy(self.city_a1)
++        c_drop["buffers"]["index"] = c_drop["buffers"]["index"][:-3]
++        c_drop["buffers"]["triangle_member"] = c_drop["buffers"]["triangle_member"][:-1]
++        self._fail_real(c_drop, "NON_MANIFOLD_SHELL")
++
++    def test_reject_fake_metadata_footprint_and_member_attribution(self) -> None:
++        # Fake source hash
++        c_sha = copy.deepcopy(self.city_a1)
++        c_sha["source_files"][0]["sha256"] = "0" * 64
++        self._fail_real(c_sha, "FAKE_SOURCE_METADATA")
++
++        # Fake source bundle hash
++        s_bun = copy.deepcopy(self.skel_a1)
++        s_bun["source_bundle_sha256"] = "f" * 64
++        self._fail_skel(s_bun, "FAKE_SOURCE_METADATA")
++
++        # Path traversal attempt
++        c_trav = copy.deepcopy(self.city_a1)
++        c_trav["source_files"][0]["path"] = "../outside.txt"
++        self._fail_real(c_trav, "FAKE_SOURCE_METADATA")
++
++        # Fake rural source_sha256
++        r_src = copy.deepcopy(self.rural_a1)
++        r_src["source_sha256"] = "deadbeef"
++        self._fail_real(r_src, "FAKE_SOURCE_METADATA")
++
++        # Tampered members metadata
++        c_mem = copy.deepcopy(self.city_a1)
++        c_mem["members"][0]["role"] = "glass"
++        self._fail_real(c_mem, "FAKE_SOURCE_METADATA")
++
++        # Tampered triangle_member attribution (swap two whole closed members so manifoldness still holds)
++        r_tm = copy.deepcopy(self.rural_a1)
++        r_tm["buffers"]["triangle_member"] = [
++            1 if m == 0 else (0 if m == 1 else m) for m in r_tm["buffers"]["triangle_member"]
++        ]
++        self._fail_real(r_tm, "MEMBER_ATTRIBUTION_MISMATCH")
++
++        # Fake 10x6 synthetic footprint replacing real footprint
++        r_fp = copy.deepcopy(self.rural_a1)
++        r_fp["footprint_xz"] = [[0.0, 0.0], [10.0, 0.0], [10.0, 6.0], [0.0, 6.0]]
++        self._fail_real(r_fp, "FAKE_FOOTPRINT")
++
++        # Flat vs pitched mismatch
++        c_kind = copy.deepcopy(self.city_a1)
++        c_kind["roof_kind"] = "pitched"
++        self._fail_real(c_kind, "ROOF_KIND_MISMATCH")
++
++        # Holes unsupported
++        s_holes = copy.deepcopy(self.skel_a1)
++        s_holes["footprint_xz"] = {"outer": self.skel_a1["footprint_xz"], "holes": [[(0.0, 0.0), (1.0, 0.0), (1.0, 1.0)]]}
++        self._fail_skel(s_holes, "UNSUPPORTED_HOLES")
++
++        r_holes = copy.deepcopy(self.rural_a1)
++        r_holes["footprint_xz"] = {"outer": self.rural_a1["footprint_xz"], "holes": [[(0.0, 0.0), (1.0, 0.0), (1.0, 1.0)]]}
++        self._fail_real(r_holes, "UNSUPPORTED_HOLES")
++
++    def test_reject_skeleton_events_topology_slope_uv_and_ridge(self) -> None:
++        # Empty events
++        s = copy.deepcopy(self.skel_a1)
++        s["skeleton"]["events"] = []
++        self._fail_skel(s, "EMPTY_EVENTS")
++
++        # Negative event time
++        s = copy.deepcopy(self.skel_a1)
++        s["skeleton"]["events"][0]["time"] = -0.5
++        self._fail_skel(s, "INVALID_EVENT_TIME")
++
++        # Non-monotonic event times
++        s = copy.deepcopy(self.skel_a1)
++        s["skeleton"]["events"].append(copy.deepcopy(s["skeleton"]["events"][0]))
++        s["skeleton"]["events"][-1]["time"] = max(0.0, s["skeleton"]["events"][0]["time"] - 0.1)
++        self._fail_skel(s, "NON_MONOTONIC_EVENTS")
++
++        # Tampered event time (positive & monotonic, but disagrees with node.t)
++        s = copy.deepcopy(self.skel_a1)
++        s["skeleton"]["events"][0]["time"] += 0.25
++        for ev in s["skeleton"]["events"][1:]:
++            ev["time"] = max(ev["time"], s["skeleton"]["events"][0]["time"])
++        self._fail_skel(s, "EVENT_TIME_MISMATCH")
++
++        # Disconnected skeleton
++        s = copy.deepcopy(self.skel_a1)
++        s["skeleton"]["edges"] = s["skeleton"]["edges"][:-1]
++        self._fail_skel(s, "DISCONNECTED_SKELETON")
++
++        # Empty source_edges trying to bypass equidistance check
++        s = copy.deepcopy(self.skel_a1)
++        s["skeleton"]["nodes"][-1]["source_edges"] = []
++        self._fail_skel(s, "INVALID_EDGE_PROVENANCE")
++
++        # Wrong slope normal (tilted sideways while preserving ny)
++        s = copy.deepcopy(self.skel_a1)
++        n0 = s["skeleton"]["faces"][0]["normal_3d"]
++        s["skeleton"]["faces"][0]["normal_3d"] = [-n0[0], n0[1], -n0[2]]
++        self._fail_skel(s, "WRONG_SLOPE")
++
++        # Unknown event node_id
++        s = copy.deepcopy(self.skel_a1)
++        s["skeleton"]["events"][0]["node_id"] = 999
++        self._fail_skel(s, "INVALID_EVENT_NODE")
++
++        # Broken shared ridge (relabel a valid perpendicular hip edge as 'ridge' so earlier checks pass)
++        s = copy.deepcopy(self.skel_a1)
++        hip = next(e for e in s["skeleton"]["edges"] if e["kind"] == "hip_or_valley")
++        hip["kind"] = "ridge"
++        self._fail_skel(s, "BROKEN_SHARED_RIDGE")
++
++        # CW footprint winding & self-intersection
++        s = copy.deepcopy(self.skel_a1)
++        s["footprint_xz"] = list(reversed(s["footprint_xz"]))
++        self._fail_skel(s, "BAD_WINDING")
++
++        s = copy.deepcopy(self.skel_a1)
++        s["footprint_xz"] = [[0.0, 0.0], [10.0, 6.0], [10.0, 0.0], [0.0, 6.0]]
++        self._fail_skel(s, "SELF_INTERSECTION")
++
++        # Tampered UV scale
++        s = copy.deepcopy(self.skel_a1)
++        s["buffers"]["aUv"][0][0] += 0.5
++        self._fail_skel(s, "UV_DRIFT")
++
++        # Wrong semantic on skeleton candidate
++        s = copy.deepcopy(self.skel_a1)
++        s["buffers"]["aSem"][0][0] = 9.0
++        self._fail_skel(s, "INVALID_SEMANTIC")
++
++        # NaN position
++        s = copy.deepcopy(self.skel_a1)
++        s["buffers"]["position"][0][0] = math.nan
++        self._fail_skel(s, "INVALID_POSITION")
++
++    def test_reject_reused_a1_as_a2_and_bad_aba(self) -> None:
++        # Exact same object instance
++        with self.assertRaises(AcceptanceError) as ctx:
++            verify_aba_triple(self.city_a1, self.city_b, self.city_a1, REPO_ROOT)
++        self.assertEqual(ctx.exception.code, "REUSED_A1_AS_A2")
++
++        # Shallow copy sharing buffers dict even with a different run_id
++        shallow = dict(self.city_a1)
++        shallow["run_id"] = "fake-new-run-id-shallow"
++        with self.assertRaises(AcceptanceError) as ctx:
++            verify_aba_triple(self.city_a1, self.city_b, shallow, REPO_ROOT)
++        self.assertEqual(ctx.exception.code, "REUSED_A1_AS_A2")
++
++        # Deep copy keeping identical run_id
++        same_id = copy.deepcopy(self.city_a1)
++        with self.assertRaises(AcceptanceError) as ctx:
++            verify_aba_triple(self.city_a1, self.city_b, same_id, REPO_ROOT)
++        self.assertEqual(ctx.exception.code, "REUSED_A1_AS_A2")
++
++        # No-op B (B equals A1 geometry)
++        with self.assertRaises(AcceptanceError) as ctx:
++            verify_aba_triple(self.city_a1, self.city_a2, capture_real_city_roof_artifact(REPO_ROOT, building_id="nw_01", seed=11, slot="A2"), REPO_ROOT)
++        self.assertEqual(ctx.exception.code, "NO_OP_B")
++
++        # Rollback mismatch (A2 actually stays at B geometry)
++        with self.assertRaises(AcceptanceError) as ctx:
++            verify_aba_triple(self.skel_a1, self.skel_b, build_skeleton_roof_artifact(REPO_ROOT, name="lakeside_cottage_skel", footprint_xz=self.rural_a1["footprint_xz"], pitch=0.8, eave_y=4.5, slot="A2", source_label="lakeside_cottage"), REPO_ROOT)
++        self.assertEqual(ctx.exception.code, "ROLLBACK_MISMATCH")
++
++        # Track mismatch
++        with self.assertRaises(AcceptanceError) as ctx:
++            verify_aba_triple(self.city_a1, self.rural_a1, self.city_a2, REPO_ROOT)
++        self.assertEqual(ctx.exception.code, "TRACK_MISMATCH")
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/tools/vw_straight_skeleton_480/__init__.py b/tools/vw_straight_skeleton_480/__init__.py
+new file mode 100644
+index 0000000..01208c2
+--- /dev/null
++++ b/tools/vw_straight_skeleton_480/__init__.py
+@@ -0,0 +1,27 @@
++"""VW-480: Independent geometric A1 -> B -> A2 acceptance for straight-skeleton & real roofs."""
++
++from .capture_and_build import (
++    build_skeleton_roof_artifact,
++    capture_real_city_roof_artifact,
++    capture_real_rural_roof_artifact,
++    run_full_aba_acceptance,
++)
++from .independent_verifier import (
++    AcceptanceError,
++    canonical_geometry_sha256,
++    verify_aba_triple,
++    verify_real_building_roof_artifact,
++    verify_skeleton_roof_artifact,
++)
++
++__all__ = [
++    "AcceptanceError",
++    "build_skeleton_roof_artifact",
++    "canonical_geometry_sha256",
++    "capture_real_city_roof_artifact",
++    "capture_real_rural_roof_artifact",
++    "run_full_aba_acceptance",
++    "verify_aba_triple",
++    "verify_real_building_roof_artifact",
++    "verify_skeleton_roof_artifact",
++]
+diff --git a/tools/vw_straight_skeleton_480/__main__.py b/tools/vw_straight_skeleton_480/__main__.py
+new file mode 100644
+index 0000000..a4b974d
+--- /dev/null
++++ b/tools/vw_straight_skeleton_480/__main__.py
+@@ -0,0 +1,11 @@
++"""Module entrypoint for `python3 -m tools.vw_straight_skeleton_480`."""
++
++import json
++import pathlib
++import sys
++
++from .capture_and_build import run_full_aba_acceptance
++
++repo = pathlib.Path(sys.argv[1]) if len(sys.argv) > 1 else pathlib.Path(".")
++json.dump(run_full_aba_acceptance(repo.resolve()), sys.stdout, indent=2, ensure_ascii=False)
++sys.stdout.write("\n")
+diff --git a/tools/vw_straight_skeleton_480/capture_and_build.py b/tools/vw_straight_skeleton_480/capture_and_build.py
+new file mode 100644
+index 0000000..8ceeab9
+--- /dev/null
++++ b/tools/vw_straight_skeleton_480/capture_and_build.py
+@@ -0,0 +1,779 @@
++"""Real 9b03fe4 roof captures & self-contained straight-skeleton 3D roof builders.
++
++Standalone on 9b03fe4 (zero cross-imports from sibling VW-475/478/479 packages).
++Produces versioned roof artifacts with unique run_id per execution for independent
++A1 -> B -> A2 acceptance verification across three tracks:
++1) Real urban flat roof (`web/tw-buildings/city/` bakeSector 7 buffers)
++2) Real rural pitched roof (`web/tw-buildings/form/` + `finish/` bakeFinish buffers)
++3) Straight-skeleton 3D roof candidates grounded in real building footprints plus
++   analytic oblique-convex pentagon and asymmetric concave L-shape footprints.
++"""
++
++from __future__ import annotations
++
++import datetime as dt
++import hashlib
++import json
++import math
++import pathlib
++import subprocess
++import time
++import uuid
++from dataclasses import dataclass
++from typing import Any
++
++CITY_SOURCE_FILES = (
++    "web/tw-buildings/city/district.mjs",
++    "web/tw-buildings/city/grammar.mjs",
++    "web/tw-buildings/city/bake.mjs",
++    "web/tw-buildings/city/palette.mjs",
++    "web/tw-buildings/finish/rng.mjs",
++    "web/tw-buildings/finish/palette.mjs",
++    "web/vendor/three/build/three.module.min.js",
++    "web/vendor/three/build/three.core.min.js",
++)
++RURAL_SOURCE_FILES = (
++    "web/tw-buildings/form/sources.json",
++    "web/tw-buildings/form/layout.mjs",
++    "web/tw-buildings/finish/geometry.mjs",
++    "web/tw-buildings/finish/bake.mjs",
++    "web/tw-buildings/finish/palette.mjs",
++    "web/tw-buildings/finish/rng.mjs",
++    "web/vendor/three/build/three.module.min.js",
++    "web/vendor/three/build/three.core.min.js",
++)
++
++EPS_LEN = 1e-5
++EPS_DET = 1e-9
++EPS_PT = 1e-6
++EPS_TIME = 1e-8
++EPS_DOT_ANTI = 1.0 - 1e-5
++
++
++def _git_blob_sha1(data: bytes) -> str:
++    h = hashlib.sha1()
++    h.update(f"blob {len(data)}\0".encode("ascii"))
++    h.update(data)
++    return h.hexdigest()
++
++
++def _source_entries(repo_root: pathlib.Path, rel_paths: tuple[str, ...]) -> tuple[list[dict[str, Any]], str]:
++    entries = []
++    bh = hashlib.sha256()
++    for rel in rel_paths:
++        data = (repo_root / rel).read_bytes()
++        sha = hashlib.sha256(data).hexdigest()
++        entries.append({
++            "path": rel,
++            "bytes": len(data),
++            "sha256": sha,
++            "git_blob_sha1": _git_blob_sha1(data),
++        })
++        bh.update(f"{rel}\0{len(data)}\0{sha}\n".encode("utf-8"))
++    return entries, bh.hexdigest()
++
++
++def _now_iso() -> str:
++    return dt.datetime.now(dt.timezone.utc).isoformat()
++
++
++def capture_real_city_roof_artifact(
++    repo_root: pathlib.Path,
++    *,
++    building_id: str = "nw_01",
++    seed: int = 11,
++    slot: str = "A1",
++) -> dict[str, Any]:
++    """Capture real urban roof mesh & buffers directly from 9b03fe4 via Node."""
++    entries, bundle_sha = _source_entries(repo_root, CITY_SOURCE_FILES)
++    js = r"""
++import * as moduleNs from 'node:module';
++import { pathToFileURL } from 'node:url';
++import { resolve } from 'node:path';
++const [repoRoot, seedStr, bid] = process.argv.slice(1);
++const threeUrl = pathToFileURL(resolve(repoRoot, 'web/vendor/three/build/three.module.min.js')).href;
++moduleNs.registerHooks({
++  resolve(spec, ctx, next) {
++    if (spec === 'three') return { url: threeUrl, format: 'module', shortCircuit: true };
++    return next(spec, ctx);
++  }
++});
++const { planDistrict } = await import(pathToFileURL(resolve(repoRoot, 'web/tw-buildings/city/district.mjs')).href);
++const { generateBuilding } = await import(pathToFileURL(resolve(repoRoot, 'web/tw-buildings/city/grammar.mjs')).href);
++const { bakeSector } = await import(pathToFileURL(resolve(repoRoot, 'web/tw-buildings/city/bake.mjs')).href);
++const { CITY_ROLE_SEM } = await import(pathToFileURL(resolve(repoRoot, 'web/tw-buildings/city/palette.mjs')).href);
++const seed = Number(seedStr);
++const d = planDistrict(seed, 1);
++const lot = d.lots.find(l => l.id === bid);
++if (!lot) throw new Error('missing lot ' + bid);
++const b = generateBuilding(lot, seed);
++const roofParts = b.parts.filter(p => p.id.includes('/roof/'));
++const deck = roofParts.find(p => p.id.endsWith('/roof/deck'));
++if (!deck) throw new Error('missing roof/deck');
++// Derive real world XZ footprint from actual roof/deck vertices
++const co = Math.cos(deck.yaw), si = Math.sin(deck.yaw), [ox, oz] = deck.origin;
++const toW = (u, z) => [ox + co * u + si * z, oz - si * u + co * z];
++const xs = [], zs = [];
++for (const pt of deck.poly) for (const zz of deck.z) {
++  const [wx, wz] = toW(pt[0], zz);
++  xs.push(wx); zs.push(wz);
++}
++const fx0 = Math.min(...xs), fx1 = Math.max(...xs), fz0 = Math.min(...zs), fz1 = Math.max(...zs);
++// CCW footprint in (x, z) with positive signed area
++const footprint_xz = [[fx0, fz0], [fx1, fz0], [fx1, fz1], [fx0, fz1]];
++const baked = bakeSector(roofParts, { keyColors: b.paletteColors, owner: lot.id });
++const g = baked.geometry;
++const pA = g.getAttribute('position').array, nA = g.getAttribute('normal').array;
++const cA = g.getAttribute('aCol').array, uA = g.getAttribute('aUv').array, sA = g.getAttribute('aSem').array;
++const iA = g.getIndex().array;
++const pos = [], nor = [], col = [], uv = [], sem = [];
++for (let i = 0; i < pA.length; i += 3) pos.push([pA[i], pA[i+1], pA[i+2]]);
++for (let i = 0; i < nA.length; i += 3) nor.push([nA[i], nA[i+1], nA[i+2]]);
++for (let i = 0; i < cA.length; i += 3) col.push([cA[i], cA[i+1], cA[i+2]]);
++for (let i = 0; i < uA.length; i += 2) uv.push([uA[i], uA[i+1]]);
++for (let i = 0; i < sA.length; i += 4) sem.push([sA[i], sA[i+1], sA[i+2], sA[i+3]]);
++const idx = Array.from(iA);
++const macroLen = baked.lists.macro.length;
++const triMember = new Array(idx.length / 3).fill(-1);
++const members = roofParts.map((p, mi) => {
++  const r = baked.ranges[mi];
++  const off = r.tier === 'macro' ? 0 : macroLen;
++  const gs = off + r.start, ge = off + r.end;
++  for (let j = gs; j < ge; j += 3) triMember[j / 3] = mi;
++  return { member_index: mi, member_id: p.id, role: p.role, sem_id: CITY_ROLE_SEM[p.role], index_range: [gs, ge] };
++});
++baked.geometry.dispose();
++process.stdout.write(JSON.stringify({
++  building_id: lot.id, archetype: b.archetype, roof_y: deck.poly[2][1],
++  footprint_xz, aabb_lo: baked.aabb.lo, aabb_hi: baked.aabb.hi,
++  buffers: { position: pos, normal: nor, aCol: col, aUv: uv, aSem: sem, index: idx, triangle_member: triMember },
++  members,
++}));
++"""
++    proc = subprocess.run(
++        ["node", "--input-type=module", "-e", js, str(repo_root), str(seed), building_id],
++        capture_output=True,
++        text=True,
++        check=True,
++    )
++    pl = json.loads(proc.stdout)
++    return {
++        "schema": "vw-480-roof-artifact-v1",
++        "track": "city_flat_roof",
++        "slot": slot,
++        "run_id": uuid.uuid4().hex,
++        "captured_at": _now_iso(),
++        "building_id": pl["building_id"],
++        "seed": seed,
++        "archetype": pl["archetype"],
++        "roof_kind": "flat",
++        "roof_y": pl["roof_y"],
++        "footprint_xz": pl["footprint_xz"],
++        "aabb_lo": pl["aabb_lo"],
++        "aabb_hi": pl["aabb_hi"],
++        "source_files": entries,
++        "source_bundle_sha256": bundle_sha,
++        "buffers": pl["buffers"],
++        "members": pl["members"],
++    }
++
++
++def capture_real_rural_roof_artifact(
++    repo_root: pathlib.Path,
++    *,
++    sample_id: str = "lakeside_cottage",
++    seed: int = 11,
++    slot: str = "A1",
++) -> dict[str, Any]:
++    """Capture real rural pitched roof mesh & buffers directly from 9b03fe4 via Node."""
++    entries, bundle_sha = _source_entries(repo_root, RURAL_SOURCE_FILES)
++    js = r"""
++import * as moduleNs from 'node:module';
++import { pathToFileURL } from 'node:url';
++import { resolve } from 'node:path';
++import fs from 'node:fs';
++const [repoRoot, sampleId, seedStr] = process.argv.slice(1);
++const threeUrl = pathToFileURL(resolve(repoRoot, 'web/vendor/three/build/three.module.min.js')).href;
++moduleNs.registerHooks({
++  resolve(spec, ctx, next) {
++    if (spec === 'three') return { url: threeUrl, format: 'module', shortCircuit: true };
++    return next(spec, ctx);
++  }
++});
++const { compose } = await import(pathToFileURL(resolve(repoRoot, 'web/tw-buildings/form/layout.mjs')).href);
++const { bakeFinish } = await import(pathToFileURL(resolve(repoRoot, 'web/tw-buildings/finish/bake.mjs')).href);
++const { ROLE_SEM } = await import(pathToFileURL(resolve(repoRoot, 'web/tw-buildings/finish/palette.mjs')).href);
++const srcs = JSON.parse(fs.readFileSync(resolve(repoRoot, 'web/tw-buildings/form/sources.json'), 'utf8'));
++const src = srcs.find(s => s.id === sampleId);
++if (!src) throw new Error('missing sample ' + sampleId);
++const seed = Number(seedStr);
++const c = compose(src, seed);
++const top = src.layers[src.layers.length - 1];
++const [xl, xr, zf, zb] = top.bounds;
++const fx0 = xl - 0.35, fx1 = xr + 0.35, fz0 = zf - 0.35, fz1 = zb + 0.35;
++const footprint_xz = [[fx0, fz0], [fx1, fz0], [fx1, fz1], [fx0, fz1]];
++const roofParts = c.parts.filter(p => /\/(roof|gable)\//.test(p.id));
++const baked = bakeFinish(roofParts, { owner: c.owner });
++baked.apply({ base: true, geo: true, props: true });
++const g = baked.geometry;
++const pA = g.getAttribute('position').array, nA = g.getAttribute('normal').array;
++const cA = g.getAttribute('aCol').array, uA = g.getAttribute('aUv').array, sA = g.getAttribute('aSem').array;
++const iA = g.getIndex().array;
++const pos = [], nor = [], col = [], uv = [], sem = [];
++for (let i = 0; i < pA.length; i += 3) pos.push([pA[i], pA[i+1], pA[i+2]]);
++for (let i = 0; i < nA.length; i += 3) nor.push([nA[i], nA[i+1], nA[i+2]]);
++for (let i = 0; i < cA.length; i += 3) col.push([cA[i], cA[i+1], cA[i+2]]);
++for (let i = 0; i < uA.length; i += 2) uv.push([uA[i], uA[i+1]]);
++for (let i = 0; i < sA.length; i += 4) sem.push([sA[i], sA[i+1], sA[i+2], sA[i+3]]);
++const idx = Array.from(iA);
++const triMember = new Array(idx.length / 3).fill(-1);
++const members = roofParts.map((p, mi) => {
++  const r = baked.ranges[mi];
++  for (let j = r.start; j < r.end; j += 3) triMember[j / 3] = mi;
++  return { member_index: mi, member_id: p.id, role: p.role, sem_id: ROLE_SEM[p.role], index_range: [r.start, r.end] };
++});
++baked.geometry.dispose();
++process.stdout.write(JSON.stringify({
++  building_id: c.owner, sample_id: sampleId, source_sha256: src.source,
++  eave_y: top.hi + 0.5, footprint_xz, aabb_lo: baked.aabb.lo, aabb_hi: baked.aabb.hi,
++  buffers: { position: pos, normal: nor, aCol: col, aUv: uv, aSem: sem, index: idx, triangle_member: triMember },
++  members,
++}));
++"""
++    proc = subprocess.run(
++        ["node", "--input-type=module", "-e", js, str(repo_root), sample_id, str(seed)],
++        capture_output=True,
++        text=True,
++        check=True,
++    )
++    pl = json.loads(proc.stdout)
++    return {
++        "schema": "vw-480-roof-artifact-v1",
++        "track": "rural_pitched_roof",
++        "slot": slot,
++        "run_id": uuid.uuid4().hex,
++        "captured_at": _now_iso(),
++        "building_id": pl["building_id"],
++        "sample_id": sample_id,
++        "source_sha256": pl["source_sha256"],
++        "seed": seed,
++        "roof_kind": "pitched",
++        "eave_y": pl["eave_y"],
++        "footprint_xz": pl["footprint_xz"],
++        "aabb_lo": pl["aabb_lo"],
++        "aabb_hi": pl["aabb_hi"],
++        "source_files": entries,
++        "source_bundle_sha256": bundle_sha,
++        "buffers": pl["buffers"],
++        "members": pl["members"],
++    }
++
++
++# ---- Self-contained straight skeleton wavefront solver for Track 3 candidates ----
++def _sub2(a: tuple[float, float], b: tuple[float, float]) -> tuple[float, float]:
++    return (a[0] - b[0], a[1] - b[1])
++
++
++def _dot2(a: tuple[float, float], b: tuple[float, float]) -> float:
++    return a[0] * b[0] + a[1] * b[1]
++
++
++def _cross2(a: tuple[float, float], b: tuple[float, float]) -> float:
++    return a[0] * b[1] - a[1] * b[0]
++
++
++def _dist2(a: tuple[float, float], b: tuple[float, float]) -> float:
++    return math.hypot(a[0] - b[0], a[1] - b[1])
++
++
++def _area2(pts: list[tuple[float, float]]) -> float:
++    return 0.5 * sum(pts[i][0] * pts[(i + 1) % len(pts)][1] - pts[(i + 1) % len(pts)][0] * pts[i][1] for i in range(len(pts)))
++
++
++def _ccw_ang(q: tuple[float, float], p: tuple[float, float]) -> float:
++    a = math.atan2(p[1] - q[1], p[0] - q[0])
++    return a if a >= 0.0 else a + 2.0 * math.pi
++
++
++def _cross3(a: tuple[float, float, float], b: tuple[float, float, float]) -> tuple[float, float, float]:
++    return (a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0])
++
++
++def _sub3(a: tuple[float, float, float], b: tuple[float, float, float]) -> tuple[float, float, float]:
++    return (a[0] - b[0], a[1] - b[1], a[2] - b[2])
++
++
++def _dot3(a: tuple[float, float, float], b: tuple[float, float, float]) -> float:
++    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
++
++
++@dataclass
++class _Line:
++    p: tuple[float, float]
++    d: tuple[float, float]
++    n: tuple[float, float]
++
++
++@dataclass
++class _KV:
++    id: int
++    snode: int
++    ein: int
++    eout: int
++    t0: float
++    pref: tuple[float, float]
++    vel: tuple[float, float]
++    seed: bool = False
++
++
++@dataclass
++class _AE:
++    src: _KV
++    dst: _KV
++    oe: int
++
++
++def _vel(l1: _Line, l2: _Line) -> tuple[float, float]:
++    det = _cross2(l1.n, l2.n)
++    if abs(det) <= EPS_DET:
++        return l1.n
++    return ((l2.n[1] - l1.n[1]) / det, (l1.n[0] - l2.n[0]) / det)
++
++
++def _pos(v: _KV, t: float, lines: list[_Line]) -> tuple[float, float]:
++    l1, l2 = lines[v.ein], lines[v.eout]
++    det = _cross2(l1.n, l2.n)
++    if abs(det) > EPS_DET:
++        c1, c2 = _dot2(l1.p, l1.n) + t, _dot2(l2.p, l2.n) + t
++        return ((c1 * l2.n[1] - l1.n[1] * c2) / det, (l1.n[0] * c2 - c1 * l2.n[0]) / det)
++    dt = t - v.t0
++    return (v.pref[0] + dt * v.vel[0], v.pref[1] + dt * v.vel[1])
++
++
++def _triangulate_ear_clip_2d(pts: list[tuple[float, float]]) -> list[tuple[int, int, int]]:
++    """Simple CCW polygon ear clipping for convex & concave roof faces."""
++    idxs = list(range(len(pts)))
++    tris: list[tuple[int, int, int]] = []
++    guard = 0
++    while len(idxs) > 3 and guard < 1000:
++        guard += 1
++        clipped = False
++        m = len(idxs)
++        for i in range(m):
++            ia, ib, ic = idxs[(i - 1) % m], idxs[i], idxs[(i + 1) % m]
++            a, b, c = pts[ia], pts[ib], pts[ic]
++            if _cross2(_sub2(b, a), _sub2(c, a)) <= 1e-9:
++                continue
++            # Ensure no other vertex inside triangle (a,b,c)
++            inside = False
++            for j in range(m):
++                ip = idxs[j]
++                if ip in (ia, ib, ic):
++                    continue
++                p = pts[ip]
++                c1 = _cross2(_sub2(b, a), _sub2(p, a))
++                c2 = _cross2(_sub2(c, b), _sub2(p, b))
++                c3 = _cross2(_sub2(a, c), _sub2(p, c))
++                if c1 >= -1e-9 and c2 >= -1e-9 and c3 >= -1e-9:
++                    inside = True
++                    break
++            if not inside:
++                tris.append((ia, ib, ic))
++                idxs.pop(i)
++                clipped = True
++                break
++        if not clipped:
++            # Fallback fan only if strictly convex/nearly collinear vertex
++            for k in range(1, len(idxs) - 1):
++                tris.append((idxs[0], idxs[k], idxs[k + 1]))
++            return tris
++    if len(idxs) == 3:
++        tris.append((idxs[0], idxs[1], idxs[2]))
++    return tris
++
++
++def build_skeleton_roof_artifact(
++    repo_root: pathlib.Path,
++    *,
++    name: str,
++    footprint_xz: list[tuple[float, float]],
++    pitch: float = 0.5,
++    eave_y: float = 4.5,
++    slot: str = "A1",
++    source_label: str = "analytic",
++) -> dict[str, Any]:
++    """Compute genuine straight skeleton + 3D roof mesh buffers for acceptance testing."""
++    if _area2(footprint_xz) <= 0.0:
++        raise ValueError("footprint_xz must be strictly CCW with positive area")
++    entries, bundle_sha = _source_entries(repo_root, RURAL_SOURCE_FILES)
++    pts = [(float(p[0]), float(p[1])) for p in footprint_xz]
++    n = len(pts)
++
++    lines: list[_Line] = []
++    for i in range(n):
++        e = _sub2(pts[(i + 1) % n], pts[i])
++        el = math.hypot(e[0], e[1])
++        d = (e[0] / el, e[1] / el)
++        lines.append(_Line(pts[i], d, (-d[1], d[0])))
++
++    nodes = [{"id": i, "x": pts[i][0], "z": pts[i][1], "t": 0.0, "kind": "polygon", "source_edges": [(i - 1) % n, i]} for i in range(n)]
++    nkv = 0
++    kvs = []
++    for i in range(n):
++        ei, eo = (i - 1) % n, i
++        kvs.append(_KV(nkv, i, ei, eo, 0.0, pts[i], _vel(lines[ei], lines[eo])))
++        nkv += 1
++    active = [_AE(kvs[i], kvs[(i + 1) % n], i) for i in range(n)]
++    skel_edges: list[dict[str, Any]] = []
++    events: list[dict[str, Any]] = []
++    t_cur = 0.0
++
++    for _ in range(6 * n + 32):
++        if not active:
++            break
++        amap = {ae.src.id: ae.src for ae in active}
++        amap.update({ae.dst.id: ae.dst for ae in active})
++        akvs = list(amap.values())
++        pnow = {kv.id: _pos(kv, t_cur, lines) for kv in akvs}
++        cands: list[float] = []
++        for ae in active:
++            de = lines[ae.oe].d
++            s0 = _dot2(_sub2(pnow[ae.dst.id], pnow[ae.src.id]), de)
++            ds = _dot2(_sub2(ae.dst.vel, ae.src.vel), de)
++            if ds < -1e-10:
++                tev = t_cur - s0 / ds
++                if tev >= t_cur - EPS_TIME:
++                    cands.append(max(t_cur, tev))
++        rkvs = [kv for kv in akvs if _cross2(lines[kv.ein].d, lines[kv.eout].d) < -EPS_DET]
++        for rkv in rkvs:
++            pr = pnow[rkv.id]
++            for ae in active:
++                if ae.src.id == rkv.id or ae.dst.id == rkv.id or ae.oe in (rkv.ein, rkv.eout):
++                    continue
++                lo = lines[ae.oe]
++                dist0 = _dot2(_sub2(pr, lo.p), lo.n) - t_cur
++                rate = _dot2(rkv.vel, lo.n) - 1.0
++                if dist0 >= -1e-6 and rate < -1e-10:
++                    ts = max(t_cur, t_cur - dist0 / rate)
++                    pr_s, pa_s, pb_s = _pos(rkv, ts, lines), _pos(ae.src, ts, lines), _pos(ae.dst, ts, lines)
++                    slen = _dot2(_sub2(pb_s, pa_s), lo.d)
++                    if slen >= -EPS_PT and -EPS_PT <= _dot2(_sub2(pr_s, pa_s), lo.d) <= slen + EPS_PT:
++                        cands.append(ts)
++        for rkv in rkvs:
++            pr = pnow[rkv.id]
++            for kv2 in akvs:
++                if kv2.id == rkv.id:
++                    continue
++                if any((ae.src.id == rkv.id and ae.dst.id == kv2.id) or (ae.dst.id == rkv.id and ae.src.id == kv2.id) for ae in active):
++                    continue
++                dp = _sub2(pnow[kv2.id], pr)
++                dv = _sub2(kv2.vel, rkv.vel)
++                dv2 = _dot2(dv, dv)
++                if dv2 > 1e-14:
++                    dt_c = -_dot2(dp, dv) / dv2
++                    if dt_c >= -EPS_TIME and _dist2(_pos(rkv, max(t_cur, t_cur + dt_c), lines), _pos(kv2, max(t_cur, t_cur + dt_c), lines)) <= EPS_PT:
++                        cands.append(max(t_cur, t_cur + dt_c))
++        t_ev = max(0.0, min(cands))
++        pev = {kv.id: _pos(kv, t_ev, lines) for kv in akvs}
++
++        for _g in range(4 * n + 16):
++            did = False
++            snap = {ae.src.id: ae.src for ae in active}
++            snap.update({ae.dst.id: ae.dst for ae in active})
++            for kv in snap.values():
++                pv = pev[kv.id]
++                for ae in active:
++                    if ae.src.id == kv.id or ae.dst.id == kv.id:
++                        continue
++                    pa, pb, le = pev[ae.src.id], pev[ae.dst.id], lines[ae.oe]
++                    slen = _dot2(_sub2(pb, pa), le.d)
++                    if slen <= 2.0 * EPS_PT or abs(_dot2(_sub2(pv, le.p), le.n) - t_ev) > EPS_PT:
++                        continue
++                    proj = _dot2(_sub2(pv, pa), le.d)
++                    if EPS_PT < proj < slen - EPS_PT:
++                        skv = _KV(nkv, -1, ae.oe, ae.oe, t_ev, pv, le.n, True)
++                        nkv += 1
++                        pev[skv.id] = pv
++                        e2 = _AE(skv, ae.dst, ae.oe)
++                        ae.dst = skv
++                        active.append(e2)
++                        did = True
++                        break
++                if did:
++                    break
++            if not did:
++                break
++
++        amap2 = {ae.src.id: ae.src for ae in active}
++        amap2.update({ae.dst.id: ae.dst for ae in active})
++        all_kvs = list(amap2.values())
++        uf = {kv.id: kv.id for kv in all_kvs}
++
++        def find_k(a: int) -> int:
++            while uf[a] != a:
++                uf[a] = uf[uf[a]]
++                a = uf[a]
++            return a
++
++        for i in range(len(all_kvs)):
++            for j in range(i + 1, len(all_kvs)):
++                if _dist2(pev[all_kvs[i].id], pev[all_kvs[j].id]) <= EPS_PT:
++                    ra, rb = find_k(all_kvs[i].id), find_k(all_kvs[j].id)
++                    if ra != rb:
++                        uf[rb] = ra
++        clusters: dict[int, list[_KV]] = {}
++        for kv in all_kvs:
++            clusters.setdefault(find_k(kv.id), []).append(kv)
++
++        kv2n: dict[int, int] = {}
++        nxy: dict[int, tuple[float, float]] = {}
++        merged: set[int] = set()
++        for mem in clusters.values():
++            if len(mem) == 1 and not mem[0].seed:
++                kv2n[mem[0].id] = mem[0].snode
++                nxy[mem[0].snode] = pev[mem[0].id]
++                continue
++            cx = sum(pev[m.id][0] for m in mem) / len(mem)
++            cz = sum(pev[m.id][1] for m in mem) / len(mem)
++            qid = len(nodes)
++            src_edges = sorted({e for m in mem for e in (m.ein, m.eout)})
++            nodes.append({"id": qid, "x": cx, "z": cz, "t": t_ev, "kind": "interior", "source_edges": src_edges})
++            nxy[qid] = (cx, cz)
++            merged.add(qid)
++            has_seed = any(m.seed for m in mem)
++            for m in mem:
++                if not m.seed and m.snode != qid:
++                    skel_edges.append({
++                        "id": len(skel_edges), "u": m.snode, "v": qid,
++                        "left_face": m.ein, "right_face": m.eout,
++                        "kind": "hip_or_valley", "t_start": m.t0, "t_end": t_ev,
++                    })
++                kv2n[m.id] = qid
++            events.append({
++                "id": len(events),
++                "kind": "reflex_split" if has_seed else "edge_collapse",
++                "time": t_ev,
++                "node_id": qid,
++                "point": [cx, cz],
++                "involved_edges": src_edges,
++            })
++
++        surv = [(kv2n[ae.src.id], kv2n[ae.dst.id], ae.oe, ae.src, ae.dst) for ae in active if kv2n[ae.src.id] != kv2n[ae.dst.id]]
++        modified = set(merged)
++        while True:
++            pair = None
++            for i in range(len(surv)):
++                for j in range(i + 1, len(surv)):
++                    if surv[i][0] == surv[j][1] and surv[i][1] == surv[j][0] and _dot2(lines[surv[i][2]].n, lines[surv[j][2]].n) < -EPS_DOT_ANTI:
++                        pair = (i, j)
++                        break
++                if pair is not None:
++                    break
++            if pair is None:
++                break
++            i, j = pair
++            sn1, dn1, oe1, _, _ = surv[i]
++            _, _, oe2, _, _ = surv[j]
++            skel_edges.append({
++                "id": len(skel_edges), "u": sn1, "v": dn1,
++                "left_face": oe2, "right_face": oe1,
++                "kind": "ridge", "t_start": t_ev, "t_end": t_ev,
++            })
++            modified.update([sn1, dn1])
++            events.append({
++                "id": len(events), "kind": "ridge_collapse", "time": t_ev, "node_id": sn1,
++                "point": [0.5 * (nxy[sn1][0] + nxy[dn1][0]), 0.5 * (nxy[sn1][1] + nxy[dn1][1])],
++                "involved_edges": sorted({oe1, oe2}),
++            })
++            surv.pop(j)
++            surv.pop(i)
++
++        if not surv:
++            active = []
++            break
++        inc_m: dict[int, list[int]] = {}
++        out_m: dict[int, list[int]] = {}
++        for k, (sn, dn, _oe, _sk, _dk) in enumerate(surv):
++            out_m.setdefault(sn, []).append(k)
++            inc_m.setdefault(dn, []).append(k)
++        nsrc = {k: surv[k][3] for k in range(len(surv))}
++        ndst = {k: surv[k][4] for k in range(len(surv))}
++        for qid in sorted(set(inc_m) | set(out_m)):
++            if qid not in modified:
++                continue
++            qp = nxy[qid]
++            rays = [(_ccw_ang(qp, nxy[surv[k][1]]), "out", k) for k in out_m.get(qid, [])]
++            rays += [(_ccw_ang(qp, nxy[surv[k][0]]), "in", k) for k in inc_m.get(qid, [])]
++            rays.sort(key=lambda r: r[0])
++            si = next(i for i, r in enumerate(rays) if r[1] == "out")
++            ord_r = rays[si:] + rays[:si]
++            for pi in range(0, len(ord_r), 2):
++                oe_in, oe_out = surv[ord_r[pi + 1][2]][2], surv[ord_r[pi][2]][2]
++                vn = _KV(nkv, qid, oe_in, oe_out, t_ev, qp, _vel(lines[oe_in], lines[oe_out]))
++                nkv += 1
++                ndst[ord_r[pi + 1][2]] = vn
++                nsrc[ord_r[pi][2]] = vn
++        active = [_AE(nsrc[k], ndst[k], surv[k][2]) for k in range(len(surv))]
++        t_cur = t_ev
++
++    # Extract faces & build 3D upward-facing triangulated roof surface buffers (Y up)
++    faces: list[dict[str, Any]] = []
++    pos: list[list[float]] = []
++    nor: list[list[float]] = []
++    col: list[list[float]] = []
++    uv: list[list[float]] = []
++    sem: list[list[float]] = []
++    idx: list[int] = []
++    tri_member: list[int] = []
++
++    slope_factor = math.sqrt(1.0 + pitch * pitch)
++    ny_exp = 1.0 / slope_factor
++    for oe in range(n):
++        adj: dict[int, list[int]] = {oe: [(oe + 1) % n]}
++        for se in skel_edges:
++            if se["left_face"] == oe:
++                adj.setdefault(se["u"], []).append(se["v"])
++            if se["right_face"] == oe:
++                adj.setdefault(se["v"], []).append(se["u"])
++        used = {(oe, (oe + 1) % n)}
++        cyc = [oe, (oe + 1) % n]
++        cur, prev = (oe + 1) % n, oe
++        for _ in range(len(nodes) + 8):
++            cands_n = [nxt for nxt in adj.get(cur, []) if (cur, nxt) not in used]
++            if not cands_n:
++                break
++            if len(cands_n) == 1:
++                nxt = cands_n[0]
++            else:
++                ba = _ccw_ang((nodes[cur]["x"], nodes[cur]["z"]), (nodes[prev]["x"], nodes[prev]["z"]))
++                nxt = min(cands_n, key=lambda c: ((ba - _ccw_ang((nodes[cur]["x"], nodes[cur]["z"]), (nodes[c]["x"], nodes[c]["z"]))) % (2.0 * math.pi)) or 2.0 * math.pi)
++            if nxt == oe:
++                used.add((cur, nxt))
++                break
++            used.add((cur, nxt))
++            cyc.append(nxt)
++            prev, cur = cur, nxt
++
++        pts_2d = [(nodes[nid]["x"], nodes[nid]["z"]) for nid in cyc]
++        a2d = _area2(pts_2d)
++        pts_3d = [(nodes[nid]["x"], eave_y + pitch * nodes[nid]["t"], nodes[nid]["z"]) for nid in cyc]
++        # In Y-up RH (X right, Y up, Z down/out), upward triangle winding has cross(p1-p0, p2-p0).y > 0!
++        tris_local = _triangulate_ear_clip_2d(pts_2d)
++        # Ensure exact upward 3D winding for every triangle
++        in_x, in_z = lines[oe].n
++        nv = (-pitch * in_x * ny_exp, ny_exp, -pitch * in_z * ny_exp)
++        u_vec = (-in_z, 0.0, in_x)  # horizontal along eave
++        v_vec = _cross3(nv, u_vec)
++        if v_vec[1] < 0.0:
++            v_vec = (-v_vec[0], -v_vec[1], -v_vec[2])
++        tri_start = len(idx) // 3
++        for a, b, c in tris_local:
++            pa, pb, pc = pts_3d[a], pts_3d[b], pts_3d[c]
++            cn = _cross3(_sub3(pb, pa), _sub3(pc, pa))
++            if cn[1] < 0.0:
++                b, c = c, b
++                pb, pc = pc, pb
++            base = len(pos)
++            for pt in (pa, pb, pc):
++                pos.append([pt[0], pt[1], pt[2]])
++                nor.append([nv[0], nv[1], nv[2]])
++                col.append([0.36, 0.14, 0.08])  # calibrated terracotta linear tone
++                uv.append([_dot3(pt, u_vec), _dot3(pt, v_vec)])
++                sem.append([3.0, 0.5, 0.0, 0.0])  # RURAL SEM.TILE = 3
++            idx.extend([base, base + 1, base + 2])
++            tri_member.append(oe)
++        tri_end = len(idx) // 3
++        faces.append({
++            "source_edge": oe,
++            "node_ids": cyc,
++            "area_2d": a2d,
++            "normal_3d": list(nv),
++            "triangle_range": [tri_start, tri_end],
++        })
++
++    return {
++        "schema": "vw-480-roof-artifact-v1",
++        "track": "skeleton_candidate",
++        "slot": slot,
++        "run_id": uuid.uuid4().hex,
++        "captured_at": _now_iso(),
++        "building_id": name,
++        "source_label": source_label,
++        "roof_kind": "pitched",
++        "pitch": pitch,
++        "eave_y": eave_y,
++        "footprint_xz": [[p[0], p[1]] for p in pts],
++        "source_files": entries,
++        "source_bundle_sha256": bundle_sha,
++        "skeleton": {
++            "nodes": nodes,
++            "edges": skel_edges,
++            "events": events,
++            "faces": faces,
++        },
++        "buffers": {
++            "position": pos,
++            "normal": nor,
++            "aCol": col,
++            "aUv": uv,
++            "aSem": sem,
++            "index": idx,
++            "triangle_member": tri_member,
++        },
++    }
++
++
++def run_full_aba_acceptance(repo_root: pathlib.Path) -> dict[str, Any]:
++    """Run all 3 independent A1 -> B -> A2 tracks + analytic oblique/L-shape checks."""
++    from .independent_verifier import verify_aba_triple, verify_skeleton_roof_artifact
++
++    t0 = time.perf_counter()
++    # Track 1: Real urban flat roof (nw_01 seed 11 -> 17 -> 11)
++    c_a1 = capture_real_city_roof_artifact(repo_root, building_id="nw_01", seed=11, slot="A1")
++    c_b = capture_real_city_roof_artifact(repo_root, building_id="nw_01", seed=17, slot="B")
++    c_a2 = capture_real_city_roof_artifact(repo_root, building_id="nw_01", seed=11, slot="A2")
++    city_aba = verify_aba_triple(c_a1, c_b, c_a2, repo_root)
++
++    # Track 2: Real rural pitched roof (lakeside_cottage -> gable_inn_2f -> lakeside_cottage)
++    r_a1 = capture_real_rural_roof_artifact(repo_root, sample_id="lakeside_cottage", seed=11, slot="A1")
++    r_b = capture_real_rural_roof_artifact(repo_root, sample_id="gable_inn_2f", seed=11, slot="B")
++    r_a2 = capture_real_rural_roof_artifact(repo_root, sample_id="lakeside_cottage", seed=11, slot="A2")
++    rural_aba = verify_aba_triple(r_a1, r_b, r_a2, repo_root)
++
++    # Track 3: Straight-skeleton candidate using real lakeside_cottage footprint (pitch 0.5 -> 0.8 -> 0.5)
++    real_fp = r_a1["footprint_xz"]
++    s_a1 = build_skeleton_roof_artifact(repo_root, name="lakeside_cottage_skel", footprint_xz=real_fp, pitch=0.5, eave_y=4.5, slot="A1", source_label="lakeside_cottage")
++    s_b = build_skeleton_roof_artifact(repo_root, name="lakeside_cottage_skel", footprint_xz=real_fp, pitch=0.8, eave_y=4.5, slot="B", source_label="lakeside_cottage")
++    s_a2 = build_skeleton_roof_artifact(repo_root, name="lakeside_cottage_skel", footprint_xz=real_fp, pitch=0.5, eave_y=4.5, slot="A2", source_label="lakeside_cottage")
++    skel_aba = verify_aba_triple(s_a1, s_b, s_a2, repo_root)
++
++    # Analytic oblique convex pentagon + asymmetric concave L-shape checks
++    oblique_pent = build_skeleton_roof_artifact(
++        repo_root, name="oblique_convex_pentagon",
++        footprint_xz=[(0.0, 0.0), (8.0, 0.5), (9.5, 5.5), (4.0, 8.0), (-1.0, 4.0)],
++        pitch=0.6, eave_y=3.5, slot="A1", source_label="analytic_oblique_convex",
++    )
++    oblique_ver = verify_skeleton_roof_artifact(oblique_pent, repo_root)
++
++    l_concave = build_skeleton_roof_artifact(
++        repo_root, name="L_asymmetric_concave",
++        footprint_xz=[(0.0, 0.0), (12.0, 0.0), (12.0, 4.0), (5.0, 4.0), (5.0, 9.0), (0.0, 9.0)],
++        pitch=0.55, eave_y=4.0, slot="A1", source_label="analytic_L_concave",
++    )
++    l_ver = verify_skeleton_roof_artifact(l_concave, repo_root)
++
++    elapsed_ms = (time.perf_counter() - t0) * 1000.0
++    return {
++        "task": "VW-480",
++        "elapsed_ms": round(elapsed_ms, 3),
++        "tracks": {
++            "city_flat_roof_aba": city_aba,
++            "rural_pitched_roof_aba": rural_aba,
++            "skeleton_lakeside_pitch_aba": skel_aba,
++        },
++        "analytic_candidates": {
++            "oblique_convex_pentagon": oblique_ver,
++            "L_asymmetric_concave": l_ver,
++        },
++        "wait_input": ["player_editing", "webgl_preview", "native_gpu", "production_collision", "multiplayer_sync"],
++    }
+diff --git a/tools/vw_straight_skeleton_480/independent_verifier.py b/tools/vw_straight_skeleton_480/independent_verifier.py
+new file mode 100644
+index 0000000..4238c0e
+--- /dev/null
++++ b/tools/vw_straight_skeleton_480/independent_verifier.py
+@@ -0,0 +1,599 @@
++"""Zero-trust independent verifier & A1 -> B -> A2 acceptance runner for VW-480.
++
++Directly blocks every 2026-12-25 review defect:
++- Re-runs Node oracle from repo_root for real urban & rural roofs (catches 100m
++  translations, flipped winding, duplicate/dropped faces, fake source hashes,
++  fake 10x6 synthetic footprints, flat-vs-pitched mismatch!)
++- Checks full straight-skeleton tree connectivity, non-empty/non-negative/monotonic
++  event times, equidistance law, shared ridge coincidence & opposing normals,
++  slope normal accuracy, 2D projection area + interior grid coverage!
++- Enforces 3 genuinely distinct executions for A1 -> B -> A2 (rejects reused A1-as-A2
++  and no-op B).
++"""
++
++from __future__ import annotations
++
++import hashlib
++import json
++import math
++import pathlib
++from collections import Counter
++from typing import Any
++
++from .capture_and_build import (
++    CITY_SOURCE_FILES,
++    RURAL_SOURCE_FILES,
++    _area2,
++    _cross2,
++    _cross3,
++    _dist2,
++    _dot2,
++    _dot3,
++    _git_blob_sha1,
++    _sub2,
++    _sub3,
++    capture_real_city_roof_artifact,
++    capture_real_rural_roof_artifact,
++)
++
++
++class AcceptanceError(ValueError):
++    """Fail-closed acceptance error with machine-readable code."""
++
++    def __init__(self, code: str, message: str) -> None:
++        self.code = code
++        super().__init__(f"{code}: {message}")
++
++
++def _req(cond: bool, code: str, message: str) -> None:
++    if not cond:
++        raise AcceptanceError(code, message)
++
++
++def _is_strict_int(v: Any) -> bool:
++    return type(v) is int
++
++
++def _is_strict_num(v: Any) -> bool:
++    return type(v) in (int, float) and math.isfinite(float(v))
++
++
++def _quant_pos(p: list[float]) -> tuple[int, int, int]:
++    return (int(round(float(p[0]) * 1e4)), int(round(float(p[1]) * 1e4)), int(round(float(p[2]) * 1e4)))
++
++
++def _pt_in_poly(p: tuple[float, float], poly: list[tuple[float, float]], eps: float = 1e-5) -> bool:
++    n = len(poly)
++    for i in range(n):
++        a, b = poly[i], poly[(i + 1) % n]
++        if abs(_cross2(_sub2(b, a), _sub2(p, a))) <= eps * max(1.0, _dist2(a, b)):
++            if min(a[0], b[0]) - eps <= p[0] <= max(a[0], b[0]) + eps and min(a[1], b[1]) - eps <= p[1] <= max(a[1], b[1]) + eps:
++                return True
++    inside = False
++    px, py = p
++    for i in range(n):
++        x1, y1 = poly[i]
++        x2, y2 = poly[(i + 1) % n]
++        if (y1 > py) != (y2 > py):
++            x_int = x1 + (py - y1) * (x2 - x1) / (y2 - y1)
++            if px < x_int:
++                inside = not inside
++    return inside
++
++
++def _proper_crossing(a: tuple[float, float], b: tuple[float, float], c: tuple[float, float], d: tuple[float, float]) -> bool:
++    ab, cd = _sub2(b, a), _sub2(d, c)
++    o1, o2 = _cross2(ab, _sub2(c, a)), _cross2(ab, _sub2(d, a))
++    o3, o4 = _cross2(cd, _sub2(a, c)), _cross2(cd, _sub2(b, c))
++    tol = 1e-8 * max(1.0, _dist2(a, b) * _dist2(c, d))
++    return (o1 > tol and o2 < -tol or o1 < -tol and o2 > tol) and (o3 > tol and o4 < -tol or o3 < -tol and o4 > tol)
++
++
++def _verify_sources(artifact: dict[str, Any], repo_root: pathlib.Path, required: tuple[str, ...]) -> None:
++    entries = artifact.get("source_files")
++    _req(isinstance(entries, list) and len(entries) >= len(required), "FAKE_SOURCE_METADATA", "Missing source_files")
++    seen: set[str] = set()
++    bh = hashlib.sha256()
++    for ent in entries:
++        _req(isinstance(ent, dict), "FAKE_SOURCE_METADATA", "Source entry must be dict")
++        rel, b_len, sha, blob = ent.get("path"), ent.get("bytes"), ent.get("sha256"), ent.get("git_blob_sha1")
++        _req(type(rel) is str and rel not in seen and ".." not in pathlib.PurePosixPath(rel).parts, "FAKE_SOURCE_METADATA", f"Invalid/dup source path {rel!r}")
++        p = (repo_root / rel).resolve()
++        _req(p.is_relative_to(repo_root.resolve()), "FAKE_SOURCE_METADATA", f"Source path escapes repo root: {rel}")
++        _req(p.is_file(), "FAKE_SOURCE_METADATA", f"Missing source file {rel}")
++        data = p.read_bytes()
++        actual_sha = hashlib.sha256(data).hexdigest()
++        actual_blob = _git_blob_sha1(data)
++        _req(b_len == len(data) and sha == actual_sha and blob == actual_blob, "FAKE_SOURCE_METADATA", f"Source hash mismatch for {rel}")
++        seen.add(rel)
++        bh.update(f"{rel}\0{b_len}\0{sha}\n".encode("utf-8"))
++    for req_rel in required:
++        _req(req_rel in seen, "FAKE_SOURCE_METADATA", f"Missing required source {req_rel}")
++    _req(artifact.get("source_bundle_sha256") == bh.hexdigest(), "FAKE_SOURCE_METADATA", "source_bundle_sha256 mismatch")
++
++
++def _verify_mesh_buffers(artifact: dict[str, Any], *, require_closed_manifold: bool) -> dict[str, Any]:
++    buf = artifact.get("buffers")
++    _req(isinstance(buf, dict), "MISSING_BUFFERS", "Missing buffers dict")
++    for k in ("position", "normal", "aCol", "aUv", "aSem", "index", "triangle_member"):
++        _req(k in buf and isinstance(buf[k], list) and len(buf[k]) > 0, "MISSING_BUFFERS", f"Missing/empty buffer {k}")
++    pos, nor, col, uv, sem, idx, tm = (buf[k] for k in ("position", "normal", "aCol", "aUv", "aSem", "index", "triangle_member"))
++    vc = len(pos)
++    _req(len(nor) == vc and len(col) == vc and len(uv) == vc and len(sem) == vc, "BUFFER_LENGTH_MISMATCH", "Vertex buffers length mismatch")
++    _req(len(idx) % 3 == 0, "INVALID_INDEX", "Index length not divisible by 3")
++    tc = len(idx) // 3
++    _req(len(tm) == tc, "BUFFER_LENGTH_MISMATCH", "triangle_member length mismatch")
++
++    for vi in range(vc):
++        p = pos[vi]
++        _req(isinstance(p, list) and len(p) == 3 and all(_is_strict_num(x) and abs(float(x)) < 1e5 for x in p), "INVALID_POSITION", f"Bad pos at v={vi}")
++        n = nor[vi]
++        _req(isinstance(n, list) and len(n) == 3 and all(_is_strict_num(x) for x in n), "INVALID_NORMAL", f"Bad normal at v={vi}")
++        nl = math.sqrt(sum(float(x) ** 2 for x in n))
++        _req(abs(nl - 1.0) <= 1e-3, "NON_UNIT_NORMAL", f"Non-unit normal length {nl:.5f} at v={vi}")
++        c = col[vi]
++        _req(isinstance(c, list) and len(c) == 3 and all(_is_strict_num(x) and 0.0 <= float(x) <= 1.0 for x in c), "INVALID_COLOR", f"Bad color at v={vi}")
++        t = uv[vi]
++        _req(isinstance(t, list) and len(t) == 2 and all(_is_strict_num(x) and abs(float(x)) < 1e4 for x in t), "INVALID_UV", f"Bad UV at v={vi}")
++        s = sem[vi]
++        _req(isinstance(s, list) and len(s) == 4 and all(_is_strict_num(x) for x in s), "INVALID_SEMANTIC", f"Bad aSem at v={vi}")
++        _req(_is_strict_int(s[0]) or (type(s[0]) is float and s[0].is_integer()), "INVALID_SEMANTIC", f"Fractional semantic at v={vi}: {s[0]!r}")
++
++    seen_tri_sigs: set[tuple[tuple[int, int, int], ...]] = set()
++    seen_idx_sigs: set[tuple[int, int, int]] = set()
++    member_he: dict[int, Counter[tuple[tuple[int, int, int], tuple[int, int, int]]]] = {}
++    has_oblique = False
++    has_flat_top = False
++
++    for ti in range(tc):
++        j = ti * 3
++        i0, i1, i2 = idx[j], idx[j + 1], idx[j + 2]
++        _req(all(_is_strict_int(x) and 0 <= x < vc for x in (i0, i1, i2)), "INDEX_OUT_OF_BOUNDS", f"Bad triangle indices at tri {ti}")
++        _req(len({i0, i1, i2}) == 3, "DEGENERATE_TRIANGLE", f"Repeated vertex index at tri {ti}")
++        itrip = tuple(sorted((i0, i1, i2)))
++        _req(itrip not in seen_idx_sigs, "DUPLICATE_FACE", f"Duplicate index triple at tri {ti}")
++        seen_idx_sigs.add(itrip)
++
++        sig = tuple(sorted((_quant_pos(pos[i0]), _quant_pos(pos[i1]), _quant_pos(pos[i2]))))
++        _req(sig not in seen_tri_sigs, "DUPLICATE_FACE", f"Duplicate geometric face at tri {ti}")
++        seen_tri_sigs.add(sig)
++
++        p0 = (float(pos[i0][0]), float(pos[i0][1]), float(pos[i0][2]))
++        p1 = (float(pos[i1][0]), float(pos[i1][1]), float(pos[i1][2]))
++        p2 = (float(pos[i2][0]), float(pos[i2][1]), float(pos[i2][2]))
++        cn = _cross3(_sub3(p1, p0), _sub3(p2, p0))
++        ln = math.sqrt(_dot3(cn, cn))
++        _req(ln > 1e-6, "DEGENERATE_TRIANGLE", f"Zero-area triangle at tri {ti}")
++        gn = (cn[0] / ln, cn[1] / ln, cn[2] / ln)
++        if abs(gn[1]) > 0.999:
++            has_flat_top = True
++        elif 0.05 < abs(gn[1]) < 0.99:
++            has_oblique = True
++        for vi in (i0, i1, i2):
++            sn = (float(nor[vi][0]), float(nor[vi][1]), float(nor[vi][2]))
++            _req(_dot3(gn, sn) > 1.0 - 1e-3, "FLIPPED_WINDING", f"Winding/normal mismatch at tri {ti} v={vi}: dot={_dot3(gn, sn):.5f}")
++
++        mid = tm[ti]
++        _req(_is_strict_int(mid) and mid >= 0, "INVALID_MEMBER_INDEX", f"Bad triangle_member at tri {ti}")
++        he = member_he.setdefault(mid, Counter())
++        qp0, qp1, qp2 = _quant_pos(pos[i0]), _quant_pos(pos[i1]), _quant_pos(pos[i2])
++        he[(qp0, qp1)] += 1
++        he[(qp1, qp2)] += 1
++        he[(qp2, qp0)] += 1
++
++    if require_closed_manifold:
++        for mid, he in member_he.items():
++            for (a, b), cnt in he.items():
++                _req(cnt == 1 and he.get((b, a), 0) == 1, "NON_MANIFOLD_SHELL", f"Unclosed/non-manifold edge in member {mid}")
++
++    return {"vertex_count": vc, "triangle_count": tc, "has_oblique": has_oblique, "has_flat_top": has_flat_top}
++
++
++def _footprint_bbox(fp: Any) -> tuple[float, float, float, float]:
++    if isinstance(fp, dict) and fp.get("holes"):
++        raise AcceptanceError("UNSUPPORTED_HOLES", "Holes unsupported")
++    _req(isinstance(fp, list) and len(fp) >= 3, "FAKE_FOOTPRINT", "Invalid footprint_xz")
++    pts = []
++    for p in fp:
++        _req(isinstance(p, list) and len(p) == 2 and _is_strict_num(p[0]) and _is_strict_num(p[1]), "FAKE_FOOTPRINT", "Bad footprint vertex")
++        pts.append((float(p[0]), float(p[1])))
++    m = len(pts)
++    for i in range(m):
++        for j in range(i + 1, m):
++            _req(_dist2(pts[i], pts[j]) > 1e-6, "DEGENERATE_FOOTPRINT", f"Coincident footprint vertices {i}, {j}")
++    for i in range(m):
++        a, b = pts[i], pts[(i + 1) % m]
++        for j in range(i + 1, m):
++            if j == i or (j + 1) % m == i or (i + 1) % m == j:
++                continue
++            _req(not _proper_crossing(a, b, pts[j], pts[(j + 1) % m]), "SELF_INTERSECTION", f"Footprint edges {i} and {j} cross")
++    _req(_area2(pts) > 1e-6, "BAD_WINDING", "Footprint must be strictly CCW with positive area")
++    return (min(p[0] for p in pts), max(p[0] for p in pts), min(p[1] for p in pts), max(p[1] for p in pts))
++
++
++def canonical_geometry_sha256(artifact: dict[str, Any]) -> str:
++    """Order-stable SHA-256 of canonical geometry (excluding run_id/slot/timestamps)."""
++    buf = artifact["buffers"]
++    pos_q = [[round(float(x), 5) for x in p] for p in buf["position"]]
++    nor_q = [[round(float(x), 5) for x in n] for n in buf["normal"]]
++    col_q = [[round(float(x), 5) for x in c] for c in buf["aCol"]]
++    uv_q = [[round(float(x), 5) for x in u] for u in buf["aUv"]]
++    sem_q = [[round(float(x), 5) for x in s] for s in buf["aSem"]]
++    payload = {
++        "track": artifact["track"],
++        "building_id": artifact["building_id"],
++        "roof_kind": artifact["roof_kind"],
++        "pitch": round(float(artifact["pitch"]), 6) if "pitch" in artifact else None,
++        "footprint_xz": [[round(float(p[0]), 5), round(float(p[1]), 5)] for p in artifact["footprint_xz"]],
++        "position": pos_q,
++        "normal": nor_q,
++        "aCol": col_q,
++        "aUv": uv_q,
++        "aSem": sem_q,
++        "index": buf["index"],
++        "triangle_member": buf["triangle_member"],
++    }
++    raw = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode("utf-8")
++    return hashlib.sha256(raw).hexdigest()
++
++
++def verify_real_building_roof_artifact(artifact: dict[str, Any], repo_root: pathlib.Path) -> dict[str, Any]:
++    """Independently re-run Node oracle on 9b03fe4 and verify every vertex, attribute & footprint."""
++    _req(isinstance(artifact, dict) and artifact.get("schema") == "vw-480-roof-artifact-v1", "BAD_SCHEMA", "Invalid artifact schema")
++    track = artifact.get("track")
++    _req(track in ("city_flat_roof", "rural_pitched_roof"), "BAD_TRACK", f"Unexpected real track {track!r}")
++    req_src = CITY_SOURCE_FILES if track == "city_flat_roof" else RURAL_SOURCE_FILES
++    _verify_sources(artifact, repo_root, req_src)
++    mesh_info = _verify_mesh_buffers(artifact, require_closed_manifold=True)
++    fp_box = _footprint_bbox(artifact.get("footprint_xz"))
++
++    # Flat vs pitched structural consistency
++    if track == "city_flat_roof":
++        _req(artifact.get("roof_kind") == "flat", "ROOF_KIND_MISMATCH", "City roof must declare roof_kind='flat'")
++        _req(mesh_info["has_flat_top"] and not mesh_info["has_oblique"], "ROOF_KIND_MISMATCH", "City flat roof contains oblique slopes")
++        oracle = capture_real_city_roof_artifact(repo_root, building_id=artifact["building_id"], seed=artifact["seed"], slot="ORACLE")
++    else:
++        _req(artifact.get("roof_kind") == "pitched", "ROOF_KIND_MISMATCH", "Rural roof must declare roof_kind='pitched'")
++        _req(mesh_info["has_oblique"], "ROOF_KIND_MISMATCH", "Rural pitched roof missing oblique slope faces")
++        oracle = capture_real_rural_roof_artifact(repo_root, sample_id=artifact["sample_id"], seed=artifact["seed"], slot="ORACLE")
++        _req(artifact.get("source_sha256") == oracle["source_sha256"], "FAKE_SOURCE_METADATA", "Rural source_sha256 mismatch")
++
++    # Compare footprint directly against real oracle footprint (catches fake 10x6 & flat/pitched swaps!)
++    o_fp_box = _footprint_bbox(oracle["footprint_xz"])
++    for a, b in zip(fp_box, o_fp_box):
++        _req(abs(a - b) <= 1e-4, "FAKE_FOOTPRINT", f"Declared footprint {fp_box} != real oracle footprint {o_fp_box}")
++
++    # Compare vertex-by-vertex against independent Node oracle (catches 100m translation, tampering, flipped tris!)
++    ab, ob = artifact["buffers"], oracle["buffers"]
++    _req(len(ab["position"]) == len(ob["position"]) and len(ab["index"]) == len(ob["index"]), "GEOMETRY_MISMATCH", "Buffer counts disagree with independent Node oracle")
++    for vi, (ap, op) in enumerate(zip(ab["position"], ob["position"])):
++        dx, dy, dz = abs(ap[0] - op[0]), abs(ap[1] - op[1]), abs(ap[2] - op[2])
++        _req(max(dx, dy, dz) <= 1e-4, "TRANSLATION_OR_VERTEX_DRIFT", f"Vertex {vi} drifted ({dx:.4f}, {dy:.4f}, {dz:.4f}) vs real oracle")
++    for vi, (an, on) in enumerate(zip(ab["normal"], ob["normal"])):
++        _req(_dot3(tuple(an), tuple(on)) > 1.0 - 1e-4, "NORMAL_DRIFT", f"Normal {vi} differs from real oracle")
++    for vi, (ac, oc) in enumerate(zip(ab["aCol"], ob["aCol"])):
++        _req(max(abs(ac[k] - oc[k]) for k in range(3)) <= 1e-4, "COLOR_DRIFT", f"Color {vi} differs from real oracle")
++    for vi, (au, ou) in enumerate(zip(ab["aUv"], ob["aUv"])):
++        _req(max(abs(au[k] - ou[k]) for k in range(2)) <= 1e-4, "UV_DRIFT", f"UV {vi} differs from real oracle")
++    for vi, (as_, os_) in enumerate(zip(ab["aSem"], ob["aSem"])):
++        _req(max(abs(as_[k] - os_[k]) for k in range(4)) <= 1e-4, "SEMANTIC_DRIFT", f"aSem {vi} differs from real oracle")
++    _req(ab["index"] == ob["index"], "INDEX_MISMATCH", "Index buffer differs from real oracle")
++    _req(ab["triangle_member"] == ob["triangle_member"], "MEMBER_ATTRIBUTION_MISMATCH", "triangle_member differs from real oracle")
++    _req(artifact.get("members") == oracle.get("members"), "FAKE_SOURCE_METADATA", "members metadata differs from real oracle")
++
++    return {
++        "ok": True,
++        "track": track,
++        "building_id": artifact["building_id"],
++        "roof_kind": artifact["roof_kind"],
++        "footprint_xz_bbox": list(fp_box),
++        "vertex_count": mesh_info["vertex_count"],
++        "triangle_count": mesh_info["triangle_count"],
++        "canonical_geometry_sha256": canonical_geometry_sha256(artifact),
++    }
++
++
++def verify_skeleton_roof_artifact(artifact: dict[str, Any], repo_root: pathlib.Path) -> dict[str, Any]:
++    """Independently verify straight-skeleton topology, equidistance, shared ridges, slope & 2D coverage."""
++    _req(isinstance(artifact, dict) and artifact.get("schema") == "vw-480-roof-artifact-v1", "BAD_SCHEMA", "Invalid schema")
++    _req(artifact.get("track") == "skeleton_candidate", "BAD_TRACK", "Expected skeleton_candidate track")
++    if isinstance(artifact.get("footprint_xz"), dict) and artifact["footprint_xz"].get("holes"):
++        raise AcceptanceError("UNSUPPORTED_HOLES", "Polygons with holes are unsupported")
++    _verify_sources(artifact, repo_root, RURAL_SOURCE_FILES)
++    mesh_info = _verify_mesh_buffers(artifact, require_closed_manifold=False)
++    _req(artifact.get("roof_kind") == "pitched" and mesh_info["has_oblique"], "ROOF_KIND_MISMATCH", "Skeleton candidate must be oblique pitched roof")
++
++    pitch = artifact.get("pitch")
++    eave_y = artifact.get("eave_y")
++    _req(_is_strict_num(pitch) and 0.05 <= float(pitch) <= 4.0, "INVALID_PITCH", f"Bad pitch {pitch!r}")
++    _req(_is_strict_num(eave_y), "INVALID_EAVE_Y", f"Bad eave_y {eave_y!r}")
++    fpitch, feave = float(pitch), float(eave_y)
++
++    raw_fp = artifact.get("footprint_xz")
++    fp_box = _footprint_bbox(raw_fp)
++    fp = [(float(p[0]), float(p[1])) for p in raw_fp]
++    n = len(fp)
++    fp_area = _area2(fp)
++    lines = []
++    for i in range(n):
++        e = _sub2(fp[(i + 1) % n], fp[i])
++        el = math.hypot(e[0], e[1])
++        lines.append((fp[i], (-e[1] / el, e[0] / el)))
++
++    skel = artifact.get("skeleton")
++    _req(isinstance(skel, dict), "MISSING_SKELETON", "Missing skeleton dict")
++    nodes, edges, events, faces = skel.get("nodes"), skel.get("edges"), skel.get("events"), skel.get("faces")
++    _req(isinstance(nodes, list) and len(nodes) >= n + 1, "INVALID_NODES", "Insufficient skeleton nodes")
++    _req(isinstance(edges, list) and len(edges) >= n, "INVALID_EDGES", "Insufficient skeleton edges")
++    _req(isinstance(events, list) and len(events) > 0, "EMPTY_EVENTS", "Skeleton events must be non-empty")
++    _req(isinstance(faces, list) and len(faces) == n, "FACE_COUNT_MISMATCH", f"Expected {n} faces")
++
++    nmap: dict[int, dict[str, Any]] = {}
++    for nd in nodes:
++        _req(isinstance(nd, dict), "INVALID_NODE", "Node entry must be dict")
++        nid = nd.get("id")
++        _req(_is_strict_int(nid) and nid not in nmap, "INVALID_NODE_ID", f"Bad node id {nid!r}")
++        x, z, t = nd.get("x"), nd.get("z"), nd.get("t")
++        _req(_is_strict_num(x) and _is_strict_num(z) and _is_strict_num(t) and float(t) >= -1e-9, "INVALID_EVENT_TIME", f"Invalid node coords/time at {nid}")
++        _req(_pt_in_poly((float(x), float(z)), fp), "VERTEX_OUTSIDE_POLYGON", f"Node {nid} outside footprint")
++        src_edges = nd.get("source_edges")
++        _req(isinstance(src_edges, list) and len(src_edges) >= 2 and all(_is_strict_int(oe) and 0 <= oe < n for oe in src_edges), "INVALID_EDGE_PROVENANCE", f"Node {nid} invalid source_edges {src_edges!r}")
++        for oe in src_edges:
++            p0, norm = lines[oe]
++            dist_off = _dot2(_sub2((float(x), float(z)), p0), norm)
++            _req(abs(dist_off - float(t)) <= 1e-4, "EVENT_TIME_MISMATCH", f"Node {nid} equidistance error for edge {oe}")
++        nmap[nid] = nd
++
++    for i in range(n):
++        _req(i in nmap, "INVALID_NODE_ID", f"Missing boundary polygon node {i}")
++        bnd = nmap[i]
++        _req(bnd.get("kind") == "polygon", "INVALID_NODE", f"Boundary node {i} must have kind='polygon'")
++        _req(_dist2((float(bnd["x"]), float(bnd["z"])), fp[i]) <= 1e-4 and abs(float(bnd["t"])) <= 1e-5, "INVALID_NODE", f"Boundary node {i} drifted from footprint")
++        _req(set(bnd["source_edges"]) == {(i - 1) % n, i}, "INVALID_EDGE_PROVENANCE", f"Boundary node {i} source_edges mismatch")
++    for nid, nd in nmap.items():
++        if nid >= n:
++            _req(nd.get("kind") == "interior" and float(nd["t"]) > 1e-7, "INVALID_EVENT_TIME", f"Interior node {nid} must have positive time")
++
++    # Verify events non-negative, finite, monotonic, linked to valid node & timestamp
++    prev_t = -1.0
++    for ev_i, ev in enumerate(events):
++        _req(isinstance(ev, dict), "INVALID_EVENT", f"Event {ev_i} must be dict")
++        et = ev.get("time")
++        _req(_is_strict_num(et) and float(et) >= 0.0, "INVALID_EVENT_TIME", f"Bad/negative event time {et!r}")
++        fet = float(et)
++        _req(fet >= prev_t - 1e-8, "NON_MONOTONIC_EVENTS", f"Event time {et} < {prev_t}")
++        prev_t = fet
++        enid = ev.get("node_id")
++        _req(_is_strict_int(enid) and enid in nmap, "INVALID_EVENT_NODE", f"Event {ev_i} references unknown node {enid!r}")
++        _req(abs(fet - float(nmap[enid]["t"])) <= 1e-4, "EVENT_TIME_MISMATCH", f"Event {ev_i} time {fet} != node {enid} time {nmap[enid]['t']}")
++        ept = ev.get("point")
++        _req(isinstance(ept, list) and len(ept) == 2 and _is_strict_num(ept[0]) and _is_strict_num(ept[1]), "INVALID_EVENT_POINT", f"Event {ev_i} invalid point")
++        _req(_pt_in_poly((float(ept[0]), float(ept[1])), fp), "VERTEX_OUTSIDE_POLYGON", f"Event {ev_i} point outside footprint")
++        inv = ev.get("involved_edges")
++        _req(isinstance(inv, list) and len(inv) >= 2 and all(_is_strict_int(oe) and 0 <= oe < n for oe in inv), "INVALID_EDGE_PROVENANCE", f"Event {ev_i} invalid involved_edges {inv!r}")
++
++    # Tree connectivity (V - E == 1, components == 1), provenance, degrees & zero crossings
++    parent = {nid: nid for nid in nmap}
++
++    def find_n(a: int) -> int:
++        while parent[a] != a:
++            parent[a] = parent[parent[a]]
++            a = parent[a]
++        return a
++
++    seen_pairs: set[tuple[int, int]] = set()
++    deg = {nid: 0 for nid in nmap}
++    for ed in edges:
++        _req(isinstance(ed, dict), "INVALID_EDGE", "Edge must be dict")
++        u, v = ed.get("u"), ed.get("v")
++        _req(_is_strict_int(u) and _is_strict_int(v) and u in nmap and v in nmap and u != v, "INVALID_EDGE", f"Bad edge {(u, v)}")
++        pair = (min(u, v), max(u, v))
++        _req(pair not in seen_pairs, "DUPLICATE_EDGE", f"Duplicate skeleton edge {pair}")
++        seen_pairs.add(pair)
++        lf, rf = ed.get("left_face"), ed.get("right_face")
++        _req(_is_strict_int(lf) and _is_strict_int(rf) and 0 <= lf < n and 0 <= rf < n and lf != rf, "INVALID_EDGE_PROVENANCE", f"Edge {pair} bad faces {(lf, rf)}")
++        _req(lf in nmap[u]["source_edges"] and rf in nmap[u]["source_edges"] and lf in nmap[v]["source_edges"] and rf in nmap[v]["source_edges"], "INVALID_EDGE_PROVENANCE", f"Edge {pair} faces unsupported by endpoints")
++        ts, te = ed.get("t_start"), ed.get("t_end")
++        _req(_is_strict_num(ts) and _is_strict_num(te) and float(ts) >= -1e-9 and float(te) >= float(ts) - 1e-8, "INVALID_EVENT_TIME", f"Edge {pair} bad time interval {(ts, te)}")
++        _req(abs(float(ts) - float(nmap[u]["t"])) <= 1e-4 and abs(float(te) - float(nmap[v]["t"])) <= 1e-4, "EVENT_TIME_MISMATCH", f"Edge {pair} time mismatch with endpoints")
++        deg[u] += 1
++        deg[v] += 1
++        ru, rv = find_n(u), find_n(v)
++        if ru != rv:
++            parent[rv] = ru
++    comps = len({find_n(nid) for nid in nmap})
++    _req(comps == 1, "DISCONNECTED_SKELETON", f"Disconnected skeleton: {comps} components")
++    _req(len(nmap) - len(edges) == 1, "TOPOLOGY_NOT_TREE", f"V-E={len(nmap) - len(edges)} != 1")
++    for nid, dval in deg.items():
++        if nid < n:
++            _req(dval == 1, "BAD_LEAF_DEGREE", f"Polygon node {nid} degree {dval} != 1")
++        else:
++            _req(dval >= 3, "BAD_INTERIOR_DEGREE", f"Interior node {nid} degree {dval} < 3")
++
++    for i in range(len(edges)):
++        a = (nmap[edges[i]["u"]]["x"], nmap[edges[i]["u"]]["z"])
++        b = (nmap[edges[i]["v"]]["x"], nmap[edges[i]["v"]]["z"])
++        for j in range(i + 1, len(edges)):
++            if len({edges[i]["u"], edges[i]["v"], edges[j]["u"], edges[j]["v"]}) < 4:
++                continue
++            c = (nmap[edges[j]["u"]]["x"], nmap[edges[j]["u"]]["z"])
++            d = (nmap[edges[j]["v"]]["x"], nmap[edges[j]["v"]]["z"])
++            _req(not _proper_crossing(a, b, c, d), "SKELETON_EDGE_CROSSING", "Skeleton edges cross")
++
++    # Verify mesh vertex elevation matches eave_y + pitch * t(edge), exact 3D face normal, UV meter scale,
++    # per-face area balance, and interior grid coverage (no hidden gap+overlap cancellation!)
++    buf = artifact["buffers"]
++    pos, nor, uv, sem, idx, tm = buf["position"], buf["normal"], buf["aUv"], buf["aSem"], buf["index"], buf["triangle_member"]
++    exp_ny = 1.0 / math.sqrt(1.0 + fpitch * fpitch)
++    proj_area_sum = 0.0
++    face_normals: dict[int, tuple[float, float, float]] = {}
++    face_declared_area: dict[int, float] = {}
++    face_proj_area: dict[int, float] = {}
++    seen_face_oes: set[int] = set()
++
++    for f in faces:
++        oe = f.get("source_edge")
++        _req(_is_strict_int(oe) and 0 <= oe < n and oe not in seen_face_oes, "INVALID_EDGE_PROVENANCE", f"Invalid/dup face source_edge {oe!r}")
++        seen_face_oes.add(oe)
++        in_x, in_z = lines[oe][1]
++        exp_n3 = (-fpitch * in_x * exp_ny, exp_ny, -fpitch * in_z * exp_ny)
++        n3 = f["normal_3d"]
++        _req(isinstance(n3, list) and len(n3) == 3 and all(_is_strict_num(x) for x in n3), "WRONG_SLOPE", f"Face {oe} invalid normal_3d")
++        _req(_dot3((float(n3[0]), float(n3[1]), float(n3[2])), exp_n3) > 1.0 - 1e-4, "WRONG_SLOPE", f"Face {oe} normal {n3} != expected {exp_n3}")
++        fa = f.get("area_2d")
++        _req(_is_strict_num(fa) and float(fa) > 1e-6, "PROJECTION_COVERAGE_MISMATCH", f"Face {oe} non-positive area_2d {fa!r}")
++        face_normals[oe] = exp_n3
++        face_declared_area[oe] = float(fa)
++        face_proj_area[oe] = 0.0
++
++    proj_tris: list[tuple[tuple[float, float], tuple[float, float], tuple[float, float]]] = []
++    for ti in range(len(idx) // 3):
++        oe = tm[ti]
++        _req(oe in face_normals, "INVALID_MEMBER_INDEX", f"Unknown face member {oe} at tri {ti}")
++        p0, norm = lines[oe]
++        fn = face_normals[oe]
++        j = ti * 3
++        vis = [idx[j + k] for k in range(3)]
++        p_tri = [pos[vi] for vi in vis]
++        uv_tri = [uv[vi] for vi in vis]
++        for k, vi in enumerate(vis):
++            px, py, pz = float(p_tri[k][0]), float(p_tri[k][1]), float(p_tri[k][2])
++            _req(_pt_in_poly((px, pz), fp, eps=1e-4), "VERTEX_OUTSIDE_POLYGON", f"Mesh vertex ({px}, {pz}) outside footprint")
++            exp_y = feave + fpitch * _dot2(_sub2((px, pz), p0), norm)
++            _req(abs(py - exp_y) <= 1e-3, "WRONG_SLOPE_HEIGHT", f"Vertex height {py:.4f} != plane {exp_y:.4f} (catches translation/pitch tampering)")
++            sn = (float(nor[vi][0]), float(nor[vi][1]), float(nor[vi][2]))
++            _req(_dot3(sn, fn) > 1.0 - 1e-3, "WRONG_SLOPE", f"Normal mismatch at tri {ti} v={vi}")
++            _req(int(sem[vi][0]) == 3, "INVALID_SEMANTIC", f"Expected RURAL SEM.TILE=3 at v={vi}, got {sem[vi][0]!r}")
++        # Verify world-meter UV scale along each triangle edge
++        for ka, kb in ((0, 1), (1, 2), (2, 0)):
++            pa = (float(p_tri[ka][0]), float(p_tri[ka][1]), float(p_tri[ka][2]))
++            pb = (float(p_tri[kb][0]), float(p_tri[kb][1]), float(p_tri[kb][2]))
++            d3d = math.sqrt(_dot3(_sub3(pb, pa), _sub3(pb, pa)))
++            duv = math.hypot(float(uv_tri[kb][0]) - float(uv_tri[ka][0]), float(uv_tri[kb][1]) - float(uv_tri[ka][1]))
++            _req(abs(duv - d3d) <= max(1e-3, 1e-4 * d3d), "UV_DRIFT", f"Tri {ti} UV edge len {duv:.5f} != 3D len {d3d:.5f}")
++        # Projected XZ triangle area
++        pa2 = (float(p_tri[0][0]), float(p_tri[0][2]))
++        pb2 = (float(p_tri[1][0]), float(p_tri[1][2]))
++        pc2 = (float(p_tri[2][0]), float(p_tri[2][2]))
++        tri_a = abs(_cross2(_sub2(pb2, pa2), _sub2(pc2, pa2))) * 0.5
++        proj_area_sum += tri_a
++        face_proj_area[oe] += tri_a
++        proj_tris.append((pa2, pb2, pc2))
++
++    for oe, exp_fa in face_declared_area.items():
++        _req(abs(face_proj_area[oe] - exp_fa) <= max(1e-3, 1e-4 * fp_area), "PROJECTION_COVERAGE_MISMATCH", f"Face {oe} projected area {face_proj_area[oe]:.5f} != declared {exp_fa:.5f}")
++    _req(abs(proj_area_sum - fp_area) <= max(1e-3, 1e-4 * fp_area), "PROJECTION_COVERAGE_MISMATCH", f"Projected area {proj_area_sum:.5f} != footprint {fp_area:.5f}")
++
++    # Deterministic interior grid coverage check: every strictly interior point belongs to >= 1 triangle
++    # and strictly inside at most 1 triangle (catches overlapping+gap cancellation).
++    x0, x1, z0, z1 = fp_box
++    grid_checked = 0
++    steps = 15
++    for gx in range(1, steps):
++        px = x0 + (x1 - x0) * gx / steps
++        for gz in range(1, steps):
++            pz = z0 + (z1 - z0) * gz / steps
++            pt = (px, pz)
++            # Skip points within 1e-3 of outer footprint boundary
++            if not _pt_in_poly(pt, fp, eps=-1e-4):
++                continue
++            near_bnd = False
++            for i in range(n):
++                a, b = fp[i], fp[(i + 1) % n]
++                bl = _dist2(a, b)
++                if bl > 0.0 and abs(_cross2(_sub2(b, a), _sub2(pt, a))) / bl <= 1e-3:
++                    if min(a[0], b[0]) - 1e-3 <= px <= max(a[0], b[0]) + 1e-3 and min(a[1], b[1]) - 1e-3 <= pz <= max(a[1], b[1]) + 1e-3:
++                        near_bnd = True
++                        break
++            if near_bnd:
++                continue
++            cover_any = 0
++            strict_in = 0
++            for pa2, pb2, pc2 in proj_tris:
++                c1 = _cross2(_sub2(pb2, pa2), _sub2(pt, pa2))
++                c2 = _cross2(_sub2(pc2, pb2), _sub2(pt, pb2))
++                c3 = _cross2(_sub2(pa2, pc2), _sub2(pt, pc2))
++                if (c1 >= -1e-5 and c2 >= -1e-5 and c3 >= -1e-5) or (c1 <= 1e-5 and c2 <= 1e-5 and c3 <= 1e-5):
++                    cover_any += 1
++                if (c1 > 1e-4 and c2 > 1e-4 and c3 > 1e-4) or (c1 < -1e-4 and c2 < -1e-4 and c3 < -1e-4):
++                    strict_in += 1
++            _req(cover_any >= 1, "PROJECTION_COVERAGE_MISMATCH", f"Interior grid point {pt} uncovered by roof mesh")
++            _req(strict_in <= 1, "DUPLICATE_FACE", f"Interior grid point {pt} covered strictly by {strict_in} overlapping triangles")
++            grid_checked += 1
++    _req(grid_checked > 0, "PROJECTION_COVERAGE_MISMATCH", "No interior grid points sampled")
++
++    # Verify shared ridge coincidence: both adjacent faces carry identical 3D ridge endpoints!
++    for ed in edges:
++        if ed["kind"] != "ridge":
++            continue
++        lf, rf = ed["left_face"], ed["right_face"]
++        nu, nv = nmap[ed["u"]], nmap[ed["v"]]
++        for nd in (nu, nv):
++            exp_pt = (float(nd["x"]), feave + fpitch * float(nd["t"]), float(nd["z"]))
++            for face_oe in (lf, rf):
++                found = False
++                for ti in range(len(idx) // 3):
++                    if tm[ti] != face_oe:
++                        continue
++                    for k in range(3):
++                        vp = pos[idx[ti * 3 + k]]
++                        if max(abs(vp[0] - exp_pt[0]), abs(vp[1] - exp_pt[1]), abs(vp[2] - exp_pt[2])) <= 1e-3:
++                            found = True
++                            break
++                    if found:
++                        break
++                _req(found, "BROKEN_SHARED_RIDGE", f"Ridge vertex {exp_pt} missing from face {face_oe}")
++        # Adjacent ridge slope faces must have opposing horizontal normals
++        horiz_dot = face_normals[lf][0] * face_normals[rf][0] + face_normals[lf][2] * face_normals[rf][2]
++        _req(horiz_dot < -1e-4, "BROKEN_SHARED_RIDGE", f"Ridge faces {lf}/{rf} do not oppose horizontally (dot={horiz_dot:.5f})")
++
++    return {
++        "ok": True,
++        "track": "skeleton_candidate",
++        "building_id": artifact["building_id"],
++        "pitch": fpitch,
++        "nodes": len(nmap),
++        "edges": len(edges),
++        "euler_v_minus_e": len(nmap) - len(edges),
++        "connected_components": comps,
++        "events": len(events),
++        "footprint_area": fp_area,
++        "projected_area_sum": proj_area_sum,
++        "grid_samples_checked": grid_checked,
++        "vertex_count": mesh_info["vertex_count"],
++        "triangle_count": mesh_info["triangle_count"],
++        "canonical_geometry_sha256": canonical_geometry_sha256(artifact),
++    }
++
++
++def verify_aba_triple(a1: dict[str, Any], b: dict[str, Any], a2: dict[str, Any], repo_root: pathlib.Path) -> dict[str, Any]:
++    """Verify independent A1 -> B -> A2 executions, real diff, and exact rollback."""
++    _req(a1 is not a2, "REUSED_A1_AS_A2", "A2 is the exact same object instance as A1")
++    _req(a1.get("buffers") is not a2.get("buffers"), "REUSED_A1_AS_A2", "A2 shares the same buffers dict object as A1")
++    r1, rb, r2 = a1.get("run_id"), b.get("run_id"), a2.get("run_id")
++    _req(type(r1) is str and r1 and type(rb) is str and rb and type(r2) is str and r2, "MISSING_RUN_ID", "Every capture requires non-empty unique run_id")
++    _req(len({r1, rb, r2}) == 3, "REUSED_A1_AS_A2", f"A1/B/A2 run_ids are not distinct: {(r1, rb, r2)}")
++    _req(a1.get("track") == b.get("track") == a2.get("track"), "TRACK_MISMATCH", "A1/B/A2 tracks must match")
++
++    verifier = verify_skeleton_roof_artifact if a1.get("track") == "skeleton_candidate" else verify_real_building_roof_artifact
++    v_a1 = verifier(a1, repo_root)
++    v_b = verifier(b, repo_root)
++    v_a2 = verifier(a2, repo_root)
++
++    h_a1 = v_a1["canonical_geometry_sha256"]
++    h_b = v_b["canonical_geometry_sha256"]
++    h_a2 = v_a2["canonical_geometry_sha256"]
++    _req(h_a1 != h_b, "NO_OP_B", "State B has identical canonical geometry hash to A1; rollback not meaningfully tested")
++    _req(h_a1 == h_a2, "ROLLBACK_MISMATCH", f"A2 hash {h_a2} != A1 hash {h_a1}")
++
++    return {
++        "ok": True,
++        "track": a1["track"],
++        "run_ids": {"A1": r1, "B": rb, "A2": r2},
++        "hash_a1": h_a1,
++        "hash_b": h_b,
++        "hash_a2": h_a2,
++        "A1": v_a1,
++        "B": v_b,
++        "A2": v_a2,
++    }

@@ -1,0 +1,1514 @@
+diff --git a/docs/research/VW-493-SNAP-ROUNDING.md b/docs/research/VW-493-SNAP-ROUNDING.md
+new file mode 100644
+index 0000000..e2e3b0e
+--- /dev/null
++++ b/docs/research/VW-493-SNAP-ROUNDING.md
+@@ -0,0 +1,51 @@
++# VW-493｜有限精度轮廓拓扑：舍入前后接合、交叉与环结构对照（REVISE 独立替换补丁）
++
++状态：`OFFLINE_PREP`（仅离线数值研究；未修改生产、归档工具、显示网格、碰撞、物理或权威几何，未推送远端）。
++
++- 固定产品基线：`9b03fe4767bcee809bf2a7d79878bca23d84a215`（`handlast/vector-world`），tree `0738805e6b949020a3b9575502c6ccff714609ed`。
++- 前置补丁说明：原邮件 `.patch` 附件不在当前工作环境中；本交付为基于上述固定基线的**独立纯文本替换离线补丁**（仅新增 `tools/vw_snap_rounding_493/`、`tests/test_vw_snap_rounding_493.py`、`docs/research/VW-493-SNAP-ROUNDING.md`），与兄弟任务零交叉导入。
++- 参考文献：Goodrich, Guibas, Hershberger, Tanenbaum (1997), *Snap Rounding Line Segments Efficiently in Two and Three Dimensions*, SoCG '97, pp. 284–293, DOI `10.1145/262839.262985`。仅参考二维平面部分，算法为原创精确有理数实现。数值吸附格不是玩家建造网格或显示网格。
++
++## 2026-12-25 REVISE 问题闭环
++
++原复验指出：真实交叉 40/30，但**交换交叉配对保持总数**仍被判 PASS。本版 `compare_arrangements` 与 `verify_arrangement_comparison` 彻底废弃"仅比数量"，改为逐项全等比对精确平面排列图：
++
++- `pair_relations` 精确边对关系（`PROPER_CROSS`、`T_JUNCTION`、`ENDPOINT_TOUCH`、`COLLINEAR_OVERLAP`）与精确有理交点坐标；即使交叉总数完全不变，交换任意一对交叉伙伴立即触发 `CROSSING_PAIR_SWAP`（在合成场景及真实 `nw_01` 上均做回归测试）。
++- 逐结点度数、`incident_source_edges`、`incident_elem_edges`、`layers`、`buildings` 全等校验（`INCIDENCE_DEGREE_MISMATCH`、`INCIDENCE_NEIGHBORS_MISMATCH`、`CROSS_LAYER_MIX`、`FORGED_BUILDING_ID`）。
++- 逐边有序事件序列 `edge_event_sequences`（`EDGE_EVENT_ORDER_MISMATCH`）。
++- 连通分量划分与规范化 BFS 基本环基及 `cycle_rank`（`COMPONENT_PARTITION_MISMATCH`、`LOST_CYCLE`、`SPURIOUS_CYCLE`、`CYCLE_SET_MISMATCH`）。
++- 环方向、双倍有向面积 `area2`、简单性与孔洞包含判定（`WRONG_RING_WINDING`、`RING_AREA_MISMATCH`、`RING_SET_MISMATCH`）；加固孔洞父环必须为 `outer`。
++- 完整源边集合及来源字段（`MISSING_CONTOUR_EDGE`、`EXTRA_CONTOUR_EDGE`、`DUPLICATE_SOURCE_EDGE`、`FORGED_MEMBER_ID`、`FORGED_BUILDING_ID`、`FORGED_LAYER`、`FORGED_ROLE`、`FORGED_SOURCE_BUNDLE`），强制小写 64 位十六进制 SHA-256 及严格类型检查。
++- 显式策略门禁：默认禁止新交叉、未授权合并、跨层/跨楼合并、边缩并、洞口缩并、环方向翻转；伪造 `status="PASS"` 掩盖违规触发 `FORGED_DIFF_SUMMARY`。
++
++## 真实源、调用链与 SHA/字节
++
++只读复用基线 `tools.numeric_truth`（`decode`、`polygon`）与 `tools.vw_toolchain.ir_validator`（`CITY_ROLE_SEM`、`validate_record_dir`）。
++
++调用链：`capture_building.mjs`（分别提取 `nw_01` 与 `ne_01`）→ `extract_two_building_scene`（两栋真实楼置于各自独立层）→ `compare_arrangements` → `verify_arrangement_comparison`。
++
++- 源 bundle `source_bundle_sha256`：`2f1341e4ac6e6bbb15a0a94b0d62c11138b11c6f1fd08bdb3ab033ec548a7bb0`。
++- 实测两楼场景（`seed=11, count=2`, `nw_01` department 20 构件/80 边 + `ne_01` curtain_wall 29 构件/116 边 = **196 真实边、49 环**，`grid_h=0.05`）：
++  - 规范化 `facts`：3,922,010 bytes，SHA-256 `fe42572bfd926ad5391564787246e3abbb1e43324eb71c5e60513895e7706ee9`
++  - CLI 输出 JSON `/tmp/vw493_s11_h005.json`：7,658,367 bytes，SHA-256 `0a3a3f7b7eb2818611e331dacdd36da3591e4ba1f6cfb4b80bfb0f6cea2fe09c`
++  - `before`：455 nodes, 795 elem edges, 1 component, `cycle_rank=341`, relations `{COLLINEAR_OVERLAP: 120, ENDPOINT_TOUCH: 250, PROPER_CROSS: 414, T_JUNCTION: 222}`
++  - `after`：348 nodes, 608 elem edges, 1 component, `cycle_rank=261`, relations `{COLLINEAR_OVERLAP: 576, ENDPOINT_TOUCH: 3460}`，`collapsed_source_edges=[]`
++  - 差异与策略：`before_proper_crossings=414`, `after_proper_crossings=0`（所有真交叉被热格中心转为共顶点接合）, `lost_proper_crossings=414`, `new_proper_crossings=0`, `new_merges=214`, `policy_status=FAIL_POLICY` (`['UNAPPROVED_MERGE']`), 核验 `status=PASS`
++  - 计时：`cpu_ms=4017.31`，`wall_ms=4063.946`
++- 合成回归场景修复：`hole_small` 修正为跨 `(10.50, 0.50)` 的 `0.035m × 0.035m` 孔洞，在 `h=0.05` 下真实缩并并触发 `HOLE_COLLAPSE_FORBIDDEN`（原测试中 `[10.50, 10.54]` 会扩张到 `10.55` 而非缩并）；同时验证了未授权合并、跨层混合、跨楼合并均被显式列出且不可伪造隐瞒。
++
++## 复跑命令与环境
++
++环境：Linux x86_64，Intel(R) Xeon(R) CPU @ 2.30GHz（4 vCPU），CPython 3.12.16，Node v22.23.5。
++
++```sh
++python3 -m unittest -v tests/test_vw_snap_rounding_493.py
++python3 -m tools.vw_snap_rounding_493 --repo-root . --seed 11 --count 2 --building-a nw_01 --building-b ne_01 --grid-h 0.05 --out-json /tmp/vw493_s11_h005.json
++```
++
++## 适用范围与 WAIT_INPUT
++
++- 仅限离线二维平面排列图与拓扑对比研究；论文保证不可外推至任意实际楼体，新接合与洞口缩并均显式列出。
++- `display_mesh`: `WAIT_INPUT`
++- `native_gpu`: `WAIT_INPUT`
++- `gameplay_multiplayer`: `WAIT_INPUT`
+diff --git a/tests/test_vw_snap_rounding_493.py b/tests/test_vw_snap_rounding_493.py
+new file mode 100644
+index 0000000..9db2794
+--- /dev/null
++++ b/tests/test_vw_snap_rounding_493.py
+@@ -0,0 +1,237 @@
++"""Unit & adversarial regression tests for VW-493 arrangement topology comparison."""
++
++from __future__ import annotations
++
++import copy
++import hashlib
++import json
++import subprocess
++import tempfile
++import unittest
++from pathlib import Path
++
++from tools.vw_snap_rounding_493 import (
++    TopologyError,
++    compare_arrangements,
++    extract_two_building_scene,
++    verify_arrangement_comparison,
++)
++
++REPO_ROOT = Path(__file__).resolve().parents[1]
++
++
++def _resign(report: dict) -> dict:
++    r = copy.deepcopy(report)
++    raw = json.dumps(r["facts"], sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
++    r["facts_bytes"] = len(raw)
++    r["facts_sha256"] = hashlib.sha256(raw).hexdigest()
++    return r
++
++
++def _synthetic_topology_scene() -> tuple[list[dict], list[dict]]:
++    """Two disjoint crossing pairs + T-junction + near-touching unjoined edge + outer ring with hole."""
++    edges = [
++        # Crossing pair 1: (a1, a2) crosses at (0.5, 0.5)
++        {"edge_id": "a1", "member_id": "b1/m1", "building_id": "b1", "layer": "L1", "role": "frame", "sem_id": 2, "p0": [0.0, 0.0], "p1": [1.0, 1.0]},
++        {"edge_id": "a2", "member_id": "b1/m2", "building_id": "b1", "layer": "L1", "role": "frame", "sem_id": 2, "p0": [0.0, 1.0], "p1": [1.0, 0.0]},
++        # Crossing pair 2: (b1, b2) crosses at (2.5, 0.5)
++        {"edge_id": "b1", "member_id": "b1/m3", "building_id": "b1", "layer": "L1", "role": "mullion", "sem_id": 2, "p0": [2.0, 0.0], "p1": [3.0, 1.0]},
++        {"edge_id": "b2", "member_id": "b1/m4", "building_id": "b1", "layer": "L1", "role": "mullion", "sem_id": 2, "p0": [2.0, 1.0], "p1": [3.0, 0.0]},
++        # T-junction: t1 hits interior of t2 at (5.0, 0.5)
++        {"edge_id": "t1", "member_id": "b1/m5", "building_id": "b1", "layer": "L1", "role": "cladding", "sem_id": 1, "p0": [4.0, 0.5], "p1": [5.0, 0.5]},
++        {"edge_id": "t2", "member_id": "b1/m6", "building_id": "b1", "layer": "L1", "role": "cladding", "sem_id": 1, "p0": [5.0, 0.0], "p1": [5.0, 1.0]},
++        # Near-touching unjoined edge separated by 0.02m from t2 (merges at h=0.05!)
++        {"edge_id": "near1", "member_id": "b2/m1", "building_id": "b2", "layer": "L2", "role": "glass", "sem_id": 3, "p0": [5.02, 0.2], "p1": [6.0, 0.2]},
++        # Outer square edges (forming a fundamental cycle!)
++        {"edge_id": "sq0", "member_id": "b1/sq", "building_id": "b1", "layer": "L1", "role": "cladding", "sem_id": 1, "p0": [10.0, 0.0], "p1": [12.0, 0.0]},
++        {"edge_id": "sq1", "member_id": "b1/sq", "building_id": "b1", "layer": "L1", "role": "cladding", "sem_id": 1, "p0": [12.0, 0.0], "p1": [12.0, 2.0]},
++        {"edge_id": "sq2", "member_id": "b1/sq", "building_id": "b1", "layer": "L1", "role": "cladding", "sem_id": 1, "p0": [12.0, 2.0], "p1": [10.0, 2.0]},
++        {"edge_id": "sq3", "member_id": "b1/sq", "building_id": "b1", "layer": "L1", "role": "cladding", "sem_id": 1, "p0": [10.0, 2.0], "p1": [10.0, 0.0]},
++    ]
++    rings = [
++        {"ring_id": "outer_1", "kind": "outer", "building_id": "b1", "layer": "L1", "parent_ring_id": None, "vertices": [[10.0, 0.0], [12.0, 0.0], [12.0, 2.0], [10.0, 2.0]]},
++        {"ring_id": "hole_small", "kind": "hole", "building_id": "b1", "layer": "L1", "parent_ring_id": "outer_1", "vertices": [[10.4825, 0.4825], [10.4825, 0.5175], [10.5175, 0.5175], [10.5175, 0.4825]]},
++        {"ring_id": "hole_big", "kind": "hole", "building_id": "b1", "layer": "L1", "parent_ring_id": "outer_1", "vertices": [[11.0, 1.0], [11.0, 1.5], [11.5, 1.5], [11.5, 1.0]]},
++    ]
++    return edges, rings
++
++
++class TestVW493ArrangementTopology(unittest.TestCase):
++    @classmethod
++    def setUpClass(cls) -> None:
++        cls._td = tempfile.TemporaryDirectory(prefix="vw493_test_")
++        base = Path(cls._td.name)
++        cls.dir_nw = base / "nw_01"
++        cls.dir_ne = base / "ne_01"
++        for bid, out in (("nw_01", cls.dir_nw), ("ne_01", cls.dir_ne)):
++            subprocess.run(
++                [
++                    "node",
++                    str(REPO_ROOT / "tools/vw_toolchain/capture_building.mjs"),
++                    "--repo-root", str(REPO_ROOT),
++                    "--out-dir", str(out),
++                    "--seed", "11",
++                    "--count", "2",
++                    "--building-id", bid,
++                ],
++                check=True,
++                capture_output=True,
++                text=True,
++            )
++        cls.edges_2b, cls.rings_2b, cls.meta_2b = extract_two_building_scene(
++            cls.dir_nw, cls.dir_ne, repo_root=REPO_ROOT, face_prefix="main/f1/front/"
++        )
++        # Single building subset (nw_01 only, 80 edges) for crisp fast tests
++        cls.edges_nw = [e for e in cls.edges_2b if e["building_id"] == "nw_01"]
++        cls.rings_nw = [r for r in cls.rings_2b if r["building_id"] == "nw_01"]
++
++    @classmethod
++    def tearDownClass(cls) -> None:
++        cls._td.cleanup()
++
++    def test_real_nw01_80_edges_topology_verified(self) -> None:
++        self.assertEqual(len(self.edges_nw), 80)
++        rep = compare_arrangements(self.edges_nw, "0.05", raw_rings=self.rings_nw)
++        verdict = verify_arrangement_comparison(self.edges_nw, rep, raw_rings=self.rings_nw)
++        self.assertEqual(verdict["status"], "PASS")
++        self.assertGreater(verdict["before_proper_crossings"], 0)
++        self.assertEqual(verdict["before_cycles"], rep["facts"]["before"]["cycle_rank"])
++        self.assertEqual(verdict["after_cycles"], rep["facts"]["after"]["cycle_rank"])
++
++    def test_real_two_building_distinct_layers_verified(self) -> None:
++        # Both nw_01 (80 edges) and ne_01 (116 edges) = 196 real edges
++        self.assertEqual(len(self.edges_2b), 196)
++        rep = compare_arrangements(self.edges_2b, "0.05", raw_rings=self.rings_2b, source_meta=self.meta_2b)
++        verdict = verify_arrangement_comparison(self.edges_2b, rep, raw_rings=self.rings_2b)
++        self.assertEqual(verdict["status"], "PASS")
++        self.assertEqual(verdict["before_proper_crossings"], 414)
++        self.assertEqual(verdict["after_proper_crossings"], 0)
++        self.assertEqual(verdict["new_proper_crossings"], 0)
++        self.assertGreater(verdict["lost_proper_crossings"], 0)
++        self.assertGreater(verdict["new_merges"], 0)
++        self.assertEqual(verdict["policy_status"], "FAIL_POLICY")
++
++    def test_swapped_crossing_pairs_same_count_rejected(self) -> None:
++        """Exact regression for 2026-12-25 REVISE: swapping crossing pairs while preserving total count MUST FAIL."""
++        edges, rings = _synthetic_topology_scene()
++        rep = compare_arrangements(edges, "0.01", raw_rings=rings)
++        self.assertEqual(len(rep["facts"]["before"]["pair_relations"]) > 0, True)
++        self.assertEqual(verify_arrangement_comparison(edges, rep, raw_rings=rings)["status"], "PASS")
++
++        # Swap pair (a1,a2) and (b1,b2) -> (a1,b1) and (a2,b2) keeping exact count == 2!
++        tampered = copy.deepcopy(rep)
++        pr = tampered["facts"]["before"]["pair_relations"]
++        k1 = next(k for k, v in pr.items() if v["relation"] == "PROPER_CROSS" and v["edges"] == ["a1", "a2"])
++        k2 = next(k for k, v in pr.items() if v["relation"] == "PROPER_CROSS" and v["edges"] == ["b1", "b2"])
++        v1 = pr.pop(k1)
++        v2 = pr.pop(k2)
++        v1["edges"] = ["a1", "b1"]
++        v1["source_edges"] = ["a1", "b1"]
++        v2["edges"] = ["a2", "b2"]
++        v2["source_edges"] = ["a2", "b2"]
++        pr["a1|b1"] = v1
++        pr["a2|b2"] = v2
++        tampered["facts"]["diff"]["before_proper_crossing_pairs"] = [["a1", "b1"], ["a2", "b2"]]
++        with self.assertRaises(TopologyError) as cm:
++            verify_arrangement_comparison(edges, _resign(tampered), raw_rings=rings)
++        self.assertEqual(cm.exception.code, "CROSSING_PAIR_SWAP")
++
++        # Also test swapped crossing pair on real nw_01 (exact same count, swapped partners!)
++        rep_nw = compare_arrangements(self.edges_nw, "0.05", raw_rings=self.rings_nw)
++        t_nw = copy.deepcopy(rep_nw)
++        b_pairs = t_nw["facts"]["before"]["pair_relations"]
++        cross_keys = [k for k, v in b_pairs.items() if v["relation"] == "PROPER_CROSS"]
++        self.assertGreaterEqual(len(cross_keys), 2)
++        e_a, e_b = b_pairs[cross_keys[0]]["edges"]
++        e_c, e_d = b_pairs[cross_keys[1]]["edges"]
++        # Pick two distinct pairs that don't collide when swapped
++        found = False
++        for i in range(len(cross_keys)):
++            for j in range(i + 1, len(cross_keys)):
++                p1 = b_pairs[cross_keys[i]]["edges"]
++                p2 = b_pairs[cross_keys[j]]["edges"]
++                if len(set(p1 + p2)) == 4:
++                    np1 = sorted([p1[0], p2[0]])
++                    np2 = sorted([p1[1], p2[1]])
++                    nk1, nk2 = f"{np1[0]}|{np1[1]}", f"{np2[0]}|{np2[1]}"
++                    if nk1 not in b_pairs and nk2 not in b_pairs:
++                        v_i = b_pairs.pop(cross_keys[i])
++                        v_j = b_pairs.pop(cross_keys[j])
++                        v_i["edges"] = np1; v_i["source_edges"] = np1
++                        v_j["edges"] = np2; v_j["source_edges"] = np2
++                        b_pairs[nk1] = v_i
++                        b_pairs[nk2] = v_j
++                        found = True
++                        break
++            if found:
++                break
++        self.assertTrue(found)
++        with self.assertRaises(TopologyError) as cm:
++            verify_arrangement_comparison(self.edges_nw, _resign(t_nw), raw_rings=self.rings_nw)
++        self.assertEqual(cm.exception.code, "CROSSING_PAIR_SWAP")
++
++    def test_policy_catches_cross_layer_merge_hole_collapse_and_unapproved_merge(self) -> None:
++        edges, rings = _synthetic_topology_scene()
++        # At h=0.05, near1 (5.02, 0.2) snaps to (5.0, 0.2) merging onto t2 across layers L1/L2 and buildings b1/b2;
++        # and hole_small (0.04m x 0.04m) collapses!
++        rep = compare_arrangements(edges, "0.05", raw_rings=rings)
++        codes = {v["code"] for v in rep["facts"]["diff"]["policy_violations"]}
++        self.assertIn("UNAPPROVED_MERGE", codes)
++        self.assertIn("CROSS_LAYER_MIX", codes)
++        self.assertIn("CROSS_BUILDING_MERGE", codes)
++        self.assertIn("HOLE_COLLAPSE_FORBIDDEN", codes)
++        self.assertEqual(rep["facts"]["diff"]["status"], "FAIL_POLICY")
++        self.assertEqual(verify_arrangement_comparison(edges, rep, raw_rings=rings)["policy_status"], "FAIL_POLICY")
++
++        # Forging status='PASS' to hide violations MUST fail verification
++        t = copy.deepcopy(rep)
++        t["facts"]["diff"]["status"] = "PASS"
++        t["facts"]["diff"]["policy_violations"] = []
++        with self.assertRaises(TopologyError) as cm:
++            verify_arrangement_comparison(edges, _resign(t), raw_rings=rings)
++        self.assertEqual(cm.exception.code, "FORGED_DIFF_SUMMARY")
++
++    def test_rejects_incidence_cycle_winding_missing_dup_and_forged_ids(self) -> None:
++        edges, rings = _synthetic_topology_scene()
++        rep = compare_arrangements(edges, "0.01", raw_rings=rings)
++
++        mutations = [
++            ("INCIDENCE_DEGREE_MISMATCH", lambda r: r["facts"]["before"]["nodes"][0].__setitem__("degree", 99)),
++            ("INCIDENCE_NEIGHBORS_MISMATCH", lambda r: r["facts"]["before"]["nodes"][0].__setitem__("incident_source_edges", ["fake"])),
++            ("EDGE_EVENT_ORDER_MISMATCH", lambda r: r["facts"]["before"]["edge_event_sequences"]["a1"].append({"t": "1", "other_edge": "fake", "relation": "T_JUNCTION", "points": [["0", "0"]]})),
++            ("COMPONENT_PARTITION_MISMATCH", lambda r: r["facts"]["before"]["connected_components"][0]["source_edges"].append("fake")),
++            ("LOST_CYCLE", lambda r: r["facts"]["before"]["fundamental_cycles"].pop(0)),
++            ("SPURIOUS_CYCLE", lambda r: r["facts"]["before"]["fundamental_cycles"].append(["0,0", "1,0", "0,1"])),
++            ("WRONG_RING_WINDING", lambda r: r["facts"]["before"]["rings"][0].__setitem__("winding", 1)),
++            ("RING_AREA_MISMATCH", lambda r: r["facts"]["before"]["rings"][0].__setitem__("area2", "999")),
++            ("MISSING_CONTOUR_EDGE", lambda r: r["facts"]["input_edge_ids"].pop(0)),
++            ("EXTRA_CONTOUR_EDGE", lambda r: r["facts"]["input_edge_ids"].append("ghost")),
++            ("DUPLICATE_SOURCE_EDGE", lambda r: r["facts"]["input_edge_ids"].append(r["facts"]["input_edge_ids"][0])),
++            ("FORGED_BUILDING_ID", lambda r: r["facts"]["input_edge_provenance"]["a1"].__setitem__("building_id", "evil")),
++            ("FORGED_LAYER", lambda r: r["facts"]["input_edge_provenance"]["a1"].__setitem__("layer", "L_EVIL")),
++            ("FORGED_MEMBER_ID", lambda r: r["facts"]["input_edge_provenance"]["a1"].__setitem__("member_id", "evil/m")),
++            ("FORGED_ROLE", lambda r: r["facts"]["input_edge_provenance"]["a1"].__setitem__("role", "glass")),
++            ("CROSS_LAYER_MIX", lambda r: r["facts"]["before"]["nodes"][0].__setitem__("layers", ["L1", "L_EVIL"])),
++            ("AUTHORITY_WRITEBACK_FORBIDDEN", lambda r: r.__setitem__("may_write_authoritative", True)),
++        ]
++        for expected_code, mutate in mutations:
++            with self.subTest(expected_code=expected_code):
++                t = copy.deepcopy(rep)
++                mutate(t)
++                with self.assertRaises(TopologyError) as cm:
++                    verify_arrangement_comparison(edges, _resign(t), raw_rings=rings)
++                self.assertEqual(cm.exception.code, expected_code)
++
++        # Invalid numbers / empty
++        with self.assertRaises(TopologyError) as cm:
++            compare_arrangements([], "0.05")
++        self.assertEqual(cm.exception.code, "EMPTY_INPUT")
++        bad_e = copy.deepcopy(edges[0])
++        bad_e["p0"] = [float("nan"), 0.0]
++        with self.assertRaises(TopologyError) as cm:
++            compare_arrangements([bad_e], "0.05")
++        self.assertEqual(cm.exception.code, "INVALID_NUMBER")
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/tools/vw_snap_rounding_493/__init__.py b/tools/vw_snap_rounding_493/__init__.py
+new file mode 100644
+index 0000000..8f8a7b5
+--- /dev/null
++++ b/tools/vw_snap_rounding_493/__init__.py
+@@ -0,0 +1,19 @@
++"""VW-493: Exact 2D planar arrangement topology comparison before/after snap rounding (offline only)."""
++
++from .core import (
++    SCHEMA,
++    TopologyError,
++    build_arrangement,
++    compare_arrangements,
++    extract_two_building_scene,
++    verify_arrangement_comparison,
++)
++
++__all__ = [
++    "SCHEMA",
++    "TopologyError",
++    "build_arrangement",
++    "compare_arrangements",
++    "extract_two_building_scene",
++    "verify_arrangement_comparison",
++]
+diff --git a/tools/vw_snap_rounding_493/__main__.py b/tools/vw_snap_rounding_493/__main__.py
+new file mode 100644
+index 0000000..2ef97c3
+--- /dev/null
++++ b/tools/vw_snap_rounding_493/__main__.py
+@@ -0,0 +1,79 @@
++"""CLI entrypoint for VW-493 two-building planar arrangement topology comparison."""
++
++from __future__ import annotations
++
++import argparse
++import hashlib
++import json
++import subprocess
++import sys
++import tempfile
++from pathlib import Path
++
++from .core import compare_arrangements, extract_two_building_scene, verify_arrangement_comparison
++
++
++def main(argv: list[str] | None = None) -> int:
++    ap = argparse.ArgumentParser(description="VW-493 planar arrangement topology CLI")
++    ap.add_argument("--repo-root", default=".")
++    ap.add_argument("--seed", type=int, default=11)
++    ap.add_argument("--count", type=int, default=2)
++    ap.add_argument("--building-a", default="nw_01")
++    ap.add_argument("--building-b", default="ne_01")
++    ap.add_argument("--face-prefix", default="main/f1/front/")
++    ap.add_argument("--grid-h", default="0.05")
++    ap.add_argument("--out-json", default=None)
++    args = ap.parse_args(argv)
++
++    repo = Path(args.repo_root).resolve()
++    with tempfile.TemporaryDirectory(prefix="vw493_") as td:
++        dirs = {}
++        for bid in (args.building_a, args.building_b):
++            od = Path(td) / bid
++            subprocess.run(
++                [
++                    "node",
++                    str(repo / "tools/vw_toolchain/capture_building.mjs"),
++                    "--repo-root", str(repo),
++                    "--out-dir", str(od),
++                    "--seed", str(args.seed),
++                    "--count", str(args.count),
++                    "--building-id", bid,
++                ],
++                check=True,
++                capture_output=True,
++                text=True,
++            )
++            dirs[bid] = od
++        edges, rings, meta = extract_two_building_scene(
++            dirs[args.building_a],
++            dirs[args.building_b],
++            repo_root=repo,
++            face_prefix=args.face_prefix,
++        )
++        # Note: use strict default policy; report exact policy violations honestly.
++        report = compare_arrangements(edges, args.grid_h, raw_rings=rings, source_meta=meta)
++        verdict = verify_arrangement_comparison(edges, report, raw_rings=rings)
++
++    result = {"report": report, "verification": verdict}
++    payload = json.dumps(result, indent=2, ensure_ascii=False) + "\n"
++    if args.out_json:
++        Path(args.out_json).write_text(payload, encoding="utf-8")
++        summary = {
++            "status": verdict["status"],
++            "out_json": str(Path(args.out_json).resolve()),
++            "out_bytes": len(payload.encode("utf-8")),
++            "out_sha256": hashlib.sha256(payload.encode("utf-8")).hexdigest(),
++            "verification": verdict,
++            "timing": report["timing"],
++            "source_meta": report["source_meta"],
++            "wait_input": report["wait_input"],
++        }
++        sys.stdout.write(json.dumps(summary, indent=2, ensure_ascii=False) + "\n")
++    else:
++        sys.stdout.write(payload)
++    return 0
++
++
++if __name__ == "__main__":
++    raise SystemExit(main())
+diff --git a/tools/vw_snap_rounding_493/core.py b/tools/vw_snap_rounding_493/core.py
+new file mode 100644
+index 0000000..a570203
+--- /dev/null
++++ b/tools/vw_snap_rounding_493/core.py
+@@ -0,0 +1,1098 @@
++"""VW-493: Exact 2D planar arrangement graph & topology diff before/after snap rounding.
++
++Original offline research implementation inspired by Goodrich, Guibas, Hershberger,
++and Tanenbaum (1997), SoCG '97 (2D planar case only). Reuses baseline tools.numeric_truth
++and tools.vw_toolchain.ir_validator read-only; zero cross-imports to sibling tasks.
++
++Never equates crossing counts with topology: compares exact intersection edge pairs,
++exact intersection coordinates, vertex degrees & incident neighbor sets, per-edge
++ordered event sequences, connected components, canonical cycle basis, and ring winding.
++"""
++
++from __future__ import annotations
++
++import hashlib
++import json
++import math
++from collections import defaultdict, deque
++from fractions import Fraction
++from itertools import combinations
++from pathlib import Path
++from time import perf_counter_ns, process_time_ns
++from typing import Any
++
++from tools.numeric_truth import decode as nt_decode
++from tools.numeric_truth import polygon as nt_polygon
++from tools.vw_toolchain.ir_validator import CITY_ROLE_SEM, validate_record_dir
++
++SCHEMA = "vw-493-arrangement-topology-v1"
++AUTHORITY = "OFFLINE_RESEARCH_READ_ONLY"
++
++
++class TopologyError(ValueError):
++    """Structured rejection error with machine-readable code."""
++
++    def __init__(self, code: str, message: str) -> None:
++        self.code = code
++        super().__init__(f"[{code}] {message}")
++
++
++def _req(cond: bool, code: str, message: str) -> None:
++    if not cond:
++        raise TopologyError(code, message)
++
++
++def _canon_bytes(obj: Any) -> bytes:
++    return json.dumps(obj, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
++
++
++def _sha256(data: bytes) -> str:
++    return hashlib.sha256(data).hexdigest()
++
++
++def _is_nonempty_str(v: Any) -> bool:
++    return type(v) is str and len(v) > 0 and v.strip() == v
++
++
++def _fmt_frac(q: Fraction) -> str:
++    return f"{q.numerator}/{q.denominator}" if q.denominator != 1 else str(q.numerator)
++
++
++def _fmt_pt(p: tuple[Fraction, Fraction]) -> list[str]:
++    return [_fmt_frac(p[0]), _fmt_frac(p[1])]
++
++
++def _pt_key(p: tuple[Fraction, Fraction]) -> str:
++    return f"{_fmt_frac(p[0])},{_fmt_frac(p[1])}"
++
++
++def _to_frac(v: Any, field: str) -> Fraction:
++    if isinstance(v, Fraction):
++        return v
++    if type(v) is bool:
++        raise TopologyError("INVALID_NUMBER", f"Boolean forbidden for {field}")
++    if type(v) is int:
++        r = nt_decode(v)
++        _req(r["status"] == "EXACT", "INVALID_NUMBER", f"Unrepresentable int for {field}")
++        return Fraction(r["numerator"], r["denominator"])
++    if type(v) is float:
++        _req(math.isfinite(v), "INVALID_NUMBER", f"Non-finite float for {field}: {v!r}")
++        r = nt_decode(v)
++        _req(r["status"] == "EXACT", "INVALID_NUMBER", f"Invalid float for {field}")
++        return Fraction(r["numerator"], r["denominator"])
++    raise TopologyError("INVALID_NUMBER", f"Unsupported type {type(v).__name__} for {field}")
++
++
++def _parse_grid_h(raw: Any) -> Fraction:
++    if isinstance(raw, Fraction):
++        q = raw
++    elif type(raw) is str:
++        _req(len(raw.strip()) > 0 and raw == raw.strip(), "INVALID_GRID_H", f"Malformed grid_h: {raw!r}")
++        try:
++            q = Fraction(raw)
++        except Exception as exc:
++            raise TopologyError("INVALID_GRID_H", f"Invalid grid_h={raw!r}: {exc}") from exc
++    else:
++        q = _to_frac(raw, "grid_h")
++    _req(q > 0, "INVALID_GRID_H", f"grid_h must be > 0, got {q}")
++    return q
++
++
++def _parse_pt(raw: Any, field: str) -> tuple[Fraction, Fraction]:
++    _req(type(raw) in (list, tuple) and len(raw) == 2, "INVALID_POINT", f"Expected 2D point for {field}")
++    return (_to_frac(raw[0], f"{field}[0]"), _to_frac(raw[1], f"{field}[1]"))
++
++
++def _pixel_of(pt: tuple[Fraction, Fraction], h: Fraction, half: Fraction) -> tuple[int, int]:
++    return (int((pt[0] + half) // h), int((pt[1] + half) // h))
++
++
++def _pixel_center(px: tuple[int, int], h: Fraction) -> tuple[Fraction, Fraction]:
++    return (px[0] * h, px[1] * h)
++
++
++def _orient(a: tuple[Fraction, Fraction], b: tuple[Fraction, Fraction], c: tuple[Fraction, Fraction]) -> Fraction:
++    return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
++
++
++def _pair_relation(
++    a: tuple[Fraction, Fraction],
++    b: tuple[Fraction, Fraction],
++    c: tuple[Fraction, Fraction],
++    d: tuple[Fraction, Fraction],
++) -> tuple[str, list[tuple[Fraction, Fraction]], list[tuple[Fraction, Fraction]]] | None:
++    """Exact pairwise relation returning (kind, pts, (t_on_ab, t_on_cd) pairs)."""
++    if (
++        max(a[0], b[0]) < min(c[0], d[0])
++        or max(c[0], d[0]) < min(a[0], b[0])
++        or max(a[1], b[1]) < min(c[1], d[1])
++        or max(c[1], d[1]) < min(a[1], b[1])
++    ):
++        return None
++    u, v = _orient(a, b, c), _orient(a, b, d)
++    w, t = _orient(c, d, a), _orient(c, d, b)
++    if (u > 0 and v > 0) or (u < 0 and v < 0) or (w > 0 and t > 0) or (w < 0 and t < 0):
++        return None
++    dx1, dy1 = b[0] - a[0], b[1] - a[1]
++    dx2, dy2 = d[0] - c[0], d[1] - c[1]
++    den = dx1 * dy2 - dy1 * dx2
++
++    def _param(p0: tuple[Fraction, Fraction], p1: tuple[Fraction, Fraction], q: tuple[Fraction, Fraction]) -> Fraction:
++        if p1[0] != p0[0]:
++            return (q[0] - p0[0]) / (p1[0] - p0[0])
++        return (q[1] - p0[1]) / (p1[1] - p0[1])
++
++    if den == 0:
++        min_cd, max_cd = min(c, d), max(c, d)
++        min_ab, max_ab = min(a, b), max(a, b)
++        pts_set: set[tuple[Fraction, Fraction]] = set()
++        for p in (a, b):
++            if min_cd <= p <= max_cd:
++                pts_set.add(p)
++        for p in (c, d):
++            if min_ab <= p <= max_ab:
++                pts_set.add(p)
++        pts = sorted(pts_set)
++        if not pts:
++            return None
++        params = [(_param(a, b, p), _param(c, d, p)) for p in pts]
++        if len(pts) == 1:
++            p = pts[0]
++            t1, t2 = params[0]
++            is_end1 = t1 in (0, 1)
++            is_end2 = t2 in (0, 1)
++            kind = "ENDPOINT_TOUCH" if (is_end1 and is_end2) else "T_JUNCTION"
++            return (kind, pts, params)
++        return ("COLLINEAR_OVERLAP", [pts[0], pts[-1]], [params[0], params[-1]])
++
++    num = (c[0] - a[0]) * dy2 - (c[1] - a[1]) * dx2
++    t1 = num / den
++    if not (Fraction(0) <= t1 <= Fraction(1)):
++        return None
++    q = (a[0] + t1 * dx1, a[1] + t1 * dy1)
++    t2 = _param(c, d, q)
++    if not (Fraction(0) <= t2 <= Fraction(1)):
++        return None
++    is_end1 = (t1 == 0 or t1 == 1)
++    is_end2 = (t2 == 0 or t2 == 1)
++    if not is_end1 and not is_end2:
++        kind = "PROPER_CROSS"
++    elif is_end1 and is_end2:
++        kind = "ENDPOINT_TOUCH"
++    else:
++        kind = "T_JUNCTION"
++    return (kind, [q], [(t1, t2)])
++
++
++def _clip_segment_halfopen_pixel(
++    a: tuple[Fraction, Fraction],
++    b: tuple[Fraction, Fraction],
++    px: tuple[int, int],
++    h: Fraction,
++    half: Fraction,
++) -> tuple[Fraction, bool, Fraction, bool] | None:
++    x0, x1 = px[0] * h - half, px[0] * h + half
++    y0, y1 = px[1] * h - half, px[1] * h + half
++    dx, dy = b[0] - a[0], b[1] - a[1]
++    t_lo, lo_open = Fraction(0), False
++    t_hi, hi_open = Fraction(1), False
++    for origin, delta, lo, hi in ((a[0], dx, x0, x1), (a[1], dy, y0, y1)):
++        if delta == 0:
++            if not (lo <= origin < hi):
++                return None
++        elif delta > 0:
++            tl, th = (lo - origin) / delta, (hi - origin) / delta
++            if tl > t_lo:
++                t_lo, lo_open = tl, False
++            if th < t_hi or (th == t_hi and not hi_open):
++                t_hi, hi_open = th, True
++        else:
++            tl, th = (hi - origin) / delta, (lo - origin) / delta
++            if tl > t_lo or (tl == t_lo and not lo_open):
++                t_lo, lo_open = tl, True
++            if th < t_hi:
++                t_hi, hi_open = th, False
++    if t_lo > t_hi or (t_lo == t_hi and (lo_open or hi_open)):
++        return None
++    return (t_lo, lo_open, t_hi, hi_open)
++
++
++def _normalize_edges(raw_edges: list[dict[str, Any]]) -> list[dict[str, Any]]:
++    _req(isinstance(raw_edges, list) and len(raw_edges) > 0, "EMPTY_INPUT", "edges must be a non-empty list")
++    seen: set[str] = set()
++    out: list[dict[str, Any]] = []
++    for i, e in enumerate(raw_edges):
++        _req(isinstance(e, dict), "INVALID_EDGE", f"edge {i} must be dict")
++        eid = e.get("edge_id")
++        _req(_is_nonempty_str(eid), "FORGED_EDGE_ID", f"edge {i} missing edge_id")
++        _req(eid not in seen, "DUPLICATE_SOURCE_EDGE", f"Duplicate edge_id {eid!r}")
++        seen.add(eid)
++        mid = e.get("member_id")
++        _req(_is_nonempty_str(mid), "FORGED_MEMBER_ID", f"edge {eid} missing member_id")
++        bid = e.get("building_id")
++        _req(_is_nonempty_str(bid), "FORGED_BUILDING_ID", f"edge {eid} missing building_id")
++        layer = e.get("layer")
++        _req(_is_nonempty_str(layer), "FORGED_LAYER", f"edge {eid} missing layer")
++        role = e.get("role", "cladding")
++        _req(_is_nonempty_str(role), "FORGED_ROLE", f"edge {eid} missing role")
++        sem_id = e.get("sem_id", CITY_ROLE_SEM.get(role, 0))
++        _req(type(sem_id) is int and sem_id >= 0, "FORGED_ROLE", f"edge {eid} invalid sem_id")
++        if role in CITY_ROLE_SEM:
++            _req(sem_id == CITY_ROLE_SEM[role], "FORGED_ROLE", f"edge {eid} role/sem mismatch")
++        src_sha = e.get("source_bundle_sha256")
++        if src_sha is not None:
++            _req(
++                type(src_sha) is str and len(src_sha) == 64 and all(c in "0123456789abcdef" for c in src_sha),
++                "FORGED_SOURCE_BUNDLE",
++                f"edge {eid} bad source_bundle_sha256",
++            )
++        p0 = _parse_pt(e.get("p0"), f"{eid}.p0")
++        p1 = _parse_pt(e.get("p1"), f"{eid}.p1")
++        _req(p0 != p1, "ZERO_LENGTH_INPUT", f"edge {eid} is zero-length")
++        out.append({
++            "edge_id": eid,
++            "member_id": mid,
++            "building_id": bid,
++            "layer": layer,
++            "role": role,
++            "sem_id": sem_id,
++            "source_bundle_sha256": src_sha,
++            "p0": p0,
++            "p1": p1,
++        })
++    return sorted(out, key=lambda item: item["edge_id"])
++
++
++def _normalize_rings(raw_rings: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
++    if raw_rings is None:
++        return []
++    _req(isinstance(raw_rings, list), "INVALID_RINGS", "rings must be list or None")
++    seen: set[str] = set()
++    out: list[dict[str, Any]] = []
++    for i, r in enumerate(raw_rings):
++        _req(isinstance(r, dict), "INVALID_RINGS", f"ring {i} must be dict")
++        rid = r.get("ring_id")
++        _req(_is_nonempty_str(rid), "INVALID_RINGS", f"ring {i} missing ring_id")
++        _req(rid not in seen, "INVALID_RINGS", f"duplicate ring_id {rid!r}")
++        seen.add(rid)
++        kind = r.get("kind")
++        _req(kind in ("outer", "hole"), "INVALID_RINGS", f"ring {rid} invalid kind {kind!r}")
++        bid = r.get("building_id")
++        _req(_is_nonempty_str(bid), "FORGED_BUILDING_ID", f"ring {rid} missing building_id")
++        layer = r.get("layer")
++        _req(_is_nonempty_str(layer), "FORGED_LAYER", f"ring {rid} missing layer")
++        parent = r.get("parent_ring_id")
++        if kind == "hole":
++            _req(_is_nonempty_str(parent), "INVALID_RINGS", f"hole {rid} missing parent_ring_id")
++        verts_raw = r.get("vertices")
++        _req(isinstance(verts_raw, list) and len(verts_raw) >= 3, "INVALID_RINGS", f"ring {rid} needs >= 3 vertices")
++        verts = [_parse_pt(v, f"{rid}[{k}]") for k, v in enumerate(verts_raw)]
++        out.append({
++            "ring_id": rid,
++            "kind": kind,
++            "building_id": bid,
++            "layer": layer,
++            "parent_ring_id": parent,
++            "vertices": verts,
++        })
++    return sorted(out, key=lambda item: item["ring_id"])
++
++
++def _normalize_policy(raw: dict[str, Any] | None) -> dict[str, Any]:
++    defaults = {
++        "allow_new_crossings": False,
++        "allow_cross_layer_merge": False,
++        "allow_cross_building_merge": False,
++        "allow_edge_collapse": False,
++        "allow_hole_collapse": False,
++        "allow_ring_winding_flip": False,
++        "approved_merges": [],
++    }
++    if raw is None:
++        return defaults
++    _req(isinstance(raw, dict), "INVALID_POLICY", "policy must be dict")
++    pol = dict(defaults)
++    for k in (
++        "allow_new_crossings",
++        "allow_cross_layer_merge",
++        "allow_cross_building_merge",
++        "allow_edge_collapse",
++        "allow_hole_collapse",
++        "allow_ring_winding_flip",
++    ):
++        if k in raw:
++            _req(type(raw[k]) is bool, "INVALID_POLICY", f"policy.{k} must be bool")
++            pol[k] = raw[k]
++    if "approved_merges" in raw:
++        am = raw["approved_merges"]
++        _req(isinstance(am, list), "INVALID_POLICY", "approved_merges must be list")
++        pairs = []
++        for p in am:
++            _req(type(p) in (list, tuple) and len(p) == 2 and _is_nonempty_str(p[0]) and _is_nonempty_str(p[1]), "INVALID_POLICY", f"bad approved merge {p!r}")
++            pairs.append(sorted([p[0], p[1]]))
++        pol["approved_merges"] = sorted(pairs)
++    return pol
++
++
++def _signed_area2(verts: list[tuple[Fraction, Fraction]]) -> Fraction:
++    n = len(verts)
++    return sum(verts[i][0] * verts[(i + 1) % n][1] - verts[i][1] * verts[(i + 1) % n][0] for i in range(n))
++
++
++def _locate_pt_ring(pt: tuple[Fraction, Fraction], ring: list[tuple[Fraction, Fraction]]) -> str:
++    inside = False
++    n = len(ring)
++    for i in range(n):
++        a, b = ring[i], ring[(i + 1) % n]
++        s = _orient(a, b, pt)
++        if s == 0 and min(a, b) <= pt <= max(a, b):
++            return "BOUNDARY"
++        if (a[1] > pt[1]) != (b[1] > pt[1]) and (s > 0) == (a[1] < b[1]):
++            inside = not inside
++    return "INSIDE" if inside else "OUTSIDE"
++
++
++def _evaluate_rings(rings: list[dict[str, Any]], snapped_h: Fraction | None = None) -> list[dict[str, Any]]:
++    if not rings:
++        return []
++    half = snapped_h / 2 if snapped_h is not None else None
++    ring_map: dict[str, dict[str, Any]] = {}
++    transformed: list[tuple[dict[str, Any], list[tuple[Fraction, Fraction]]]] = []
++    for r in rings:
++        if snapped_h is not None:
++            pts = [_pixel_center(_pixel_of(v, snapped_h, half), snapped_h) for v in r["vertices"]]
++            # Collapse consecutive duplicate vertices for post-snap ring check
++            dedup: list[tuple[Fraction, Fraction]] = []
++            for p in pts:
++                if not dedup or dedup[-1] != p:
++                    dedup.append(p)
++            if len(dedup) > 1 and dedup[0] == dedup[-1]:
++                dedup.pop()
++            pts_eval = dedup
++        else:
++            pts_eval = list(r["vertices"])
++        ring_map[r["ring_id"]] = {"meta": r, "pts": pts_eval}
++        transformed.append((r, pts_eval))
++
++    results: list[dict[str, Any]] = []
++    for r, pts in transformed:
++        collapsed = len(pts) < 3
++        area2 = Fraction(0) if collapsed else _signed_area2(pts)
++        winding = (area2 > 0) - (area2 < 0)
++        simple_status = "COLLAPSED"
++        if not collapsed:
++            if area2 == 0:
++                simple_status = "ZERO_AREA"
++                collapsed = True
++            elif len(set(pts)) != len(pts):
++                simple_status = "REPEATED_VERTEX"
++            else:
++                # Exact self-intersection check using exact Fraction segments
++                self_hit = False
++                edges = [(pts[i], pts[(i + 1) % len(pts)]) for i in range(len(pts))]
++                for (i, ab), (j, cd) in combinations(enumerate(edges), 2):
++                    adj = (j == i + 1) or (i == 0 and j == len(pts) - 1)
++                    rel = _pair_relation(ab[0], ab[1], cd[0], cd[1])
++                    if adj:
++                        if rel is not None and rel[0] != "ENDPOINT_TOUCH":
++                            self_hit = True
++                            break
++                    elif rel is not None:
++                        self_hit = True
++                        break
++                simple_status = "SELF_INTERSECTING" if self_hit else "SIMPLE"
++                # Cross-check with baseline tools.numeric_truth.polygon when binary64-exact
++                if simple_status == "SIMPLE" and snapped_h is None and all(float(p[0]) == p[0] and float(p[1]) == p[1] for p in pts):
++                    nt_res = nt_polygon([[[float(p[0]), float(p[1])] for p in pts]])
++                    _req(nt_res["status"] == "VALID", "INVALID_RINGS", f"numeric_truth rejected ring {r['ring_id']}: {nt_res}")
++        hole_inside_parent: bool | None = None
++        if r["kind"] == "hole":
++            parent_entry = ring_map.get(r["parent_ring_id"])
++            if parent_entry is None or parent_entry["meta"]["kind"] != "outer" or len(parent_entry["pts"]) < 3 or collapsed:
++                hole_inside_parent = False
++            else:
++                p_pts = parent_entry["pts"]
++                # Every hole vertex must be strictly INSIDE parent and no edges may meet/cross
++                all_in = all(_locate_pt_ring(v, p_pts) == "INSIDE" for v in pts)
++                h_edges = [(pts[i], pts[(i + 1) % len(pts)]) for i in range(len(pts))]
++                p_edges = [(p_pts[i], p_pts[(i + 1) % len(p_pts)]) for i in range(len(p_pts))]
++                edges_disjoint = all(_pair_relation(a, b, c, d) is None for a, b in h_edges for c, d in p_edges)
++                hole_inside_parent = all_in and edges_disjoint
++        results.append({
++            "ring_id": r["ring_id"],
++            "kind": r["kind"],
++            "building_id": r["building_id"],
++            "layer": r["layer"],
++            "parent_ring_id": r["parent_ring_id"],
++            "vertex_count": len(pts),
++            "area2": _fmt_frac(area2),
++            "winding": winding,
++            "collapsed": collapsed,
++            "simple_status": simple_status,
++            "hole_inside_parent": hole_inside_parent,
++        })
++    return results
++
++
++def _snap_route_edges(edges: list[dict[str, Any]], h: Fraction) -> tuple[list[dict[str, Any]], list[str]]:
++    half = h / 2
++    hot: set[tuple[int, int]] = set()
++    for e in edges:
++        hot.add(_pixel_of(e["p0"], h, half))
++        hot.add(_pixel_of(e["p1"], h, half))
++    for e1, e2 in combinations(edges, 2):
++        rel = _pair_relation(e1["p0"], e1["p1"], e2["p0"], e2["p1"])
++        if rel is not None:
++            for q in rel[1]:
++                hot.add(_pixel_of(q, h, half))
++
++    after_segs: list[dict[str, Any]] = []
++    collapsed: list[str] = []
++    for e in edges:
++        pa, pb = _pixel_of(e["p0"], h, half), _pixel_of(e["p1"], h, half)
++        minx, maxx = min(pa[0], pb[0]), max(pa[0], pb[0])
++        miny, maxy = min(pa[1], pb[1]), max(pa[1], pb[1])
++        hits = []
++        for px in hot:
++            if minx <= px[0] <= maxx and miny <= px[1] <= maxy:
++                cl = _clip_segment_halfopen_pixel(e["p0"], e["p1"], px, h, half)
++                if cl is not None:
++                    hits.append((cl[0], 1 if cl[1] else 0, px))
++        hits.sort()
++        if len(hits) <= 1:
++            collapsed.append(e["edge_id"])
++        else:
++            for k in range(len(hits) - 1):
++                c0 = _pixel_center(hits[k][2], h)
++                c1 = _pixel_center(hits[k + 1][2], h)
++                after_segs.append({
++                    "edge_id": f"{e['edge_id']}#s{k}",
++                    "source_edge_id": e["edge_id"],
++                    "member_id": e["member_id"],
++                    "building_id": e["building_id"],
++                    "layer": e["layer"],
++                    "role": e["role"],
++                    "sem_id": e["sem_id"],
++                    "p0": c0,
++                    "p1": c1,
++                })
++    return after_segs, sorted(collapsed)
++
++
++def build_arrangement(
++    segs: list[dict[str, Any]],
++    *,
++    collapsed_source_edges: list[str] | None = None,
++    ring_checks: list[dict[str, Any]] | None = None,
++) -> dict[str, Any]:
++    """Build exact canonical planar arrangement graph (pair relations, nodes, edge events, components, cycles)."""
++    collapsed_list = sorted(collapsed_source_edges or [])
++    pair_relations: dict[str, dict[str, Any]] = {}
++    node_source_edges: dict[tuple[Fraction, Fraction], set[str]] = defaultdict(set)
++    node_layers: dict[tuple[Fraction, Fraction], set[str]] = defaultdict(set)
++    node_buildings: dict[tuple[Fraction, Fraction], set[str]] = defaultdict(set)
++    edge_splits: dict[str, set[tuple[Fraction, Fraction]]] = defaultdict(set)
++    edge_events: dict[str, list[tuple[Fraction, str, str, list[list[str]]]]] = defaultdict(list)
++
++    # Register endpoints
++    seg_by_id: dict[str, dict[str, Any]] = {}
++    for s in segs:
++        eid = s["edge_id"]
++        src_eid = s.get("source_edge_id", eid)
++        seg_by_id[eid] = s
++        for p in (s["p0"], s["p1"]):
++            node_source_edges[p].add(src_eid)
++            node_layers[p].add(s["layer"])
++            node_buildings[p].add(s["building_id"])
++            edge_splits[eid].add(p)
++
++    # All-pairs exact intersections across distinct source edges
++    for s1, s2 in combinations(segs, 2):
++        src1 = s1.get("source_edge_id", s1["edge_id"])
++        src2 = s2.get("source_edge_id", s2["edge_id"])
++        if src1 == src2:
++            continue
++        rel = _pair_relation(s1["p0"], s1["p1"], s2["p0"], s2["p1"])
++        if rel is None:
++            continue
++        kind, pts, params = rel
++        for q in pts:
++            node_source_edges[q].add(src1)
++            node_source_edges[q].add(src2)
++            node_layers[q].add(s1["layer"])
++            node_layers[q].add(s2["layer"])
++            node_buildings[q].add(s1["building_id"])
++            node_buildings[q].add(s2["building_id"])
++            edge_splits[s1["edge_id"]].add(q)
++            edge_splits[s2["edge_id"]].add(q)
++        p_a, p_b = sorted([s1["edge_id"], s2["edge_id"]])
++        pkey = f"{p_a}|{p_b}"
++        pair_relations[pkey] = {
++            "edges": [p_a, p_b],
++            "source_edges": sorted([src1, src2]),
++            "relation": kind,
++            "points": [_fmt_pt(q) for q in pts],
++        }
++        pts_fmt = [_fmt_pt(q) for q in pts]
++        edge_events[s1["edge_id"]].append((params[0][0], s2["edge_id"], kind, pts_fmt))
++        edge_events[s2["edge_id"]].append((params[0][1], s1["edge_id"], kind, pts_fmt))
++
++    # Build elementary undirected graph edges between consecutive split vertices
++    elem_adj: dict[tuple[Fraction, Fraction], set[tuple[Fraction, Fraction]]] = defaultdict(set)
++    elem_edges: set[tuple[tuple[Fraction, Fraction], tuple[Fraction, Fraction]]] = set()
++    edge_incident_elem_count: dict[tuple[Fraction, Fraction], int] = defaultdict(int)
++    node_elem_edges: dict[tuple[Fraction, Fraction], set[str]] = defaultdict(set)
++
++    def _param_on(s: dict[str, Any], q: tuple[Fraction, Fraction]) -> Fraction:
++        a, b = s["p0"], s["p1"]
++        if b[0] != a[0]:
++            return (q[0] - a[0]) / (b[0] - a[0])
++        return (q[1] - a[1]) / (b[1] - a[1])
++
++    for eid in sorted(seg_by_id):
++        s = seg_by_id[eid]
++        pts_sorted = sorted(edge_splits[eid], key=lambda q: _param_on(s, q))
++        for k in range(len(pts_sorted) - 1):
++            u, v = pts_sorted[k], pts_sorted[k + 1]
++            if u == v:
++                continue
++            eu, ev = (u, v) if u < v else (v, u)
++            elem_edges.add((eu, ev))
++            elem_adj[eu].add(ev)
++            elem_adj[ev].add(eu)
++            elabel = f"{_pt_key(eu)}--{_pt_key(ev)}"
++            node_elem_edges[eu].add(elabel)
++            node_elem_edges[ev].add(elabel)
++            edge_incident_elem_count[eu] += 1
++            edge_incident_elem_count[ev] += 1
++
++    # Nodes sorted canonically
++    all_nodes = sorted(node_source_edges.keys())
++    nodes_out = []
++    for p in all_nodes:
++        nodes_out.append({
++            "key": _pt_key(p),
++            "coord": _fmt_pt(p),
++            "degree": len(elem_adj[p]),
++            "incident_source_edges": sorted(node_source_edges[p]),
++            "incident_elem_edges": sorted(node_elem_edges[p]),
++            "layers": sorted(node_layers[p]),
++            "buildings": sorted(node_buildings[p]),
++        })
++
++    # Connected components & canonical BFS fundamental cycle basis
++    visited: set[tuple[Fraction, Fraction]] = set()
++    components: list[dict[str, Any]] = []
++    fundamental_cycles: list[list[str]] = []
++    for start in all_nodes:
++        if start in visited:
++            continue
++        parent: dict[tuple[Fraction, Fraction], tuple[Fraction, Fraction] | None] = {start: None}
++        depth: dict[tuple[Fraction, Fraction], int] = {start: 0}
++        comp_nodes: list[tuple[Fraction, Fraction]] = []
++        comp_src_edges: set[str] = set()
++        tree_edges: set[tuple[tuple[Fraction, Fraction], tuple[Fraction, Fraction]]] = set()
++        comp_edges: set[tuple[tuple[Fraction, Fraction], tuple[Fraction, Fraction]]] = set()
++        q = deque([start])
++        visited.add(start)
++        while q:
++            u = q.popleft()
++            comp_nodes.append(u)
++            comp_src_edges.update(node_source_edges[u])
++            for v in sorted(elem_adj[u]):
++                eu, ev = (u, v) if u < v else (v, u)
++                comp_edges.add((eu, ev))
++                if v not in visited:
++                    visited.add(v)
++                    parent[v] = u
++                    depth[v] = depth[u] + 1
++                    tree_edges.add((eu, ev))
++                    q.append(v)
++        # Non-tree edges generate deterministic fundamental cycles
++        for u, v in sorted(comp_edges - tree_edges):
++            path_u: list[tuple[Fraction, Fraction]] = []
++            path_v: list[tuple[Fraction, Fraction]] = []
++            cu, cv = u, v
++            while depth[cu] > depth[cv]:
++                path_u.append(cu)
++                cu = parent[cu]  # type: ignore[assignment]
++            while depth[cv] > depth[cu]:
++                path_v.append(cv)
++                cv = parent[cv]  # type: ignore[assignment]
++            while cu != cv:
++                path_u.append(cu)
++                path_v.append(cv)
++                cu = parent[cu]  # type: ignore[assignment]
++                cv = parent[cv]  # type: ignore[assignment]
++            cyc = path_u + [cu] + list(reversed(path_v))
++            cyc_keys = [_pt_key(p) for p in cyc]
++            # Canonicalize cycle start & direction
++            min_i = min(range(len(cyc_keys)), key=lambda i: cyc_keys[i])
++            r1 = cyc_keys[min_i:] + cyc_keys[:min_i]
++            rev = list(reversed(cyc_keys))
++            min_ir = min(range(len(rev)), key=lambda i: rev[i])
++            r2 = rev[min_ir:] + rev[:min_ir]
++            fundamental_cycles.append(min(r1, r2))
++        components.append({
++            "nodes": sorted(_pt_key(p) for p in comp_nodes),
++            "source_edges": sorted(comp_src_edges),
++            "elem_edge_count": len(comp_edges),
++        })
++
++    components.sort(key=lambda c: c["nodes"][0])
++    fundamental_cycles.sort()
++
++    # Exact per-edge ordered event sequence
++    edge_sequences: dict[str, list[dict[str, Any]]] = {}
++    for eid in sorted(seg_by_id):
++        evs = sorted(edge_events[eid], key=lambda item: (item[0], item[1], item[2]))
++        edge_sequences[eid] = [
++            {"t": _fmt_frac(t_val), "other_edge": other, "relation": kind, "points": pts_fmt}
++            for t_val, other, kind, pts_fmt in evs
++        ]
++
++    # Counts (summary only, NEVER used as substitute for structural equality)
++    rel_counts: dict[str, int] = defaultdict(int)
++    for info in pair_relations.values():
++        rel_counts[info["relation"]] += 1
++
++    cycle_rank = len(elem_edges) - len(all_nodes) + len(components)
++    _req(cycle_rank == len(fundamental_cycles), "CYCLE_RANK_MISMATCH", f"cycle_rank {cycle_rank} != {len(fundamental_cycles)}")
++
++    return {
++        "segment_count": len(segs),
++        "collapsed_source_edges": collapsed_list,
++        "node_count": len(nodes_out),
++        "elem_edge_count": len(elem_edges),
++        "component_count": len(components),
++        "cycle_rank": cycle_rank,
++        "relation_counts": dict(sorted(rel_counts.items())),
++        "pair_relations": dict(sorted(pair_relations.items())),
++        "nodes": nodes_out,
++        "edge_event_sequences": edge_sequences,
++        "connected_components": components,
++        "fundamental_cycles": fundamental_cycles,
++        "rings": ring_checks or [],
++    }
++
++
++def _compute_source_pair_relations(arr: dict[str, Any]) -> dict[tuple[str, str], set[str]]:
++    res: dict[tuple[str, str], set[str]] = defaultdict(set)
++    for info in arr["pair_relations"].values():
++        a, b = sorted(info["source_edges"])
++        res[(a, b)].add(info["relation"])
++    return dict(res)
++
++
++def _compute_diff(
++    before: dict[str, Any],
++    after: dict[str, Any],
++    policy: dict[str, Any],
++) -> dict[str, Any]:
++    b_src = _compute_source_pair_relations(before)
++    a_src = _compute_source_pair_relations(after)
++
++    b_proper = sorted([list(k) for k, v in b_src.items() if "PROPER_CROSS" in v])
++    a_proper = sorted([list(k) for k, v in a_src.items() if "PROPER_CROSS" in v])
++    b_proper_set = {tuple(x) for x in b_proper}
++    a_proper_set = {tuple(x) for x in a_proper}
++
++    lost_crossings = sorted([list(x) for x in (b_proper_set - a_proper_set)])
++    new_crossings = sorted([list(x) for x in (a_proper_set - b_proper_set)])
++
++    approved_set = {tuple(sorted(p)) for p in policy["approved_merges"]}
++
++    # New merges: source-edge pairs that had NO contact in before, now share a relation or vertex in after
++    b_touch_pairs: set[tuple[str, str]] = set(b_src.keys())
++    for n in before["nodes"]:
++        se = n["incident_source_edges"]
++        for u, v in combinations(se, 2):
++            b_touch_pairs.add((u, v))
++
++    new_merges: list[dict[str, Any]] = []
++    cross_layer_merges: list[dict[str, Any]] = []
++    cross_building_merges: list[dict[str, Any]] = []
++    seen_merge_pairs: set[tuple[str, str]] = set()
++    for n in after["nodes"]:
++        se = n["incident_source_edges"]
++        layers = n["layers"]
++        blds = n["buildings"]
++        for u, v in combinations(se, 2):
++            if (u, v) not in b_touch_pairs and (u, v) not in seen_merge_pairs:
++                seen_merge_pairs.add((u, v))
++                entry = {"pair": [u, v], "at_node": n["key"], "layers": layers, "buildings": blds}
++                new_merges.append(entry)
++        if len(layers) > 1:
++            cross_layer_merges.append({"node": n["key"], "layers": layers, "source_edges": se})
++        if len(blds) > 1:
++            cross_building_merges.append({"node": n["key"], "buildings": blds, "source_edges": se})
++    new_merges.sort(key=lambda d: (d["pair"][0], d["pair"][1]))
++
++    # Cross-layer / cross-building that didn't already exist in before
++    b_cross_layer_keys = {tuple(n["layers"]) for n in before["nodes"] if len(n["layers"]) > 1}
++    b_cross_bld_keys = {tuple(n["buildings"]) for n in before["nodes"] if len(n["buildings"]) > 1}
++
++    # Component merges / splits based on source edge partition
++    b_comp_of = {}
++    for ci, c in enumerate(before["connected_components"]):
++        for e in c["source_edges"]:
++            b_comp_of[e] = ci
++    a_comp_of = {}
++    for ci, c in enumerate(after["connected_components"]):
++        for e in c["source_edges"]:
++            a_comp_of[e] = ci
++
++    comp_merged = sorted([
++        [e1, e2]
++        for e1, e2 in sorted(a_src.keys() | seen_merge_pairs)
++        if e1 in b_comp_of and e2 in b_comp_of and e1 in a_comp_of and e2 in a_comp_of
++        and b_comp_of[e1] != b_comp_of[e2] and a_comp_of[e1] == a_comp_of[e2]
++    ])
++
++    # Ring changes
++    b_rings = {r["ring_id"]: r for r in before["rings"]}
++    a_rings = {r["ring_id"]: r for r in after["rings"]}
++    ring_changes: list[dict[str, Any]] = []
++    hole_collapsed: list[str] = []
++    winding_flips: list[str] = []
++    for rid in sorted(b_rings):
++        br, ar = b_rings[rid], a_rings[rid]
++        if br["winding"] != ar["winding"] or br["collapsed"] != ar["collapsed"] or br["simple_status"] != ar["simple_status"] or br["hole_inside_parent"] != ar["hole_inside_parent"] or br["area2"] != ar["area2"]:
++            ring_changes.append({
++                "ring_id": rid,
++                "kind": br["kind"],
++                "before_area2": br["area2"],
++                "after_area2": ar["area2"],
++                "before_winding": br["winding"],
++                "after_winding": ar["winding"],
++                "before_status": br["simple_status"],
++                "after_status": ar["simple_status"],
++                "before_hole_inside": br["hole_inside_parent"],
++                "after_hole_inside": ar["hole_inside_parent"],
++            })
++        if br["kind"] == "hole" and (ar["collapsed"] or ar["hole_inside_parent"] is False):
++            hole_collapsed.append(rid)
++        if br["winding"] != 0 and ar["winding"] != 0 and br["winding"] != ar["winding"]:
++            winding_flips.append(rid)
++
++    violations: list[dict[str, str]] = []
++    if new_crossings and not policy["allow_new_crossings"]:
++        violations.append({"code": "NEW_CROSSING_FORBIDDEN", "detail": f"{len(new_crossings)} new proper crossing(s): {new_crossings[:5]}"})
++    unapproved = [m["pair"] for m in new_merges if tuple(m["pair"]) not in approved_set]
++    if unapproved:
++        violations.append({"code": "UNAPPROVED_MERGE", "detail": f"{len(unapproved)} unapproved merge(s): {unapproved[:5]}"})
++    if any(tuple(m["layers"]) not in b_cross_layer_keys for m in cross_layer_merges) and not policy["allow_cross_layer_merge"]:
++        violations.append({"code": "CROSS_LAYER_MIX", "detail": f"new cross-layer contact at {cross_layer_merges[:3]}"})
++    if any(tuple(m["buildings"]) not in b_cross_bld_keys for m in cross_building_merges) and not policy["allow_cross_building_merge"]:
++        violations.append({"code": "CROSS_BUILDING_MERGE", "detail": f"new cross-building contact at {cross_building_merges[:3]}"})
++    if after["collapsed_source_edges"] and not policy["allow_edge_collapse"]:
++        violations.append({"code": "EDGE_COLLAPSE_FORBIDDEN", "detail": f"collapsed edges: {after['collapsed_source_edges'][:5]}"})
++    if hole_collapsed and not policy["allow_hole_collapse"]:
++        violations.append({"code": "HOLE_COLLAPSE_FORBIDDEN", "detail": f"collapsed/escaped holes: {hole_collapsed}"})
++    if winding_flips and not policy["allow_ring_winding_flip"]:
++        violations.append({"code": "WRONG_RING_WINDING", "detail": f"winding flipped: {winding_flips}"})
++
++    return {
++        "before_proper_crossing_pairs": b_proper,
++        "after_proper_crossing_pairs": a_proper,
++        "lost_proper_crossings": lost_crossings,
++        "new_proper_crossings": new_crossings,
++        "new_merges": new_merges,
++        "cross_layer_merges": cross_layer_merges,
++        "cross_building_merges": cross_building_merges,
++        "component_merges": comp_merged,
++        "cycle_rank_delta": after["cycle_rank"] - before["cycle_rank"],
++        "ring_changes": ring_changes,
++        "hole_collapsed": sorted(hole_collapsed),
++        "winding_flips": sorted(winding_flips),
++        "policy_violations": violations,
++        "status": "FAIL_POLICY" if violations else "PASS",
++    }
++
++
++def extract_two_building_scene(
++    record_dir_a: Path | str,
++    record_dir_b: Path | str,
++    *,
++    repo_root: Path | str,
++    face_prefix: str = "main/f1/front/",
++    verify_generator: bool = True,
++) -> tuple[list[dict[str, Any]], list[dict[str, Any]], dict[str, Any]]:
++    """Extract real facade contours from two validated R3 buildings on distinct layers."""
++    edges: list[dict[str, Any]] = []
++    rings: list[dict[str, Any]] = []
++    meta_buildings = []
++    for rdir in (record_dir_a, record_dir_b):
++        rec, _bufs, _vs = validate_record_dir(rdir, repo_root=repo_root, verify_generator=verify_generator)
++        bid = rec["building_id"]
++        src_sha = rec["source_bundle_sha256"]
++        prefix = f"{bid}/{face_prefix}"
++        ms = [m for m in rec["members"] if m["member_id"].startswith(prefix)]
++        _req(len(ms) > 0, "EMPTY_INPUT", f"No members match {prefix!r}")
++        for m in ms:
++            poly = m["source_geometry"]["poly"]
++            layer = f"{bid}/{face_prefix.rstrip('/')}"
++            rings.append({
++                "ring_id": m["member_id"],
++                "kind": "outer",
++                "building_id": bid,
++                "layer": layer,
++                "parent_ring_id": None,
++                "vertices": [[p[0], p[1]] for p in poly],
++            })
++            n = len(poly)
++            for i in range(n):
++                edges.append({
++                    "edge_id": f"{m['member_id']}#e{i}",
++                    "member_id": m["member_id"],
++                    "building_id": bid,
++                    "layer": layer,
++                    "role": m["role"],
++                    "sem_id": m["sem_id"],
++                    "source_bundle_sha256": src_sha,
++                    "p0": [poly[i][0], poly[i][1]],
++                    "p1": [poly[(i + 1) % n][0], poly[(i + 1) % n][1]],
++                })
++        meta_buildings.append({
++            "building_id": bid,
++            "seed": rec["seed"],
++            "archetype": rec["archetype"],
++            "member_count": len(ms),
++            "source_bundle_sha256": src_sha,
++        })
++    return edges, rings, {"buildings": meta_buildings, "face_prefix": face_prefix}
++
++
++def compare_arrangements(
++    raw_edges: list[dict[str, Any]],
++    grid_h: Any,
++    *,
++    raw_rings: list[dict[str, Any]] | None = None,
++    policy: dict[str, Any] | None = None,
++    source_meta: dict[str, Any] | None = None,
++) -> dict[str, Any]:
++    """Compare exact planar arrangement topology before and after snap rounding."""
++    c0, w0 = process_time_ns(), perf_counter_ns()
++    h = _parse_grid_h(grid_h)
++    edges = _normalize_edges(raw_edges)
++    rings = _normalize_rings(raw_rings)
++    pol = _normalize_policy(policy)
++
++    before_rings = _evaluate_rings(rings, snapped_h=None)
++    before = build_arrangement(edges, collapsed_source_edges=[], ring_checks=before_rings)
++
++    after_segs, collapsed = _snap_route_edges(edges, h)
++    after_rings = _evaluate_rings(rings, snapped_h=h)
++    after = build_arrangement(after_segs, collapsed_source_edges=collapsed, ring_checks=after_rings)
++
++    diff = _compute_diff(before, after, pol)
++
++    facts = {
++        "grid_h": _fmt_frac(h),
++        "policy": pol,
++        "input_edge_ids": [e["edge_id"] for e in edges],
++        "input_edge_provenance": {
++            e["edge_id"]: {
++                "member_id": e["member_id"],
++                "building_id": e["building_id"],
++                "layer": e["layer"],
++                "role": e["role"],
++                "sem_id": e["sem_id"],
++                "source_bundle_sha256": e["source_bundle_sha256"],
++            }
++            for e in edges
++        },
++        "before": before,
++        "after": after,
++        "diff": diff,
++    }
++    fb = _canon_bytes(facts)
++    return {
++        "schema": SCHEMA,
++        "authority": AUTHORITY,
++        "may_write_authoritative": False,
++        "source_meta": source_meta or {},
++        "facts_bytes": len(fb),
++        "facts_sha256": _sha256(fb),
++        "facts": facts,
++        "timing": {
++            "cpu_ms": round((process_time_ns() - c0) / 1e6, 3),
++            "wall_ms": round((perf_counter_ns() - w0) / 1e6, 3),
++        },
++        "wait_input": {
++            "display_mesh": "WAIT_INPUT",
++            "native_gpu": "WAIT_INPUT",
++            "gameplay_multiplayer": "WAIT_INPUT",
++        },
++    }
++
++
++def _check_arr_exact(label: str, rep: Any, exp: dict[str, Any]) -> None:
++    _req(isinstance(rep, dict), "INVALID_REPORT", f"{label} missing")
++    _req(rep.get("collapsed_source_edges") == exp["collapsed_source_edges"], "UNRECORDED_COLLAPSE", f"{label} collapsed_source_edges mismatch")
++
++    # Pair relations — explicitly detect swapped crossing pairs even when counts stay equal!
++    rep_pairs = rep.get("pair_relations")
++    exp_pairs = exp["pair_relations"]
++    _req(isinstance(rep_pairs, dict), "INVALID_REPORT", f"{label}.pair_relations missing")
++    rep_cross = {
++        tuple(v["edges"])
++        for v in rep_pairs.values()
++        if isinstance(v, dict)
++        and v.get("relation") == "PROPER_CROSS"
++        and isinstance(v.get("edges"), list)
++        and all(type(item) is str for item in v["edges"])
++    }
++    exp_cross = {tuple(v["edges"]) for v in exp_pairs.values() if v["relation"] == "PROPER_CROSS"}
++    if rep_cross != exp_cross:
++        if len(rep_cross) == len(exp_cross):
++            raise TopologyError("CROSSING_PAIR_SWAP", f"{label}: crossing counts match ({len(exp_cross)}) but exact edge pairs differ!")
++        raise TopologyError("CROSSING_PAIRS_MISMATCH", f"{label}: proper crossing pair set mismatch ({len(rep_cross)} vs {len(exp_cross)})")
++    _req(rep_pairs == exp_pairs, "PAIR_RELATION_MISMATCH", f"{label}: pair_relations structural mismatch")
++    _req(rep.get("relation_counts") == exp["relation_counts"], "FORGED_SUMMARY", f"{label}: relation_counts mismatch")
++
++    # Per-node incidence degrees and exact neighbor sets
++    rep_nodes = rep.get("nodes")
++    exp_nodes = exp["nodes"]
++    _req(isinstance(rep_nodes, list) and len(rep_nodes) == len(exp_nodes), "INCIDENCE_DEGREE_MISMATCH", f"{label}: node count mismatch")
++    for rn, en in zip(rep_nodes, exp_nodes):
++        _req(isinstance(rn, dict) and rn.get("key") == en["key"] and rn.get("coord") == en["coord"], "NODE_COORD_MISMATCH", f"{label}: node mismatch at {en['key']}")
++        _req(rn.get("degree") == en["degree"], "INCIDENCE_DEGREE_MISMATCH", f"{label}: degree mismatch at {en['key']}")
++        _req(rn.get("incident_source_edges") == en["incident_source_edges"], "INCIDENCE_NEIGHBORS_MISMATCH", f"{label}: incident_source_edges mismatch at {en['key']}")
++        _req(rn.get("incident_elem_edges") == en["incident_elem_edges"], "INCIDENCE_NEIGHBORS_MISMATCH", f"{label}: incident_elem_edges mismatch at {en['key']}")
++        _req(rn.get("layers") == en["layers"], "CROSS_LAYER_MIX", f"{label}: layers mismatch at {en['key']}")
++        _req(rn.get("buildings") == en["buildings"], "FORGED_BUILDING_ID", f"{label}: buildings mismatch at {en['key']}")
++
++    # Per-edge ordered event sequence
++    _req(rep.get("edge_event_sequences") == exp["edge_event_sequences"], "EDGE_EVENT_ORDER_MISMATCH", f"{label}: edge_event_sequences mismatch")
++
++    # Connected components
++    _req(rep.get("connected_components") == exp["connected_components"], "COMPONENT_PARTITION_MISMATCH", f"{label}: connected_components mismatch")
++
++    # Cycles & rank
++    rep_cycs = rep.get("fundamental_cycles")
++    exp_cycs = exp["fundamental_cycles"]
++    _req(isinstance(rep_cycs, list), "CYCLE_SET_MISMATCH", f"{label}: fundamental_cycles missing")
++    if rep_cycs != exp_cycs:
++        if len(rep_cycs) < len(exp_cycs):
++            raise TopologyError("LOST_CYCLE", f"{label}: missing cycle(s) ({len(rep_cycs)} vs {len(exp_cycs)})")
++        if len(rep_cycs) > len(exp_cycs):
++            raise TopologyError("SPURIOUS_CYCLE", f"{label}: spurious cycle(s) ({len(rep_cycs)} vs {len(exp_cycs)})")
++        raise TopologyError("CYCLE_SET_MISMATCH", f"{label}: cycle set mismatch")
++    _req(rep.get("cycle_rank") == exp["cycle_rank"], "CYCLE_SET_MISMATCH", f"{label}: cycle_rank mismatch")
++
++    # Ring checks (winding, area, hole containment)
++    rep_rings = rep.get("rings")
++    exp_rings = exp["rings"]
++    _req(isinstance(rep_rings, list) and len(rep_rings) == len(exp_rings), "RING_SET_MISMATCH", f"{label}: ring count mismatch")
++    for rr, er in zip(rep_rings, exp_rings):
++        _req(isinstance(rr, dict) and rr.get("ring_id") == er["ring_id"], "RING_SET_MISMATCH", f"{label}: ring_id mismatch")
++        _req(rr.get("winding") == er["winding"], "WRONG_RING_WINDING", f"{label}: ring {er['ring_id']} winding mismatch")
++        _req(rr.get("area2") == er["area2"], "RING_AREA_MISMATCH", f"{label}: ring {er['ring_id']} area2 mismatch")
++        _req(rr == er, "RING_SET_MISMATCH", f"{label}: ring {er['ring_id']} mismatch")
++
++    _req(rep.get("segment_count") == exp["segment_count"], "FORGED_SUMMARY", f"{label}: segment_count mismatch")
++    _req(rep.get("node_count") == exp["node_count"], "FORGED_SUMMARY", f"{label}: node_count mismatch")
++    _req(rep.get("elem_edge_count") == exp["elem_edge_count"], "FORGED_SUMMARY", f"{label}: elem_edge_count mismatch")
++    _req(rep.get("component_count") == exp["component_count"], "FORGED_SUMMARY", f"{label}: component_count mismatch")
++
++
++def verify_arrangement_comparison(
++    raw_edges: list[dict[str, Any]],
++    report: dict[str, Any],
++    *,
++    raw_rings: list[dict[str, Any]] | None = None,
++    policy: dict[str, Any] | None = None,
++    expected_source_bundle_sha256: str | None = None,
++) -> dict[str, Any]:
++    """Independently recompute exact before/after arrangements and reject ANY structural tampering."""
++    _req(isinstance(report, dict), "INVALID_REPORT", "report must be dict")
++    _req(report.get("schema") == SCHEMA, "INVALID_SCHEMA", "schema mismatch")
++    _req(report.get("authority") == AUTHORITY, "INVALID_AUTHORITY", "authority mismatch")
++    _req(report.get("may_write_authoritative") is False, "AUTHORITY_WRITEBACK_FORBIDDEN", "may_write_authoritative must be False")
++
++    facts = report.get("facts")
++    _req(isinstance(facts, dict), "INVALID_REPORT", "missing facts")
++    h = _parse_grid_h(facts.get("grid_h"))
++    edges = _normalize_edges(raw_edges)
++    rings = _normalize_rings(raw_rings)
++    pol = _normalize_policy(policy)
++    if expected_source_bundle_sha256 is not None:
++        for e in edges:
++            _req(e["source_bundle_sha256"] == expected_source_bundle_sha256, "FORGED_SOURCE_BUNDLE", f"edge {e['edge_id']} source_bundle mismatch")
++
++    exp_ids = [e["edge_id"] for e in edges]
++    rep_ids = facts.get("input_edge_ids")
++    _req(isinstance(rep_ids, list), "INVALID_REPORT", "input_edge_ids missing")
++    if len(rep_ids) != len(set(rep_ids)):
++        raise TopologyError("DUPLICATE_SOURCE_EDGE", "duplicate edge_id in input_edge_ids")
++    if set(rep_ids) != set(exp_ids):
++        if len(rep_ids) < len(exp_ids):
++            raise TopologyError("MISSING_CONTOUR_EDGE", f"missing edge_ids: {sorted(set(exp_ids) - set(rep_ids))[:5]}")
++        raise TopologyError("EXTRA_CONTOUR_EDGE", f"extra edge_ids: {sorted(set(rep_ids) - set(exp_ids))[:5]}")
++    _req(rep_ids == exp_ids, "EDGE_ORDER_MISMATCH", "input_edge_ids not canonical")
++
++    # Verify full edge provenance (member_id, building_id, layer, role, sem_id, source_bundle_sha256)
++    rep_prov = facts.get("input_edge_provenance")
++    _req(isinstance(rep_prov, dict) and set(rep_prov.keys()) == set(exp_ids), "FORGED_EDGE_ID", "input_edge_provenance key mismatch")
++    for e in edges:
++        rp = rep_prov[e["edge_id"]]
++        _req(isinstance(rp, dict), "FORGED_EDGE_ID", "bad provenance record")
++        _req(rp.get("member_id") == e["member_id"], "FORGED_MEMBER_ID", f"member_id mismatch for {e['edge_id']}")
++        _req(rp.get("building_id") == e["building_id"], "FORGED_BUILDING_ID", f"building_id mismatch for {e['edge_id']}")
++        _req(rp.get("layer") == e["layer"], "FORGED_LAYER", f"layer mismatch for {e['edge_id']}")
++        _req(rp.get("role") == e["role"] and rp.get("sem_id") == e["sem_id"], "FORGED_ROLE", f"role/sem mismatch for {e['edge_id']}")
++        _req(rp.get("source_bundle_sha256") == e["source_bundle_sha256"], "FORGED_SOURCE_BUNDLE", f"source_bundle mismatch for {e['edge_id']}")
++
++    _req(facts.get("policy") == pol, "FORGED_POLICY", "policy mismatch")
++
++    recomp = compare_arrangements(raw_edges, h, raw_rings=raw_rings, policy=pol)
++    exp_f = recomp["facts"]
++
++    _check_arr_exact("before", facts.get("before"), exp_f["before"])
++    _check_arr_exact("after", facts.get("after"), exp_f["after"])
++
++    # Exact diff check (including policy violations & status)
++    rep_diff = facts.get("diff")
++    exp_diff = exp_f["diff"]
++    _req(isinstance(rep_diff, dict), "FORGED_DIFF_SUMMARY", "diff missing")
++    rep_bp_raw = rep_diff.get("before_proper_crossing_pairs")
++    _req(
++        isinstance(rep_bp_raw, list) and all(isinstance(x, list) and all(type(e) is str for e in x) for x in rep_bp_raw),
++        "FORGED_DIFF_SUMMARY",
++        "diff.before_proper_crossing_pairs malformed",
++    )
++    rep_bp = {tuple(x) for x in rep_bp_raw}
++    exp_bp = {tuple(x) for x in exp_diff["before_proper_crossing_pairs"]}
++    if rep_bp != exp_bp:
++        code = "CROSSING_PAIR_SWAP" if len(rep_bp) == len(exp_bp) else "CROSSING_PAIRS_MISMATCH"
++        raise TopologyError(code, "diff.before_proper_crossing_pairs mismatch")
++    rep_ap_raw = rep_diff.get("after_proper_crossing_pairs")
++    _req(
++        isinstance(rep_ap_raw, list) and all(isinstance(x, list) and all(type(e) is str for e in x) for x in rep_ap_raw),
++        "FORGED_DIFF_SUMMARY",
++        "diff.after_proper_crossing_pairs malformed",
++    )
++    rep_ap = {tuple(x) for x in rep_ap_raw}
++    exp_ap = {tuple(x) for x in exp_diff["after_proper_crossing_pairs"]}
++    if rep_ap != exp_ap:
++        code = "CROSSING_PAIR_SWAP" if len(rep_ap) == len(exp_ap) else "CROSSING_PAIRS_MISMATCH"
++        raise TopologyError(code, "diff.after_proper_crossing_pairs mismatch")
++    _req(rep_diff == exp_diff, "FORGED_DIFF_SUMMARY", "diff object mismatch")
++
++    fb = _canon_bytes(facts)
++    _req(report.get("facts_sha256") == _sha256(fb) and report.get("facts_bytes") == len(fb), "FORGED_DIGEST", "facts digest mismatch")
++
++    return {
++        "status": "PASS",
++        "policy_status": exp_diff["status"],
++        "before_proper_crossings": len(exp_diff["before_proper_crossing_pairs"]),
++        "after_proper_crossings": len(exp_diff["after_proper_crossing_pairs"]),
++        "lost_proper_crossings": len(exp_diff["lost_proper_crossings"]),
++        "new_proper_crossings": len(exp_diff["new_proper_crossings"]),
++        "new_merges": len(exp_diff["new_merges"]),
++        "before_cycles": exp_f["before"]["cycle_rank"],
++        "after_cycles": exp_f["after"]["cycle_rank"],
++        "policy_violation_codes": [v["code"] for v in exp_diff["policy_violations"]],
++        "facts_sha256": _sha256(fb),
++    }

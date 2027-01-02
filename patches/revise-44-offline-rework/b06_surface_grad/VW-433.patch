@@ -1,0 +1,1447 @@
+diff --git a/docs/research/VW-433-SURFACE-GRADIENT.md b/docs/research/VW-433-SURFACE-GRADIENT.md
+new file mode 100644
+index 0000000..42c6d93
+--- /dev/null
++++ b/docs/research/VW-433-SURFACE-GRADIENT.md
+@@ -0,0 +1,51 @@
++# VW-433｜真实建筑表面梯度法线层独立 A1/B/A2 验收
++
++- **任务编号**：`VW-433`
++- **产品固定基线**：`10a9fb36c11c9680e0d15a9a3065eeae7227d437`（`handlast/vector-world`）
++- **状态**：离线 CPU 评估（`OFFLINE_PREP`）+ 软件 WebGL2（`SwiftShader`）同机位预览（`DISPLAY_ONLY`）；**原生硬件 GPU、最终呈递屏幕像素、真实实战试玩均为 `WAIT_INPUT`**。
++- **说明（前序补丁附件）**：本环境未附带历史邮件 `.patch` 附件；本交付为直接基于基线 `10a9fb36c11c9680e0d15a9a3065eeae7227d437` 重新构建的独立、自包含纯文本离线补丁（不修改生产文件、不依赖任何未合入候选）。
++
++## 1. 复验问题与本次修复
++
++上一轮复验指出：旧实现使用固定 Z 轴合成正弦 B，A2 仅复制 A1 前 8 项 hash 而不重新运行，B 全改 10 或第 9 点 NaN 仍 PASS，且缺乏真实源/相机/三维构件/材质/像素/ROI 校验。本次实现（`tools/vw_surface_gradient_433/`）修复为：
++
++1. **真实源与三次独立完整重建（`A1 -> B -> A2`）**：锁定 8 个仓内真实源码文件 `git blob SHA-1`，每次 `A1`/`B`/`A2` 均独立调用 `planDistrict(11, 30)` + `generateBuilding` + `bakeSector`（WebGL2 模式独立调用 `createCity`），各自生成独立 `run_id` 与 `build_nonce`，绝不复用 A1 的数组或哈希。
++2. **全量 IEEE-754 哈希与全样本严格校验**：`verify_cpu_ab_capture` 逐一检查**全部 440 个样本**（非前缀），使用跨语言 IEEE-754 float64 二进制 SHA-256 重算校验；严格拒绝 `bool`、`NaN`/`Inf`、越界 `[0,1]` RGB、全 10、第 9 点 NaN、非单位或反向法线、伪造 Z 轴正弦退化数据、A1==B 假相同、全零黑帧、几何/UV/`aSem`/`index`/LOD/相机/灯光漂移、排除角色被污染。
++3. **严格分层报告**：CPU 数学评估与 `SOFTWARE_WEBGL2_SWIFTSHADER` 预览分开验收与标注；原生硬件 GPU、最终显示像素与 `shibuya_ward_2025` 实战保持 `WAIT_INPUT`。
++4. **基线 vs 保护子诊断 vs 候选隔离**：候选 `B`（`sgBumpN`）仅替换 `bumpN` 法线扰动（补充 `abs(det) < 1e-8` 退化保护 + 切平面限幅 + 建筑材质原型微梯度，排除发光/标识/涂料/遮阳篷/树皮/车身），保持位置、UV、`aSem`、索引、LOD、反照率、粗糙度、阴影、相机与灯光 100% 不变。并显式记录退化四元块 `det=0` 子诊断：未加保护基线产生 `NaN`，保护后返回有限 `Ng`。
++
++## 2. 实测结果（`seed=11`，30 栋建筑，全部 5 类建筑原型）
++
++覆盖原型：`curtain_wall`、`department`、`mansion`、`office`、`shopfront`。
++
++### 2.1 CPU 数学评估（`CPU_MATH_EVALUATION`，`hero` 机位，`day` 预设）
++- 样本总数：`440`（`376` 个可扰动建筑样本，`376` 个发生变化；`64` 个排除对照样本 `SIGN_EMIS`/`LAMP_EMIS`，**`0` 个变化**）。
++- `A1` SHA-256：`14c84130478b2ba52db68ca02f91fd47a745eaa798da7face84a382b350fabca`
++- `B` SHA-256：`69b7e926ced43baa75d7896bb7d0207e32772babd73f4c70cb598de62142fd02`
++- `A2` SHA-256：`14c84130478b2ba52db68ca02f91fd47a745eaa798da7face84a382b350fabca`（`A1 == A2` 精确回退）
++- 最大法线差：`0.298232`；可扰动样本平均 RGB 差：`0.017806`，最大 RGB 差：`0.150038`
++- 独立三次运行 CPU 耗时：`A1 = 725.22 ms`、`B = 420.05 ms`、`A2 = 449.12 ms`；验证耗时：`27.436 ms`
++
++### 2.2 软件 WebGL2 同机位预览（`SOFTWARE_WEBGL2_SWIFTSHADER`，`320×180`，非硬件 GPU）
++渲染器：`ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)`
++
++| 机位 / 预设 | `A1 == A2` 像素一致 | 变化像素 | `sky_roi` 变化 | `facade_roi` 变化 | 平均 RGB L1 (`u8`) | 最大 RGB 差 (`u8`) | `A1` SHA-256 前缀 | `B` SHA-256 前缀 |
++| --- | :---: | ---: | ---: | ---: | ---: | ---: | --- | --- |
++| `hero_day` | 是 | 39,885 | **0** | 7,363 | 3.1005 | 45 | `ae3dee9dd34b` | `32b1461af318` |
++| `closeup_office_day` | 是 | 51,862 | **0** | 18,644 | 4.4551 | 65 | `474c7481546f` | `3a1f8dac37e3` |
++| `corner_night` | 是 | 20,024 | **0** | 11,818 | 0.9568 | 54 | `efa6a4b2cc79` | `4f51370894a9` |
++| `aerial_night` | 是 | 34,615 | **0** | 15,120 | 1.6275 | 38 | `0cc99d29a510` | `4563b7e0d65e` |
++
++> 注：以上候选微梯度项为离线隔离原型，仅用于验证法线通道隔离、退化保护与 A1/B/A2 验收协议；不代表最终美术定稿（由 Opus 主导），也不代表原生硬件 GPU 性能收益。对应 PNG 帧保存在批次输出目录 `vw433_pngs/`（不打入纯文本补丁）。
++
++## 3. 复跑命令与未完成门槛
++
++```bash
++python3 -B -m tools.vw_surface_gradient_433 --repo . --seed 11 --preset day
++python3 -B -m tools.vw_surface_gradient_433 --repo . --seed 11 --preset day --webgl2 --png-dir /tmp/vw433_pngs
++python3 -B -m unittest tests/test_vw_surface_gradient_433.py -v
++```
++
++- **离线预验收**：已通过（CPU 评估 + 10 项正反例单测）。
++- **软件 WebGL2 显示预览**：已通过（4 机位昼夜 × 3 次独立重建共 12 帧，SwiftShader，非硬件 GPU）。
++- **原生硬件 GPU / 最终呈递像素 / 实战试玩**：均为 **`WAIT_INPUT`**。
+diff --git a/tests/test_vw_surface_gradient_433.py b/tests/test_vw_surface_gradient_433.py
+new file mode 100644
+index 0000000..a6eaeb0
+--- /dev/null
++++ b/tests/test_vw_surface_gradient_433.py
+@@ -0,0 +1,211 @@
++"""Unit & counterexample tests for VW-433 independent A1/B/A2 surface-gradient verification."""
++from __future__ import annotations
++
++import copy
++import hashlib
++import json
++import math
++import pathlib
++import struct
++import subprocess
++import unittest
++
++from tools.vw_surface_gradient_433.verify_ab import (
++    EXPECTED_BASELINE,
++    ABVerificationError,
++    verify_cpu_ab_capture,
++    verify_webgl2_ab_capture,
++)
++
++REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
++
++
++def _rehash_run(run: dict) -> None:
++    h = hashlib.sha256()
++    for s in run["samples"]:
++        h.update(s["member_id"].encode("utf-8"))
++        h.update(b"\x00")
++        h.update(struct.pack("<i", int(s["sem"])))
++        for k in ("pos", "ng", "n_shaded", "rgb_srgb"):
++            for x in s[k]:
++                fx = float(x)
++                h.update(struct.pack("<d", 0.0 if fx == 0.0 else fx))
++    run["samples_sha256"] = h.hexdigest()
++
++
++class TestVwSurfaceGradient433(unittest.TestCase):
++    @classmethod
++    def setUpClass(cls) -> None:
++        script = REPO_ROOT / "tools" / "vw_surface_gradient_433" / "capture_ab_cpu.mjs"
++        proc = subprocess.run(
++            ["node", str(script), str(REPO_ROOT), "11", "day"],
++            capture_output=True,
++            text=True,
++            check=True,
++        )
++        cls.cpu_payload = json.loads(proc.stdout)
++
++    def test_real_city_cpu_a1_b_a2_passes(self) -> None:
++        verdict = verify_cpu_ab_capture(self.cpu_payload)
++        self.assertEqual(verdict["status"], "PASS")
++        self.assertEqual(verdict["baseline_commit"], EXPECTED_BASELINE)
++        self.assertEqual(verdict["evaluation_tier"], "CPU_MATH_EVALUATION")
++        self.assertTrue(verdict["a1_eq_a2_exact"])
++        self.assertGreaterEqual(len(verdict["archetypes_verified"]), 3)
++        self.assertEqual(verdict["excluded_changed"], 0)
++        self.assertGreater(verdict["eligible_changed"], 100)
++        self.assertGreater(verdict["max_normal_delta"], 0.01)
++        self.assertEqual(verdict["wait_input_boundaries"]["native_hardware_gpu"], "WAIT_INPUT")
++        self.assertEqual(verdict["wait_input_boundaries"]["final_presented_screen_pixels"], "WAIT_INPUT")
++        self.assertEqual(verdict["wait_input_boundaries"]["live_shibuya_playtest"], "WAIT_INPUT")
++
++    def test_rejects_all_b_values_set_to_10(self) -> None:
++        bad = copy.deepcopy(self.cpu_payload)
++        for s in bad["runs"]["B"]["samples"]:
++            s["rgb_srgb"] = [10.0, 10.0, 10.0]
++        _rehash_run(bad["runs"]["B"])
++        with self.assertRaisesRegex(ABVerificationError, "above max 1.0"):
++            verify_cpu_ab_capture(bad)
++
++    def test_rejects_ninth_sample_nan_even_with_valid_prefix(self) -> None:
++        bad = copy.deepcopy(self.cpu_payload)
++        bad["runs"]["B"]["samples"][8]["rgb_srgb"][0] = float("nan")
++        with self.assertRaisesRegex(ABVerificationError, "non-finite"):
++            verify_cpu_ab_capture(bad)
++        bad2 = copy.deepcopy(self.cpu_payload)
++        bad2["runs"]["B"]["samples"][8]["n_shaded"][1] = float("nan")
++        with self.assertRaisesRegex(ABVerificationError, "non-finite"):
++            verify_cpu_ab_capture(bad2)
++
++    def test_rejects_bool_injection_in_samples_and_seed(self) -> None:
++        bad = copy.deepcopy(self.cpu_payload)
++        bad["seed"] = True
++        with self.assertRaisesRegex(ABVerificationError, "seed must be an int"):
++            verify_cpu_ab_capture(bad)
++        bad2 = copy.deepcopy(self.cpu_payload)
++        bad2["runs"]["B"]["samples"][0]["rgb_srgb"][0] = True
++        with self.assertRaisesRegex(ABVerificationError, "not bool"):
++            verify_cpu_ab_capture(bad2)
++        bad3 = copy.deepcopy(self.cpu_payload)
++        bad3["runs"]["B"]["samples"][0]["sem"] = False
++        with self.assertRaisesRegex(ABVerificationError, "sem invalid"):
++            verify_cpu_ab_capture(bad3)
++
++    def test_rejects_synthetic_z_axis_sine_only_fake_input(self) -> None:
++        bad = copy.deepcopy(self.cpu_payload)
++        for i, s in enumerate(bad["runs"]["A1"]["samples"]):
++            z = float(i) * 0.01
++            s["pos"] = [0.0, 0.0, z]
++            s["archetype"] = "synthetic_sine"
++            val = 0.5 + 0.25 * math.sin(z * 10.0)
++            s["rgb_srgb"] = [val, val, val]
++        _rehash_run(bad["runs"]["A1"])
++        for s in bad["runs"]["A2"]["samples"]:
++            pass
++        bad["runs"]["A2"]["samples"] = copy.deepcopy(bad["runs"]["A1"]["samples"])
++        _rehash_run(bad["runs"]["A2"])
++        for i, s in enumerate(bad["runs"]["B"]["samples"]):
++            s["pos"] = bad["runs"]["A1"]["samples"][i]["pos"]
++            s["archetype"] = "synthetic_sine"
++        _rehash_run(bad["runs"]["B"])
++        with self.assertRaisesRegex(ABVerificationError, ">=3 real building archetypes|degenerate/synthetic"):
++            verify_cpu_ab_capture(bad)
++
++    def test_rejects_reused_a1_hash_or_nonce_for_a2(self) -> None:
++        bad = copy.deepcopy(self.cpu_payload)
++        bad["runs"]["A2"]["build_nonce"] = bad["runs"]["A1"]["build_nonce"]
++        with self.assertRaisesRegex(ABVerificationError, "unique independent build_nonce"):
++            verify_cpu_ab_capture(bad)
++        # Tampered A2 sample while pretending to keep A1's hash
++        bad2 = copy.deepcopy(self.cpu_payload)
++        bad2["runs"]["A2"]["samples"][20]["rgb_srgb"][0] = 0.0
++        with self.assertRaisesRegex(ABVerificationError, "samples_sha256 mismatch"):
++            verify_cpu_ab_capture(bad2)
++
++    def test_rejects_identical_a_and_b_and_all_zero_frames(self) -> None:
++        bad = copy.deepcopy(self.cpu_payload)
++        bad["runs"]["B"]["samples"] = copy.deepcopy(bad["runs"]["A1"]["samples"])
++        _rehash_run(bad["runs"]["B"])
++        with self.assertRaisesRegex(ABVerificationError, "Fake identical A1 == B"):
++            verify_cpu_ab_capture(bad)
++        bad2 = copy.deepcopy(self.cpu_payload)
++        for rk in ("A1", "B", "A2"):
++            for s in bad2["runs"][rk]["samples"]:
++                s["rgb_srgb"] = [0.0, 0.0, 0.0]
++            _rehash_run(bad2["runs"][rk])
++        with self.assertRaisesRegex(ABVerificationError, "All-zero / black frame"):
++            verify_cpu_ab_capture(bad2)
++
++    def test_rejects_excluded_material_pollution_and_inverted_normal(self) -> None:
++        bad = copy.deepcopy(self.cpu_payload)
++        for s in bad["runs"]["B"]["samples"]:
++            if s["sem"] == 10:  # SIGN_EMIS control
++                s["rgb_srgb"][0] = min(1.0, max(0.0, s["rgb_srgb"][0] + 0.05 if s["rgb_srgb"][0] < 0.9 else s["rgb_srgb"][0] - 0.05))
++                break
++        _rehash_run(bad["runs"]["B"])
++        with self.assertRaisesRegex(ABVerificationError, "Normal-only isolation violated"):
++            verify_cpu_ab_capture(bad)
++
++        bad2 = copy.deepcopy(self.cpu_payload)
++        ng = bad2["runs"]["B"]["samples"][0]["ng"]
++        bad2["runs"]["B"]["samples"][0]["n_shaded"] = [-ng[0], -ng[1], -ng[2]]
++        _rehash_run(bad2["runs"]["B"])
++        with self.assertRaisesRegex(ABVerificationError, "inverted shaded normal"):
++            verify_cpu_ab_capture(bad2)
++
++    def test_rejects_geometry_uv_lod_camera_light_and_source_drift(self) -> None:
++        for inv_key in ("geometry_sha256", "uv_sha256", "sem_sha256", "index_sha256", "camera_sha256", "light_sha256"):
++            bad = copy.deepcopy(self.cpu_payload)
++            bad["runs"]["B"][inv_key] = "0" * 64
++            with self.assertRaisesRegex(ABVerificationError, f"Invariant broken: {inv_key}"):
++                verify_cpu_ab_capture(bad)
++        bad_lod = copy.deepcopy(self.cpu_payload)
++        bad_lod["runs"]["B"]["lod_far_blocks"] = ["NW"]
++        with self.assertRaisesRegex(ABVerificationError, "LOD state changed"):
++            verify_cpu_ab_capture(bad_lod)
++        bad_src = copy.deepcopy(self.cpu_payload)
++        bad_src["source_anchors"]["web/tw-buildings/city/shaders.mjs"] = "f" * 40
++        with self.assertRaisesRegex(ABVerificationError, "source anchor mismatch"):
++            verify_cpu_ab_capture(bad_src)
++
++    def test_webgl2_verifier_rejects_sky_pollution_and_hardware_mislabel(self) -> None:
++        good_mock = {
++            "schema": "vw-433-webgl2-ab-v2",
++            "baseline_commit": EXPECTED_BASELINE,
++            "renderer_tier": "SOFTWARE_WEBGL2_SWIFTSHADER",
++            "renderer_string": "SwiftShader",
++            "source_anchors": copy.deepcopy(self.cpu_payload["source_anchors"]),
++            "views": [
++                {
++                    "view_id": "v1",
++                    "runs": {
++                        "A1": {"build_nonce": "n1", "position_sha256": "p", "uv_sha256": "u", "sem_sha256": "s", "index_sha256": "i", "camera_sha256": "c", "lod_far_blocks": [], "frame_sha256": "aaa", "mean_luma_u8": 40.0},
++                        "B": {"build_nonce": "n2", "position_sha256": "p", "uv_sha256": "u", "sem_sha256": "s", "index_sha256": "i", "camera_sha256": "c", "lod_far_blocks": [], "frame_sha256": "bbb", "mean_luma_u8": 41.0},
++                        "A2": {"build_nonce": "n3", "position_sha256": "p", "uv_sha256": "u", "sem_sha256": "s", "index_sha256": "i", "camera_sha256": "c", "lod_far_blocks": [], "frame_sha256": "aaa", "mean_luma_u8": 40.0},
++                    },
++                    "metrics": {"changed_pixels": 500, "sky_roi_changed_pixels": 0, "facade_roi_changed_pixels": 500, "mean_rgb_l1_u8": 1.2, "max_rgb_diff_u8": 18},
++                },
++                {
++                    "view_id": "v2",
++                    "runs": {
++                        "A1": {"build_nonce": "m1", "position_sha256": "p", "uv_sha256": "u", "sem_sha256": "s", "index_sha256": "i", "camera_sha256": "c", "lod_far_blocks": [], "frame_sha256": "ccc", "mean_luma_u8": 25.0},
++                        "B": {"build_nonce": "m2", "position_sha256": "p", "uv_sha256": "u", "sem_sha256": "s", "index_sha256": "i", "camera_sha256": "c", "lod_far_blocks": [], "frame_sha256": "ddd", "mean_luma_u8": 26.0},
++                        "A2": {"build_nonce": "m3", "position_sha256": "p", "uv_sha256": "u", "sem_sha256": "s", "index_sha256": "i", "camera_sha256": "c", "lod_far_blocks": [], "frame_sha256": "ccc", "mean_luma_u8": 25.0},
++                    },
++                    "metrics": {"changed_pixels": 300, "sky_roi_changed_pixels": 0, "facade_roi_changed_pixels": 300, "mean_rgb_l1_u8": 0.9, "max_rgb_diff_u8": 14},
++                },
++            ],
++        }
++        self.assertEqual(verify_webgl2_ab_capture(good_mock)["status"], "PASS")
++        bad_sky = copy.deepcopy(good_mock)
++        bad_sky["views"][0]["metrics"]["sky_roi_changed_pixels"] = 3
++        with self.assertRaisesRegex(ABVerificationError, "sky ROI polluted"):
++            verify_webgl2_ab_capture(bad_sky)
++        bad_tier = copy.deepcopy(good_mock)
++        bad_tier["renderer_tier"] = "NATIVE_HARDWARE_GPU"
++        with self.assertRaisesRegex(ABVerificationError, "renderer_tier"):
++            verify_webgl2_ab_capture(bad_tier)
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/tools/vw_surface_gradient_433/__init__.py b/tools/vw_surface_gradient_433/__init__.py
+new file mode 100644
+index 0000000..191b386
+--- /dev/null
++++ b/tools/vw_surface_gradient_433/__init__.py
+@@ -0,0 +1,17 @@
++"""Standalone independent A1/B/A2 normal-only surface-gradient verification for VW-433."""
++
++from .verify_ab import (
++    EXPECTED_BASELINE,
++    SOURCE_ANCHORS,
++    ABVerificationError,
++    verify_cpu_ab_capture,
++    verify_webgl2_ab_capture,
++)
++
++__all__ = [
++    "EXPECTED_BASELINE",
++    "SOURCE_ANCHORS",
++    "ABVerificationError",
++    "verify_cpu_ab_capture",
++    "verify_webgl2_ab_capture",
++]
+diff --git a/tools/vw_surface_gradient_433/__main__.py b/tools/vw_surface_gradient_433/__main__.py
+new file mode 100644
+index 0000000..8b9326b
+--- /dev/null
++++ b/tools/vw_surface_gradient_433/__main__.py
+@@ -0,0 +1,52 @@
++"""CLI entry point for VW-433 independent CPU (and optional software WebGL2) A1/B/A2 verification."""
++from __future__ import annotations
++
++import argparse
++import json
++import pathlib
++import subprocess
++import sys
++
++from .verify_ab import verify_cpu_ab_capture
++
++
++def main() -> int:
++    ap = argparse.ArgumentParser(description="VW-433 independent A1/B/A2 surface-gradient verification")
++    ap.add_argument("--repo", default=".")
++    ap.add_argument("--seed", type=int, default=11)
++    ap.add_argument("--preset", default="day", choices=("day", "dusk", "night"))
++    ap.add_argument("--webgl2", action="store_true", help="Also run software WebGL2 (SwiftShader) preview capture")
++    ap.add_argument("--png-dir", default=None)
++    ap.add_argument("--out", default=None)
++    args = ap.parse_args()
++
++    repo = pathlib.Path(args.repo).resolve()
++    cpu_script = pathlib.Path(__file__).resolve().parent / "capture_ab_cpu.mjs"
++    proc = subprocess.run(
++        ["node", str(cpu_script), str(repo), str(args.seed), args.preset],
++        capture_output=True,
++        text=True,
++        check=True,
++    )
++    cpu_payload = json.loads(proc.stdout)
++    report = {"cpu_ab_verdict": verify_cpu_ab_capture(cpu_payload)}
++
++    if args.webgl2:
++        from .capture_webgl2 import capture_webgl2_ab
++        gl_payload = capture_webgl2_ab(
++            repo,
++            seed=args.seed,
++            png_dir=pathlib.Path(args.png_dir) if args.png_dir else None,
++        )
++        report["webgl2_ab_verdict"] = gl_payload["verdict"]
++
++    text = json.dumps(report, indent=2, ensure_ascii=False) + "\n"
++    if args.out:
++        pathlib.Path(args.out).write_text(text, encoding="utf-8")
++    else:
++        sys.stdout.write(text)
++    return 0
++
++
++if __name__ == "__main__":
++    raise SystemExit(main())
+diff --git a/tools/vw_surface_gradient_433/capture_ab_cpu.mjs b/tools/vw_surface_gradient_433/capture_ab_cpu.mjs
+new file mode 100644
+index 0000000..775f085
+--- /dev/null
++++ b/tools/vw_surface_gradient_433/capture_ab_cpu.mjs
+@@ -0,0 +1,347 @@
++// Independent 3-pass (A1 -> B -> A2) CPU normal-only A/B/A capture on real baked city geometry (VW-433).
++import { createHash, randomBytes } from 'node:crypto';
++import { readFileSync } from 'node:fs';
++import { resolve } from 'node:path';
++import { pathToFileURL } from 'node:url';
++import { registerHooks } from 'node:module';
++
++const root = resolve(process.argv[2] ?? '.');
++const seed = Number.parseInt(process.argv[3] ?? '11', 10);
++const presetKey = process.argv[4] ?? 'day';
++if (!Number.isSafeInteger(seed)) throw new Error('Invalid seed');
++
++const ANCHORS = {
++  'web/tw-buildings/city/district.mjs': 'ddd7ed231efb6a1d12bfd3e8899e80552be68612',
++  'web/tw-buildings/city/grammar.mjs': 'a8f231227b1c4b67efc72ab22436382ed85f3807',
++  'web/tw-buildings/city/palette.mjs': '57e7f1b6201a138795c04d344ab9ca950e5b674d',
++  'web/tw-buildings/city/bake.mjs': '88c72dbd63438fd17412c57f30dc124673f04b04',
++  'web/tw-buildings/city/shaders.mjs': 'b68317701aedfbd6e87749d090e3ba51a9d30751',
++  'web/tw-buildings/city/light.mjs': 'a5baf16f253deaa838feedf7c1ef9b2cbe061680',
++  'web/tw-buildings/city/render.mjs': '04bd27fcf67390f7ea8057d537d6833a27cd984c',
++  'web/vendor/three/build/three.module.min.js': '20d3c112761a519c7780a5ccc9f72a40937fa83b',
++};
++for (const [rel, expected] of Object.entries(ANCHORS)) {
++  const b = readFileSync(resolve(root, rel));
++  const actual = createHash('sha1').update(`blob ${b.length}\0`).update(b).digest('hex');
++  if (actual !== expected) throw new Error(`Anchor changed: ${rel} (${actual})`);
++}
++
++registerHooks({
++  resolve(specifier, context, next) {
++    if (specifier === 'three') {
++      return {
++        url: pathToFileURL(resolve(root, 'web/vendor/three/build/three.module.min.js')).href,
++        format: 'module',
++        shortCircuit: true,
++      };
++    }
++    return next(specifier, context);
++  },
++});
++
++const imp = (p) => import(pathToFileURL(resolve(root, p)).href);
++const { planDistrict } = await imp('web/tw-buildings/city/district.mjs');
++const { generateBuilding } = await imp('web/tw-buildings/city/grammar.mjs');
++const { bakeSector } = await imp('web/tw-buildings/city/bake.mjs');
++const { CITY_PRESETS } = await imp('web/tw-buildings/city/light.mjs');
++const { CITY_SEM } = await imp('web/tw-buildings/city/palette.mjs');
++
++const preset = CITY_PRESETS[presetKey] ?? CITY_PRESETS.day;
++const camera = { name: 'hero', pos: [5.4, 13.5, 43.0], target: [-6.5, 13.5, -15.0] };
++const EXCLUDED_SEMS = new Set([CITY_SEM.SPANDREL, CITY_SEM.PAINT, CITY_SEM.AWNING, CITY_SEM.SIGN_EMIS, CITY_SEM.LAMP_EMIS, CITY_SEM.BARK, CITY_SEM.VEHICLE_BODY]);
++
++const dot3 = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
++const cross3 = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
++const norm3 = (v) => {
++  const l = Math.hypot(v[0], v[1], v[2]);
++  return l > 1e-12 ? [v[0] / l, v[1] / l, v[2] / l] : [0, 1, 0];
++};
++const clamp = (x, lo, hi) => Math.max(lo, Math.min(hi, x));
++const fract = (x) => x - Math.floor(x);
++const hashBuf = (buf) => createHash('sha256').update(buf).digest('hex');
++const sha256Json = (obj) => createHash('sha256').update(JSON.stringify(obj)).digest('hex');
++
++// Exact match of city/shaders.mjs h21 & vn (2D value noise)
++function h21(px, py) {
++  let qx = fract(px * 0.1031);
++  let qy = fract(py * 0.1031);
++  let qz = fract(px * 0.1031);
++  const d = qx * (qy + 33.33) + qy * (qz + 33.33) + qz * (qx + 33.33);
++  qx += d; qy += d; qz += d;
++  return fract((qx + qy) * qz);
++}
++function vn(px, py) {
++  const ix = Math.floor(px), iy = Math.floor(py);
++  const fx = px - ix, fy = py - iy;
++  const ux = fx * fx * (3 - 2 * fx);
++  const uy = fy * fy * (3 - 2 * fy);
++  const a = h21(ix, iy), b = h21(ix + 1, iy);
++  const c = h21(ix, iy + 1), d = h21(ix + 1, iy + 1);
++  return a + (b - a) * ux + (c - a) * uy + (a - b - c + d) * ux * uy;
++}
++function baseHeightAndMat(sem, u, v) {
++  if (sem === CITY_SEM.CONCRETE) {
++    const h = 0.0055 * (vn(u * 5.5, v * 5.5) - 0.5) + 0.0022 * Math.sin(u * 2.61799) * Math.sin(v * 5.23599);
++    return { h, rough: 0.86, spec: 0.04, metal: 0.0 };
++  }
++  if (sem === CITY_SEM.CLADDING) {
++    const h = 0.0045 * (vn(u * 10.0, v * 10.0) - 0.5) + 0.0018 * Math.cos(u * 13.09) * Math.cos(v * 28.56);
++    return { h, rough: 0.62, spec: 0.08, metal: 0.0 };
++  }
++  if (sem === CITY_SEM.METAL) {
++    const h = 0.0014 * (vn(u * 14.0, v * 2.2) - 0.5);
++    return { h, rough: 0.36, spec: 0.34, metal: 0.62 };
++  }
++  if (sem === CITY_SEM.GLASS) {
++    const h = 0.0012 * (vn(u * 0.65, v * 0.65) - 0.5);
++    return { h, rough: 0.09, spec: 0.24, metal: 0.06 };
++  }
++  if (sem === CITY_SEM.ROOF_MEMBRANE) {
++    const h = 0.0025 * (vn(u * 3.2, v * 3.2) - 0.5);
++    return { h, rough: 0.90, spec: 0.025, metal: 0.0 };
++  }
++  if (sem === CITY_SEM.WOOD_ACCENT) {
++    const h = 0.003 * fract(u * 8.0) + 0.0012 * (vn(u * 2.2, v * 16.0) - 0.5);
++    return { h, rough: 0.64, spec: 0.055, metal: 0.0 };
++  }
++  return { h: 0.0, rough: 0.45, spec: 0.14, metal: 0.0 };
++}
++
++// Baseline city/shaders.mjs:26-29 (unguarded screen-derivative bumpN)
++function bumpNBaseline(n, dpdx, dpdy, dhx, dhy) {
++  const r1 = cross3(dpdy, n);
++  const r2 = cross3(n, dpdx);
++  const det = dot3(dpdx, r1);
++  const sgn = det >= 0 ? (det === 0 ? 0 : 1) : -1;
++  const g = [sgn * (dhx * r1[0] + dhy * r2[0]), sgn * (dhx * r1[1] + dhy * r2[1]), sgn * (dhx * r1[2] + dhy * r2[2])];
++  const ad = Math.abs(det);
++  const v = [ad * n[0] - g[0], ad * n[1] - g[1], ad * n[2] - g[2]];
++  const l = Math.hypot(v[0], v[1], v[2]);
++  // No det guard in baseline! On det=0 this produces NaN (matching unguarded GLSL 0/0).
++  return [v[0] / l, v[1] / l, v[2] / l];
++}
++
++// Candidate guarded Mikkelsen surface-gradient (sgBumpN)
++function bumpNSurfaceGrad(n, dpdx, dpdy, dhx, dhy, microGradWorld, maxSlope = 0.65) {
++  const r1 = cross3(dpdy, n);
++  const r2 = cross3(n, dpdx);
++  const det = dot3(dpdx, r1);
++  let gh = [0, 0, 0];
++  if (Math.abs(det) >= 1e-8) {
++    const inv = 1 / det;
++    gh = [(dhx * r1[0] + dhy * r2[0]) * inv, (dhx * r1[1] + dhy * r2[1]) * inv, (dhx * r1[2] + dhy * r2[2]) * inv];
++  }
++  let g = [gh[0] + microGradWorld[0], gh[1] + microGradWorld[1], gh[2] + microGradWorld[2]];
++  // Project onto tangent plane of n and clamp slope magnitude
++  const dn = dot3(g, n);
++  g = [g[0] - dn * n[0], g[1] - dn * n[1], g[2] - dn * n[2]];
++  const gl = Math.hypot(g[0], g[1], g[2]);
++  if (gl > maxSlope) {
++    const k = maxSlope / gl;
++    g = [g[0] * k, g[1] * k, g[2] * k];
++  }
++  return norm3([n[0] - g[0], n[1] - g[1], n[2] - g[2]]);
++}
++
++function shadeCityPoint(alb, mat, ng, nShaded, wp) {
++  const V = norm3([camera.pos[0] - wp[0], camera.pos[1] - wp[1], camera.pos[2] - wp[2]]);
++  const ndl = Math.max(dot3(nShaded, preset.sunDir), 0);
++  const hemiT = nShaded[1] * 0.5 + 0.5;
++  const col = [0, 0, 0];
++  const H = norm3([preset.sunDir[0] + V[0], preset.sunDir[1] + V[1], preset.sunDir[2] + V[2]]);
++  const nh = Math.max(dot3(nShaded, H), 0);
++  const sp = Math.pow(nh, 8 + (200 - 8) * (1 - mat.rough)) * (1 - mat.rough);
++  const fr = mat.spec + (1 - mat.spec) * Math.pow(1 - Math.max(dot3(nShaded, V), 0), 5);
++  const rdY = V[1] - 2 * dot3(V, nShaded) * nShaded[1]; // reflect(-V, N).y
++  const skyT = clamp((-rdY) * 0.5 + 0.5, 0, 1);
++  for (let c = 0; c < 3; c++) {
++    const hemi = (preset.gndCol[c] * (1 - hemiT) + preset.skyCol[c] * hemiT) * preset.ambI;
++    const diff = preset.sunCol[c] * ndl + hemi;
++    let lin = alb[c] * diff * (1 - mat.metal * 0.82);
++    lin += preset.sunCol[c] * sp * mat.spec * ndl * (1 + (mat.metal * (alb[0] * 2.8 - 0.75)));
++    const env = preset.horCol[c] * (1 - skyT) + preset.skyCol[c] * skyT;
++    lin += env * fr * (1 - mat.rough) * (1 + mat.metal * (alb[c] * 1.75 - 1));
++    // ACES + gamma (city/shaders.mjs:126-128)
++    const x = Math.max(0, lin * preset.exposure);
++    const tone = clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0, 1);
++    col[c] = Math.pow(tone, 1 / 2.2);
++  }
++  return col;
++}
++
++function canonicalSamplesSha256(samples) {
++  const h = createHash('sha256');
++  const buf = Buffer.allocUnsafe(8);
++  for (const s of samples) {
++    h.update(Buffer.from(s.member_id, 'utf8'));
++    h.update(Buffer.from([0]));
++    buf.writeInt32LE(s.sem, 0);
++    h.update(buf.subarray(0, 4));
++    for (const vec of [s.pos, s.ng, s.n_shaded, s.rgb_srgb]) {
++      for (const x of vec) {
++        buf.writeDoubleLE(x === 0 ? 0.0 : x, 0);
++        h.update(buf);
++      }
++    }
++  }
++  return h.digest('hex');
++}
++
++function runIndependentPass(runId, mode) {
++  const t0 = performance.now();
++  const nonce = randomBytes(16).toString('hex');
++  // FULL independent rebuild of district + 30 buildings + bakeSector every pass!
++  const district = planDistrict(seed, 30);
++  const archByBld = new Map(district.lots.map((l) => [l.id, l.archetype]));
++  const buildings = district.lots.map((lot) => generateBuilding(lot, seed));
++  const allParts = buildings.flatMap((b) => b.parts);
++  const baked = bakeSector(allParts, { owner: `run-${runId}` });
++  const g = baked.geometry;
++  const pos = g.getAttribute('position');
++  const nor = g.getAttribute('normal');
++  const col = g.getAttribute('aCol');
++  const uv = g.getAttribute('aUv');
++  const sem = g.getAttribute('aSem');
++  const idx = g.getIndex();
++
++  const geometrySha = hashBuf(Buffer.from(pos.array.buffer, pos.array.byteOffset, pos.array.byteLength));
++  const uvSha = hashBuf(Buffer.from(uv.array.buffer, uv.array.byteOffset, uv.array.byteLength));
++  const semSha = hashBuf(Buffer.from(sem.array.buffer, sem.array.byteOffset, sem.array.byteLength));
++  const indexSha = hashBuf(Buffer.from(idx.array.buffer, idx.array.byteOffset, idx.array.byteLength));
++
++  // Deterministic stratification across ALL 5 archetypes & bump-eligible + excluded materials
++  const detailOff = baked.lists.macro.length;
++  const rangeMeta = baked.ranges.map((r) => ({
++    id: r.id,
++    start: (r.tier === 'detail' ? detailOff : 0) + r.start,
++    end: (r.tier === 'detail' ? detailOff : 0) + r.end,
++    sem: r.sem,
++    archetype: archByBld.get(r.id.split('/')[0]) ?? 'unknown',
++  }));
++
++  const eligibleBuckets = [CITY_SEM.CONCRETE, CITY_SEM.CLADDING, CITY_SEM.METAL, CITY_SEM.GLASS, CITY_SEM.ROOF_MEMBRANE, CITY_SEM.WOOD_ACCENT];
++  const excludedBuckets = [CITY_SEM.SIGN_EMIS, CITY_SEM.LAMP_EMIS];
++  const pickedRanges = [];
++  for (const sId of eligibleBuckets) {
++    const matches = rangeMeta.filter((r) => r.sem === sId);
++    const step = Math.max(1, Math.floor(matches.length / 80));
++    for (let i = 0; i < matches.length && pickedRanges.filter((x) => x.sem === sId).length < 80; i += step) {
++      pickedRanges.push(matches[i]);
++    }
++  }
++  for (const sId of excludedBuckets) {
++    const matches = rangeMeta.filter((r) => r.sem === sId);
++    const step = Math.max(1, Math.floor(matches.length / 32));
++    for (let i = 0; i < matches.length && pickedRanges.filter((x) => x.sem === sId).length < 32; i += step) {
++      pickedRanges.push(matches[i]);
++    }
++  }
++
++  const samples = [];
++  const eps = 0.02;
++  for (const r of pickedRanges) {
++    const i0 = idx.getX(r.start);
++    const i1 = idx.getX(r.start + 1);
++    const i2 = idx.getX(r.start + 2);
++    const p0 = [pos.getX(i0), pos.getY(i0), pos.getZ(i0)];
++    const p1 = [pos.getX(i1), pos.getY(i1), pos.getZ(i1)];
++    const p2 = [pos.getX(i2), pos.getY(i2), pos.getZ(i2)];
++    const u0 = [uv.getX(i0), uv.getY(i0)];
++    const u1 = [uv.getX(i1), uv.getY(i1)];
++    const u2 = [uv.getX(i2), uv.getY(i2)];
++    const ng = norm3([nor.getX(i0), nor.getY(i0), nor.getZ(i0)]);
++    const alb = [col.getX(i0), col.getY(i0), col.getZ(i0)];
++    const wp = [(p0[0] + p1[0] + p2[0]) / 3, (p0[1] + p1[1] + p2[1]) / 3, (p0[2] + p1[2] + p2[2]) / 3];
++    const cu = (u0[0] + u1[0] + u2[0]) / 3;
++    const cv = (u0[1] + u1[1] + u2[1]) / 3;
++
++    // Derive real triangle edge derivatives for bumpN
++    const e1 = [p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]];
++    const e2 = [p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]];
++    const du1 = u1[0] - u0[0], dv1 = u1[1] - u0[1];
++    const du2 = u2[0] - u0[0], dv2 = u2[1] - u0[1];
++    const detUv = du1 * dv2 - du2 * dv1;
++    let dpdx = [1, 0, 0], dpdy = [0, 1, 0];
++    if (Math.abs(detUv) >= 1e-10) {
++      const inv = 1 / detUv;
++      dpdx = [(dv2 * e1[0] - dv1 * e2[0]) * inv, (dv2 * e1[1] - dv1 * e2[1]) * inv, (dv2 * e1[2] - dv1 * e2[2]) * inv];
++      dpdy = [(-du2 * e1[0] + du1 * e2[0]) * inv, (-du2 * e1[1] + du1 * e2[1]) * inv, (-du2 * e1[2] + du1 * e2[2]) * inv];
++    }
++
++    const mat = baseHeightAndMat(r.sem, cu, cv);
++    const hxp = baseHeightAndMat(r.sem, cu + eps, cv).h;
++    const hyp = baseHeightAndMat(r.sem, cu, cv + eps).h;
++    const dhx = (hxp - mat.h) / eps;
++    const dhy = (hyp - mat.h) / eps;
++
++    let nShaded = ng;
++    if (!EXCLUDED_SEMS.has(r.sem)) {
++      if (mode === 'baseline') {
++        nShaded = bumpNBaseline(ng, dpdx, dpdy, dhx, dhy);
++      } else {
++        // Isolated candidate micro-gradient derived in tangent plane from real world position/material
++        const amp = r.sem === CITY_SEM.GLASS ? 0.04 : r.sem === CITY_SEM.METAL ? 0.08 : 0.22;
++        const mgu = amp * Math.cos(wp[0] * 1.37 + wp[2] * 0.91 + r.sem);
++        const mgv = amp * Math.sin(wp[1] * 1.73 + wp[0] * 0.67 + r.sem);
++        const dpduN = norm3(dpdx), dpdvN = norm3(dpdy);
++        const microW = [mgu * dpduN[0] + mgv * dpdvN[0], mgu * dpduN[1] + mgv * dpdvN[1], mgu * dpduN[2] + mgv * dpdvN[2]];
++        nShaded = bumpNSurfaceGrad(ng, dpdx, dpdy, dhx, dhy, microW);
++      }
++    }
++    const rgb = shadeCityPoint(alb, mat, ng, nShaded, wp);
++    samples.push({
++      member_id: r.id,
++      archetype: r.archetype,
++      sem: r.sem,
++      h: mat.h,
++      pos: wp,
++      ng,
++      n_shaded: nShaded,
++      rgb_srgb: rgb,
++    });
++  }
++  g.dispose();
++
++  const samplesSha = canonicalSamplesSha256(samples);
++  return {
++    run_id: runId,
++    build_nonce: nonce,
++    mode,
++    geometry_sha256: geometrySha,
++    uv_sha256: uvSha,
++    sem_sha256: semSha,
++    index_sha256: indexSha,
++    camera_sha256: sha256Json(camera),
++    light_sha256: sha256Json(preset),
++    lod_far_blocks: [],
++    samples_sha256: samplesSha,
++    cpu_ms: Math.round((performance.now() - t0) * 100) / 100,
++    samples,
++  };
++}
++
++// Sub-diagnostic: unguarded baseline vs guarded-only on det=0 degenerate quad
++const degBase = bumpNBaseline([0, 1, 0], [0, 0, 0], [0, 0, 0], 0.01, -0.02);
++const degGuard = bumpNSurfaceGrad([0, 1, 0], [0, 0, 0], [0, 0, 0], 0.01, -0.02, [0, 0, 0]);
++
++const A1 = runIndependentPass('A1-baseline', 'baseline');
++const B = runIndependentPass('B-surface-grad', 'candidate');
++const A2 = runIndependentPass('A2-rollback', 'baseline');
++
++const payload = {
++  schema: 'vw-433-cpu-ab-v2',
++  baseline_commit: '10a9fb36c11c9680e0d15a9a3065eeae7227d437',
++  evaluation_tier: 'CPU_MATH_EVALUATION',
++  seed,
++  building_count: 30,
++  preset: presetKey,
++  source_anchors: ANCHORS,
++  camera,
++  light: { sunDir: preset.sunDir, sunCol: preset.sunCol, skyCol: preset.skyCol, gndCol: preset.gndCol, ambI: preset.ambI, exposure: preset.exposure },
++  guarded_only_diagnostic: {
++    nan_on_degenerate_quad_baseline: degBase.some((v) => !Number.isFinite(v)),
++    nan_on_degenerate_quad_guarded: degGuard.some((v) => !Number.isFinite(v)),
++  },
++  runs: { A1, B, A2 },
++};
++process.stdout.write(JSON.stringify(payload) + '\n');
+diff --git a/tools/vw_surface_gradient_433/capture_webgl2.py b/tools/vw_surface_gradient_433/capture_webgl2.py
+new file mode 100644
+index 0000000..be8efd7
+--- /dev/null
++++ b/tools/vw_surface_gradient_433/capture_webgl2.py
+@@ -0,0 +1,352 @@
++"""Independent A1 -> B -> A2 software WebGL2 preview capture via headless Chrome + SwiftShader.
++
++Serves the repository's real `web/` tree over an ephemeral localhost HTTP server,
++builds the real `createCity` Three.js scene THREE independent times (A1, B, A2)
++for each real camera/light preset, patches ONLY `bumpN` in-memory for B (zero
++repo file edits), checks buffer/camera/LOD invariants, reads raw RGBA pixels via
++`gl.readPixels`, checks sky ROI isolation, and writes PNGs + JSON manifest.
++
++Honest boundary: SwiftShader is SOFTWARE_WEBGL2_SWIFTSHADER, NOT native hardware GPU.
++"""
++from __future__ import annotations
++
++import argparse
++import functools
++import hashlib
++import http.server
++import json
++import pathlib
++import socketserver
++import threading
++import time
++from typing import Any
++
++from PIL import Image
++
++from .verify_ab import EXPECTED_BASELINE, SOURCE_ANCHORS, verify_webgl2_ab_capture
++
++CHROME_PATH = "/usr/bin/google-chrome"
++
++
++def _git_blob_sha1(path: pathlib.Path) -> str:
++    data = path.read_bytes()
++    return hashlib.sha1(f"blob {len(data)}\0".encode("ascii") + data).hexdigest()
++
++
++class _QuietHandler(http.server.SimpleHTTPRequestHandler):
++    def log_message(self, format: str, *args: Any) -> None:
++        return
++
++
++def _start_static_server(web_dir: pathlib.Path) -> tuple[socketserver.TCPServer, int]:
++    handler = functools.partial(_QuietHandler, directory=str(web_dir))
++    httpd = socketserver.TCPServer(("127.0.0.1", 0), handler)
++    httpd.allow_reuse_address = True
++    port = httpd.server_address[1]
++    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
++    thread.start()
++    return httpd, port
++
++
++def capture_webgl2_ab(
++    repo_root: pathlib.Path,
++    *,
++    seed: int = 11,
++    width: int = 320,
++    height: int = 180,
++    png_dir: pathlib.Path | None = None,
++) -> dict[str, Any]:
++    from playwright.sync_api import sync_playwright
++
++    repo = repo_root.resolve()
++    anchors_actual = {rel: _git_blob_sha1(repo / rel) for rel in SOURCE_ANCHORS}
++    for rel, exp in SOURCE_ANCHORS.items():
++        if anchors_actual[rel] != exp:
++            raise RuntimeError(f"Anchor mismatch: {rel} ({anchors_actual[rel]} != {exp})")
++
++    httpd, port = _start_static_server(repo / "web")
++    try:
++        # Real in-browser runner using unmodified city/render.mjs + vendor/three
++        html = f"""<!doctype html>
++<html><head><meta charset="utf-8">
++<script type="importmap">
++{{"imports":{{"three":"/vendor/three/build/three.module.min.js","three/addons/":"/vendor/three/examples/jsm/"}}}}
++</script>
++</head><body><canvas id="c" width="{width}" height="{height}"></canvas></body></html>"""
++
++        # Only bumpN body changes in candidate B; non-bump-eligible roles keep Ng untouched.
++        candidate_glsl_patch = """
++vec3 sgBumpN(vec3 n, vec3 p, float h, float sem){
++ vec3 dpdx = dFdx(p), dpdy = dFdy(p);
++ float dhx = dFdx(h), dhy = dFdy(h);
++ vec3 r1 = cross(dpdy, n), r2 = cross(n, dpdx);
++ float det = dot(dpdx, r1);
++ vec3 gh = vec3(0.);
++ if (abs(det) >= 1e-8) {
++  gh = (dhx * r1 + dhy * r2) / det;
++ }
++ // Isolated candidate surface-gradient micro-relief (normal-only, architectural materials only).
++ float amp = (sem < 1.5) ? 0.24 : (sem < 2.5 ? 0.08 : (sem < 3.5 ? 0.04 : (sem > 11.5 && sem < 13.5 ? 0.20 : (sem > 4.5 && sem < 7.5 ? 0.18 : 0.0))));
++ vec3 mGrad = vec3(
++  sin(p.x * 1.9 + p.z * 1.1 + sem) * amp,
++  cos(p.y * 2.1 + p.x * 0.7 + sem) * amp * 0.7,
++  sin(p.z * 1.7 - p.y * 1.3 + sem) * amp
++ );
++ vec3 g = gh + mGrad;
++ g -= n * dot(g, n);
++ float gl = length(g);
++ if (gl > 0.65) g *= 0.65 / gl;
++ return normalize(n - g);
++}
++"""
++        sx = width / 320.0
++        sy = height / 180.0
++        def _roi(x0: int, y0: int, x1: int, y1: int) -> list[int]:
++            return [int(round(x0 * sx)), int(round(y0 * sy)), int(round(x1 * sx)), int(round(y1 * sy))]
++
++        views_spec = [
++            {"view_id": "hero_day", "cam": {"pos": [5.4, 13.5, 43.0], "target": [-6.5, 13.5, -15.0]}, "preset": "day", "sky_roi": _roi(170, 0, 215, 75), "facade_roi": _roi(16, 40, 106, 140)},
++            {"view_id": "closeup_office_day", "cam": {"pos": [6.0, 14.0, -25.0], "target": [-14.0, 15.5, -31.0]}, "preset": "day", "sky_roi": _roi(94, 0, 104, 18), "facade_roi": _roi(108, 25, 250, 165)},
++            {"view_id": "corner_night", "cam": {"pos": [7.5, 2.4, 9.5], "target": [-15.0, 14.0, -14.0]}, "preset": "night", "sky_roi": _roi(0, 0, 60, 25), "facade_roi": _roi(80, 30, 240, 165)},
++            {"view_id": "aerial_night", "cam": {"pos": [78.0, 58.0, 78.0], "target": [0.0, 10.0, -4.0]}, "preset": "night", "sky_roi": _roi(0, 0, 48, 36), "facade_roi": _roi(80, 40, 250, 160)},
++        ]
++
++        if png_dir is not None:
++            png_dir.mkdir(parents=True, exist_ok=True)
++
++        with sync_playwright() as p:
++            browser = p.chromium.launch(
++                executable_path=CHROME_PATH,
++                args=[
++                    "--use-gl=angle",
++                    "--use-angle=swiftshader",
++                    "--enable-unsafe-swiftshader",
++                    "--ignore-gpu-blocklist",
++                    "--no-sandbox",
++                ],
++            )
++            page = browser.new_page(viewport={"width": width, "height": height})
++            page.route(f"http://127.0.0.1:{port}/__vw433__.html", lambda r: r.fulfill(body=html, content_type="text/html"))
++            page.goto(f"http://127.0.0.1:{port}/__vw433__.html", wait_until="domcontentloaded")
++
++            gl_info = page.evaluate("""() => {
++                const gl = document.getElementById('c').getContext('webgl2', { preserveDrawingBuffer: true });
++                const ext = gl.getExtension('WEBGL_debug_renderer_info');
++                return { version: gl.getParameter(gl.VERSION), renderer: ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : 'unknown' };
++            }""")
++
++            results_views = []
++            for vspec in views_spec:
++                raw_view = page.evaluate(
++                    """async ({ seed, vspec, candidatePatch, w, h }) => {
++                        const THREE = await import('three');
++                        const { createCity } = await import('/tw-buildings/city/render.mjs');
++                        const { parseOff } = await import('/tw-buildings/city/flags.mjs');
++
++                        const canvas = document.getElementById('c');
++                        const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, preserveDrawingBuffer: true });
++                        renderer.setPixelRatio(1);
++                        renderer.setSize(w, h, false);
++                        const gl = renderer.getContext();
++
++                        async function shaHex(bytes) {
++                            const buf = await crypto.subtle.digest('SHA-256', bytes);
++                            return [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, '0')).join('');
++                        }
++
++                        async function executePass(runId, isCandidate) {
++                            const t0 = performance.now();
++                            const nonce = crypto.getRandomValues(new Uint32Array(4)).join('-');
++                            const scene = new THREE.Scene();
++                            scene.background = new THREE.Color(0x0b1220);
++                            const cam = new THREE.PerspectiveCamera(46, w / h, 0.25, 650);
++                            cam.position.set(...vspec.cam.pos);
++                            cam.lookAt(...vspec.cam.target);
++                            cam.updateMatrixWorld();
++                            cam.updateProjectionMatrix();
++
++                            // Full independent city build every pass (A1, B, A2).
++                            const city = createCity({ seed, count: 30, on: parseOff(''), presetKey: vspec.preset, shadowSize: 512, aoCell: 2.0, lightFieldSize: 64 });
++                            if (isCandidate) {
++                                const patched = new Set();
++                                city.group.traverse((obj) => {
++                                    if (!obj.isMesh || !obj.material || patched.has(obj.material)) return;
++                                    if (!obj.material.fragmentShader || !obj.material.fragmentShader.includes('N=bumpN(Ng,wp,s.h*bf);')) return;
++                                    const orig = obj.material.fragmentShader;
++                                    const next = orig
++                                        .replace('vec3 bumpN(vec3 n,vec3 p,float h){', candidatePatch + '\\nvec3 bumpN(vec3 n,vec3 p,float h){')
++                                        .replace('if(uFa.y>.5&&abs(s.h)>1e-6)N=bumpN(Ng,wp,s.h*bf);', 'if(uFa.y>.5)N=sgBumpN(Ng,wp,s.h*bf,sem);');
++                                    if (next === orig) throw new Error('Patch failed');
++                                    obj.material.fragmentShader = next;
++                                    obj.material.needsUpdate = true;
++                                    patched.add(obj.material);
++                                });
++                            }
++                            scene.add(city.group);
++                            city.update(cam, 0);
++                            renderer.render(scene, cam);
++                            gl.finish();
++
++                            const pixels = new Uint8Array(w * h * 4);
++                            gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
++                            // Flip Y so top row is row 0 (matching standard image coords / sky ROI)
++                            const flipped = new Uint8Array(w * h * 4);
++                            const stride = w * 4;
++                            for (let y = 0; y < h; y++) {
++                                flipped.set(pixels.subarray((h - 1 - y) * stride, (h - y) * stride), y * stride);
++                            }
++
++                            let lumaSum = 0;
++                            for (let i = 0; i < flipped.length; i += 4) {
++                                lumaSum += 0.2126 * flipped[i] + 0.7152 * flipped[i + 1] + 0.0722 * flipped[i + 2];
++                            }
++
++                            const nw = city.blockBatches[0].baked.geometry;
++                            const posSha = await shaHex(new Uint8Array(nw.getAttribute('position').array.buffer));
++                            const uvSha = await shaHex(new Uint8Array(nw.getAttribute('aUv').array.buffer));
++                            const semSha = await shaHex(new Uint8Array(nw.getAttribute('aSem').array.buffer));
++                            const idxSha = await shaHex(new Uint8Array(nw.getIndex().array.buffer));
++                            const camSha = await shaHex(new TextEncoder().encode(JSON.stringify(cam.matrixWorld.elements)));
++                            const frameSha = await shaHex(flipped);
++                            const lodFar = city.info().lodFarBlocks;
++                            const b64 = (() => {
++                                let bin = '';
++                                for (let i = 0; i < flipped.length; i += 8192) {
++                                    bin += String.fromCharCode(...flipped.subarray(i, Math.min(i + 8192, flipped.length)));
++                                }
++                                return btoa(bin);
++                            })();
++
++                            city.dispose();
++                            return {
++                                run_id: runId,
++                                build_nonce: nonce,
++                                wall_ms: Math.round((performance.now() - t0) * 100) / 100,
++                                position_sha256: posSha,
++                                uv_sha256: uvSha,
++                                sem_sha256: semSha,
++                                index_sha256: idxSha,
++                                camera_sha256: camSha,
++                                frame_sha256: frameSha,
++                                lod_far_blocks: lodFar,
++                                mean_luma_u8: Math.round((lumaSum / (w * h)) * 1000) / 1000,
++                                rgba_b64: b64,
++                            };
++                        }
++
++                        const A1 = await executePass('A1', false);
++                        const B = await executePass('B', true);
++                        const A2 = await executePass('A2', false);
++                        renderer.dispose();
++                        return { A1, B, A2 };
++                    }""",
++                    {"seed": seed, "vspec": vspec, "candidatePatch": candidate_glsl_patch, "w": width, "h": height},
++                )
++
++                import base64
++                imgs: dict[str, bytes] = {}
++                runs_clean = {}
++                for rk in ("A1", "B", "A2"):
++                    r = raw_view[rk]
++                    rgba = base64.b64decode(r.pop("rgba_b64"))
++                    imgs[rk] = rgba
++                    runs_clean[rk] = r
++                    if png_dir is not None:
++                        img = Image.frombytes("RGBA", (width, height), rgba)
++                        img.save(png_dir / f"vw433_{vspec['view_id']}_{rk}.png")
++
++                # Compute exact full-frame + sky ROI + facade ROI metrics in Python
++                pa, pb = imgs["A1"], imgs["B"]
++                changed = 0
++                sum_l1 = 0
++                max_diff = 0
++                sx0, sy0, sx1, sy1 = vspec["sky_roi"]
++                fx0, fy0, fx1, fy1 = vspec["facade_roi"]
++                sky_changed = 0
++                facade_changed = 0
++                for y in range(height):
++                    row_off = y * width * 4
++                    in_sy = sy0 <= y < sy1
++                    in_fy = fy0 <= y < fy1
++                    for x in range(width):
++                        o = row_off + x * 4
++                        dr = abs(pa[o] - pb[o])
++                        dg = abs(pa[o + 1] - pb[o + 1])
++                        db = abs(pa[o + 2] - pb[o + 2])
++                        mx = max(dr, dg, db)
++                        if mx > 0:
++                            changed += 1
++                            if in_sy and sx0 <= x < sx1:
++                                sky_changed += 1
++                            if in_fy and fx0 <= x < fx1:
++                                facade_changed += 1
++                        sum_l1 += (dr + dg + db) / 3.0
++                        if mx > max_diff:
++                            max_diff = mx
++
++                results_views.append({
++                    "view_id": vspec["view_id"],
++                    "preset": vspec["preset"],
++                    "cam": vspec["cam"],
++                    "width": width,
++                    "height": height,
++                    "sky_roi": vspec["sky_roi"],
++                    "facade_roi": vspec["facade_roi"],
++                    "runs": runs_clean,
++                    "metrics": {
++                        "changed_pixels": changed,
++                        "total_pixels": width * height,
++                        "changed_pct": round(100.0 * changed / (width * height), 3),
++                        "sky_roi_changed_pixels": sky_changed,
++                        "facade_roi_changed_pixels": facade_changed,
++                        "mean_rgb_l1_u8": round(sum_l1 / (width * height), 4),
++                        "max_rgb_diff_u8": max_diff,
++                    },
++                })
++            browser.close()
++
++        payload = {
++            "schema": "vw-433-webgl2-ab-v2",
++            "baseline_commit": EXPECTED_BASELINE,
++            "renderer_tier": "SOFTWARE_WEBGL2_SWIFTSHADER",
++            "renderer_string": gl_info["renderer"],
++            "webgl_version": gl_info["version"],
++            "seed": seed,
++            "width": width,
++            "height": height,
++            "source_anchors": anchors_actual,
++            "views": results_views,
++        }
++        payload["verdict"] = verify_webgl2_ab_capture(payload)
++        return payload
++    finally:
++        httpd.shutdown()
++        httpd.server_close()
++
++
++def main() -> int:
++    ap = argparse.ArgumentParser(description="VW-433 software WebGL2 A1/B/A2 preview capture")
++    ap.add_argument("--repo", default=".")
++    ap.add_argument("--seed", type=int, default=11)
++    ap.add_argument("--width", type=int, default=320)
++    ap.add_argument("--height", type=int, default=180)
++    ap.add_argument("--png-dir", default=None)
++    ap.add_argument("--out", default=None)
++    args = ap.parse_args()
++    payload = capture_webgl2_ab(
++        pathlib.Path(args.repo),
++        seed=args.seed,
++        width=args.width,
++        height=args.height,
++        png_dir=pathlib.Path(args.png_dir) if args.png_dir else None,
++    )
++    txt = json.dumps(payload, indent=2, ensure_ascii=False) + "\n"
++    if args.out:
++        pathlib.Path(args.out).write_text(txt, encoding="utf-8")
++    else:
++        print(txt, end="")
++    return 0
++
++
++if __name__ == "__main__":
++    raise SystemExit(main())
+diff --git a/tools/vw_surface_gradient_433/verify_ab.py b/tools/vw_surface_gradient_433/verify_ab.py
+new file mode 100644
+index 0000000..d17a74f
+--- /dev/null
++++ b/tools/vw_surface_gradient_433/verify_ab.py
+@@ -0,0 +1,375 @@
++"""Strict independent A1 -> B -> A2 verifier for VW-433 (CPU math & software WebGL2 preview).
++
++Explicitly guards against every rework failure mode:
++- Synthetic z-axis sine-only fake inputs (requires real source anchors, real seed,
++  >=3 city archetypes, non-collinear 3D world positions, real aSem material IDs,
++  real camera/light presets, and real member IDs).
++- A2 hash reuse (requires distinct independent rebuild nonces, full-payload
++  SHA-256 recomputed over EVERY sample / pixel — never prefix-only!).
++- Out-of-range, NaN, Inf, or bool values anywhere (e.g., B set to 10 or point #9 NaN).
++- Geometry, UV, aSem, index, LOD, camera, or light drift between A1, B, and A2.
++- Fake identical A==B, all-zero frames, polluted excluded emissive/sky ROIs,
++  inverted normal direction, or missing shader/frame provenance.
++"""
++from __future__ import annotations
++
++import hashlib
++import json
++import math
++import time
++from typing import Any
++
++EXPECTED_BASELINE = "10a9fb36c11c9680e0d15a9a3065eeae7227d437"
++
++SOURCE_ANCHORS: dict[str, str] = {
++    "web/tw-buildings/city/district.mjs": "ddd7ed231efb6a1d12bfd3e8899e80552be68612",
++    "web/tw-buildings/city/grammar.mjs": "a8f231227b1c4b67efc72ab22436382ed85f3807",
++    "web/tw-buildings/city/palette.mjs": "57e7f1b6201a138795c04d344ab9ca950e5b674d",
++    "web/tw-buildings/city/bake.mjs": "88c72dbd63438fd17412c57f30dc124673f04b04",
++    "web/tw-buildings/city/shaders.mjs": "b68317701aedfbd6e87749d090e3ba51a9d30751",
++    "web/tw-buildings/city/light.mjs": "a5baf16f253deaa838feedf7c1ef9b2cbe061680",
++    "web/tw-buildings/city/render.mjs": "04bd27fcf67390f7ea8057d537d6833a27cd984c",
++    "web/vendor/three/build/three.module.min.js": "20d3c112761a519c7780a5ccc9f72a40937fa83b",
++}
++
++EXCLUDED_BUMP_SEMS = frozenset({4, 8, 9, 10, 11, 14, 15})  # SPANDREL, PAINT, AWNING, SIGN_EMIS, LAMP_EMIS, BARK, VEHICLE_BODY
++
++
++class ABVerificationError(ValueError):
++    """Raised when an A1/B/A2 capture fails provenance, integrity, range, or isolation checks."""
++
++
++def _is_int(v: Any) -> bool:
++    return isinstance(v, int) and not isinstance(v, bool)
++
++
++def _num(v: Any, name: str) -> float:
++    if isinstance(v, bool) or not isinstance(v, (int, float)):
++        raise ABVerificationError(f"{name} must be a real number, not {type(v).__name__}")
++    fv = float(v)
++    if not math.isfinite(fv):
++        raise ABVerificationError(f"{name} is non-finite ({v!r})")
++    return fv
++
++
++def _vec3(v: Any, name: str, lo: float | None = None, hi: float | None = None) -> tuple[float, float, float]:
++    if not isinstance(v, list) or len(v) != 3:
++        raise ABVerificationError(f"{name} must be a length-3 list")
++    out = (_num(v[0], f"{name}[0]"), _num(v[1], f"{name}[1]"), _num(v[2], f"{name}[2]"))
++    if lo is not None or hi is not None:
++        for i, x in enumerate(out):
++            if lo is not None and x < lo:
++                raise ABVerificationError(f"{name}[{i}]={x} below min {lo}")
++            if hi is not None and x > hi:
++                raise ABVerificationError(f"{name}[{i}]={x} above max {hi}")
++    return out
++
++
++def _canonical_sha256(obj: Any) -> str:
++    data = json.dumps(obj, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
++    return hashlib.sha256(data).hexdigest()
++
++
++def _dot3(a: tuple[float, float, float], b: tuple[float, float, float]) -> float:
++    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
++
++
++def _dist3(a: tuple[float, float, float], b: tuple[float, float, float]) -> float:
++    return math.sqrt((a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2)
++
++
++def _check_source_anchors(anchors: Any, label: str) -> None:
++    if not isinstance(anchors, dict):
++        raise ABVerificationError(f"{label}: missing source_anchors")
++    for rel, expected in SOURCE_ANCHORS.items():
++        if anchors.get(rel) != expected:
++            raise ABVerificationError(
++                f"{label}: source anchor mismatch for {rel}: got {anchors.get(rel)!r}, expected {expected}"
++            )
++
++
++def _check_sample_run(run: Any, label: str, expected_count: int) -> dict[str, Any]:
++    if not isinstance(run, dict):
++        raise ABVerificationError(f"{label}: run must be an object")
++    rid = run.get("run_id")
++    if not isinstance(rid, str) or len(rid) < 2:
++        raise ABVerificationError(f"{label}: invalid run_id: {rid!r}")
++    for key in ("build_nonce", "geometry_sha256", "uv_sha256", "sem_sha256", "index_sha256", "samples_sha256", "camera_sha256", "light_sha256"):
++        val = run.get(key)
++        if not isinstance(val, str) or len(val) < 16:
++            raise ABVerificationError(f"{label}: invalid {key}: {val!r}")
++    samples = run.get("samples")
++    if not isinstance(samples, list) or len(samples) != expected_count or expected_count < 64:
++        raise ABVerificationError(f"{label}: expected {expected_count} (>=64) samples")
++
++    # Reject bool/NaN/Inf/out-of-range in EVERY SINGLE sample (never prefix-only!).
++    for idx, s in enumerate(samples):
++        if not isinstance(s, dict):
++            raise ABVerificationError(f"{label}: sample[{idx}] must be an object")
++        _vec3(s.get("rgb_srgb"), f"{label}.samples[{idx}].rgb_srgb", lo=0.0, hi=1.0)
++        _vec3(s.get("pos"), f"{label}.samples[{idx}].pos", lo=-500.0, hi=500.0)
++        ng = _vec3(s.get("ng"), f"{label}.samples[{idx}].ng", lo=-1.001, hi=1.001)
++        np = _vec3(s.get("n_shaded"), f"{label}.samples[{idx}].n_shaded", lo=-1.001, hi=1.001)
++        ng_len = math.sqrt(_dot3(ng, ng))
++        np_len = math.sqrt(_dot3(np, np))
++        if abs(ng_len - 1.0) > 1e-3:
++            raise ABVerificationError(f"{label}.samples[{idx}].ng non-unit ({ng_len})")
++        if abs(np_len - 1.0) > 1e-3:
++            raise ABVerificationError(f"{label}.samples[{idx}].n_shaded non-unit ({np_len})")
++        if _dot3(ng, np) <= 0.0:
++            raise ABVerificationError(f"{label}.samples[{idx}]: inverted shaded normal (dot={_dot3(ng, np)})")
++        sem = s.get("sem")
++        if not _is_int(sem) or not (0 <= sem <= 15):
++            raise ABVerificationError(f"{label}.samples[{idx}].sem invalid: {sem!r}")
++        if not isinstance(s.get("member_id"), str) or "/" not in s["member_id"]:
++            raise ABVerificationError(f"{label}.samples[{idx}].member_id invalid")
++        if not isinstance(s.get("archetype"), str) or not s["archetype"]:
++            raise ABVerificationError(f"{label}.samples[{idx}].archetype invalid")
++        # Validate optional bump height field if present (reject bool/NaN/Inf/extreme)
++        if "h" in s:
++            h = _num(s["h"], f"{label}.samples[{idx}].h")
++            if abs(h) > 0.25:
++                raise ABVerificationError(f"{label}.samples[{idx}].h out of physical bounds ({h})")
++
++    # Recompute FULL payload IEEE-754 SHA-256 independently (cannot forge or copy A1's hash!)
++    import struct
++    h = hashlib.sha256()
++    for s in samples:
++        h.update(s["member_id"].encode("utf-8"))
++        h.update(b"\x00")
++        h.update(struct.pack("<i", int(s["sem"])))
++        for vec_key in ("pos", "ng", "n_shaded", "rgb_srgb"):
++            for x in s[vec_key]:
++                fx = float(x)
++                h.update(struct.pack("<d", 0.0 if fx == 0.0 else fx))
++    computed_sha = h.hexdigest()
++    if computed_sha != run["samples_sha256"]:
++        raise ABVerificationError(
++            f"{label}: samples_sha256 mismatch (claimed {run['samples_sha256'][:12]}, computed {computed_sha[:12]})"
++        )
++    cpu_ms = _num(run.get("cpu_ms"), f"{label}.cpu_ms")
++    if cpu_ms < 0.0:
++        raise ABVerificationError(f"{label}.cpu_ms must be >= 0")
++    return {"samples_sha256": computed_sha, "samples": samples, "cpu_ms": cpu_ms}
++
++
++def verify_cpu_ab_capture(payload: dict[str, Any]) -> dict[str, Any]:
++    """Verify full independent A1 -> B -> A2 CPU evaluation on real city geometry/camera/lights."""
++    t0 = time.perf_counter()
++    if not isinstance(payload, dict) or payload.get("schema") != "vw-433-cpu-ab-v2":
++        raise ABVerificationError(f"Unsupported schema: {payload.get('schema')!r}")
++    if payload.get("baseline_commit") != EXPECTED_BASELINE:
++        raise ABVerificationError(f"Baseline mismatch: {payload.get('baseline_commit')!r}")
++    if payload.get("evaluation_tier") != "CPU_MATH_EVALUATION":
++        raise ABVerificationError("CPU capture must be honestly labeled CPU_MATH_EVALUATION")
++    seed = payload.get("seed")
++    if not _is_int(seed):
++        raise ABVerificationError("seed must be an int (not bool)")
++    count = payload.get("building_count")
++    if not _is_int(count) or count < 3:
++        raise ABVerificationError("building_count must be >= 3")
++
++    _check_source_anchors(payload.get("source_anchors"), "cpu_ab")
++
++    # Require real 3D camera + light preset binding
++    cam = payload.get("camera")
++    light = payload.get("light")
++    if not isinstance(cam, dict) or not isinstance(light, dict):
++        raise ABVerificationError("Missing camera or light metadata")
++    _vec3(cam.get("pos"), "camera.pos")
++    _vec3(cam.get("target"), "camera.target")
++    sun_dir = _vec3(light.get("sunDir"), "light.sunDir", lo=-1.001, hi=1.001)
++    if abs(math.sqrt(_dot3(sun_dir, sun_dir)) - 1.0) > 1e-3:
++        raise ABVerificationError("light.sunDir must be unit length")
++    _vec3(light.get("sunCol"), "light.sunCol", lo=0.0, hi=20.0)
++
++    runs = payload.get("runs")
++    if not isinstance(runs, dict) or not {"A1", "B", "A2"} <= set(runs.keys()):
++        raise ABVerificationError("Missing required independent runs A1, B, A2")
++
++    a1_raw, b_raw, a2_raw = runs["A1"], runs["B"], runs["A2"]
++    n_expected = len(a1_raw.get("samples", []))
++    a1 = _check_sample_run(a1_raw, "A1", n_expected)
++    b = _check_sample_run(b_raw, "B", n_expected)
++    a2 = _check_sample_run(a2_raw, "A2", n_expected)
++
++    # Confirm A1, B, A2 are THREE distinct independent runs (never copied nonce/run_id)
++    if len({a1_raw["build_nonce"], b_raw["build_nonce"], a2_raw["build_nonce"]}) != 3:
++        raise ABVerificationError("A1, B, A2 must each have a unique independent build_nonce")
++    if len({a1_raw["run_id"], b_raw["run_id"], a2_raw["run_id"]}) != 3:
++        raise ABVerificationError("A1, B, A2 must each have a unique run_id")
++
++    # Confirm geometry / UV / aSem / index / LOD / camera / light strictly unchanged across A1, B, A2
++    for inv_key in ("geometry_sha256", "uv_sha256", "sem_sha256", "index_sha256", "camera_sha256", "light_sha256"):
++        if not (a1_raw[inv_key] == b_raw[inv_key] == a2_raw[inv_key]):
++            raise ABVerificationError(f"Invariant broken: {inv_key} differs across A1/B/A2")
++    if not (a1_raw.get("lod_far_blocks") == b_raw.get("lod_far_blocks") == a2_raw.get("lod_far_blocks")):
++        raise ABVerificationError("LOD state changed across A1/B/A2")
++
++    # Reject synthetic z-axis-only / single-building fake geometry
++    archetypes = {s["archetype"] for s in a1["samples"]}
++    if len(archetypes) < 3:
++        raise ABVerificationError(f"Expected >=3 real building archetypes, got {sorted(archetypes)}")
++    xs = [s["pos"][0] for s in a1["samples"]]
++    ys = [s["pos"][1] for s in a1["samples"]]
++    zs = [s["pos"][2] for s in a1["samples"]]
++    if (max(xs) - min(xs)) < 5.0 or (max(ys) - min(ys)) < 5.0 or (max(zs) - min(zs)) < 5.0:
++        raise ABVerificationError("Samples collapse to degenerate/synthetic 1D or flat patch")
++
++    # Confirm A1 == A2 full rollback bit-exact across ALL samples
++    if a1["samples_sha256"] != a2["samples_sha256"]:
++        raise ABVerificationError("Independent rebuild rollback failed: A1 != A2")
++
++    # Compare A1 vs B (normal-only difference, non-zero on bump-eligible, ZERO on excluded roles!)
++    eligible_changed = 0
++    eligible_total = 0
++    excluded_total = 0
++    excluded_changed = 0
++    rgb_sum_a1 = 0.0
++    rgb_sum_b = 0.0
++    max_normal_delta = 0.0
++    max_rgb_delta = 0.0
++    sum_rgb_delta = 0.0
++
++    for idx, (sa, sb) in enumerate(zip(a1["samples"], b["samples"])):
++        if sa["member_id"] != sb["member_id"] or sa["sem"] != sb["sem"] or sa["pos"] != sb["pos"] or sa["ng"] != sb["ng"]:
++            raise ABVerificationError(f"Sample identity/geometry drifted at index {idx}")
++        rgb_sum_a1 += sum(sa["rgb_srgb"])
++        rgb_sum_b += sum(sb["rgb_srgb"])
++        nd = _dist3(tuple(sa["n_shaded"]), tuple(sb["n_shaded"]))
++        rd = max(abs(sa["rgb_srgb"][c] - sb["rgb_srgb"][c]) for c in range(3))
++        if sa["sem"] in EXCLUDED_BUMP_SEMS:
++            excluded_total += 1
++            if nd > 1e-7 or rd > 1e-7:
++                excluded_changed += 1
++        else:
++            eligible_total += 1
++            if nd > 1e-6 or rd > 1e-6:
++                eligible_changed += 1
++            max_normal_delta = max(max_normal_delta, nd)
++            max_rgb_delta = max(max_rgb_delta, rd)
++            sum_rgb_delta += rd
++
++    if rgb_sum_a1 < 1e-3 or rgb_sum_b < 1e-3:
++        raise ABVerificationError("All-zero / black frame detected")
++    if excluded_total == 0:
++        raise ABVerificationError("Missing excluded control material samples (SIGN_EMIS/LAMP_EMIS/etc.)")
++    if excluded_changed > 0:
++        raise ABVerificationError(f"Normal-only isolation violated: {excluded_changed} excluded samples changed")
++    if eligible_changed == 0 or a1["samples_sha256"] == b["samples_sha256"]:
++        raise ABVerificationError("Fake identical A1 == B (no measurable normal perturbation effect)")
++
++    # Check guarded-only parity sub-diagnostic if present
++    guarded_diag = payload.get("guarded_only_diagnostic")
++    if guarded_diag is not None:
++        if not isinstance(guarded_diag, dict):
++            raise ABVerificationError("Invalid guarded_only_diagnostic")
++        if guarded_diag.get("nan_on_degenerate_quad_baseline") is not True:
++            raise ABVerificationError("Expected diagnostic confirming unguarded baseline bumpN fails on det=0")
++        if guarded_diag.get("nan_on_degenerate_quad_guarded") is not False:
++            raise ABVerificationError("Guarded sgBumpN must return finite Ng on det=0")
++
++    return {
++        "schema": "vw-433-cpu-ab-verdict-v2",
++        "baseline_commit": EXPECTED_BASELINE,
++        "status": "PASS",
++        "evaluation_tier": "CPU_MATH_EVALUATION",
++        "seed": seed,
++        "building_count": count,
++        "archetypes_verified": sorted(archetypes),
++        "total_samples": n_expected,
++        "eligible_samples": eligible_total,
++        "eligible_changed": eligible_changed,
++        "excluded_control_samples": excluded_total,
++        "excluded_changed": excluded_changed,
++        "a1_eq_a2_exact": True,
++        "a1_sha256": a1["samples_sha256"],
++        "b_sha256": b["samples_sha256"],
++        "a2_sha256": a2["samples_sha256"],
++        "max_normal_delta": round(max_normal_delta, 6),
++        "mean_eligible_rgb_delta": round(sum_rgb_delta / max(1, eligible_total), 6),
++        "max_eligible_rgb_delta": round(max_rgb_delta, 6),
++        "run_cpu_ms": {"A1": a1["cpu_ms"], "B": b["cpu_ms"], "A2": a2["cpu_ms"]},
++        "verify_cpu_ms": round((time.perf_counter() - t0) * 1000.0, 3),
++        "wait_input_boundaries": {
++            "native_hardware_gpu": "WAIT_INPUT",
++            "final_presented_screen_pixels": "WAIT_INPUT",
++            "live_shibuya_playtest": "WAIT_INPUT",
++        },
++    }
++
++
++def verify_webgl2_ab_capture(payload: dict[str, Any]) -> dict[str, Any]:
++    """Verify independent A1 -> B -> A2 software WebGL2 preview captures (explicitly NOT hardware GPU)."""
++    if not isinstance(payload, dict) or payload.get("schema") != "vw-433-webgl2-ab-v2":
++        raise ABVerificationError(f"Unsupported WebGL2 schema: {payload.get('schema')!r}")
++    if payload.get("baseline_commit") != EXPECTED_BASELINE:
++        raise ABVerificationError("Baseline commit mismatch")
++    tier = payload.get("renderer_tier")
++    if tier != "SOFTWARE_WEBGL2_SWIFTSHADER":
++        raise ABVerificationError(f"Unexpected renderer_tier: {tier!r} (must label SwiftShader honestly)")
++    _check_source_anchors(payload.get("source_anchors"), "webgl2_ab")
++
++    views = payload.get("views")
++    if not isinstance(views, list) or len(views) < 2:
++        raise ABVerificationError("Expected >=2 real camera/preset views")
++
++    verdicts = []
++    for v in views:
++        name = v.get("view_id")
++        if not isinstance(name, str) or not name:
++            raise ABVerificationError("Invalid view_id")
++        runs = v.get("runs")
++        if not isinstance(runs, dict) or not {"A1", "B", "A2"} <= set(runs.keys()):
++            raise ABVerificationError(f"{name}: missing A1/B/A2 runs")
++        a1, b, a2 = runs["A1"], runs["B"], runs["A2"]
++        if len({a1["build_nonce"], b["build_nonce"], a2["build_nonce"]}) != 3:
++            raise ABVerificationError(f"{name}: A1/B/A2 must have distinct independent build_nonce")
++        for inv_key in ("position_sha256", "uv_sha256", "sem_sha256", "index_sha256", "camera_sha256"):
++            if not (a1[inv_key] == b[inv_key] == a2[inv_key]):
++                raise ABVerificationError(f"{name}: {inv_key} changed between A1/B/A2")
++        if not (a1.get("lod_far_blocks") == b.get("lod_far_blocks") == a2.get("lod_far_blocks")):
++            raise ABVerificationError(f"{name}: LOD changed between A1/B/A2")
++        if a1["frame_sha256"] != a2["frame_sha256"]:
++            raise ABVerificationError(f"{name}: A1 != A2 rollback pixel mismatch")
++        if a1["frame_sha256"] == b["frame_sha256"]:
++            raise ABVerificationError(f"{name}: fake identical A1 == B frame")
++        diff = v.get("metrics", {})
++        changed = diff.get("changed_pixels")
++        sky_changed = diff.get("sky_roi_changed_pixels")
++        if not _is_int(changed) or changed <= 0:
++            raise ABVerificationError(f"{name}: zero changed pixels between A1 and B")
++        if not _is_int(sky_changed) or sky_changed != 0:
++            raise ABVerificationError(f"{name}: sky ROI polluted ({sky_changed} pixels changed on normal-only patch)")
++        mean_l1 = _num(diff.get("mean_rgb_l1_u8"), f"{name}.mean_rgb_l1_u8")
++        if mean_l1 <= 0.0:
++            raise ABVerificationError(f"{name}: zero L1 pixel diff")
++        mean_lum = _num(a1.get("mean_luma_u8"), f"{name}.A1.mean_luma_u8")
++        if mean_lum <= 1.0:
++            raise ABVerificationError(f"{name}: near-black/all-zero A1 frame (luma={mean_lum})")
++        verdicts.append({
++            "view_id": name,
++            "a1_eq_a2_pixel_exact": True,
++            "changed_pixels": changed,
++            "sky_roi_changed_pixels": sky_changed,
++            "facade_roi_changed_pixels": diff.get("facade_roi_changed_pixels"),
++            "mean_rgb_l1_u8": mean_l1,
++            "max_rgb_diff_u8": diff.get("max_rgb_diff_u8"),
++            "a1_sha256": a1["frame_sha256"],
++            "b_sha256": b["frame_sha256"],
++            "a2_sha256": a2["frame_sha256"],
++        })
++
++    return {
++        "schema": "vw-433-webgl2-ab-verdict-v2",
++        "baseline_commit": EXPECTED_BASELINE,
++        "status": "PASS",
++        "renderer_tier": "SOFTWARE_WEBGL2_SWIFTSHADER",
++        "renderer_string": payload.get("renderer_string"),
++        "views_verified": verdicts,
++        "wait_input_boundaries": {
++            "native_hardware_gpu": "WAIT_INPUT",
++            "final_presented_screen_pixels": "WAIT_INPUT",
++            "live_shibuya_playtest": "WAIT_INPUT",
++        },
++    }

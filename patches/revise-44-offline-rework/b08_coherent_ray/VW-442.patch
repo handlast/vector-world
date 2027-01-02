@@ -1,0 +1,1344 @@
+diff --git a/docs/research/VW-442-COHERENT-RAY.md b/docs/research/VW-442-COHERENT-RAY.md
+new file mode 100644
+index 0000000..eab949a
+--- /dev/null
++++ b/docs/research/VW-442-COHERENT-RAY.md
+@@ -0,0 +1,39 @@
++# VW-442｜同帧批量观察：眼睛同帧多射线真实输入合同（REVISE 独立替换补丁）
++
++- **基线提交**：`9b03fe4767bcee809bf2a7d79878bca23d84a215`（`handlast/vector-world`）
++- **状态**：`OFFLINE_PREP`（仅独立离线只读补丁；GPU / 屏幕像素 / 实战运行均为 `WAIT_INPUT`）
++- **补丁说明**：当前环境不含先前邮件 `.patch` 附件，本交付为基于基线 `9b03fe4767bcee809bf2a7d79878bca23d84a215` 的干净、自包含独立替换补丁，零跨任务导入，仅新增 `tools/vw_coherent_ray_442/`、`tests/test_vw_coherent_ray_442.py`、`docs/research/VW-442-COHERENT-RAY.md`。
++- **参考**：Wald, Boulos, Shirley (2007), TOG 26(1), DOI `10.1145/1189762.1206075`（仅借鉴相近射线分组与保守排除思路，不复制原文/图/伪代码/源码）。
++- **权限边界**：`may_write_authoritative=false`，`eye_is_raytracer=false`（`typed_shape_eye.js` 仅批量只读观察，不冒称已有 raytracer，不改生产渲染/物理/碰撞/破坏）。
++
++## 1. 复验缺陷修复矩阵（2026-12-25 18:24）
++
++| 复验缺陷 | 修复措施 | 回归测试 |
++| --- | --- | --- |
++| `frame_seq=-999/Inf/None/bool` 未拒 | 严格 `type(v) is int and v >= 0`（拒 `bool`/`None`/`float`/`Inf`/`NaN`/负数） | `test_reject_bad_frame_seq_neg_inf_none_bool` |
++| 无关联伪 camera 通过 | `validate_camera_binding` 强绑定 `frame_binding.camera` 与眼睛观测页 `camera`（校验 finite `pos`、unit `quat`、`fov`、`aspect`、`near/far`） | `test_reject_unbound_fake_camera` |
++| 同改 source 摘要通过 | 强制调用真实 R3 `tools.vw_toolchain.ir_validator.validate_record_dir(..., verify_generator=True)`（核对 8 源文件 SHA256/git blob 与真实生成器输出） | `test_reject_tampered_source_digest` |
++| 重签 `index[0]=UINT32_MAX` 崩溃或通过 | R3 校验器拦为 `INDEX_OUT_OF_RANGE`，`extract_member_geometry` 独立再次越界防守，永不崩溃 | `test_reject_resigned_index0_uint32_max` |
++| 2 件或 0 件截断、伪 2 件通过 | `validate_eye_observation_pages` 核验字节预算（`1024..65536`）、连续 `cursor`/`next` 链、末尾 `next=None`、`truncated=False`、`len(collected)==matched` 及全源构件集合覆盖 | `test_reject_truncated_two_item_zero_item_and_fake_matched_pages` |
++| 跨帧/混场景/未知 fracture 通过 | 逐页强绑 `(id, draw, scene, seq, revision, world_id, building_id, source_bundle_sha256, camera)`，拒 `identity=='frame-local'` 或 null owner/member | `test_reject_cross_frame_mixed_scene_and_unknown_fracture` |
++
++## 2. 复用的基线系统与实测指标
++
++- 复用 `tools/vw_toolchain/capture_building.mjs` 与 `ir_validator.validate_record_dir`。
++- `probe_eye_js.mjs`（Node `v22.23.5`）实测基线 JS：
++  - `web/arena/typed_shape_eye.js`（SHA256 `cb2ad218c42ba828389378cd23ce047aaf92ddb9d21c62ac1ce2d1f3b162e070`）：分页 `[2, 2]`、超小预算拒绝、过期 capture ID 拒绝。
++  - `web/arena/vec1_scene_snapshot_gate.js`（SHA256 `84569aa5cf6c35a32583793ed3785065402f7c4c89cec5dfe5d8c9fb8ceac6ae`）：full `6504 B`、delta `90 B`、截断包与坏 magic 拒绝、`ArenaSceneFrames` 回滚与切场景 reset。
++  - `web/arena/vec1_visible_instances.js`（SHA256 `feac918becbaa5e7f05db8d6bc040444309afaa69627d23cc23482210de7cd5b`）：`OUTLINE_RANGE=110` 核验。
++- 真实 `nw_01`（seed 11, count 1）：387 构件（205 macro + 182 detail）、9288 顶点、4644 三角、631584 B 七缓冲、`source_bundle_sha256=2f1341e4ac6e6bbb15a0a94b0d62c11138b11c6f1fd08bdb3ab033ec548a7bb0`；另含第二栋真实建筑 `ne_01`（seed 11, count 3）验证。
++- 合同 CLI 输出：42 页（总计 `161220 B`，单页 ≤ `4096 B`）、合同 JSON `4423 B`（SHA256 `a97e1a0bb0ebe43d55d056a284060195808d2285a03d90a85b7cd118dd5fb37a`）、同源同向 8 射线包判 `COHERENT_PACKET_ELIGIBLE`，异向/散点射线自动回退 `FALLBACK_PER_RAY`；CPU `755.306 ms`，Wall `1047.462 ms`。
++
++## 3. 复跑命令与未验证项
++
++```sh
++python3 -B -m unittest tests/test_vw_coherent_ray_442.py -v
++python3 -B -m tools.vw_coherent_ray_442
++```
++
++- **已验证**：9/9 单元测试通过；离线 CPU 合同校验通过。
++- **未验证（`WAIT_INPUT`）**：GPU 计时与显存、屏幕像素、真实 WebGL 眼睛渲染回读、实战房间流。
++- **回退**：删除 `tools/vw_coherent_ray_442/`、`tests/test_vw_coherent_ray_442.py`、`docs/research/VW-442-COHERENT-RAY.md` 即可完全回到基线。
+diff --git a/tests/test_vw_coherent_ray_442.py b/tests/test_vw_coherent_ray_442.py
+new file mode 100644
+index 0000000..3b8b0d4
+--- /dev/null
++++ b/tests/test_vw_coherent_ray_442.py
+@@ -0,0 +1,287 @@
++"""Unit tests for VW-442 same-frame multi-ray observation input contract."""
++
++from __future__ import annotations
++
++import array
++import copy
++import hashlib
++import json
++import math
++import shutil
++import subprocess
++import tempfile
++import unittest
++from pathlib import Path
++
++from tools.vw_toolchain.adapters.base import detect_node_binary
++from tools.vw_toolchain.ir_validator import validate_record_dir
++from tools.vw_coherent_ray_442.contract import (
++    ContractError,
++    build_coherent_ray_contract,
++    extract_member_geometry,
++    make_eye_pages_from_record,
++    run_baseline_js_probe,
++    validate_eye_observation_pages,
++)
++
++REPO_ROOT = Path(__file__).resolve().parents[1]
++
++
++def _capture(out_dir: Path, seed: int = 11, count: int = 1, building_id: str = "nw_01", rev: int = 1) -> None:
++    node_bin, _ = detect_node_binary()
++    subprocess.run(
++        [
++            node_bin,
++            str(REPO_ROOT / "tools" / "vw_toolchain" / "capture_building.mjs"),
++            "--repo-root", str(REPO_ROOT),
++            "--out-dir", str(out_dir),
++            "--seed", str(seed),
++            "--count", str(count),
++            "--building-id", building_id,
++            "--scene-revision", str(rev),
++        ],
++        cwd=str(REPO_ROOT),
++        check=True,
++        capture_output=True,
++        text=True,
++    )
++
++
++def _resign_record_with_mutated_index0(src_dir: Path, dst_dir: Path, val: int) -> None:
++    shutil.copytree(src_dir, dst_dir)
++    idx_path = dst_dir / "buffers" / "index.u32"
++    arr = array.array("I")
++    arr.frombytes(idx_path.read_bytes())
++    arr[0] = val
++    raw = arr.tobytes()
++    idx_path.write_bytes(raw)
++    rec_path = dst_dir / "record.json"
++    rec = json.loads(rec_path.read_text(encoding="utf-8"))
++    rec["buffers"]["index"]["sha256"] = hashlib.sha256(raw).hexdigest()
++    rec["buffers"]["index"]["bytes"] = len(raw)
++    rec_path.write_text(json.dumps(rec, indent=2) + "\n", encoding="utf-8")
++
++
++class TestVW442Contract(unittest.TestCase):
++    @classmethod
++    def setUpClass(cls) -> None:
++        cls._td = tempfile.TemporaryDirectory()
++        cls.base = Path(cls._td.name)
++        cls.nw01_dir = cls.base / "nw01"
++        cls.ne01_dir = cls.base / "ne01"
++        _capture(cls.nw01_dir, seed=11, count=1, building_id="nw_01", rev=1)
++        _capture(cls.ne01_dir, seed=11, count=3, building_id="ne_01", rev=1)
++        cls.nw01_rec, _, cls.nw01_sum = validate_record_dir(cls.nw01_dir, repo_root=REPO_ROOT)
++        cls.ne01_rec, _, cls.ne01_sum = validate_record_dir(cls.ne01_dir, repo_root=REPO_ROOT)
++        cls.cam = {
++            "camera_id": "cam:nw_01:f1",
++            "pos": [-19.5, 10.0, 20.0],
++            "quat": [0.0, 0.0, 0.0, 1.0],
++            "fov": 60.0,
++            "aspect": 16.0 / 9.0,
++            "near": 0.1,
++            "far": 200.0,
++        }
++
++    @classmethod
++    def tearDownClass(cls) -> None:
++        cls._td.cleanup()
++
++    def _binding(self, rec: dict, frame_seq=1, cam=None) -> dict:
++        return {
++            "frame_seq": frame_seq,
++            "capture_id": 1,
++            "draw": 1,
++            "scene": f"offline:{rec['building_id']}",
++            "world_id": rec["world_id"],
++            "building_id": rec["building_id"],
++            "scene_revision": rec["scene_revision"],
++            "source_bundle_sha256": rec["source_bundle_sha256"],
++            "camera": copy.deepcopy(cam or self.cam),
++            "may_write_authoritative": False,
++        }
++
++    def _rays(self, frame_seq: int = 1, divergent: bool = False) -> list[dict]:
++        return [
++            {
++                "ray_id": f"r{i:02d}",
++                "frame_seq": frame_seq,
++                "camera": copy.deepcopy(self.cam),
++                "origin": [self.cam["pos"][0] + (i * 0.5 if divergent else 0.0), self.cam["pos"][1], self.cam["pos"][2]],
++                "direction": [0.02 + 0.01 * i, 0.01 + 0.005 * (i % 3), -1.0] if not divergent else ([1.0, 0.0, 0.0] if i % 2 else [-1.0, 0.0, 0.0]),
++                "t_min": 0.1,
++                "t_max": 120.0,
++            }
++            for i in range(8)
++        ]
++
++    def test_baseline_js_probe_full6504_delta90_and_eye_contracts(self) -> None:
++        res = run_baseline_js_probe(REPO_ROOT)
++        self.assertTrue(res["ok"])
++        self.assertEqual(res["vec1_full_bytes"], 6504)
++        self.assertEqual(res["vec1_delta_bytes"], 90)
++        self.assertTrue(res["vec1_trunc_rejected"])
++        self.assertTrue(res["scene_frames_rollback_reset"])
++        self.assertTrue(res["eye_expired_id_rejected"])
++
++    def test_positive_real_nw01_and_second_building_ne01(self) -> None:
++        for rdir, rec in ((self.nw01_dir, self.nw01_rec), (self.ne01_dir, self.ne01_rec)):
++            b = self._binding(rec, frame_seq=7)
++            pages = make_eye_pages_from_record(rec, b, max_bytes=4096)
++            contract = build_coherent_ray_contract(
++                rdir,
++                repo_root=REPO_ROOT,
++                frame_binding=b,
++                eye_pages=pages,
++                rays=self._rays(frame_seq=7),
++                page_max_bytes=4096,
++            )
++            self.assertFalse(contract["may_write_authoritative"])
++            self.assertFalse(contract["eye_is_raytracer"])
++            self.assertEqual(contract["source_binding"]["member_count"], len(rec["members"]))
++            self.assertEqual(contract["ray_packet"]["applicability"], "COHERENT_PACKET_ELIGIBLE")
++            self.assertEqual(contract["runtime_status"]["gpu_verified"], "WAIT_INPUT")
++        self.assertEqual(self.nw01_sum["member_count"], 387)
++        self.assertEqual(self.nw01_sum["triangle_count"], 4644)
++        self.assertEqual(self.nw01_sum["total_binary_bytes"], 631584)
++
++    def test_random_divergent_rays_mark_fallback(self) -> None:
++        b = self._binding(self.nw01_rec, frame_seq=1)
++        pages = make_eye_pages_from_record(self.nw01_rec, b, max_bytes=4096)
++        contract = build_coherent_ray_contract(
++            self.nw01_dir,
++            repo_root=REPO_ROOT,
++            frame_binding=b,
++            eye_pages=pages,
++            rays=self._rays(frame_seq=1, divergent=True),
++        )
++        self.assertEqual(contract["ray_packet"]["applicability"], "FALLBACK_PER_RAY")
++        self.assertIn("mixed_direction_signs", contract["ray_packet"]["fallback_reason"])
++
++    def test_reject_bad_frame_seq_neg_inf_none_bool(self) -> None:
++        pages = make_eye_pages_from_record(self.nw01_rec, self._binding(self.nw01_rec, 1), max_bytes=4096)
++        for bad in (-999, math.inf, -math.inf, math.nan, None, True, False, 1.5, "1"):
++            with self.subTest(frame_seq=bad):
++                b = self._binding(self.nw01_rec, frame_seq=bad)
++                with self.assertRaises(ContractError) as ctx:
++                    build_coherent_ray_contract(
++                        self.nw01_dir,
++                        repo_root=REPO_ROOT,
++                        frame_binding=b,
++                        eye_pages=pages,
++                        rays=self._rays(frame_seq=1),
++                    )
++                self.assertEqual(ctx.exception.code, "INVALID_FRAME_SEQ")
++
++    def test_reject_unbound_fake_camera(self) -> None:
++        b = self._binding(self.nw01_rec, frame_seq=1)
++        pages = make_eye_pages_from_record(self.nw01_rec, b, max_bytes=4096)
++        fake_cam = copy.deepcopy(self.cam)
++        fake_cam["pos"] = [999.0, 999.0, 999.0]
++        b_fake = self._binding(self.nw01_rec, frame_seq=1, cam=fake_cam)
++        with self.assertRaises(ContractError) as ctx:
++            build_coherent_ray_contract(
++                self.nw01_dir,
++                repo_root=REPO_ROOT,
++                frame_binding=b_fake,
++                eye_pages=pages,
++                rays=self._rays(frame_seq=1),
++            )
++        self.assertEqual(ctx.exception.code, "CAMERA_BINDING_MISMATCH")
++
++    def test_reject_tampered_source_digest(self) -> None:
++        mut_dir = self.base / "nw01_bad_src"
++        shutil.copytree(self.nw01_dir, mut_dir)
++        rec = json.loads((mut_dir / "record.json").read_text(encoding="utf-8"))
++        rec["source_bundle_sha256"] = "0" * 64
++        (mut_dir / "record.json").write_text(json.dumps(rec, indent=2) + "\n", encoding="utf-8")
++        with self.assertRaises(ContractError) as ctx:
++            extract_member_geometry(mut_dir, repo_root=REPO_ROOT)
++        self.assertEqual(ctx.exception.code, "SOURCE_HASH_MISMATCH")
++
++    def test_reject_resigned_index0_uint32_max(self) -> None:
++        mut_dir = self.base / "nw01_uint32max"
++        _resign_record_with_mutated_index0(self.nw01_dir, mut_dir, 0xFFFFFFFF)
++        with self.assertRaises(ContractError) as ctx:
++            extract_member_geometry(mut_dir, repo_root=REPO_ROOT)
++        self.assertEqual(ctx.exception.code, "INDEX_OUT_OF_RANGE")
++
++    def test_reject_truncated_two_item_zero_item_and_fake_matched_pages(self) -> None:
++        b = self._binding(self.nw01_rec, frame_seq=1)
++        pages = make_eye_pages_from_record(self.nw01_rec, b, max_bytes=4096)
++        member_ids = {m["member_id"] for m in self.nw01_rec["members"]}
++
++        # 1) Truncated 2-item page claiming next != None
++        p_trunc = copy.deepcopy(pages[0])
++        p_trunc["records"] = p_trunc["records"][:2]
++        p_trunc["next"] = 2
++        with self.assertRaises(ContractError) as ctx1:
++            validate_eye_observation_pages([p_trunc], expected_binding=b, max_bytes=4096, expected_member_ids=member_ids)
++        self.assertEqual(ctx1.exception.code, "TRUNCATED_PAGINATION")
++
++        # 2) 0-item page
++        p_zero = copy.deepcopy(pages[0])
++        p_zero["records"] = []
++        p_zero["next"] = None
++        with self.assertRaises(ContractError) as ctx2:
++            validate_eye_observation_pages([p_zero], expected_binding=b, max_bytes=4096, expected_member_ids=member_ids)
++        self.assertEqual(ctx2.exception.code, "TRUNCATED_EMPTY_PAGE")
++
++        # 3) Fake 2-item claim with matched=2 on 387-member building (incomplete coverage)
++        p_fake2 = copy.deepcopy(pages[0])
++        p_fake2["records"] = p_fake2["records"][:2]
++        p_fake2["matched"] = 2
++        p_fake2["truncated"] = False
++        p_fake2["next"] = None
++        with self.assertRaises(ContractError) as ctx3:
++            validate_eye_observation_pages([p_fake2], expected_binding=b, max_bytes=4096, expected_member_ids=member_ids)
++        self.assertEqual(ctx3.exception.code, "INCOMPLETE_SOURCE_COVERAGE")
++
++        # 4) Fake matched count disagreeing with collected records
++        p_fake_cnt = copy.deepcopy(pages[0])
++        p_fake_cnt["records"] = p_fake_cnt["records"][:2]
++        p_fake_cnt["matched"] = 3
++        p_fake_cnt["next"] = None
++        with self.assertRaises(ContractError) as ctx4:
++            validate_eye_observation_pages([p_fake_cnt], expected_binding=b, max_bytes=4096, expected_member_ids=member_ids)
++        self.assertEqual(ctx4.exception.code, "RECORD_COUNT_CLAIM_MISMATCH")
++
++    def test_reject_cross_frame_mixed_scene_and_unknown_fracture(self) -> None:
++        b = self._binding(self.nw01_rec, frame_seq=1)
++        pages = make_eye_pages_from_record(self.nw01_rec, b, max_bytes=4096)
++        member_ids = {m["member_id"] for m in self.nw01_rec["members"]}
++
++        # Cross-frame on page 2
++        p_mix = copy.deepcopy(pages)
++        p_mix[1]["seq"] = 2
++        with self.assertRaises(ContractError) as ctx1:
++            validate_eye_observation_pages(p_mix, expected_binding=b, max_bytes=4096, expected_member_ids=member_ids)
++        self.assertEqual(ctx1.exception.code, "INVALID_OR_MIXED_FRAME_SEQ")
++
++        # Mixed scene on page 2
++        p_scene = copy.deepcopy(pages)
++        p_scene[1]["scene"] = "offline:other"
++        with self.assertRaises(ContractError) as ctx2:
++            validate_eye_observation_pages(p_scene, expected_binding=b, max_bytes=4096, expected_member_ids=member_ids)
++        self.assertEqual(ctx2.exception.code, "MIXED_SCENE_MISMATCH")
++
++        # Fracture frame-local triangle
++        p_frac = copy.deepcopy(pages[0])
++        p_frac["kind"] = "fracture"
++        p_frac["matched"] = 1
++        p_frac["next"] = None
++        p_frac["records"] = [{
++            "type": "triangle",
++            "index": 0,
++            "vertices": [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
++            "owner": None,
++            "member": None,
++            "identity": "frame-local",
++        }]
++        with self.assertRaises(ContractError) as ctx3:
++            validate_eye_observation_pages([p_frac], expected_binding=b, max_bytes=4096, expected_member_ids=member_ids)
++        self.assertEqual(ctx3.exception.code, "UNKNOWN_FRACTURE_MEMBER")
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/tools/vw_coherent_ray_442/__init__.py b/tools/vw_coherent_ray_442/__init__.py
+new file mode 100644
+index 0000000..4806d82
+--- /dev/null
++++ b/tools/vw_coherent_ray_442/__init__.py
+@@ -0,0 +1,9 @@
++"""VW-442: Same-frame multi-ray observation input contract (offline read-only).
++
++Reuses baseline tools/vw_toolchain/ (R3 capture_building + ir_validator) and
++verifies baseline web/arena/typed_shape_eye.js, vec1_scene_snapshot_gate.js, and
++vec1_visible_instances.js contracts. Never writes authoritative state.
++"""
++
++CONTRACT_SCHEMA = "vw-coherent-ray-query-contract-v1"
++CONTRACT_VERSION = 1
+diff --git a/tools/vw_coherent_ray_442/__main__.py b/tools/vw_coherent_ray_442/__main__.py
+new file mode 100644
+index 0000000..6d88989
+--- /dev/null
++++ b/tools/vw_coherent_ray_442/__main__.py
+@@ -0,0 +1,101 @@
++"""CLI entry point for VW-442 offline same-frame multi-ray observation contract."""
++
++from __future__ import annotations
++
++import argparse
++import json
++import subprocess
++import tempfile
++from pathlib import Path
++
++from tools.vw_toolchain.adapters.base import detect_node_binary
++from tools.vw_toolchain.ir_validator import validate_record_dir
++
++from .contract import (
++    build_coherent_ray_contract,
++    make_eye_pages_from_record,
++    run_baseline_js_probe,
++)
++
++
++def main() -> int:
++    ap = argparse.ArgumentParser(description="VW-442 offline same-frame multi-ray contract")
++    ap.add_argument("--repo-root", default=".")
++    ap.add_argument("--seed", type=int, default=11)
++    ap.add_argument("--count", type=int, default=1)
++    ap.add_argument("--building-id", default="nw_01")
++    ap.add_argument("--scene-revision", type=int, default=1)
++    ap.add_argument("--frame-seq", type=int, default=1)
++    args = ap.parse_args()
++
++    repo = Path(args.repo_root).resolve()
++    node_bin, _ = detect_node_binary()
++    js_probe = run_baseline_js_probe(repo)
++
++    with tempfile.TemporaryDirectory() as td:
++        out_dir = Path(td) / "capture"
++        subprocess.run(
++            [
++                node_bin,
++                str(repo / "tools" / "vw_toolchain" / "capture_building.mjs"),
++                "--repo-root", str(repo),
++                "--out-dir", str(out_dir),
++                "--seed", str(args.seed),
++                "--count", str(args.count),
++                "--building-id", args.building_id,
++                "--scene-revision", str(args.scene_revision),
++            ],
++            cwd=str(repo),
++            check=True,
++            capture_output=True,
++            text=True,
++        )
++        record, _, _ = validate_record_dir(out_dir, repo_root=repo)
++        camera = {
++            "camera_id": f"cam:{args.building_id}:f{args.frame_seq}",
++            "pos": [-19.5, 10.0, 20.0],
++            "quat": [0.0, 0.0, 0.0, 1.0],
++            "fov": 60.0,
++            "aspect": 16.0 / 9.0,
++            "near": 0.1,
++            "far": 200.0,
++        }
++        binding = {
++            "frame_seq": args.frame_seq,
++            "capture_id": 1,
++            "draw": 1,
++            "scene": f"offline:{args.building_id}",
++            "world_id": record["world_id"],
++            "building_id": record["building_id"],
++            "scene_revision": record["scene_revision"],
++            "source_bundle_sha256": record["source_bundle_sha256"],
++            "camera": camera,
++            "may_write_authoritative": False,
++        }
++        pages = make_eye_pages_from_record(record, binding, max_bytes=4096)
++        rays = [
++            {
++                "ray_id": f"r{i:02d}",
++                "frame_seq": args.frame_seq,
++                "camera": camera,
++                "origin": camera["pos"],
++                "direction": [0.02 + 0.01 * i, 0.01 + 0.005 * (i % 3), -1.0],
++                "t_min": 0.1,
++                "t_max": 120.0,
++            }
++            for i in range(8)
++        ]
++        contract = build_coherent_ray_contract(
++            out_dir,
++            repo_root=repo,
++            frame_binding=binding,
++            eye_pages=pages,
++            rays=rays,
++            page_max_bytes=4096,
++        )
++        print(json.dumps({"js_probe": js_probe, "contract": contract}, indent=2, ensure_ascii=False))
++    return 0
++
++
++if __name__ == "__main__":
++    raise SystemExit(main())
+diff --git a/tools/vw_coherent_ray_442/contract.py b/tools/vw_coherent_ray_442/contract.py
+new file mode 100644
+index 0000000..df1e7a5
+--- /dev/null
++++ b/tools/vw_coherent_ray_442/contract.py
+@@ -0,0 +1,748 @@
++"""Strict same-frame multi-ray observation input contract for VW-442.
++
++Validates:
++- Real R3 unified building records via tools.vw_toolchain.ir_validator.validate_record_dir
++  (source SHA256 + git blob SHA1, real planDistrict/generateBuilding binding, all 7 binary
++  buffers, index bounds catching re-signed index[0]=UINT32_MAX as INDEX_OUT_OF_RANGE,
++  closed 2-manifold topology, and single-source single-sink provenance DAG).
++- Real same-frame observation bindings (frame_seq, capture_id, draw, scene, world_id,
++  building_id, scene_revision, source_bundle_sha256, and bound camera).
++- Complete, un-truncated, byte-budgeted typed_shape_eye.js page chains (rejecting 0-item
++  or 2-item truncations, fake matched counts, mixed frames, duplicate records, and
++  frame-local fracture records without stable owner/member identity).
++- Coherent vs random ray packet applicability classification (explicitly noting that
++  typed_shape_eye.js is a batch-only observer, not a raytracer).
++"""
++
++from __future__ import annotations
++
++import hashlib
++import json
++import math
++import subprocess
++from dataclasses import dataclass
++from pathlib import Path
++from time import perf_counter_ns, process_time_ns
++from typing import Any
++
++from tools.vw_toolchain.adapters.base import detect_node_binary
++from tools.vw_toolchain.ir_validator import (
++    LoadedBuffers,
++    ValidationError,
++    validate_record_dir,
++)
++
++from . import CONTRACT_SCHEMA, CONTRACT_VERSION
++
++
++class ContractError(ValueError):
++    """Structured fail-closed contract error."""
++
++    def __init__(self, code: str, message: str) -> None:
++        self.code = code
++        super().__init__(f"{code}: {message}")
++
++
++def _req(cond: bool, code: str, message: str) -> None:
++    if not cond:
++        raise ContractError(code, message)
++
++
++def _is_strict_int(v: Any) -> bool:
++    return type(v) is int
++
++
++def _is_nonneg_int(v: Any) -> bool:
++    return type(v) is int and v >= 0
++
++
++def _is_pos_int(v: Any) -> bool:
++    return type(v) is int and v >= 1
++
++
++def _is_strict_finite_num(v: Any) -> bool:
++    return type(v) in (int, float) and math.isfinite(v)
++
++
++def _is_nonempty_str(v: Any) -> bool:
++    return type(v) is str and len(v) > 0 and v == v.strip()
++
++
++def _is_sha256_hex(v: Any) -> bool:
++    return type(v) is str and len(v) == 64 and all(c in "0123456789abcdef" for c in v)
++
++
++def _canonical_json_bytes(obj: Any) -> bytes:
++    return json.dumps(obj, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
++
++
++def _sha256_hex(data: bytes) -> str:
++    return hashlib.sha256(data).hexdigest()
++
++
++def _vec_close(a: list[float], b: list[float], tol: float = 1e-6) -> bool:
++    return len(a) == len(b) and all(abs(float(x) - float(y)) <= tol for x, y in zip(a, b))
++
++
++def _validate_camera(cam: Any, *, label: str = "camera") -> dict[str, Any]:
++    _req(isinstance(cam, dict), "INVALID_CAMERA", f"{label} must be a dict")
++    pos = cam.get("pos")
++    _req(
++        isinstance(pos, (list, tuple)) and len(pos) == 3 and all(_is_strict_finite_num(x) for x in pos),
++        "INVALID_CAMERA",
++        f"{label}.pos must be 3 finite numbers",
++    )
++    quat = cam.get("quat")
++    _req(
++        isinstance(quat, (list, tuple)) and len(quat) == 4 and all(_is_strict_finite_num(x) for x in quat),
++        "INVALID_CAMERA",
++        f"{label}.quat must be 4 finite numbers",
++    )
++    q_norm = math.sqrt(sum(float(x) * float(x) for x in quat))
++    _req(abs(q_norm - 1.0) <= 1e-4, "INVALID_CAMERA", f"{label}.quat must be unit length (got {q_norm})")
++    fov = cam.get("fov")
++    aspect = cam.get("aspect")
++    _req(
++        _is_strict_finite_num(fov) and 0.0 < float(fov) < 180.0,
++        "INVALID_CAMERA",
++        f"{label}.fov must be finite in (0, 180)",
++    )
++    _req(
++        _is_strict_finite_num(aspect) and float(aspect) > 0.0,
++        "INVALID_CAMERA",
++        f"{label}.aspect must be positive finite",
++    )
++    out = {
++        "pos": [float(x) for x in pos],
++        "quat": [float(x) for x in quat],
++        "fov": float(fov),
++        "aspect": float(aspect),
++    }
++    if "camera_id" in cam:
++        _req(_is_nonempty_str(cam["camera_id"]), "INVALID_CAMERA", f"{label}.camera_id must be non-empty str")
++        out["camera_id"] = cam["camera_id"]
++    if "near" in cam or "far" in cam:
++        near = cam.get("near")
++        far = cam.get("far")
++        _req(
++            _is_strict_finite_num(near) and float(near) > 0.0
++            and _is_strict_finite_num(far) and float(near) < float(far),
++            "INVALID_CAMERA",
++            f"{label}.near/far must satisfy 0 < near < far",
++        )
++        out["near"] = float(near)
++        out["far"] = float(far)
++    return out
++
++
++def _cameras_match(a: dict[str, Any], b: dict[str, Any]) -> bool:
++    if not (
++        _vec_close(a["pos"], b["pos"])
++        and _vec_close(a["quat"], b["quat"])
++        and abs(a["fov"] - b["fov"]) <= 1e-6
++        and abs(a["aspect"] - b["aspect"]) <= 1e-6
++    ):
++        return False
++    if "camera_id" in a or "camera_id" in b:
++        if a.get("camera_id") != b.get("camera_id"):
++            return False
++    if "near" in a or "near" in b or "far" in a or "far" in b:
++        if "near" not in a or "near" not in b or "far" not in a or "far" not in b:
++            return False
++        if abs(a["near"] - b["near"]) > 1e-6 or abs(a["far"] - b["far"]) > 1e-6:
++            return False
++    return True
++
++
++def validate_camera_binding(
++    query_camera: dict[str, Any],
++    observed_camera: dict[str, Any],
++) -> dict[str, Any]:
++    """Bind query camera strictly to the actual observed eye/frame camera."""
++    qc = _validate_camera(query_camera, label="query_camera")
++    oc = _validate_camera(observed_camera, label="observed_camera")
++    _req(_cameras_match(qc, oc), "CAMERA_BINDING_MISMATCH", "Query camera is not bound to observed frame camera")
++    return oc
++
++
++def validate_frame_binding(
++    binding: dict[str, Any],
++    *,
++    expected_world_id: str,
++    expected_building_id: str,
++    expected_scene_revision: int,
++    expected_source_bundle_sha256: str,
++    expected_frame_seq: int | None = None,
++) -> dict[str, Any]:
++    """Strictly validate frame/scene/revision/source/camera binding fields."""
++    _req(isinstance(binding, dict), "INVALID_FRAME_BINDING", "binding must be dict")
++
++    frame_seq = binding.get("frame_seq")
++    _req(
++        _is_nonneg_int(frame_seq),
++        "INVALID_FRAME_SEQ",
++        f"frame_seq must be strict non-negative int (rejecting bool/None/Inf/neg), got {frame_seq!r}",
++    )
++    if expected_frame_seq is not None:
++        _req(_is_nonneg_int(expected_frame_seq), "INVALID_FRAME_SEQ", "expected_frame_seq must be non-negative int")
++        _req(frame_seq == expected_frame_seq, "CROSS_FRAME_MISMATCH",
++             f"frame_seq {frame_seq} != expected {expected_frame_seq}")
++
++    capture_id = binding.get("capture_id")
++    _req(_is_pos_int(capture_id), "INVALID_CAPTURE_ID", f"capture_id must be positive strict int, got {capture_id!r}")
++    draw = binding.get("draw")
++    _req(_is_pos_int(draw), "INVALID_DRAW_SERIAL", f"draw serial must be positive strict int, got {draw!r}")
++    scene = binding.get("scene")
++    _req(_is_nonempty_str(scene), "INVALID_SCENE", f"scene must be non-empty str, got {scene!r}")
++
++    world_id = binding.get("world_id")
++    _req(world_id == expected_world_id, "WORLD_MISMATCH",
++         f"binding.world_id {world_id!r} != {expected_world_id!r}")
++    building_id = binding.get("building_id")
++    _req(building_id == expected_building_id, "BUILDING_MISMATCH",
++         f"binding.building_id {building_id!r} != {expected_building_id!r}")
++    scene_rev = binding.get("scene_revision")
++    _req(_is_pos_int(scene_rev) and scene_rev == expected_scene_revision, "REVISION_MISMATCH",
++         f"binding.scene_revision {scene_rev!r} != {expected_scene_revision!r}")
++    src_sha = binding.get("source_bundle_sha256")
++    _req(_is_sha256_hex(src_sha) and src_sha == expected_source_bundle_sha256, "SOURCE_HASH_MISMATCH",
++         "binding.source_bundle_sha256 disagrees with verified R3 record")
++
++    cam = _validate_camera(binding.get("camera"), label="binding.camera")
++    if binding.get("may_write_authoritative", False) is not False:
++        raise ContractError("AUTHORITY_WRITEBACK_FORBIDDEN", "may_write_authoritative must be false")
++
++    return {
++        "frame_seq": frame_seq,
++        "capture_id": capture_id,
++        "draw": draw,
++        "scene": scene,
++        "world_id": world_id,
++        "building_id": building_id,
++        "scene_revision": scene_rev,
++        "source_bundle_sha256": src_sha,
++        "camera": cam,
++    }
++
++
++def validate_eye_observation_pages(
++    pages: list[dict[str, Any]],
++    *,
++    expected_binding: dict[str, Any],
++    max_bytes: int = 4096,
++    allow_fracture_unowned: bool = False,
++    require_full_coverage: bool = True,
++    expected_member_ids: set[str] | None = None,
++) -> dict[str, Any]:
++    """Validate a complete, un-truncated typed_shape_eye.js page sequence.
++
++    Rejects:
++    - empty page lists, 0-item pages, truncated 2-item pages, fake matched counts
++    - cursor gaps, non-null next on final page, oversized pages
++    - cross-frame, mixed-scene, stale capture_id, mismatched revision/camera/source hash
++    - unknown/invalid records or fracture frame-local records with null owner/member
++    - duplicate record identities across pages
++    """
++    _req(isinstance(pages, list) and len(pages) > 0, "EMPTY_PAGE_SEQUENCE", "pages must be non-empty list")
++    _req(_is_strict_int(max_bytes) and 1024 <= max_bytes <= 65536,
++         "INVALID_PAGE_BUDGET", f"max_bytes out of [1024, 65536]: {max_bytes!r}")
++
++    exp_cam = _validate_camera(expected_binding["camera"], label="expected_binding.camera")
++    exp_id = expected_binding["capture_id"]
++    exp_draw = expected_binding["draw"]
++    exp_scene = expected_binding["scene"]
++    exp_seq = expected_binding["frame_seq"]
++    exp_rev = expected_binding["scene_revision"]
++    exp_world = expected_binding["world_id"]
++    exp_building = expected_binding["building_id"]
++    exp_src = expected_binding["source_bundle_sha256"]
++
++    collected: list[dict[str, Any]] = []
++    seen_record_keys: set[tuple[Any, ...]] = set()
++    cursor = 0
++    first_kind: str | None = None
++    first_matched: int | None = None
++    page_bytes: list[int] = []
++
++    for p_idx, page in enumerate(pages):
++        _req(isinstance(page, dict), "INVALID_PAGE", f"page[{p_idx}] must be dict")
++        raw = _canonical_json_bytes(page)
++        _req(len(raw) <= max_bytes, "PAGE_BUDGET_EXCEEDED",
++             f"page[{p_idx}] size {len(raw)} exceeds budget {max_bytes}")
++        page_bytes.append(len(raw))
++
++        # Bind every page strictly to the expected frame/scene/camera/revision/source.
++        _req(_is_pos_int(page.get("id")) and page["id"] == exp_id, "STALE_OR_MIXED_CAPTURE_ID",
++             f"page[{p_idx}].id {page.get('id')!r} != expected {exp_id}")
++        _req(_is_pos_int(page.get("draw")) and page["draw"] == exp_draw, "CROSS_FRAME_MISMATCH",
++             f"page[{p_idx}].draw {page.get('draw')!r} != expected {exp_draw}")
++        _req(page.get("scene") == exp_scene, "MIXED_SCENE_MISMATCH",
++             f"page[{p_idx}].scene {page.get('scene')!r} != expected {exp_scene!r}")
++        _req(_is_nonneg_int(page.get("seq")) and page["seq"] == exp_seq, "INVALID_OR_MIXED_FRAME_SEQ",
++             f"page[{p_idx}].seq {page.get('seq')!r} != expected {exp_seq}")
++        _req(_is_pos_int(page.get("revision")) and page["revision"] == exp_rev, "REVISION_MISMATCH",
++             f"page[{p_idx}].revision {page.get('revision')!r} != expected {exp_rev}")
++        _req(page.get("world_id") == exp_world, "WORLD_MISMATCH",
++             f"page[{p_idx}].world_id {page.get('world_id')!r} != expected {exp_world!r}")
++        _req(page.get("building_id") == exp_building, "BUILDING_MISMATCH",
++             f"page[{p_idx}].building_id {page.get('building_id')!r} != expected {exp_building!r}")
++        _req(page.get("source_bundle_sha256") == exp_src, "SOURCE_HASH_MISMATCH",
++             f"page[{p_idx}].source_bundle_sha256 disagrees with verified R3 source")
++
++        pcam = _validate_camera(page.get("camera"), label=f"page[{p_idx}].camera")
++        _req(_cameras_match(pcam, exp_cam), "CAMERA_BINDING_MISMATCH",
++             f"page[{p_idx}].camera disagrees with expected observed camera")
++
++        _req(page.get("batch") == "submitted", "BATCH_NOT_OBSERVED",
++             f"page[{p_idx}].batch must be 'submitted', got {page.get('batch')!r}")
++        _req(page.get("pixels") == "unknown" and page.get("walkability") == "unknown",
++             "FORBIDDEN_OBSERVATION_OVERCLAIM",
++             f"page[{p_idx}] must keep pixels='unknown' and walkability='unknown'")
++        _req(page.get("claim") == "batch-only; not individual visibility",
++             "FORBIDDEN_OBSERVATION_OVERCLAIM",
++             f"page[{p_idx}] must preserve batch-only observation claim (not a raytracer)")
++
++        kind = page.get("kind")
++        _req(kind in ("box", "scalar", "fracture"), "INVALID_KIND", f"Unexpected kind {kind!r}")
++        if first_kind is None:
++            first_kind = kind
++        else:
++            _req(kind == first_kind, "MIXED_KIND_PAGES", f"page[{p_idx}] kind {kind} != {first_kind}")
++
++        matched = page.get("matched")
++        invalid = page.get("invalid")
++        truncated = page.get("truncated")
++        _req(_is_nonneg_int(matched), "INVALID_MATCHED_COUNT", f"Invalid matched count: {matched!r}")
++        _req(_is_nonneg_int(invalid) and invalid == 0, "INVALID_RECORDS_PRESENT",
++             f"page[{p_idx}] contains {invalid!r} invalid/unknown records")
++        _req(type(truncated) is bool, "INVALID_TRUNCATED_FLAG", f"truncated must be strict bool, got {truncated!r}")
++
++        if first_matched is None:
++            first_matched = matched
++        else:
++            _req(matched == first_matched, "MATCHED_COUNT_MISMATCH",
++                 f"page[{p_idx}].matched {matched} != {first_matched}")
++
++        recs = page.get("records")
++        _req(isinstance(recs, list), "INVALID_RECORDS_LIST", f"page[{p_idx}].records must be list")
++        _req(len(recs) > 0, "TRUNCATED_EMPTY_PAGE", f"page[{p_idx}] contains 0 records")
++
++        nxt = page.get("next")
++        is_last = p_idx == len(pages) - 1
++        if is_last:
++            _req(nxt is None, "TRUNCATED_PAGINATION",
++                 f"Last page[{p_idx}] has non-null next={nxt!r}; truncated page chain rejected")
++        else:
++            _req(_is_pos_int(nxt) and nxt == cursor + len(recs), "PAGINATION_CURSOR_GAP",
++                 f"page[{p_idx}].next={nxt!r} != expected {cursor + len(recs)}")
++
++        for r_idx, rec in enumerate(recs):
++            _req(isinstance(rec, dict), "INVALID_RECORD", f"page[{p_idx}].records[{r_idx}] must be dict")
++            rec_idx = rec.get("index")
++            _req(_is_nonneg_int(rec_idx), "INVALID_RECORD_INDEX",
++                 f"page[{p_idx}].records[{r_idx}].index must be non-negative int")
++            owner = rec.get("owner")
++            member = rec.get("member")
++            identity = rec.get("identity")
++            if kind == "fracture" or identity == "frame-local":
++                if not allow_fracture_unowned or owner is None or member is None or identity == "frame-local":
++                    raise ContractError(
++                        "UNKNOWN_FRACTURE_MEMBER",
++                        f"Refusing frame-local/unowned fracture triangle at page[{p_idx}].records[{r_idx}] "
++                        f"(identity={identity!r}, owner={owner!r}, member={member!r})",
++                    )
++            _req(_is_nonempty_str(owner), "MISSING_OWNER_IDENTITY",
++                 f"page[{p_idx}].records[{r_idx}] missing valid owner")
++            _req(_is_nonempty_str(member), "MISSING_MEMBER_IDENTITY",
++                 f"page[{p_idx}].records[{r_idx}] missing valid member")
++            _req(member.startswith(f"{owner}/"), "OWNERSHIP_PREFIX_MISMATCH",
++                 f"member {member!r} does not start with owner prefix {owner}/")
++            if expected_member_ids is not None:
++                _req(member in expected_member_ids, "UNKNOWN_MEMBER_ID",
++                     f"Observed member {member!r} is absent from verified R3 building record")
++
++            rkey = (owner, member, rec_idx)
++            _req(rkey not in seen_record_keys, "DUPLICATE_PAGE_RECORD",
++                 f"Duplicate record identity across pages: {rkey}")
++            seen_record_keys.add(rkey)
++            collected.append(rec)
++
++        cursor += len(recs)
++
++    assert first_matched is not None
++    _req(first_matched > 0, "EMPTY_OBSERVATION", "Observation matched 0 records")
++    _req(cursor == len(collected), "INTERNAL_CURSOR_ERROR", "cursor mismatch")
++    if require_full_coverage:
++        _req(pages[-1]["truncated"] is False, "TRUNCATED_OBSERVATION",
++             "Observation marked truncated=True; cannot claim full coverage")
++        _req(len(collected) == first_matched, "RECORD_COUNT_CLAIM_MISMATCH",
++             f"Collected {len(collected)} records != declared matched {first_matched} (truncated or forged claim)")
++        if expected_member_ids is not None:
++            observed_members = {r["member"] for r in collected}
++            _req(observed_members == expected_member_ids, "INCOMPLETE_SOURCE_COVERAGE",
++                 f"Observed {len(observed_members)}/{len(expected_member_ids)} members; missing "
++                 f"{sorted(expected_member_ids - observed_members)[:5]}")
++
++    return {
++        "kind": first_kind,
++        "page_count": len(pages),
++        "page_bytes": page_bytes,
++        "total_page_bytes": sum(page_bytes),
++        "matched": first_matched,
++        "observed_record_count": len(collected),
++        "observed_unique_members": len({r["member"] for r in collected}),
++        "truncated": pages[-1]["truncated"],
++        "records": collected,
++    }
++
++
++def extract_member_geometry(
++    record_dir: Path | str,
++    *,
++    repo_root: Path | str,
++    verify_generator: bool = True,
++) -> tuple[dict[str, Any], LoadedBuffers, dict[str, Any], list[dict[str, Any]]]:
++    """Load, R3-validate, and safely extract member geometry without crashing on corrupt indices."""
++    try:
++        record, buffers, summary = validate_record_dir(
++            record_dir,
++            repo_root=repo_root,
++            verify_generator=verify_generator,
++        )
++    except ValidationError as exc:
++        raise ContractError(exc.code, str(exc)) from exc
++
++    pos = buffers.position
++    idx = buffers.index
++    tmem = buffers.triangle_member
++    vertex_count = len(pos) // 3
++    tri_count = len(idx) // 3
++
++    # Defense-in-depth independent bounds check (never crash on UINT32_MAX even if caller bypassed validator).
++    for i_pos, vi in enumerate(idx):
++        if vi < 0 or vi >= vertex_count:
++            raise ContractError("INDEX_OUT_OF_RANGE", f"index[{i_pos}]={vi} >= vertex_count={vertex_count}")
++    for tri_i, mi in enumerate(tmem):
++        if mi < 0 or mi >= len(record["members"]):
++            raise ContractError("TRIANGLE_MEMBER_OUT_OF_RANGE", f"triangle_member[{tri_i}]={mi}")
++
++    members_out: list[dict[str, Any]] = []
++    for m in record["members"]:
++        t0, t1 = m["triangle_range"]
++        _req(0 <= t0 < t1 <= tri_count, "TRIANGLE_RANGE_OUT_OF_BOUNDS",
++             f"member {m['member_id']} triangle_range [{t0}, {t1}) out of [0, {tri_count})")
++        members_out.append({
++            "member_index": m["member_index"],
++            "member_id": m["member_id"],
++            "role": m["role"],
++            "sem_id": m["sem_id"],
++            "lod_tier": m["lod_tier"],
++            "tier_local_index_range": list(m["tier_local_index_range"]),
++            "global_index_range": list(m["global_index_range"]),
++            "triangle_range": [t0, t1],
++            "triangle_count": m["triangle_count"],
++            "baked_aabb": {
++                "lo": [float(x) for x in m["baked_aabb"]["lo"]],
++                "hi": [float(x) for x in m["baked_aabb"]["hi"]],
++            },
++        })
++    return record, buffers, summary, members_out
++
++
++def validate_ray_packet(
++    rays: list[dict[str, Any]],
++    *,
++    frame_seq: int,
++    expected_camera: dict[str, Any],
++) -> dict[str, Any]:
++    """Validate a same-frame multi-ray packet and classify packet coherence applicability."""
++    _req(_is_nonneg_int(frame_seq), "INVALID_FRAME_SEQ",
++         f"frame_seq must be strict non-negative int, got {frame_seq!r}")
++    _req(isinstance(rays, list) and len(rays) > 0, "EMPTY_RAY_PACKET", "rays must be non-empty list")
++    bound_cam = _validate_camera(expected_camera, label="expected_camera")
++
++    seen_ids: set[str] = set()
++    parsed: list[dict[str, Any]] = []
++    signs: list[tuple[int, int, int]] = []
++    origins: list[tuple[float, float, float]] = []
++    dirs_norm: list[tuple[float, float, float]] = []
++
++    for i, r in enumerate(rays):
++        _req(isinstance(r, dict), "INVALID_RAY", f"ray[{i}] must be dict")
++        rid = r.get("ray_id")
++        _req(_is_nonempty_str(rid) and rid not in seen_ids, "INVALID_OR_DUP_RAY_ID",
++             f"ray[{i}] ray_id invalid or duplicated: {rid!r}")
++        seen_ids.add(rid)
++        _req(_is_nonneg_int(r.get("frame_seq")) and r["frame_seq"] == frame_seq,
++             "CROSS_FRAME_RAY", f"ray[{i}] frame_seq {r.get('frame_seq')!r} != {frame_seq}")
++        if "camera" in r:
++            rcam = _validate_camera(r["camera"], label=f"ray[{i}].camera")
++            _req(_cameras_match(rcam, bound_cam), "CAMERA_BINDING_MISMATCH",
++                 f"ray[{i}] camera disagrees with bound frame camera")
++
++        org = r.get("origin")
++        dr = r.get("direction")
++        _req(isinstance(org, (list, tuple)) and len(org) == 3 and all(_is_strict_finite_num(x) for x in org),
++             "INVALID_RAY_ORIGIN", f"ray[{i}] origin must be 3 finite numbers")
++        _req(isinstance(dr, (list, tuple)) and len(dr) == 3 and all(_is_strict_finite_num(x) for x in dr),
++             "INVALID_RAY_DIR", f"ray[{i}] direction must be 3 finite numbers")
++        dvec = [0.0 if float(x) == 0.0 else float(x) for x in dr]
++        dlen = math.sqrt(dvec[0] * dvec[0] + dvec[1] * dvec[1] + dvec[2] * dvec[2])
++        _req(math.isfinite(dlen) and dlen > 0.0, "ZERO_OR_OVERFLOW_RAY_DIR",
++             f"ray[{i}] direction has zero or non-finite length")
++
++        tmin = r.get("t_min")
++        tmax = r.get("t_max")
++        _req(_is_strict_finite_num(tmin) and _is_strict_finite_num(tmax) and 0.0 <= float(tmin) <= float(tmax),
++             "INVALID_RAY_INTERVAL", f"ray[{i}] require 0 <= t_min <= t_max < inf")
++
++        if "near" in bound_cam and "far" in bound_cam:
++            _req(float(tmin) >= bound_cam["near"] - 1e-9 and float(tmax) <= bound_cam["far"] + 1e-9,
++                 "RAY_OUTSIDE_CAMERA_FRUSTUM", f"ray[{i}] [t_min, t_max] outside camera [near, far]")
++
++        ovec = (0.0 if float(org[0]) == 0.0 else float(org[0]),
++                0.0 if float(org[1]) == 0.0 else float(org[1]),
++                0.0 if float(org[2]) == 0.0 else float(org[2]))
++        origins.append(ovec)
++        nvec = (dvec[0] / dlen, dvec[1] / dlen, dvec[2] / dlen)
++        dirs_norm.append(nvec)
++        signs.append(tuple(1 if c > 0 else (-1 if c < 0 else 0) for c in dvec))  # type: ignore[arg-type]
++
++        parsed.append({
++            "ray_id": rid,
++            "frame_seq": frame_seq,
++            "origin": list(ovec),
++            "direction": dvec,
++            "direction_unit": list(nvec),
++            "t_min": float(tmin),
++            "t_max": float(tmax),
++            "units": "meters",
++        })
++
++    same_origin = all(o == origins[0] for o in origins)
++    min_dot = min(
++        dirs_norm[0][0] * d[0] + dirs_norm[0][1] * d[1] + dirs_norm[0][2] * d[2]
++        for d in dirs_norm
++    )
++    mixed_signs = any(len({s[ax] for s in signs}) > 1 for ax in range(3))
++    near_zero_axis = any(0.0 < abs(r["direction_unit"][ax]) < 1e-6 for r in parsed for ax in range(3))
++
++    if same_origin and not mixed_signs and not near_zero_axis and min_dot >= math.cos(math.radians(20.0)):
++        applicability = "COHERENT_PACKET_ELIGIBLE"
++        fallback_reason = None
++    else:
++        applicability = "FALLBACK_PER_RAY"
++        reasons = []
++        if not same_origin:
++            reasons.append("divergent_origins")
++        if mixed_signs:
++            reasons.append("mixed_direction_signs")
++        if near_zero_axis:
++            reasons.append("near_zero_nonzero_axis")
++        if min_dot < math.cos(math.radians(20.0)):
++            reasons.append("wide_angular_spread")
++        fallback_reason = ",".join(reasons)
++
++    return {
++        "ray_count": len(parsed),
++        "same_origin": same_origin,
++        "mixed_signs": mixed_signs,
++        "near_zero_axis": near_zero_axis,
++        "min_cos_angle": min_dot,
++        "applicability": applicability,
++        "fallback_reason": fallback_reason,
++        "rays": parsed,
++    }
++
++
++def build_coherent_ray_contract(
++    record_dir: Path | str,
++    *,
++    repo_root: Path | str,
++    frame_binding: dict[str, Any],
++    eye_pages: list[dict[str, Any]],
++    rays: list[dict[str, Any]],
++    page_max_bytes: int = 4096,
++    verify_generator: bool = True,
++) -> dict[str, Any]:
++    """Build and verify a full VW-442 same-frame multi-ray input contract."""
++    cpu0 = process_time_ns()
++    wall0 = perf_counter_ns()
++
++    record, buffers, r3_summary, members = extract_member_geometry(
++        record_dir,
++        repo_root=repo_root,
++        verify_generator=verify_generator,
++    )
++    bound = validate_frame_binding(
++        frame_binding,
++        expected_world_id=record["world_id"],
++        expected_building_id=record["building_id"],
++        expected_scene_revision=record["scene_revision"],
++        expected_source_bundle_sha256=record["source_bundle_sha256"],
++    )
++    # Require the bound camera to match the first page camera explicitly.
++    _req(isinstance(eye_pages, list) and len(eye_pages) > 0 and isinstance(eye_pages[0], dict),
++         "EMPTY_PAGE_SEQUENCE", "eye_pages must be non-empty list of dicts")
++    validate_camera_binding(bound["camera"], eye_pages[0].get("camera"))
++
++    member_ids = {m["member_id"] for m in members}
++    eye_summary = validate_eye_observation_pages(
++        eye_pages,
++        expected_binding=bound,
++        max_bytes=page_max_bytes,
++        allow_fracture_unowned=False,
++        require_full_coverage=True,
++        expected_member_ids=member_ids,
++    )
++    ray_summary = validate_ray_packet(
++        rays,
++        frame_seq=bound["frame_seq"],
++        expected_camera=bound["camera"],
++    )
++
++    contract = {
++        "schema": CONTRACT_SCHEMA,
++        "schema_version": CONTRACT_VERSION,
++        "authority": "OFFLINE_PREP_READ_ONLY",
++        "may_write_authoritative": False,
++        "eye_is_raytracer": False,
++        "units": "meters",
++        "coordinate_basis": "Y_UP_RIGHT_HANDED",
++        "source_binding": {
++            "world_id": record["world_id"],
++            "building_id": record["building_id"],
++            "seed": record["seed"],
++            "district_count": record["district_count"],
++            "scene_revision": record["scene_revision"],
++            "source_bundle_sha256": record["source_bundle_sha256"],
++            "lod_tiers": record["lod_tiers"],
++            "buffer_digests": buffers.digests,
++            "buffer_bytes": buffers.byte_sizes,
++            "total_binary_bytes": r3_summary["total_binary_bytes"],
++            "member_count": r3_summary["member_count"],
++            "vertex_count": r3_summary["vertex_count"],
++            "triangle_count": r3_summary["triangle_count"],
++            "generator_binding": r3_summary["generator_binding"],
++        },
++        "frame_binding": bound,
++        "eye_observation": {
++            "kind": eye_summary["kind"],
++            "claim": "batch-only; not individual visibility",
++            "page_count": eye_summary["page_count"],
++            "page_bytes": eye_summary["page_bytes"],
++            "total_page_bytes": eye_summary["total_page_bytes"],
++            "matched": eye_summary["matched"],
++            "observed_record_count": eye_summary["observed_record_count"],
++            "observed_unique_members": eye_summary["observed_unique_members"],
++            "truncated": eye_summary["truncated"],
++        },
++        "ray_packet": ray_summary,
++        "runtime_status": {
++            "offline_contract": "PASS",
++            "gpu_verified": "WAIT_INPUT",
++            "screen_pixels": "WAIT_INPUT",
++            "live_playtest": "WAIT_INPUT",
++        },
++        "timing": {
++            "cpu_ms": round((process_time_ns() - cpu0) / 1e6, 3),
++            "wall_ms": round((perf_counter_ns() - wall0) / 1e6, 3),
++        },
++    }
++    digest_bytes = _canonical_json_bytes(contract)
++    contract["contract_sha256"] = _sha256_hex(digest_bytes)
++    contract["contract_bytes"] = len(digest_bytes)
++    return contract
++
++
++def make_eye_pages_from_record(
++    record: dict[str, Any],
++    frame_binding: dict[str, Any],
++    *,
++    max_bytes: int = 4096,
++    kind: str = "box",
++) -> list[dict[str, Any]]:
++    """Build deterministic typed_shape_eye.js-compatible page sequence from a validated R3 record."""
++    records = []
++    for m in record["members"]:
++        lo = m["baked_aabb"]["lo"]
++        hi = m["baked_aabb"]["hi"]
++        center = [(lo[i] + hi[i]) * 0.5 for i in range(3)]
++        size = [hi[i] - lo[i] for i in range(3)]
++        records.append({
++            "type": "upright-box",
++            "center": center,
++            "size": size,
++            "yaw": 0.0,
++            "faceY": [lo[1], hi[1]],
++            "owner": record["building_id"],
++            "member": m["member_id"],
++            "material": m["sem_id"],
++            "lod_tier": m["lod_tier"],
++            "global_index_range": m["global_index_range"],
++            "index": m["member_index"],
++        })
++
++    base_meta = {
++        "id": frame_binding["capture_id"],
++        "draw": frame_binding["draw"],
++        "scene": frame_binding["scene"],
++        "world_id": record["world_id"],
++        "building_id": record["building_id"],
++        "source_bundle_sha256": record["source_bundle_sha256"],
++        "wireUpdates": frame_binding["frame_seq"],
++        "seq": frame_binding["frame_seq"],
++        "revision": frame_binding["scene_revision"],
++        "camera": frame_binding["camera"],
++        "kind": kind,
++        "column": None,
++        "unit": "m;Y-up;yaw rad +Z to +X",
++        "batch": "submitted",
++        "claim": "batch-only; not individual visibility",
++        "pixels": "unknown",
++        "occlusion": "unknown",
++        "support": "unknown",
++        "walkability": "unknown",
++        "roomLayout": "unknown",
++        "matched": len(records),
++        "invalid": 0,
++        "truncated": False,
++    }
++
++    pages: list[dict[str, Any]] = []
++    cursor = 0
++    while cursor < len(records):
++        page_obj = dict(base_meta, records=[], next=None)
++        if len(_canonical_json_bytes(page_obj)) > max_bytes:
++            raise ContractError("PAGE_BUDGET_TOO_SMALL", f"max_bytes={max_bytes} too small for metadata")
++        i = cursor
++        while i < len(records):
++            page_obj["records"].append(records[i])
++            page_obj["next"] = i + 1 if i + 1 < len(records) else None
++            if len(_canonical_json_bytes(page_obj)) > max_bytes:
++                page_obj["records"].pop()
++                page_obj["next"] = i
++                if not page_obj["records"]:
++                    raise ContractError("PAGE_BUDGET_TOO_SMALL", f"max_bytes={max_bytes} too small for one record")
++                break
++            i += 1
++        pages.append(page_obj)
++        cursor = i
++    return pages
++
++
++def run_baseline_js_probe(repo_root: Path | str) -> dict[str, Any]:
++    """Execute the baseline Node probe against real web/arena JS files."""
++    node_bin, node_version = detect_node_binary()
++    probe = Path(__file__).with_name("probe_eye_js.mjs")
++    proc = subprocess.run(
++        [node_bin, str(probe), str(Path(repo_root).resolve())],
++        cwd=str(Path(repo_root).resolve()),
++        capture_output=True,
++        text=True,
++        timeout=30.0,
++    )
++    _req(proc.returncode == 0, "JS_PROBE_FAILED", f"probe_eye_js.mjs failed: {proc.stderr.strip() or proc.stdout}")
++    out = json.loads(proc.stdout)
++    out["node_version"] = node_version
++    return out
+diff --git a/tools/vw_coherent_ray_442/probe_eye_js.mjs b/tools/vw_coherent_ray_442/probe_eye_js.mjs
+new file mode 100644
+index 0000000..b9d31cc
+--- /dev/null
++++ b/tools/vw_coherent_ray_442/probe_eye_js.mjs
+@@ -0,0 +1,124 @@
++// Read-only Node verification probe against baseline web/arena JS contracts.
++// Verifies typed_shape_eye.js (capture/read/page/expiry/fracture frame-local),
++// vec1_scene_snapshot_gate.js (full 6504B, delta 90B, truncated rejections, ArenaSceneFrames),
++// and vec1_visible_instances.js module importability & OUTLINE_RANGE contract.
++
++import { createHash } from 'node:crypto';
++import { readFileSync } from 'node:fs';
++import * as moduleNs from 'node:module';
++import { resolve } from 'node:path';
++import { pathToFileURL } from 'node:url';
++
++const repoRoot = resolve(process.argv[2] || '.');
++
++if (typeof moduleNs.registerHooks === 'function') {
++  const threeUrl = pathToFileURL(resolve(repoRoot, 'web/vendor/three/build/three.module.min.js')).href;
++  moduleNs.registerHooks({
++    resolve(specifier, context, next) {
++      if (specifier === 'three') return { url: threeUrl, format: 'module', shortCircuit: true };
++      return next(specifier, context);
++    },
++  });
++}
++
++const imp = (rel) => import(pathToFileURL(resolve(repoRoot, rel)).href);
++const sha = (rel) => createHash('sha256').update(readFileSync(resolve(repoRoot, rel))).digest('hex');
++
++const eyeMod = await imp('web/arena/typed_shape_eye.js');
++const gateMod = await imp('web/arena/vec1_scene_snapshot_gate.js');
++const visMod = await imp('web/arena/vec1_visible_instances.js');
++
++// 1. VEC1 full 6504B packet: 24 + 360 * (16 + 2) = 6504 (flags = 1 | 4 | 16 = 21)
++const fullCount = 360;
++const fullBuf = new ArrayBuffer(24 + fullCount * 18);
++new Uint32Array(fullBuf, 0, 6).set([0x31434556, 1 | 4 | gateMod.VEC1_FLAG_MAT16, fullCount, fullCount, 0, 0]);
++const fullHeader = gateMod.vectorFrameHeader(fullBuf);
++const fullComplete = gateMod.isCompleteVectorSnapshot(fullBuf);
++
++// 2. VEC1 delta 90B packet: 24 + 3 * (20 + 2) = 90 (flags = 8 | 16 = 24)
++const deltaEntries = 3;
++const deltaBuf = new ArrayBuffer(24 + deltaEntries * 22);
++new Uint32Array(deltaBuf, 0, 6).set([0x31434556, 8 | gateMod.VEC1_FLAG_MAT16, fullCount, deltaEntries, 0, 0]);
++const deltaHeader = gateMod.vectorFrameHeader(deltaBuf);
++const deltaComplete = gateMod.isCompleteVectorSnapshot(deltaBuf);
++
++// 3. Truncated / malformed VEC1 rejections
++const truncFull = gateMod.vectorFrameHeader(fullBuf.slice(0, fullBuf.byteLength - 2));
++const badMagic = new ArrayBuffer(24);
++new Uint32Array(badMagic, 0, 6).set([0xdeadbeef, 1, 1, 1, 0, 0]);
++const badMagicRes = gateMod.vectorFrameHeader(badMagic);
++
++// 4. ArenaSceneFrames reset on scene change & tick rollback
++const frames = new gateMod.ArenaSceneFrames();
++const s1 = frames.stage({ scene_id: 'scA', tick: 10 }, null, true);
++frames.take();
++const s2 = frames.stage({ scene_id: 'scA', tick: 11 }, { scene_id: 'scA', tick: 10 }, true);
++const sRollback = frames.stage({ scene_id: 'scA', tick: 9 }, { scene_id: 'scA', tick: 11 }, true);
++const tookRollback = frames.take();
++const sSwitch = frames.stage({ scene_id: 'scB', tick: 12 }, { scene_id: 'scA', tick: 11 }, true);
++const tookSwitch = frames.take();
++
++// 5. typed_shape_eye.js page() + expiry + fracture frame-local semantics
++const dummyFrame = {
++  id: 1, draw: 1, scene: 'scA', seq: 10, revision: 1,
++  records: [
++    { owner: 'nw_01', member: 'nw_01/core/main', index: 0, padding: 'x'.repeat(250) },
++    { owner: 'nw_01', member: 'nw_01/core/setback', index: 1, padding: 'y'.repeat(250) },
++    { owner: 'nw_01', member: 'nw_01/main/front/cornerL', index: 2, padding: 'z'.repeat(250) },
++    { owner: 'nw_01', member: 'nw_01/main/front/cornerR', index: 3, padding: 'w'.repeat(250) },
++  ],
++};
++const p0 = eyeMod.page(dummyFrame, { cursor: 0, maxBytes: 1024 });
++const p1 = eyeMod.page(dummyFrame, { cursor: p0.next, maxBytes: 1024 });
++
++let badBudgetRejected = false;
++try {
++  eyeMod.page(dummyFrame, { cursor: 0, maxBytes: 512 });
++} catch {
++  badBudgetRejected = true;
++}
++
++const eye = eyeMod.makeShapeEye({ boxBatch: { meshes: [] }, envLayer: {} });
++const capPromise = eye.capture({ kind: 'fracture', maxItems: 2 });
++eye.begin('scA', { position: { toArray: () => [0, 2, 10] }, quaternion: { toArray: () => [0, 0, 0, 1] }, fov: 60, aspect: 1.5 });
++eye.end(true);
++const capId = await capPromise;
++const readOk = eye.read(capId, { cursor: 0, maxBytes: 1024 });
++let expiredRejected = false;
++try {
++  eye.read(capId + 99, { cursor: 0, maxBytes: 1024 });
++} catch {
++  expiredRejected = true;
++}
++
++const ok = (
++  fullHeader !== null && fullBuf.byteLength === 6504 && fullComplete === true &&
++  deltaHeader !== null && deltaBuf.byteLength === 90 && deltaComplete === false &&
++  truncFull === null && badMagicRes === null &&
++  s1 === null && s2 !== null && sRollback === null && tookRollback?.reset === true &&
++  sSwitch === null && tookSwitch?.reset === true &&
++  p0.records.length > 0 && p0.next !== null && p1.next === null &&
++  badBudgetRejected && readOk.batch === 'unavailable' && readOk.pixels === 'unknown' &&
++  expiredRejected && typeof visMod.createVisibleInstances === 'function' && visMod.OUTLINE_RANGE === 110
++);
++
++process.stdout.write(JSON.stringify({
++  ok,
++  source_sha256: {
++    'web/arena/typed_shape_eye.js': sha('web/arena/typed_shape_eye.js'),
++    'web/arena/vec1_scene_snapshot_gate.js': sha('web/arena/vec1_scene_snapshot_gate.js'),
++    'web/arena/vec1_visible_instances.js': sha('web/arena/vec1_visible_instances.js'),
++  },
++  vec1_full_bytes: fullBuf.byteLength,
++  vec1_delta_bytes: deltaBuf.byteLength,
++  vec1_trunc_rejected: truncFull === null,
++  vec1_bad_magic_rejected: badMagicRes === null,
++  scene_frames_rollback_reset: tookRollback?.reset === true,
++  scene_frames_switch_reset: tookSwitch?.reset === true,
++  eye_page_split_counts: [p0.records.length, p1.records.length],
++  eye_bad_budget_rejected: badBudgetRejected,
++  eye_expired_id_rejected: expiredRejected,
++  visible_instances_outline_range: visMod.OUTLINE_RANGE,
++}) + '\n');
++
++if (!ok) process.exit(1);

@@ -1,0 +1,59 @@
+{
+  "task": "VW-395",
+  "baseline_commit": "10a9fb36c11c9680e0d15a9a3065eeae7227d437",
+  "baseline_tree": "77e8153db50ebd29e1e8df15560552b031bc1dcd",
+  "candidate_tree": "8ecb2415d6a698f25c9a554f5cd15eed320e3588",
+  "patch_file": "VW-395.patch",
+  "patch_bytes": 151458,
+  "patch_sha256": "fb23610471d07bbcdee44a0312b0c6748bebcfbfe01f9714edc65c447a0b0127",
+  "apply_check": "PASS",
+  "applied_tree_match": true,
+  "existing_files_modified": 0,
+  "files": [
+    {
+      "path": "docs/research/VW-395-LSCM.md",
+      "bytes": 14070,
+      "sha256": "915aa236f4e2c0718ccd5a106e763a2ee4cae2235bc0f86534da448ab26c9352"
+    },
+    {
+      "path": "tests/test_vw_lscm_395.py",
+      "bytes": 20436,
+      "sha256": "29a1559f8d1de371c33c7bb000926d8b768815563df86356966b40a5fe7f9e04"
+    },
+    {
+      "path": "tools/vw_lscm_395/__init__.py",
+      "bytes": 80,
+      "sha256": "799ede3a192c949176ecb3d63cf675ea24d1e074a1c486a016ba537a844f3de2"
+    },
+    {
+      "path": "tools/vw_lscm_395/capture.mjs",
+      "bytes": 15439,
+      "sha256": "82b2fb01689e016a384fac9544b2dbbefeb1a762bf01f3529580aca4478d477c"
+    },
+    {
+      "path": "tools/vw_lscm_395/furniture_source.py",
+      "bytes": 7788,
+      "sha256": "24f841bbc4597bd49938cb950c19cee83634004a495004694ac1a93dc6d9b3fb"
+    },
+    {
+      "path": "tools/vw_lscm_395/lscm.py",
+      "bytes": 18075,
+      "sha256": "f435a7bfd2a5f8eba798cad9ad645708189fadbc22947d2cf147194252991b01"
+    },
+    {
+      "path": "tools/vw_lscm_395/pipeline.py",
+      "bytes": 29192,
+      "sha256": "120527ab6ff5fac0f55611d65029f95a6f04692b9d1b7809c14c2e7784651a98"
+    },
+    {
+      "path": "tools/vw_lscm_395/source_pins.json",
+      "bytes": 4400,
+      "sha256": "54975286ab07d3b9ba868b0e027444008560b1378c04b49f7a28958b6da005a3"
+    },
+    {
+      "path": "tools/vw_lscm_395/verify.py",
+      "bytes": 37080,
+      "sha256": "271627d10feb584b1d138adc21e3b301f14f45c9d857c93097e4077608961416"
+    }
+  ]
+}

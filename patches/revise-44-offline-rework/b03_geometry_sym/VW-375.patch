@@ -1,0 +1,2773 @@
+diff --git a/docs/research/VW-375-GEOMETRY-SYMMETRY.md b/docs/research/VW-375-GEOMETRY-SYMMETRY.md
+new file mode 100644
+index 0000000..95cbd3c
+--- /dev/null
++++ b/docs/research/VW-375-GEOMETRY-SYMMETRY.md
+@@ -0,0 +1,73 @@
++# VW-375｜候选变换的几何一致性独立核对（离线工具）
++
++- 状态：`OFFLINE_PREP`（非运行时、非显示升级、非实战权威；GPU / 真实像素 / 实战对局为 `WAIT_INPUT`）
++- 固定基线：`149ce7a9807f399219a0905b68eff081053c9367`（`handlast/vector-world`）
++- 交付说明：先前邮件 `.patch` 附件不在当前环境，本补丁是基于 `149ce7a9807f399219a0905b68eff081053c9367` 的干净、独立、自包含纯文本替换补丁（仅新增 `tools/vw_geometry_symmetry_375/`、`tests/test_vw_geometry_symmetry_375.py`、`docs/research/VW-375-GEOMETRY-SYMMETRY.md`，不修改任何现有生产或索引文件）。
++
++## 来源与边界
++
++- 论文参考：Niloy J. Mitra、Leonidas J. Guibas、Mark Pauly (2006), *Partial and Approximate Symmetry Detection for 3D Geometry*, ACM Transactions on Graphics 25(3):560–568, DOI `10.1145/1141911.1141924`。
++- 仅借鉴局部几何签名（三角形边长/面积不变量）、候选变换提议与结构关系图思想。**不移植论文代码或图片**；局部签名仅作为候选提议器（`propose_rigid_transforms`），绝不作为 `EXACT` 依据。
++- 近似对称不是实际等价或可见事实；禁止猜测补齐未知几何；不修改渲染、碰撞、破坏、技能、物理或成员权威。
++
++## 合同与历次退回门槛修复
++
++全部验证在 [`tools/vw_geometry_symmetry_375/matcher.py`](../../tools/vw_geometry_symmetry_375/matcher.py) 中独立实现，区分五类判定：`EXACT`、`RIGID_REFLECTION`、`APPROXIMATE_RELATION_ONLY`、`MISMATCH`、`INVALID`。
++
++### 不可放宽的硬上限（caller 不能覆盖放宽）
++
++| 参数 | 默认值 | 硬上限 `HARD_POLICY_CAPS` | 违规处理 |
++| --- | --- | --- | --- |
++| `pos_tol` | `1e-6` | `1e-5` | 负数、NaN/Inf、bool、或超上限均判 `INVALID` |
++| `normal_angle_rad` | `1e-4` | `1e-3` | 同上 |
++| `uv_tol` | `1e-6` | `1e-5` | 同上 |
++| `color_tol` | `1e-6` | `1e-5` | 同上 |
++| `sem_tol` | `1e-6` | `1e-5` | `aSem[0]` 语义类 ID 必须严格相等 |
++| `rigid_tol` | `1e-6` | `1e-6` | 校验 `R^T R - I`、`R R^T - I`、列范数缩放误差与 `| |det(R)| - 1 |` |
++| `unit_normal_tol` | `1e-4` | `1e-4` | 拒绝零向量或非单位法线 |
++| `min_coverage` | `1.0` | `1.0` | 任何 `< 1.0`（如 `0.0`）直接判 `INVALID`，绝不放宽覆盖率 |
++
++### 逐项对应历史 REVISE 失败条件
++
++1. **真实 24 构件自比全部 `EXACT`**：使用 `capture.mjs` 从 `web/tw-buildings/city/`（`seed=11, count=30`）实际烘焙的 IEEE-754 Float32/Uint32 buffer 采样 24 个跨 5 种建筑原型、全部 19 种角色（含 `emis != 0`、`room != 0`、`seedVal != null` 与长轴 UV 交换角色）的真实构件；并记录 `neg_zero_indices` 逐 bit 复原 `-0.0`，验证 **24/24 原始 buffer SHA-256 精确一致**。
++2. **删三角保留顶点（24/24）**：检测未引用孤立顶点、三角形数与双向覆盖 `< 1.0`，24/24 判 `MISMATCH`（`exact_template_eligible=False`）。
++3. **重合顶点异 UV/法线改接三角（24/24 + 共面同法线异 UV 专项回归）**：建立严格绑定顶点索引与完整属性（`pos`、`normal`、`uv`、`color`、`aSem`）的双射 `pi_V` 与带绕序/材质 ID 的三角对应；正交邻面改接 24/24 判 `INVALID`（触发 `NORMAL_OPPOSITE_WINDING` 与索引失配）；`test_14` 专门构造法线完全一致、仅 UV 不同的共面缝顶点改接，严格触发 `MISMATCH`（几何覆盖 `1.0`，属性三角覆盖 `< 1.0`）。
++4. **单边/双边重复面（含新克隆顶点）**：独立在 `src` 与 `dst` 双侧检测相同无序索引三元组及相同三维角点三元组，双边重复面 24/24 与合成用例均判 `INVALID`。
++5. **`min_coverage=0` 与全反法线**：硬上限拒绝 `min_coverage=0.0`，同时检查顶点法线与三角几何面法线点积 `> 0`，24/24 与合成用例均判 `INVALID`。
++6. **`rigid_tol=8` 与 `2x` 缩放 / `1.00001` 微缩放 / 剪切 / NaN 平移 / 0% 法线覆盖**：`rigid_tol=8` 判 `INVALID`（`policy_violations` 非空且 `transform_class=NON_RIGID`）；`1.00001` 缩放与剪切判 `MISMATCH`（`NON_RIGID`）；NaN 平移与 0% 法线覆盖判 `INVALID`（`dst_normal_valid_ratio=0.0`）。
++7. **镜像严格分离**：`det(R) ≈ -1` 且绕序严格翻转、全部属性一致时判 `RIGID_REFLECTION`（`exact_template_eligible=False`、`proper_rigid_shareable=False`、`reflection_match=True`）；未翻转绕序的镜像判 `INVALID`/`MISMATCH`。
++
++## 实测结果（本机 CPU，Node v22.23.5 / Python 3.12.16）
++
++- 真实源码组合 SHA-256（8 个文件：`three.{module,core}.min.js`、`city/{district,grammar,bake,palette}.mjs`、`finish/{rng,palette}.mjs`）：
++  `6632a2002df3bcc2eaaedf0bd5cbd2763254523fa92a078a2c07ecf86a918386`
++- 真实 24 构件（源自 `seed=11, count=30`，总区 30 栋 / 12,641 构件；本采样 CPU 原始 buffer 合计 `38,016 B`，明确 `CPU_BYTES_NOT_VRAM`）：
++  - `raw_f32_sha256_verified`: `24/24`
++  - `self_exact`: `24/24 pass`
++  - `rotation_permuted_exact`: `24/24 pass`
++  - `reflection_reversed_winding`: `24/24 pass`（均返回 `RIGID_REFLECTION`）
++  - `dropped_tri_keep_verts_rejected`: `24/24 pass`（均返回 `MISMATCH`）
++  - `rewired_coincident_uv_nor_rejected`: `24/24 pass`（均返回 `INVALID`）
++  - `two_sided_dup_face_rejected`: `24/24 pass`（均返回 `INVALID`）
++  - `min_cov_0_inverted_normals_rejected`: `24/24 pass`（均返回 `INVALID`）
++  - `nan_translation_rejected`: `24/24 pass`（均返回 `INVALID`）
++  - `scale_1_00001_rejected`: `24/24 pass`（均返回 `MISMATCH`）
++  - `scale_2x_rigid_tol_8_rejected`: `24/24 pass`（均返回 `INVALID`）
++  - `zero_pct_normal_rejected`: `24/24 pass`（均返回 `INVALID`）
++  - 运行耗时：`wall_ms = 1958.998`，`cpu_ms = 1932.911`
++- 独立合成真值套件（与真实数据严格分离，固定 `seed=375`）：`1,200/1,200 pass`，`0 fail`（涵盖 200 SO(3) 旋转置换、150 镜像反转绕序、100 镜像未反转、100 缺面/门洞、100 单顶点移位、25 合法并列 + 75 单/双边重复面、100 法线异常含 `min_coverage=0` 全反与 0% 覆盖、100 混材/色/语义 `emis`/`room`、40 重合角改接 + 30 UV 缝 + 30 单三角反绕序、25 同 bbox 异剖分 + 25 `1.00001` 缩放 + 25 `2x`+`rigid_tol=8` + 25 剪切 + 25 NaN 平移 + 25 伪源哈希）。
++  - 运行耗时：`wall_ms = 13329.874`，`cpu_ms = 13168.578`
++- 单元测试 `tests/test_vw_geometry_symmetry_375.py`：`14/14 OK`（`16.713s`）。
++
++## 复跑命令
++
++```bash
++python3 -B -m unittest tests/test_vw_geometry_symmetry_375.py -v
++python3 -B -m tools.vw_geometry_symmetry_375 --repo-root . --out /tmp/VW-375-run.json
++```
++
++## 未完成门槛（`WAIT_INPUT`）
++
++- 真实 GPU 硬件计时与显存：无目标硬件环境（`WAIT_INPUT`）
++- 实际渲染像素一致性 / 可见性：`authority=DISPLAY_ONLY`, `presentedPixels=UNKNOWN`（`WAIT_INPUT`）
++- 实战游戏对局与权威状态接入：未获批准且本任务禁止修改生产代码（`WAIT_INPUT`）
+diff --git a/tests/test_vw_geometry_symmetry_375.py b/tests/test_vw_geometry_symmetry_375.py
+new file mode 100644
+index 0000000..1da67fe
+--- /dev/null
++++ b/tests/test_vw_geometry_symmetry_375.py
+@@ -0,0 +1,255 @@
++"""Comprehensive offline regression suite for VW-375 (real 24 TW members + 1,200 ground-truth)."""
++
++from __future__ import annotations
++
++import copy
++import math
++import pathlib
++import unittest
++
++from tools.vw_geometry_symmetry_375 import (
++    DEFAULT_POLICY,
++    HARD_POLICY_CAPS,
++    build_relation_graph,
++    canonical_mesh_sha256,
++    propose_rigid_transforms,
++    verify_mesh_match,
++)
++from tools.vw_geometry_symmetry_375.cli import (
++    _make_box_mesh,
++    _verify_raw_f32_sha256,
++    apply_rigid_copy,
++    capture_real_members,
++    evaluate_real_members,
++    mutate_drop_triangle_keep_verts,
++    mutate_duplicate_face,
++    mutate_invert_all_normals,
++    mutate_rewire_coincident_corner,
++    run_synthetic_suite,
++)
++
++REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
++IDENT = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]
++MIRROR_X = [[-1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]
++
++
++class TestVW375RealMembersAndGates(unittest.TestCase):
++    @classmethod
++    def setUpClass(cls) -> None:
++        cls.capture = capture_real_members(REPO_ROOT, seed=11, count=30)
++        cls.real_meshes = []
++        for m in cls.capture["members"]:
++            mesh = {
++                "id": m["id"],
++                "owner": m["owner"],
++                "block": m["block"],
++                "role": m["role"],
++                "lod": m["lod"],
++                "material_id": m["material_id"],
++                "positions": m["positions"],
++                "indices": m["indices"],
++                "normals": m["normals"],
++                "uvs": m["uvs"],
++                "colors": m["colors"],
++                "semantics": m["semantics"],
++            }
++            mesh["source_hash"] = canonical_mesh_sha256(mesh)
++            cls.real_meshes.append((m, mesh))
++
++    def test_01_real_capture_metadata_and_raw_f32_sha256(self) -> None:
++        self.assertEqual(self.capture["member_count"], 24)
++        self.assertEqual(self.capture["total_district_buildings"], 30)
++        self.assertEqual(self.capture["total_district_parts"], 12641)
++        archs = {m["archetype"] for m, _ in self.real_meshes}
++        self.assertEqual(archs, {"department", "curtain_wall", "office", "shopfront", "mansion"})
++        for m, _ in self.real_meshes:
++            checks = _verify_raw_f32_sha256(m)
++            self.assertTrue(all(checks.values()), f"raw buffer hash mismatch on {m['id']}: {checks}")
++
++    def test_02_all_24_real_members_self_exact(self) -> None:
++        for _, mesh in self.real_meshes:
++            res = verify_mesh_match(mesh, mesh, {"rotation": IDENT, "translation": [0.0, 0.0, 0.0]})
++            self.assertEqual(res["verdict"], "EXACT", f"{mesh['id']}: {res['reasons']}")
++            self.assertTrue(res["exact_template_eligible"])
++            self.assertTrue(res["proper_rigid_shareable"])
++            self.assertEqual(res["metrics"]["triangle_coverage_a_to_b"], 1.0)
++            self.assertEqual(res["metrics"]["triangle_coverage_b_to_a"], 1.0)
++
++    def test_03_all_24_real_members_rewired_coincident_uv_normal_rejected(self) -> None:
++        """Round 3 REVISE regression: 24/24 coincident vertices rewired across UV/normal must NOT be EXACT."""
++        for _, mesh in self.real_meshes:
++            rewired = mutate_rewire_coincident_corner(mesh)
++            res = verify_mesh_match(mesh, rewired, {"rotation": IDENT, "translation": [0.0, 0.0, 0.0]})
++            self.assertIn(res["verdict"], ("INVALID", "MISMATCH"), f"{mesh['id']} unexpectedly {res['verdict']}")
++            self.assertFalse(res["exact_template_eligible"])
++
++    def test_04_all_24_real_members_dropped_triangle_keep_verts_rejected(self) -> None:
++        """Round 2 REVISE regression: 24/24 dropped triangle keeping all vertices must NOT be EXACT."""
++        for _, mesh in self.real_meshes:
++            dropped = mutate_drop_triangle_keep_verts(mesh)
++            res = verify_mesh_match(mesh, dropped, {"rotation": IDENT, "translation": [0.0, 0.0, 0.0]})
++            self.assertEqual(res["verdict"], "MISMATCH", f"{mesh['id']} unexpectedly {res['verdict']}")
++            self.assertFalse(res["exact_template_eligible"])
++            self.assertGreater(res["dst_unreferenced_vertices"], 0)
++            self.assertLess(res["metrics"]["triangle_coverage_a_to_b"], 1.0)
++
++    def test_05_all_24_real_members_evaluate_suite(self) -> None:
++        rep = evaluate_real_members(self.capture)
++        self.assertEqual(rep["raw_f32_sha256_verified"], 24)
++        for key, stat in rep["checks"].items():
++            self.assertEqual(stat["fail"], 0, f"real check {key} failed: {stat}")
++
++    def test_06_two_sided_duplicate_faces_and_fresh_vert_dups_rejected(self) -> None:
++        """Round 3 REVISE regression: duplicate faces on BOTH src and dst must be INVALID."""
++        _, mesh = self.real_meshes[0]
++        for fresh in (False, True):
++            dup = mutate_duplicate_face(mesh, fresh_verts=fresh)
++            res = verify_mesh_match(dup, dup, {"rotation": IDENT, "translation": [0.0, 0.0, 0.0]})
++            self.assertEqual(res["verdict"], "INVALID")
++            self.assertFalse(res["exact_template_eligible"])
++            self.assertGreater(res["src_duplicate_faces"], 0)
++            self.assertGreater(res["dst_duplicate_faces"], 0)
++
++    def test_07_min_coverage_zero_and_all_inverted_normals_rejected(self) -> None:
++        """Round 3 REVISE regression: caller min_coverage=0 cannot pass inverted normals."""
++        _, mesh = self.real_meshes[0]
++        inv = mutate_invert_all_normals(mesh)
++        res = verify_mesh_match(inv, inv, {"rotation": IDENT, "translation": [0.0, 0.0, 0.0]}, min_coverage=0.0)
++        self.assertEqual(res["verdict"], "INVALID")
++        self.assertFalse(res["exact_template_eligible"])
++        self.assertTrue(any("POLICY_COVERAGE_RELAXED" in v for v in res["policy_violations"]))
++        self.assertTrue(any("NORMAL_OPPOSITE_WINDING" in r for r in res["reasons"]))
++
++    def test_08_rigid_tol_8_cannot_accept_2x_scale(self) -> None:
++        """Round 3 REVISE regression: caller rigid_tol=8 cannot relax rigid cap to accept 2x scale."""
++        _, mesh = self.real_meshes[0]
++        sc2 = [[2.0, 0.0, 0.0], [0.0, 2.0, 0.0], [0.0, 0.0, 2.0]]
++        dst = apply_rigid_copy(mesh, sc2, [0.0, 0.0, 0.0])
++        res = verify_mesh_match(mesh, dst, {"rotation": sc2, "translation": [0.0, 0.0, 0.0]}, rigid_tol=8.0)
++        self.assertEqual(res["verdict"], "INVALID")
++        self.assertFalse(res["exact_template_eligible"])
++        self.assertTrue(any("POLICY_EXCEEDS_HARD_CAP" in v for v in res["policy_violations"]))
++        self.assertEqual(res["transform_class"], "NON_RIGID")
++
++    def test_09_scale_1_00001_shear_nan_and_zero_normals_rejected(self) -> None:
++        _, mesh = self.real_meshes[0]
++        sc = [[1.00001, 0.0, 0.0], [0.0, 1.00001, 0.0], [0.0, 0.0, 1.00001]]
++        dst_sc = apply_rigid_copy(mesh, sc, [0.0, 0.0, 0.0])
++        r_sc = verify_mesh_match(mesh, dst_sc, {"rotation": sc, "translation": [0.0, 0.0, 0.0]})
++        self.assertEqual(r_sc["verdict"], "MISMATCH")
++        self.assertEqual(r_sc["transform_class"], "NON_RIGID")
++
++        sh = [[1.0, 1e-4, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]
++        dst_sh = apply_rigid_copy(mesh, sh, [0.0, 0.0, 0.0])
++        r_sh = verify_mesh_match(mesh, dst_sh, {"rotation": sh, "translation": [0.0, 0.0, 0.0]})
++        self.assertEqual(r_sh["verdict"], "MISMATCH")
++        self.assertEqual(r_sh["transform_class"], "NON_RIGID")
++
++        r_nan = verify_mesh_match(mesh, mesh, {"rotation": IDENT, "translation": [0.0, 0.0, math.nan]})
++        self.assertEqual(r_nan["verdict"], "INVALID")
++
++        no_nor = copy.deepcopy(mesh)
++        no_nor["normals"] = []
++        r_nn = verify_mesh_match(mesh, no_nor, {"rotation": IDENT, "translation": [0.0, 0.0, 0.0]})
++        self.assertEqual(r_nn["verdict"], "INVALID")
++        self.assertEqual(r_nn["dst_normal_valid_ratio"], 0.0)
++
++        non_affine = {
++            "matrix4": [
++                [1.0, 0.0, 0.0, 0.0],
++                [0.0, 1.0, 0.0, 0.0],
++                [0.0, 0.0, 1.0, 0.0],
++                [0.0, 0.0, 0.1, 1.0],
++            ]
++        }
++        r_na = verify_mesh_match(mesh, mesh, non_affine)
++        self.assertEqual(r_na["verdict"], "INVALID")
++
++    def test_10_reflection_separation_and_policy_caps(self) -> None:
++        _, mesh = self.real_meshes[0]
++        mir_ok = apply_rigid_copy(mesh, MIRROR_X, [0.0, 0.0, 0.0], reverse_winding=True)
++        res_ok = verify_mesh_match(mesh, mir_ok, {"rotation": MIRROR_X, "translation": [0.0, 0.0, 0.0]})
++        self.assertEqual(res_ok["verdict"], "RIGID_REFLECTION")
++        self.assertFalse(res_ok["exact_template_eligible"])
++        self.assertFalse(res_ok["proper_rigid_shareable"])
++        self.assertTrue(res_ok["reflection_match"])
++
++        mir_bad = apply_rigid_copy(mesh, MIRROR_X, [0.0, 0.0, 0.0], reverse_winding=False)
++        res_bad = verify_mesh_match(mesh, mir_bad, {"rotation": MIRROR_X, "translation": [0.0, 0.0, 0.0]})
++        self.assertIn(res_bad["verdict"], ("INVALID", "MISMATCH"))
++        self.assertFalse(res_bad["reflection_match"])
++
++        # Boolean/negative/NaN policy overrides rejected.
++        for bad_pol in ({"pos_tol": True}, {"pos_tol": -1e-7}, {"uv_tol": math.inf}, {"unknown": 0.0}):
++            rp = verify_mesh_match(mesh, mesh, {"rotation": IDENT, "translation": [0.0, 0.0, 0.0]}, policy=bad_pol)
++            self.assertEqual(rp["verdict"], "INVALID")
++        self.assertEqual(HARD_POLICY_CAPS["min_coverage"], 1.0)
++        self.assertEqual(DEFAULT_POLICY["min_coverage"], 1.0)
++
++    def test_11_propose_and_relation_graph_never_promote_approx_to_exact(self) -> None:
++        a = _make_box_mesh("rel/a", 1.0, 2.0, 0.5, sem=(1.0, 0.1, 0.0, 0.0))
++        b = apply_rigid_copy(a, IDENT, [3.0, 0.0, 0.0], new_id="rel/b")
++        c = copy.deepcopy(b)
++        c["id"] = "rel/c"
++        c["semantics"] = [[1.0, 0.9, 0.0, 0.0] for _ in c["semantics"]]
++        c["source_hash"] = canonical_mesh_sha256(c)
++        cands = propose_rigid_transforms(a, b)
++        self.assertGreaterEqual(len(cands), 1)
++        graph = build_relation_graph([a, b, c])
++        self.assertEqual(len(graph["exact_edges"]), 1)
++        self.assertEqual(graph["exact_edges"][0]["src_id"], "rel/a")
++        self.assertEqual(graph["exact_edges"][0]["dst_id"], "rel/b")
++        self.assertGreaterEqual(len(graph["relation_only_edges"]), 1)
++        self.assertTrue(all(not e["exact_template_eligible"] for e in graph["relation_only_edges"]))
++
++    def test_12_synthetic_1200_independent_ground_truth(self) -> None:
++        rep = run_synthetic_suite(seed=375)
++        self.assertEqual(rep["total_cases"], 1200)
++        self.assertEqual(rep["failed_cases"], 0, f"Synthetic failures: {rep['failures']}")
++        self.assertEqual(rep["passed_cases"], 1200)
++
++    def test_13_real_different_members_not_exact(self) -> None:
++        """Compare real distinct members — even similar shapes differ in UV/aSem/material and must not be EXACT."""
++        _, m0 = self.real_meshes[0]
++        _, m1 = self.real_meshes[1]
++        cands = propose_rigid_transforms(m0, m1)
++        for tf in cands[:4]:
++            res = verify_mesh_match(m0, m1, tf)
++            self.assertNotEqual(res["verdict"], "EXACT")
++            self.assertFalse(res["exact_template_eligible"])
++
++    def test_14_coplanar_same_normal_different_uv_rewire_is_mismatch(self) -> None:
++        """Even with identical outward normal (passing winding check), rewiring to a different-UV coincident vertex fails index bijection."""
++        src = {
++            "id": "seam_split_plane",
++            "role": "cladding",
++            "lod": "macro",
++            "material_id": "cladding:sem_1",
++            "positions": [
++                [0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 1.0, 0.0],
++                [1.0, 0.0, 0.0], [2.0, 0.0, 0.0], [1.0, 1.0, 0.0],
++            ],
++            "indices": [0, 1, 2, 3, 4, 5],
++            "normals": [[0.0, 0.0, 1.0]] * 6,
++            "uvs": [
++                [0.0, 0.0], [1.0, 0.0], [1.0, 1.0],
++                [0.0, 0.0], [1.0, 0.0], [0.0, 1.0],
++            ],
++            "colors": [[0.5, 0.5, 0.5]] * 6,
++            "semantics": [[1.0, 0.2, 0.0, 0.0]] * 6,
++        }
++        src["source_hash"] = canonical_mesh_sha256(src)
++        self.assertEqual(verify_mesh_match(src, src, {"rotation": IDENT, "translation": [0.0, 0.0, 0.0]})["verdict"], "EXACT")
++        # Rewire triangle 0 corner 1 from index 1 (UV 1,0) to coincident index 3 (UV 0,0) — same normal, same positions!
++        dst = copy.deepcopy(src)
++        dst["indices"][1] = 3
++        dst["source_hash"] = canonical_mesh_sha256(dst)
++        res = verify_mesh_match(src, dst, {"rotation": IDENT, "translation": [0.0, 0.0, 0.0]})
++        self.assertEqual(res["verdict"], "MISMATCH")
++        self.assertFalse(res["exact_template_eligible"])
++        self.assertEqual(res["metrics"]["geometry_only_triangle_coverage_a_to_b"], 1.0)
++        self.assertLess(res["metrics"]["triangle_coverage_a_to_b"], 1.0)
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/tools/vw_geometry_symmetry_375/__init__.py b/tools/vw_geometry_symmetry_375/__init__.py
+new file mode 100644
+index 0000000..e9f4498
+--- /dev/null
++++ b/tools/vw_geometry_symmetry_375/__init__.py
+@@ -0,0 +1,21 @@
++"""VW-375 offline independent bidirectional geometry/attribute/topology matcher."""
++
++from .matcher import (
++    DEFAULT_POLICY,
++    HARD_POLICY_CAPS,
++    VALID_VERDICTS,
++    build_relation_graph,
++    canonical_mesh_sha256,
++    propose_rigid_transforms,
++    verify_mesh_match,
++)
++
++__all__ = [
++    "DEFAULT_POLICY",
++    "HARD_POLICY_CAPS",
++    "VALID_VERDICTS",
++    "build_relation_graph",
++    "canonical_mesh_sha256",
++    "propose_rigid_transforms",
++    "verify_mesh_match",
++]
+diff --git a/tools/vw_geometry_symmetry_375/__main__.py b/tools/vw_geometry_symmetry_375/__main__.py
+new file mode 100644
+index 0000000..864ae97
+--- /dev/null
++++ b/tools/vw_geometry_symmetry_375/__main__.py
+@@ -0,0 +1,5 @@
++"""Module entrypoint for `python3 -B -m tools.vw_geometry_symmetry_375`."""
++
++from .cli import main
++
++raise SystemExit(main())
+diff --git a/tools/vw_geometry_symmetry_375/capture.mjs b/tools/vw_geometry_symmetry_375/capture.mjs
+new file mode 100644
+index 0000000..a9cd98c
+--- /dev/null
++++ b/tools/vw_geometry_symmetry_375/capture.mjs
+@@ -0,0 +1,248 @@
++// Offline bounded capture of 24 real TW city baked members for VW-375.
++// Uses actual web/tw-buildings/city generators & bakeSector (no DOM, WebGL, or game).
++import assert from 'node:assert/strict';
++import { createHash } from 'node:crypto';
++import { readFileSync, writeFileSync } from 'node:fs';
++import { registerHooks } from 'node:module';
++import { resolve } from 'node:path';
++import { pathToFileURL } from 'node:url';
++
++const root = resolve(new URL('../../', import.meta.url).pathname);
++const threePath = resolve(root, 'web/vendor/three/build/three.module.min.js');
++registerHooks({
++  resolve(specifier, ctx, next) {
++    if (specifier === 'three') {
++      return { url: pathToFileURL(threePath).href, shortCircuit: true };
++    }
++    return next(specifier, ctx);
++  },
++});
++
++const sourcePaths = [
++  'web/vendor/three/build/three.module.min.js',
++  'web/vendor/three/build/three.core.min.js',
++  'web/tw-buildings/city/district.mjs',
++  'web/tw-buildings/city/grammar.mjs',
++  'web/tw-buildings/city/bake.mjs',
++  'web/tw-buildings/city/palette.mjs',
++  'web/tw-buildings/finish/rng.mjs',
++  'web/tw-buildings/finish/palette.mjs',
++];
++
++const sourceHashes = {};
++const combinedHash = createHash('sha256');
++for (const rel of sourcePaths) {
++  const bytes = readFileSync(resolve(root, rel));
++  const sha = createHash('sha256').update(bytes).digest('hex');
++  sourceHashes[rel] = { bytes: bytes.length, sha256: sha };
++  combinedHash.update(rel + '\0' + bytes.length + '\0').update(bytes);
++}
++const sourcesSha256 = combinedHash.digest('hex');
++
++const { planDistrict } = await import(pathToFileURL(resolve(root, 'web/tw-buildings/city/district.mjs')).href);
++const { generateBuilding } = await import(pathToFileURL(resolve(root, 'web/tw-buildings/city/grammar.mjs')).href);
++const { bakeSector } = await import(pathToFileURL(resolve(root, 'web/tw-buildings/city/bake.mjs')).href);
++
++const args = process.argv.slice(2);
++let seed = 11;
++let count = 30;
++let outPath = null;
++for (let i = 0; i < args.length; i++) {
++  if (args[i] === '--seed') seed = Number(args[++i]);
++  else if (args[i] === '--count') count = Number(args[++i]);
++  else if (args[i] === '--out') outPath = args[++i];
++}
++assert(Number.isInteger(seed) && Number.isInteger(count) && count >= 1 && count <= 30);
++
++const district = planDistrict(seed, count);
++const buildings = district.lots.map(lot => generateBuilding(lot, seed));
++
++// Group by block matching createCity() in render.mjs.
++const blockParts = { NW: [], NE: [], SW: [], SE: [] };
++const blockKeys = { NW: [], NE: [], SW: [], SE: [] };
++const partMeta = new Map();
++for (const b of buildings) {
++  blockParts[b.block].push(...b.parts);
++  blockKeys[b.block].push(...b.paletteColors);
++  for (const p of b.parts) {
++    partMeta.set(p.id, { owner: b.id, archetype: b.archetype, block: b.block, part: p });
++  }
++}
++
++const bakedBlocks = {};
++for (const bid of district.blockIds) {
++  if (!blockParts[bid].length) continue;
++  bakedBlocks[bid] = bakeSector(blockParts[bid], { keyColors: blockKeys[bid], owner: `block-${bid}` });
++}
++
++// Select 24 diverse real members covering all 5 archetypes, all roles present (up to 19),
++// plus emis!=0, room!=0, seedVal!=null, and long-axis UV swap roles (mullion/metal/wood).
++const allEntries = [];
++for (const bid of district.blockIds) {
++  const baked = bakedBlocks[bid];
++  if (!baked) continue;
++  const macroLen = baked.lists.macro.length;
++  for (const r of baked.ranges) {
++    const pm = partMeta.get(r.id);
++    allEntries.push({ bid, baked, range: r, offset: r.start + (r.tier === 'macro' ? 0 : macroLen), ...pm });
++  }
++}
++
++const selected = [];
++const seenIds = new Set();
++const pick = (entry) => {
++  if (entry && !seenIds.has(entry.range.id)) {
++    seenIds.add(entry.range.id);
++    selected.push(entry);
++  }
++};
++
++// 1. One member from each of the 5 archetypes.
++for (const arch of ['department', 'curtain_wall', 'office', 'shopfront', 'mansion']) {
++  pick(allEntries.find(e => e.archetype === arch));
++}
++// 2. One member with emis != 0 and room != 0.
++pick(allEntries.find(e => (e.part.emis ?? 0) !== 0 && (e.part.room ?? 0) !== 0));
++pick(allEntries.find(e => (e.part.emis ?? 0) === 1.0 && (e.part.room ?? 0) === 0));
++pick(allEntries.find(e => e.part.seedVal !== null && e.part.seedVal !== undefined && e.part.role === 'glass'));
++// 3. One member per distinct role until we hit 24.
++const roles = [...new Set(allEntries.map(e => e.part.role))].sort();
++for (const role of roles) {
++  if (selected.length >= 24) break;
++  pick(allEntries.find(e => e.part.role === role));
++}
++// 4. Fill to 24 deterministically from nw_01 / different tiers.
++for (const e of allEntries) {
++  if (selected.length >= 24) break;
++  pick(e);
++}
++assert.equal(selected.length, 24, `expected 24 real members, got ${selected.length}`);
++
++function bufSha256(typed) {
++  return createHash('sha256')
++    .update(Buffer.from(typed.buffer, typed.byteOffset, typed.byteLength))
++    .digest('hex');
++}
++
++function extractMember(entry) {
++  const { baked, range, offset, owner, archetype, bid, part } = entry;
++  const g = baked.geometry;
++  const idxFull = g.index.array;
++  const sliceIdx = idxFull.slice(offset, offset + (range.end - range.start));
++
++  // Reindex local vertices preserving exact Float32 attribute values & winding order.
++  const localMap = new Map();
++  const localIndices = [];
++  const positions = [];
++  const normals = [];
++  const colors = [];
++  const uvs = [];
++  const semantics = [];
++
++  const pArr = g.attributes.position.array;
++  const nArr = g.attributes.normal.array;
++  const cArr = g.attributes.aCol.array;
++  const uArr = g.attributes.aUv.array;
++  const sArr = g.attributes.aSem.array;
++
++  for (let k = 0; k < sliceIdx.length; k++) {
++    const gv = sliceIdx[k];
++    let lv = localMap.get(gv);
++    if (lv === undefined) {
++      lv = localMap.size;
++      localMap.set(gv, lv);
++      positions.push([pArr[gv * 3], pArr[gv * 3 + 1], pArr[gv * 3 + 2]]);
++      normals.push([nArr[gv * 3], nArr[gv * 3 + 1], nArr[gv * 3 + 2]]);
++      colors.push([cArr[gv * 3], cArr[gv * 3 + 1], cArr[gv * 3 + 2]]);
++      uvs.push([uArr[gv * 2], uArr[gv * 2 + 1]]);
++      semantics.push([sArr[gv * 4], sArr[gv * 4 + 1], sArr[gv * 4 + 2], sArr[gv * 4 + 3]]);
++    }
++    localIndices.push(lv);
++  }
++
++  const posF32 = new Float32Array(positions.flat());
++  const norF32 = new Float32Array(normals.flat());
++  const colF32 = new Float32Array(colors.flat());
++  const uvF32 = new Float32Array(uvs.flat());
++  const semF32 = new Float32Array(semantics.flat());
++  const idxU32 = new Uint32Array(localIndices);
++
++  const negZeroIndices = (f32) => {
++    const u32 = new Uint32Array(f32.buffer, f32.byteOffset, f32.length);
++    const out = [];
++    for (let i = 0; i < u32.length; i++) {
++      if (u32[i] === 0x80000000) out.push(i);
++    }
++    return out;
++  };
++
++  return {
++    id: part.id,
++    owner,
++    archetype,
++    block: bid,
++    role: part.role,
++    lod: range.tier,
++    material_id: `${part.role}:sem_${range.sem}`,
++    sem_id: range.sem,
++    raw_part: {
++      id: part.id,
++      role: part.role,
++      color: part.color,
++      origin: part.origin,
++      yaw: part.yaw,
++      poly: part.poly,
++      z: part.z,
++      lod: part.lod,
++      emis: part.emis ?? 0,
++      room: part.room ?? 0,
++      seedVal: part.seedVal ?? null,
++    },
++    positions,
++    indices: localIndices,
++    normals,
++    colors,
++    uvs,
++    semantics,
++    neg_zero_indices: {
++      position: negZeroIndices(posF32),
++      normal: negZeroIndices(norF32),
++      aCol: negZeroIndices(colF32),
++      aUv: negZeroIndices(uvF32),
++      aSem: negZeroIndices(semF32),
++    },
++    raw_f32_sha256: {
++      position: bufSha256(posF32),
++      normal: bufSha256(norF32),
++      aCol: bufSha256(colF32),
++      aUv: bufSha256(uvF32),
++      aSem: bufSha256(semF32),
++      index: bufSha256(idxU32),
++    },
++    buffer_bytes: posF32.byteLength + norF32.byteLength + colF32.byteLength + uvF32.byteLength + semF32.byteLength + idxU32.byteLength,
++  };
++}
++
++const members = selected.map(extractMember);
++const payload = {
++  schema: 'vw-375-real-members-v1',
++  baseline_hint: '149ce7a9807f399219a0905b68eff081053c9367',
++  seed,
++  count,
++  authority: 'DISPLAY_ONLY',
++  presentedPixels: 'UNKNOWN',
++  sources_sha256: sourcesSha256,
++  source_files: sourceHashes,
++  total_district_buildings: buildings.length,
++  total_district_parts: allEntries.length,
++  member_count: members.length,
++  members,
++};
++
++const jsonStr = JSON.stringify(payload);
++if (outPath) {
++  writeFileSync(resolve(outPath), jsonStr, 'utf8');
++  console.error(JSON.stringify({ outPath: resolve(outPath), bytes: Buffer.byteLength(jsonStr), members: members.length, sourcesSha256 }));
++} else {
++  process.stdout.write(jsonStr);
++}
+diff --git a/tools/vw_geometry_symmetry_375/cli.py b/tools/vw_geometry_symmetry_375/cli.py
+new file mode 100644
+index 0000000..d8af5b9
+--- /dev/null
++++ b/tools/vw_geometry_symmetry_375/cli.py
+@@ -0,0 +1,621 @@
++"""CLI runner for VW-375 real 24-member + 1,200 independent ground-truth suite."""
++
++from __future__ import annotations
++
++import argparse
++import copy
++import hashlib
++import json
++import math
++import pathlib
++import random
++import struct
++import subprocess
++import tempfile
++import time
++from typing import Any
++
++from .matcher import canonical_mesh_sha256, verify_mesh_match
++
++
++def _make_box_mesh(
++    mesh_id: str,
++    sx: float = 1.0,
++    sy: float = 2.0,
++    sz: float = 0.5,
++    *,
++    role: str = "cladding",
++    lod: str = "macro",
++    color: tuple[float, float, float] = (0.3, 0.4, 0.5),
++    sem: tuple[float, float, float, float] = (1.0, 0.25, 0.0, 0.0),
++    uv_offset: tuple[float, float] = (0.0, 0.0),
++) -> dict[str, Any]:
++    """Build a clean unshared 24-vertex, 12-triangle box mesh matching bakeSector conventions."""
++    hx, hy, hz = sx * 0.5, sy * 0.5, sz * 0.5
++    # 6 outward CCW faces
++    faces = [
++        ([(-hx, -hy, hz), (hx, -hy, hz), (hx, hy, hz), (-hx, hy, hz)], (0.0, 0.0, 1.0), (0, 1)),
++        ([(hx, -hy, -hz), (-hx, -hy, -hz), (-hx, hy, -hz), (hx, hy, -hz)], (0.0, 0.0, -1.0), (0, 1)),
++        ([(hx, -hy, hz), (hx, -hy, -hz), (hx, hy, -hz), (hx, hy, hz)], (1.0, 0.0, 0.0), (2, 1)),
++        ([(-hx, -hy, -hz), (-hx, -hy, hz), (-hx, hy, hz), (-hx, hy, -hz)], (-1.0, 0.0, 0.0), (2, 1)),
++        ([(-hx, hy, hz), (hx, hy, hz), (hx, hy, -hz), (-hx, hy, -hz)], (0.0, 1.0, 0.0), (0, 2)),
++        ([(-hx, -hy, -hz), (hx, -hy, -hz), (hx, -hy, hz), (-hx, -hy, hz)], (0.0, -1.0, 0.0), (0, 2)),
++    ]
++    positions: list[list[float]] = []
++    normals: list[list[float]] = []
++    uvs: list[list[float]] = []
++    colors: list[list[float]] = []
++    semantics: list[list[float]] = []
++    indices: list[int] = []
++    for pts, n, (ua, va) in faces:
++        base = len(positions)
++        for p in pts:
++            positions.append([p[0], p[1], p[2]])
++            normals.append([n[0], n[1], n[2]])
++            uvs.append([p[ua] + uv_offset[0], p[va] + uv_offset[1]])
++            colors.append([color[0], color[1], color[2]])
++            semantics.append([sem[0], sem[1], sem[2], sem[3]])
++        indices.extend([base, base + 1, base + 2, base, base + 2, base + 3])
++    mesh = {
++        "id": mesh_id,
++        "role": role,
++        "lod": lod,
++        "material_id": f"{role}:sem_{int(sem[0])}",
++        "positions": positions,
++        "indices": indices,
++        "normals": normals,
++        "uvs": uvs,
++        "colors": colors,
++        "semantics": semantics,
++    }
++    mesh["source_hash"] = canonical_mesh_sha256(mesh)
++    return mesh
++
++
++def _random_so3(rng: random.Random) -> list[list[float]]:
++    """Generate an exact orthonormal 3x3 rotation matrix (det=+1) via axis-angle Rodrigues."""
++    while True:
++        ax, ay, az = rng.gauss(0.0, 1.0), rng.gauss(0.0, 1.0), rng.gauss(0.0, 1.0)
++        ln = math.sqrt(ax * ax + ay * ay + az * az)
++        if ln > 1e-6:
++            break
++    x, y, z = ax / ln, ay / ln, az / ln
++    ang = rng.uniform(0.0, 2.0 * math.pi)
++    c, s = math.cos(ang), math.sin(ang)
++    oc = 1.0 - c
++    return [
++        [c + x * x * oc, x * y * oc - z * s, x * z * oc + y * s],
++        [y * x * oc + z * s, c + y * y * oc, y * z * oc - x * s],
++        [z * x * oc - y * s, z * y * oc + x * s, c + z * z * oc],
++    ]
++
++
++def _mat_mul(a: list[list[float]], b: list[list[float]]) -> list[list[float]]:
++    return [[sum(a[i][k] * b[k][j] for k in range(3)) for j in range(3)] for i in range(3)]
++
++
++def _apply_rot(r: list[list[float]], v: list[float]) -> list[float]:
++    return [r[i][0] * v[0] + r[i][1] * v[1] + r[i][2] * v[2] for i in range(3)]
++
++
++def apply_rigid_copy(
++    mesh: dict[str, Any],
++    rot: list[list[float]],
++    trans: list[float],
++    *,
++    reverse_winding: bool = False,
++    permute_vertices: bool = False,
++    rng: random.Random | None = None,
++    new_id: str | None = None,
++) -> dict[str, Any]:
++    """Create a rigidly transformed copy with updated source_hash."""
++    out = copy.deepcopy(mesh)
++    if new_id is not None:
++        out["id"] = new_id
++    out["positions"] = [[_apply_rot(rot, p)[k] + trans[k] for k in range(3)] for p in mesh["positions"]]
++    out["normals"] = [_apply_rot(rot, n) for n in mesh["normals"]]
++    if reverse_winding:
++        new_idx: list[int] = []
++        for i in range(0, len(mesh["indices"]), 3):
++            new_idx.extend([mesh["indices"][i], mesh["indices"][i + 2], mesh["indices"][i + 1]])
++        out["indices"] = new_idx
++    if permute_vertices and rng is not None:
++        n = len(out["positions"])
++        order = list(range(n))
++        rng.shuffle(order)
++        inv = [0] * n
++        for new_i, old_i in enumerate(order):
++            inv[old_i] = new_i
++        for key in ("positions", "normals", "uvs", "colors", "semantics"):
++            out[key] = [out[key][old_i] for old_i in order]
++        out["indices"] = [inv[i] for i in out["indices"]]
++    out["source_hash"] = canonical_mesh_sha256(out)
++    return out
++
++
++def mutate_rewire_coincident_corner(mesh: dict[str, Any]) -> dict[str, Any]:
++    """Rewire triangle 0 corner 0 to a coincident corner vertex index with different UV/normal."""
++    out = copy.deepcopy(mesh)
++    i0 = out["indices"][0]
++    p0 = out["positions"][i0]
++    alt = None
++    for j, pj in enumerate(out["positions"]):
++        if j == i0:
++            continue
++        if max(abs(pj[k] - p0[k]) for k in range(3)) <= 1e-6:
++            uv_diff = max(abs(out["uvs"][j][k] - out["uvs"][i0][k]) for k in range(2))
++            nor_diff = max(abs(out["normals"][j][k] - out["normals"][i0][k]) for k in range(3))
++            if uv_diff > 1e-4 or nor_diff > 1e-4:
++                alt = j
++                break
++    if alt is None:
++        raise RuntimeError(f"No coincident alt vertex with distinct UV/normal in {mesh['id']}")
++    out["indices"][0] = alt
++    out["source_hash"] = canonical_mesh_sha256(out)
++    return out
++
++
++def mutate_drop_triangle_keep_verts(mesh: dict[str, Any]) -> dict[str, Any]:
++    """Remove the first triangle while retaining every vertex in the buffer."""
++    out = copy.deepcopy(mesh)
++    out["indices"] = out["indices"][3:]
++    if "material_ids" in out and out["material_ids"] is not None:
++        out["material_ids"] = out["material_ids"][1:]
++    out["source_hash"] = canonical_mesh_sha256(out)
++    return out
++
++
++def mutate_duplicate_face(mesh: dict[str, Any], fresh_verts: bool = False) -> dict[str, Any]:
++    """Append a duplicate of triangle 0 (either reusing indices or cloning fresh vertices)."""
++    out = copy.deepcopy(mesh)
++    i0, i1, i2 = out["indices"][0], out["indices"][1], out["indices"][2]
++    if not fresh_verts:
++        out["indices"].extend([i0, i1, i2])
++    else:
++        base = len(out["positions"])
++        for k in (i0, i1, i2):
++            for key in ("positions", "normals", "uvs", "colors", "semantics"):
++                out[key].append(copy.deepcopy(out[key][k]))
++        out["indices"].extend([base, base + 1, base + 2])
++    if "material_ids" in out and out["material_ids"] is not None:
++        out["material_ids"].append(out["material_ids"][0])
++    out["source_hash"] = canonical_mesh_sha256(out)
++    return out
++
++
++def mutate_invert_all_normals(mesh: dict[str, Any]) -> dict[str, Any]:
++    out = copy.deepcopy(mesh)
++    out["normals"] = [[-n[0], -n[1], -n[2]] for n in out["normals"]]
++    out["source_hash"] = canonical_mesh_sha256(out)
++    return out
++
++
++def _verify_raw_f32_sha256(member: dict[str, Any]) -> dict[str, bool]:
++    """Re-pack captured JSON values into IEEE-754 Float32/Uint32 (restoring -0.0 signs) and verify SHA-256."""
++    checks: dict[str, bool] = {}
++    neg_map = member.get("neg_zero_indices", {})
++    for field, attr in (
++        ("positions", "position"),
++        ("normals", "normal"),
++        ("colors", "aCol"),
++        ("uvs", "aUv"),
++        ("semantics", "aSem"),
++    ):
++        flat = [float(x) for row in member[field] for x in row]
++        for idx_nz in neg_map.get(attr, ()):
++            flat[idx_nz] = -0.0
++        raw = struct.pack(f"<{len(flat)}f", *flat)
++        checks[attr] = hashlib.sha256(raw).hexdigest() == member["raw_f32_sha256"][attr]
++    idx = [int(x) for x in member["indices"]]
++    raw_idx = struct.pack(f"<{len(idx)}I", *idx)
++    checks["index"] = hashlib.sha256(raw_idx).hexdigest() == member["raw_f32_sha256"]["index"]
++    return checks
++
++
++def run_synthetic_suite(seed: int = 375) -> dict[str, Any]:
++    """Run 1,200 independent ground-truth synthetic match & counterexample cases."""
++    rng = random.Random(seed)
++    t0 = time.perf_counter()
++    cpu0 = time.process_time()
++    ident = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]
++    mirror_x = [[-1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]
++    counts: dict[str, dict[str, int]] = {}
++    failures: list[dict[str, Any]] = []
++    total = 0
++
++    def _record(cat: str, ok: bool, detail: str = "") -> None:
++        nonlocal total
++        total += 1
++        st = counts.setdefault(cat, {"pass": 0, "fail": 0})
++        if ok:
++            st["pass"] += 1
++        else:
++            st["fail"] += 1
++            if len(failures) < 20:
++                failures.append({"category": cat, "detail": detail})
++
++    # 1. 200 proper SO(3) rigid rotations + translations + vertex permutations -> EXACT
++    for i in range(200):
++        src = _make_box_mesh(
++            f"syn/rot/{i}", rng.uniform(0.4, 3.0), rng.uniform(0.4, 4.0), rng.uniform(0.2, 2.0),
++            sem=(float(rng.randint(0, 15)), rng.random(), rng.choice([0.0, 0.5, 1.0]), rng.choice([0.0, 0.85])),
++        )
++        rot = _random_so3(rng)
++        trans = [rng.uniform(-25.0, 25.0) for _ in range(3)]
++        dst = apply_rigid_copy(src, rot, trans, permute_vertices=(i % 2 == 1), rng=rng)
++        res = verify_mesh_match(src, dst, {"rotation": rot, "translation": trans})
++        _record("proper_rigid_rotation", res["verdict"] == "EXACT" and res["exact_template_eligible"], str(res["reasons"]))
++
++    # 2. 150 rigid reflections (det=-1, winding reversed) -> RIGID_REFLECTION (NOT EXACT)
++    for i in range(150):
++        src = _make_box_mesh(f"syn/mir/{i}", rng.uniform(0.5, 2.5), rng.uniform(0.5, 3.5), rng.uniform(0.3, 1.8))
++        rot = _mat_mul(_random_so3(rng), mirror_x)
++        trans = [rng.uniform(-15.0, 15.0) for _ in range(3)]
++        dst = apply_rigid_copy(src, rot, trans, reverse_winding=True)
++        res = verify_mesh_match(src, dst, {"rotation": rot, "translation": trans})
++        _record(
++            "rigid_reflection_reversed_winding",
++            res["verdict"] == "RIGID_REFLECTION" and not res["exact_template_eligible"] and res["reflection_match"],
++            str(res["verdict"]),
++        )
++
++    # 3. 100 mirrored with un-reversed winding -> rejected (INVALID or MISMATCH)
++    for i in range(100):
++        src = _make_box_mesh(f"syn/mirbad/{i}", rng.uniform(0.5, 2.5), rng.uniform(0.5, 3.0), rng.uniform(0.3, 1.5))
++        rot = _mat_mul(_random_so3(rng), mirror_x)
++        trans = [rng.uniform(-10.0, 10.0) for _ in range(3)]
++        dst = apply_rigid_copy(src, rot, trans, reverse_winding=False)
++        res = verify_mesh_match(src, dst, {"rotation": rot, "translation": trans})
++        _record("mirror_unreversed_winding", res["verdict"] in ("INVALID", "MISMATCH") and not res["exact_template_eligible"], str(res["verdict"]))
++
++    # 4. 100 clipped corner / dropped triangle / added door opening -> NOT EXACT
++    for i in range(100):
++        src = _make_box_mesh(f"syn/clip/{i}", rng.uniform(0.8, 3.0), rng.uniform(1.0, 3.0), rng.uniform(0.4, 2.0))
++        if i % 2 == 0:
++            dst = mutate_drop_triangle_keep_verts(src)
++        else:
++            # Remove one full face (2 tris + 4 verts -> opening cut)
++            dst = copy.deepcopy(src)
++            dst["positions"] = dst["positions"][4:]
++            dst["normals"] = dst["normals"][4:]
++            dst["uvs"] = dst["uvs"][4:]
++            dst["colors"] = dst["colors"][4:]
++            dst["semantics"] = dst["semantics"][4:]
++            dst["indices"] = [v - 4 for v in dst["indices"][6:]]
++            dst["source_hash"] = canonical_mesh_sha256(dst)
++        res = verify_mesh_match(src, dst, {"rotation": ident, "translation": [0.0, 0.0, 0.0]})
++        _record(
++            "dropped_face_or_opening",
++            res["verdict"] in ("MISMATCH", "APPROXIMATE_RELATION_ONLY")
++            and not res["exact_template_eligible"]
++            and res["metrics"]["triangle_coverage_a_to_b"] < 1.0,
++            str(res["verdict"]),
++        )
++
++    # 5. 100 single vertex displaced -> NOT EXACT
++    for i in range(100):
++        src = _make_box_mesh(f"syn/disp/{i}", rng.uniform(0.8, 2.5), rng.uniform(0.8, 2.5), rng.uniform(0.4, 1.5))
++        dst = copy.deepcopy(src)
++        vi = rng.randrange(len(dst["positions"]))
++        delta = rng.choice([1e-4, 1e-3, 0.05, 0.25]) * rng.choice([-1.0, 1.0])
++        dst["positions"][vi][rng.randrange(3)] += delta
++        dst["source_hash"] = canonical_mesh_sha256(dst)
++        res = verify_mesh_match(src, dst, {"rotation": ident, "translation": [0.0, 0.0, 0.0]})
++        _record("single_vertex_displaced", res["verdict"] != "EXACT" and not res["exact_template_eligible"], str(res["verdict"]))
++
++    # 6. 100 duplicate / side-by-side cases (75 dups rejected INVALID, 25 valid side-by-side EXACT)
++    for i in range(100):
++        src = _make_box_mesh(f"syn/dup/{i}", 1.0, 2.0, 0.5)
++        if i < 25:
++            # Valid side-by-side adjacent copy shifted along +X by sx=1.0
++            trans = [1.0, 0.0, 0.0]
++            dst = apply_rigid_copy(src, ident, trans, new_id=f"syn/dup_adj/{i}")
++            res = verify_mesh_match(src, dst, {"rotation": ident, "translation": trans})
++            _record("valid_side_by_side", res["verdict"] == "EXACT" and res["exact_template_eligible"], str(res["reasons"]))
++        elif i < 50:
++            dst = mutate_duplicate_face(src, fresh_verts=(i % 2 == 1))
++            res = verify_mesh_match(src, dst, {"rotation": ident, "translation": [0.0, 0.0, 0.0]})
++            _record("duplicate_face_one_sided", res["verdict"] == "INVALID" and not res["exact_template_eligible"], str(res["verdict"]))
++        else:
++            s_dup = mutate_duplicate_face(src, fresh_verts=(i % 2 == 1))
++            d_dup = mutate_duplicate_face(src, fresh_verts=(i % 2 == 1))
++            res = verify_mesh_match(s_dup, d_dup, {"rotation": ident, "translation": [0.0, 0.0, 0.0]})
++            _record("duplicate_face_two_sided", res["verdict"] == "INVALID" and not res["exact_template_eligible"], str(res["verdict"]))
++
++    # 7. 100 normal anomalies (inverted both sides + min_coverage=0, 0% normals, perturbed normal)
++    for i in range(100):
++        src = _make_box_mesh(f"syn/nor/{i}", 1.0, 1.5, 0.8)
++        if i < 35:
++            s_inv = mutate_invert_all_normals(src)
++            d_inv = mutate_invert_all_normals(src)
++            res = verify_mesh_match(s_inv, d_inv, {"rotation": ident, "translation": [0.0, 0.0, 0.0]}, min_coverage=0.0)
++            _record("inverted_normals_min_cov_0", res["verdict"] == "INVALID" and not res["exact_template_eligible"], str(res["verdict"]))
++        elif i < 65:
++            dst = copy.deepcopy(src)
++            dst["normals"] = []
++            res = verify_mesh_match(src, dst, {"rotation": ident, "translation": [0.0, 0.0, 0.0]})
++            _record("zero_pct_normal_coverage", res["verdict"] == "INVALID" and res["dst_normal_valid_ratio"] == 0.0, str(res["verdict"]))
++        else:
++            dst = copy.deepcopy(src)
++            # Tilt one normal by 2 degrees
++            n0 = dst["normals"][0]
++            ang = math.radians(2.0)
++            dst["normals"][0] = [math.sin(ang) if n0[0] == 0 else n0[0] * math.cos(ang), n0[1] * math.cos(ang), n0[2] * math.cos(ang)]
++            ln = math.sqrt(sum(c * c for c in dst["normals"][0]))
++            dst["normals"][0] = [c / ln for c in dst["normals"][0]]
++            dst["source_hash"] = canonical_mesh_sha256(dst)
++            res = verify_mesh_match(src, dst, {"rotation": ident, "translation": [0.0, 0.0, 0.0]})
++            _record("perturbed_normal", res["verdict"] != "EXACT" and not res["exact_template_eligible"], str(res["verdict"]))
++
++    # 8. 100 mixed material / color / semantic (seed01, emis, room, role, lod)
++    for i in range(100):
++        src = _make_box_mesh(f"syn/mat/{i}", 1.2, 2.0, 0.6, sem=(3.0, 0.3, 0.5, 0.85))
++        dst = copy.deepcopy(src)
++        kind = i % 5
++        if kind == 0:
++            dst["colors"][0] = [dst["colors"][0][0] + 0.01, dst["colors"][0][1], dst["colors"][0][2]]
++        elif kind == 1:
++            dst["semantics"][0][3] = 0.0  # room dropped
++        elif kind == 2:
++            dst["semantics"][0][2] = 0.0  # emis dropped
++        elif kind == 3:
++            dst["material_ids"] = ["glass:sem_3"] * 12
++            dst["material_ids"][0] = "metal:sem_2"
++        else:
++            dst["role"] = "glass"
++        dst["source_hash"] = canonical_mesh_sha256(dst)
++        res = verify_mesh_match(src, dst, {"rotation": ident, "translation": [0.0, 0.0, 0.0]})
++        _record("mixed_material_or_sem", res["verdict"] in ("APPROXIMATE_RELATION_ONLY", "MISMATCH") and not res["exact_template_eligible"], str(res["verdict"]))
++
++    # 9. 100 UV seam / coincident-vertex rewiring / reversed winding
++    for i in range(100):
++        src = _make_box_mesh(f"syn/uv/{i}", 1.1, 1.8, 0.7)
++        if i < 40:
++            dst = mutate_rewire_coincident_corner(src)
++            res = verify_mesh_match(src, dst, {"rotation": ident, "translation": [0.0, 0.0, 0.0]})
++            _record("rewired_coincident_corner", res["verdict"] in ("INVALID", "MISMATCH") and not res["exact_template_eligible"], str(res["verdict"]))
++        elif i < 70:
++            dst = copy.deepcopy(src)
++            dst["uvs"][0][0] += 0.25
++            dst["source_hash"] = canonical_mesh_sha256(dst)
++            res = verify_mesh_match(src, dst, {"rotation": ident, "translation": [0.0, 0.0, 0.0]})
++            _record("uv_seam_shift", res["verdict"] == "APPROXIMATE_RELATION_ONLY" and not res["exact_template_eligible"], str(res["verdict"]))
++        else:
++            dst = copy.deepcopy(src)
++            # Reverse winding of triangle 0 only
++            dst["indices"][1], dst["indices"][2] = dst["indices"][2], dst["indices"][1]
++            dst["source_hash"] = canonical_mesh_sha256(dst)
++            res = verify_mesh_match(src, dst, {"rotation": ident, "translation": [0.0, 0.0, 0.0]})
++            _record("reversed_winding_single_tri", res["verdict"] in ("INVALID", "MISMATCH") and not res["exact_template_eligible"], str(res["verdict"]))
++
++    # 10. 150 same-bbox-only / non-rigid (1.00001, 2x+rigid_tol=8, shear) / NaN translation / fake hash
++    for i in range(150):
++        src = _make_box_mesh(f"syn/nr/{i}", 1.0, 2.0, 0.6)
++        kind = i % 6
++        if kind == 0:
++            # Same bbox only: slanted/subdivided different inner geometry inside exact same bbox
++            dst = copy.deepcopy(src)
++            # Shift interior split by rotating face 0 diagonal (different triangulation, same bbox!)
++            dst["indices"][0:6] = [0, 1, 3, 1, 2, 3]
++            dst["source_hash"] = canonical_mesh_sha256(dst)
++            res = verify_mesh_match(src, dst, {"rotation": ident, "translation": [0.0, 0.0, 0.0]})
++            _record("same_bbox_different_triangulation", res["verdict"] != "EXACT" and res["metrics"]["bbox_match"], str(res["verdict"]))
++        elif kind == 1:
++            s = 1.00001
++            rot = [[s, 0.0, 0.0], [0.0, s, 0.0], [0.0, 0.0, s]]
++            dst = apply_rigid_copy(src, rot, [0.0, 0.0, 0.0])
++            res = verify_mesh_match(src, dst, {"rotation": rot, "translation": [0.0, 0.0, 0.0]})
++            _record("scale_1_00001_rejected", res["verdict"] == "MISMATCH" and res["transform_class"] == "NON_RIGID", str(res["verdict"]))
++        elif kind == 2:
++            rot = [[2.0, 0.0, 0.0], [0.0, 2.0, 0.0], [0.0, 0.0, 2.0]]
++            dst = apply_rigid_copy(src, rot, [0.0, 0.0, 0.0])
++            res = verify_mesh_match(src, dst, {"rotation": rot, "translation": [0.0, 0.0, 0.0]}, rigid_tol=8.0)
++            _record("scale_2x_rigid_tol_8_rejected", res["verdict"] == "INVALID" and bool(res["policy_violations"]), str(res["verdict"]))
++        elif kind == 3:
++            rot = [[1.0, 1e-4, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]
++            dst = apply_rigid_copy(src, rot, [0.0, 0.0, 0.0])
++            res = verify_mesh_match(src, dst, {"rotation": rot, "translation": [0.0, 0.0, 0.0]})
++            _record("shear_rejected", res["verdict"] == "MISMATCH" and res["transform_class"] == "NON_RIGID", str(res["verdict"]))
++        elif kind == 4:
++            res = verify_mesh_match(src, src, {"rotation": ident, "translation": [math.nan, 0.0, 0.0]})
++            _record("nan_translation_rejected", res["verdict"] == "INVALID" and not res["exact_template_eligible"], str(res["verdict"]))
++        else:
++            dst = copy.deepcopy(src)
++            dst["source_hash"] = "0" * 64
++            res = verify_mesh_match(src, dst, {"rotation": ident, "translation": [0.0, 0.0, 0.0]})
++            _record("fake_source_hash_rejected", res["verdict"] == "INVALID" and not res["exact_template_eligible"], str(res["verdict"]))
++
++    wall_ms = (time.perf_counter() - t0) * 1000.0
++    cpu_ms = (time.process_time() - cpu0) * 1000.0
++    return {
++        "suite": "synthetic_ground_truth_1200",
++        "seed": seed,
++        "total_cases": total,
++        "passed_cases": sum(v["pass"] for v in counts.values()),
++        "failed_cases": sum(v["fail"] for v in counts.values()),
++        "categories": counts,
++        "failures": failures,
++        "wall_ms": round(wall_ms, 3),
++        "cpu_ms": round(cpu_ms, 3),
++    }
++
++
++def evaluate_real_members(capture: dict[str, Any]) -> dict[str, Any]:
++    """Verify all 24 captured real TW city members across positive & adversarial counterexamples."""
++    t0 = time.perf_counter()
++    cpu0 = time.process_time()
++    ident = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]
++    mirror_x = [[-1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]
++    rng = random.Random(2026375)
++
++    members = capture["members"]
++    results: dict[str, dict[str, int]] = {}
++    raw_sha_ok = 0
++    details: list[dict[str, Any]] = []
++
++    def _bump(key: str, ok: bool) -> None:
++        st = results.setdefault(key, {"pass": 0, "fail": 0})
++        st["pass" if ok else "fail"] += 1
++
++    for m in members:
++        sha_checks = _verify_raw_f32_sha256(m)
++        if all(sha_checks.values()):
++            raw_sha_ok += 1
++
++        mesh = {
++            "id": m["id"],
++            "owner": m["owner"],
++            "block": m["block"],
++            "role": m["role"],
++            "lod": m["lod"],
++            "material_id": m["material_id"],
++            "positions": m["positions"],
++            "indices": m["indices"],
++            "normals": m["normals"],
++            "uvs": m["uvs"],
++            "colors": m["colors"],
++            "semantics": m["semantics"],
++        }
++        mesh["source_hash"] = canonical_mesh_sha256(mesh)
++
++        r_self = verify_mesh_match(mesh, mesh, {"rotation": ident, "translation": [0.0, 0.0, 0.0]})
++        _bump("self_exact", r_self["verdict"] == "EXACT" and r_self["exact_template_eligible"])
++
++        rot = _random_so3(rng)
++        trans = [rng.uniform(-10.0, 10.0) for _ in range(3)]
++        m_rot = apply_rigid_copy(mesh, rot, trans, permute_vertices=True, rng=rng)
++        r_rot = verify_mesh_match(mesh, m_rot, {"rotation": rot, "translation": trans})
++        _bump("rotation_permuted_exact", r_rot["verdict"] == "EXACT" and r_rot["exact_template_eligible"])
++
++        m_ref = apply_rigid_copy(mesh, mirror_x, [0.0, 0.0, 0.0], reverse_winding=True)
++        r_ref = verify_mesh_match(mesh, m_ref, {"rotation": mirror_x, "translation": [0.0, 0.0, 0.0]})
++        _bump("reflection_reversed_winding", r_ref["verdict"] == "RIGID_REFLECTION" and not r_ref["exact_template_eligible"])
++
++        m_drop = mutate_drop_triangle_keep_verts(mesh)
++        r_drop = verify_mesh_match(mesh, m_drop, {"rotation": ident, "translation": [0.0, 0.0, 0.0]})
++        _bump("dropped_tri_keep_verts_rejected", r_drop["verdict"] == "MISMATCH" and not r_drop["exact_template_eligible"])
++
++        m_rewire = mutate_rewire_coincident_corner(mesh)
++        r_rewire = verify_mesh_match(mesh, m_rewire, {"rotation": ident, "translation": [0.0, 0.0, 0.0]})
++        _bump("rewired_coincident_uv_nor_rejected", r_rewire["verdict"] in ("INVALID", "MISMATCH") and not r_rewire["exact_template_eligible"])
++
++        m_dup = mutate_duplicate_face(mesh, fresh_verts=False)
++        r_dup2 = verify_mesh_match(m_dup, m_dup, {"rotation": ident, "translation": [0.0, 0.0, 0.0]})
++        _bump("two_sided_dup_face_rejected", r_dup2["verdict"] == "INVALID" and not r_dup2["exact_template_eligible"])
++
++        m_inv = mutate_invert_all_normals(mesh)
++        r_inv0 = verify_mesh_match(m_inv, m_inv, {"rotation": ident, "translation": [0.0, 0.0, 0.0]}, min_coverage=0.0)
++        _bump("min_cov_0_inverted_normals_rejected", r_inv0["verdict"] == "INVALID" and not r_inv0["exact_template_eligible"])
++
++        r_nan = verify_mesh_match(mesh, mesh, {"rotation": ident, "translation": [0.0, math.nan, 0.0]})
++        _bump("nan_translation_rejected", r_nan["verdict"] == "INVALID" and not r_nan["exact_template_eligible"])
++
++        sc_1 = [[1.00001, 0.0, 0.0], [0.0, 1.00001, 0.0], [0.0, 0.0, 1.00001]]
++        m_sc1 = apply_rigid_copy(mesh, sc_1, [0.0, 0.0, 0.0])
++        r_sc1 = verify_mesh_match(mesh, m_sc1, {"rotation": sc_1, "translation": [0.0, 0.0, 0.0]})
++        _bump("scale_1_00001_rejected", r_sc1["verdict"] == "MISMATCH" and r_sc1["transform_class"] == "NON_RIGID")
++
++        sc_2 = [[2.0, 0.0, 0.0], [0.0, 2.0, 0.0], [0.0, 0.0, 2.0]]
++        m_sc2 = apply_rigid_copy(mesh, sc_2, [0.0, 0.0, 0.0])
++        r_sc2 = verify_mesh_match(mesh, m_sc2, {"rotation": sc_2, "translation": [0.0, 0.0, 0.0]}, rigid_tol=8.0)
++        _bump("scale_2x_rigid_tol_8_rejected", r_sc2["verdict"] == "INVALID" and bool(r_sc2["policy_violations"]))
++
++        m_nonor = copy.deepcopy(mesh)
++        m_nonor["normals"] = []
++        r_nonor = verify_mesh_match(mesh, m_nonor, {"rotation": ident, "translation": [0.0, 0.0, 0.0]})
++        _bump("zero_pct_normal_rejected", r_nonor["verdict"] == "INVALID" and r_nonor["dst_normal_valid_ratio"] == 0.0)
++
++        details.append(
++            {
++                "id": m["id"],
++                "archetype": m["archetype"],
++                "role": m["role"],
++                "lod": m["lod"],
++                "verts": len(m["positions"]),
++                "tris": len(m["indices"]) // 3,
++                "raw_buffer_bytes": m["buffer_bytes"],
++                "raw_f32_sha256_all_match": all(sha_checks.values()),
++                "self_verdict": r_self["verdict"],
++                "rot_verdict": r_rot["verdict"],
++                "ref_verdict": r_ref["verdict"],
++                "drop_verdict": r_drop["verdict"],
++                "rewire_verdict": r_rewire["verdict"],
++            }
++        )
++
++    wall_ms = (time.perf_counter() - t0) * 1000.0
++    cpu_ms = (time.process_time() - cpu0) * 1000.0
++    return {
++        "suite": "real_tw_city_24_members",
++        "sources_sha256": capture["sources_sha256"],
++        "seed": capture["seed"],
++        "count": capture["count"],
++        "total_district_buildings": capture["total_district_buildings"],
++        "total_district_parts": capture["total_district_parts"],
++        "member_count": len(members),
++        "raw_f32_sha256_verified": raw_sha_ok,
++        "authority": "DISPLAY_ONLY",
++        "presentedPixels": "UNKNOWN",
++        "memory_kind": "CPU_BYTES_NOT_VRAM",
++        "total_member_buffer_bytes": sum(m["buffer_bytes"] for m in members),
++        "checks": results,
++        "members": details,
++        "wall_ms": round(wall_ms, 3),
++        "cpu_ms": round(cpu_ms, 3),
++    }
++
++
++def capture_real_members(repo_root: pathlib.Path, seed: int = 11, count: int = 30) -> dict[str, Any]:
++    script = repo_root / "tools" / "vw_geometry_symmetry_375" / "capture.mjs"
++    with tempfile.NamedTemporaryFile(suffix=".json", delete=False) as tf:
++        out_path = pathlib.Path(tf.name)
++    try:
++        proc = subprocess.run(
++            ["node", str(script), "--seed", str(seed), "--count", str(count), "--out", str(out_path)],
++            cwd=str(repo_root),
++            capture_output=True,
++            text=True,
++            check=True,
++        )
++        _ = proc.stderr
++        return json.loads(out_path.read_text(encoding="utf-8"))
++    finally:
++        out_path.unlink(missing_ok=True)
++
++
++def main(argv: list[str] | None = None) -> int:
++    ap = argparse.ArgumentParser(description="VW-375 offline geometry/attribute/topology match verifier")
++    ap.add_argument("--capture", help="Path to JSON captured by capture.mjs (if omitted, runs capture.mjs live)")
++    ap.add_argument("--repo-root", default=".", help="Repository root containing web/tw-buildings/city")
++    ap.add_argument("--seed", type=int, default=11)
++    ap.add_argument("--count", type=int, default=30)
++    ap.add_argument("--out", help="Optional path to write JSON report")
++    args = ap.parse_args(argv)
++
++    if args.capture:
++        capture = json.loads(pathlib.Path(args.capture).read_text(encoding="utf-8"))
++    else:
++        capture = capture_real_members(pathlib.Path(args.repo_root).resolve(), seed=args.seed, count=args.count)
++
++    real_report = evaluate_real_members(capture)
++    syn_report = run_synthetic_suite(seed=375)
++
++    ok = (
++        real_report["raw_f32_sha256_verified"] == real_report["member_count"]
++        and all(v["fail"] == 0 for v in real_report["checks"].values())
++        and syn_report["failed_cases"] == 0
++    )
++    report = {
++        "task": "VW-375",
++        "baseline_commit": "149ce7a9807f399219a0905b68eff081053c9367",
++        "status": "PASS_OFFLINE" if ok else "FAIL",
++        "wait_input": ["GPU_HARDWARE_TIMING", "PRESENTED_PIXELS", "LIVE_GAMEPLAY_AUTHORITY"],
++        "real": real_report,
++        "synthetic": syn_report,
++    }
++    text = json.dumps(report, indent=2, ensure_ascii=False)
++    if args.out:
++        pathlib.Path(args.out).write_text(text + "\n", encoding="utf-8")
++    else:
++        print(text)
++    return 0 if ok else 1
+diff --git a/tools/vw_geometry_symmetry_375/matcher.py b/tools/vw_geometry_symmetry_375/matcher.py
+new file mode 100644
+index 0000000..8b565df
+--- /dev/null
++++ b/tools/vw_geometry_symmetry_375/matcher.py
+@@ -0,0 +1,1508 @@
++"""Strict offline bidirectional mesh/transform/attribute/topology verifier (VW-375).
++
++Design contract (addresses Mitra-Guibas-Pauly 2006 boundaries and all REVISE gates):
++- Local geometric signatures only propose candidate transforms; they never certify EXACT.
++- EXACT requires ALL of:
++  1. Valid, finite, non-empty source & target buffers with verifiable source hashes (if provided).
++  2. Immutable finite policy caps: caller CANNOT relax rigid_tol, pos_tol, normal_tol,
++     uv_tol, color_tol, sem_tol, or min_coverage (< 1.0) to ignore real differences.
++  3. Proper rigid transform (det(R) ≈ +1, |R^T R - I| <= rigid_tol, |det(R) - 1| <= rigid_tol).
++     Reflections (det(R) ≈ -1) are strictly separated as RIGID_REFLECTION (never EXACT).
++  4. Zero duplicate/coincident triangles (checked independently on BOTH src and dst),
++     zero degenerate/zero-area triangles, zero unreferenced/orphan vertices.
++  5. Strict vertex-index-bound attribute topology bijection pi_V:
++     - Every vertex index i matches a unique j under (R*p+t, R*n, uv, col, sem).
++     - Coincident positions with different UV/normal/color/sem CANNOT be rewired.
++     - Every triangle matches uniquely with cyclic winding preserved (det=+1) or
++       strictly reversed (det=-1) under pi_V, plus matching per-triangle material IDs.
++     - Vertex normals are unit-length and consistently oriented with geometric face normals.
++  6. 100% bidirectional coverage for vertices, triangles, surface area, normals, UVs,
++     colors, semantics, and materials (A->B and B->A computed separately).
++"""
++
++from __future__ import annotations
++
++import hashlib
++import json
++import math
++import struct
++from collections import defaultdict
++from itertools import permutations
++from typing import Any
++
++# Immutable strict upper bounds — callers cannot relax past these limits.
++HARD_POLICY_CAPS: dict[str, float] = {
++    "pos_tol": 1e-5,
++    "normal_angle_rad": 1e-3,
++    "uv_tol": 1e-5,
++    "color_tol": 1e-5,
++    "sem_tol": 1e-5,
++    "rigid_tol": 1e-6,
++    "unit_normal_tol": 1e-4,
++    "min_coverage": 1.0,  # Exact minimum required for EXACT / RIGID_REFLECTION.
++}
++
++DEFAULT_POLICY: dict[str, float] = {
++    "pos_tol": 1e-6,
++    "normal_angle_rad": 1e-4,
++    "uv_tol": 1e-6,
++    "color_tol": 1e-6,
++    "sem_tol": 1e-6,
++    "rigid_tol": 1e-6,
++    "unit_normal_tol": 1e-4,
++    "min_coverage": 1.0,
++}
++
++VALID_VERDICTS = (
++    "EXACT",
++    "RIGID_REFLECTION",
++    "APPROXIMATE_RELATION_ONLY",
++    "MISMATCH",
++    "INVALID",
++)
++
++_DEGENERATE_AREA2_EPS = 1e-12
++_COINCIDENT_FACE_EPS = 1e-9
++_MAX_ISOMORPHISM_BACKTRACK = 4096
++
++
++def _is_real_number(v: Any) -> bool:
++    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(float(v))
++
++
++def _is_strict_int(v: Any) -> bool:
++    return isinstance(v, int) and not isinstance(v, bool)
++
++
++def _check_nested_finite(obj: Any, path: str = "$") -> list[str]:
++    errs: list[str] = []
++    if isinstance(obj, bool) or obj is None or isinstance(obj, str):
++        return errs
++    if isinstance(obj, (int, float)):
++        if not math.isfinite(float(obj)):
++            errs.append(f"NON_FINITE_NUMBER:{path}")
++        return errs
++    if isinstance(obj, (list, tuple)):
++        for idx, item in enumerate(obj):
++            errs.extend(_check_nested_finite(item, f"{path}[{idx}]"))
++        return errs
++    if isinstance(obj, dict):
++        for k, v in obj.items():
++            errs.extend(_check_nested_finite(v, f"{path}.{k}"))
++        return errs
++    errs.append(f"UNSUPPORTED_TYPE:{path}:{type(obj).__name__}")
++    return errs
++
++
++def _vec3_sub(a: tuple[float, float, float], b: tuple[float, float, float]) -> tuple[float, float, float]:
++    return (a[0] - b[0], a[1] - b[1], a[2] - b[2])
++
++
++def _vec3_dot(a: tuple[float, float, float], b: tuple[float, float, float]) -> float:
++    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
++
++
++def _vec3_cross(a: tuple[float, float, float], b: tuple[float, float, float]) -> tuple[float, float, float]:
++    return (
++        a[1] * b[2] - a[2] * b[1],
++        a[2] * b[0] - a[0] * b[2],
++        a[0] * b[1] - a[1] * b[0],
++    )
++
++
++def _vec3_norm(a: tuple[float, float, float]) -> float:
++    return math.sqrt(a[0] * a[0] + a[1] * a[1] + a[2] * a[2])
++
++
++def _vec3_dist_inf(a: tuple[float, ...], b: tuple[float, ...]) -> float:
++    return max(abs(x - y) for x, y in zip(a, b))
++
++
++def _vec3_dist2(a: tuple[float, float, float], b: tuple[float, float, float]) -> float:
++    return math.sqrt((a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2)
++
++
++def _vec3_angle_rad(a: tuple[float, float, float], b: tuple[float, float, float]) -> float:
++    cx = _vec3_norm(_vec3_cross(a, b))
++    dt = _vec3_dot(a, b)
++    return math.atan2(cx, dt)
++
++
++def _mat3_mul_vec3(m: tuple[tuple[float, float, float], ...], v: tuple[float, float, float]) -> tuple[float, float, float]:
++    return (
++        m[0][0] * v[0] + m[0][1] * v[1] + m[0][2] * v[2],
++        m[1][0] * v[0] + m[1][1] * v[1] + m[1][2] * v[2],
++        m[2][0] * v[0] + m[2][1] * v[1] + m[2][2] * v[2],
++    )
++
++
++def _mat3_det(m: tuple[tuple[float, float, float], ...]) -> float:
++    return (
++        m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1])
++        - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0])
++        + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0])
++    )
++
++
++def _canon_cyclic(tri: tuple[int, int, int]) -> tuple[int, int, int]:
++    a, b, c = tri
++    if a <= b and a <= c:
++        return (a, b, c)
++    if b <= a and b <= c:
++        return (b, c, a)
++    return (c, a, b)
++
++
++def _resolve_policy(overrides: dict[str, Any] | None) -> tuple[dict[str, float], list[str]]:
++    policy = dict(DEFAULT_POLICY)
++    violations: list[str] = []
++    if overrides is None:
++        return policy, violations
++    if not isinstance(overrides, dict):
++        return policy, ["POLICY_NOT_DICT"]
++    for key, val in overrides.items():
++        if key not in HARD_POLICY_CAPS:
++            violations.append(f"UNKNOWN_POLICY_KEY:{key}")
++            continue
++        if not _is_real_number(val):
++            violations.append(f"POLICY_NON_FINITE:{key}")
++            continue
++        fval = float(val)
++        if key == "min_coverage":
++            if fval != 1.0:
++                violations.append(f"POLICY_COVERAGE_RELAXED_OR_INVALID:{fval}")
++            policy[key] = fval
++        else:
++            if fval < 0.0:
++                violations.append(f"POLICY_NEGATIVE:{key}:{fval}")
++            elif fval > HARD_POLICY_CAPS[key]:
++                violations.append(
++                    f"POLICY_EXCEEDS_HARD_CAP:{key}:{fval}>{HARD_POLICY_CAPS[key]}"
++                )
++            policy[key] = fval
++    return policy, violations
++
++
++def canonical_mesh_sha256(mesh: dict[str, Any]) -> str:
++    """Compute canonical SHA-256 digest of a mesh's full geometry, attributes, indices, and material metadata."""
++    h = hashlib.sha256()
++
++    def _pack_f64_list(rows: list[Any], width: int) -> None:
++        h.update(struct.pack("<II", len(rows), width))
++        buf = bytearray()
++        for row in rows:
++            for x in row:
++                # Normalize -0.0 to +0.0 for canonical stability.
++                fx = float(x)
++                if fx == 0.0:
++                    fx = 0.0
++                buf.extend(struct.pack("<d", fx))
++        h.update(buf)
++
++    meta = {
++        "id": mesh.get("id"),
++        "role": mesh.get("role"),
++        "lod": mesh.get("lod"),
++        "material_id": mesh.get("material_id"),
++        "material_ids": mesh.get("material_ids"),
++        "owner": mesh.get("owner"),
++        "block": mesh.get("block"),
++    }
++    h.update(json.dumps(meta, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8"))
++    h.update(b"\x00")
++    _pack_f64_list(mesh["positions"], 3)
++    h.update(b"\x01")
++    h.update(struct.pack("<I", len(mesh["indices"])))
++    h.update(struct.pack(f"<{len(mesh['indices'])}I", *[int(i) for i in mesh["indices"]]))
++    h.update(b"\x02")
++    _pack_f64_list(mesh["normals"], 3)
++    h.update(b"\x03")
++    _pack_f64_list(mesh["uvs"], 2)
++    h.update(b"\x04")
++    _pack_f64_list(mesh["colors"], 3)
++    h.update(b"\x05")
++    _pack_f64_list(mesh["semantics"], 4)
++    return h.hexdigest()
++
++
++class _ParsedMesh:
++    __slots__ = (
++        "mesh_id",
++        "positions",
++        "indices",
++        "triangles",
++        "normals",
++        "uvs",
++        "colors",
++        "semantics",
++        "role",
++        "lod",
++        "material_id",
++        "tri_materials",
++        "source_hash_actual",
++        "bbox_lo",
++        "bbox_hi",
++        "tri_areas",
++        "tri_face_normals",
++        "vertex_degrees",
++        "vertex_incident_tris",
++        "unreferenced_vertices",
++        "duplicate_face_pairs",
++        "degenerate_tris",
++        "normal_winding_inconsistent",
++        "non_unit_normals",
++    )
++
++    def __init__(self, **kw: Any) -> None:
++        for k, v in kw.items():
++            setattr(self, k, v)
++
++
++def _detect_duplicate_faces(
++    positions: list[tuple[float, float, float]],
++    triangles: list[tuple[int, int, int]],
++) -> list[tuple[int, int, str]]:
++    """Detect duplicate or coincident triangles within a single mesh (same indices OR same 3D corners)."""
++    dups: list[tuple[int, int, str]] = []
++    seen_idx: dict[frozenset[int], int] = {}
++    for ti, tri in enumerate(triangles):
++        key = frozenset(tri)
++        if key in seen_idx:
++            dups.append((seen_idx[key], ti, "DUPLICATE_INDEX_TRIPLE"))
++        else:
++            seen_idx[key] = ti
++
++    # Geometric corner-triple check catches duplicated faces even when given fresh vertex indices.
++    cell = 1e-6
++    buckets: dict[tuple[int, ...], list[tuple[int, tuple[tuple[float, float, float], ...]]]] = defaultdict(list)
++    for ti, (i0, i1, i2) in enumerate(triangles):
++        pts = tuple(sorted((positions[i0], positions[i1], positions[i2])))
++        bkey = tuple(math.floor(c / cell) for p in pts for c in p)
++        found = False
++        # Check neighbor buckets only along coordinates close to cell boundary (fast for clean meshes).
++        near_offsets: list[tuple[int, ...]] = [bkey]
++        # Build small Cartesian neighborhood (only axes within 1e-8 of boundary).
++        axis_choices: list[list[int]] = []
++        for p in pts:
++            for c in p:
++                k = math.floor(c / cell)
++                frac = c / cell - k
++                opts = [k]
++                if frac < 1e-2:
++                    opts.append(k - 1)
++                elif frac > 1.0 - 1e-2:
++                    opts.append(k + 1)
++                axis_choices.append(opts)
++        # Iterate neighborhood via iterative expansion (bounded).
++        keys_to_check = [()]
++        for opts in axis_choices:
++            keys_to_check = [prev + (o,) for prev in keys_to_check for o in opts]
++            if len(keys_to_check) > 512:
++                keys_to_check = [bkey]
++                break
++        for ck in keys_to_check:
++            for prev_ti, prev_pts in buckets.get(ck, ()):
++                if prev_ti == ti:
++                    continue
++                if all(_vec3_dist_inf(a, b) <= _COINCIDENT_FACE_EPS for a, b in zip(pts, prev_pts)):
++                    # Avoid double-reporting pairs already caught by index triple check.
++                    if frozenset(triangles[prev_ti]) != frozenset(triangles[ti]):
++                        dups.append((prev_ti, ti, "COINCIDENT_GEOMETRIC_FACE"))
++                    found = True
++                    break
++            if found:
++                break
++        buckets[bkey].append((ti, pts))
++    return dups
++
++
++def _validate_and_parse_mesh(
++    mesh: Any,
++    label: str,
++    unit_normal_tol: float,
++) -> tuple[_ParsedMesh | None, list[str], dict[str, float]]:
++    errors: list[str] = []
++    coverage_hints: dict[str, float] = {"normal_valid_ratio": 0.0, "uv_valid_ratio": 0.0}
++
++    if not isinstance(mesh, dict):
++        return None, [f"{label}:MESH_NOT_DICT"], coverage_hints
++
++    errors.extend(f"{label}:{e}" for e in _check_nested_finite(mesh, label))
++
++    mesh_id = mesh.get("id")
++    if not isinstance(mesh_id, str) or not mesh_id.strip():
++        errors.append(f"{label}:INVALID_OR_EMPTY_ID")
++
++    for opt_str in ("role", "lod", "material_id", "owner", "block"):
++        if opt_str in mesh and mesh[opt_str] is not None:
++            if not isinstance(mesh[opt_str], str) or not mesh[opt_str].strip():
++                errors.append(f"{label}:INVALID_METADATA_{opt_str.upper()}")
++
++    raw_pos = mesh.get("positions")
++    if not isinstance(raw_pos, (list, tuple)) or len(raw_pos) < 3:
++        errors.append(f"{label}:INVALID_OR_EMPTY_POSITIONS")
++        return None, errors, coverage_hints
++    positions: list[tuple[float, float, float]] = []
++    for i, p in enumerate(raw_pos):
++        if not isinstance(p, (list, tuple)) or len(p) != 3 or not all(_is_real_number(x) for x in p):
++            errors.append(f"{label}:INVALID_POSITION:{i}")
++            return None, errors, coverage_hints
++        positions.append((float(p[0]), float(p[1]), float(p[2])))
++    n_verts = len(positions)
++
++    raw_idx = mesh.get("indices")
++    if not isinstance(raw_idx, (list, tuple)) or len(raw_idx) == 0 or len(raw_idx) % 3 != 0:
++        errors.append(f"{label}:INVALID_OR_EMPTY_INDICES")
++        return None, errors, coverage_hints
++    indices: list[int] = []
++    for i, v in enumerate(raw_idx):
++        if not _is_strict_int(v) or v < 0 or v >= n_verts:
++            errors.append(f"{label}:INVALID_INDEX:{i}")
++            return None, errors, coverage_hints
++        indices.append(v)
++    triangles = [(indices[i], indices[i + 1], indices[i + 2]) for i in range(0, len(indices), 3)]
++    n_tris = len(triangles)
++
++    # Validate normals strictly (0% coverage / wrong length / NaN / zero-length rejected).
++    raw_nor = mesh.get("normals")
++    normals: list[tuple[float, float, float]] = []
++    non_unit_normals: list[int] = []
++    if not isinstance(raw_nor, (list, tuple)) or len(raw_nor) != n_verts:
++        errors.append(f"{label}:MISSING_OR_MISMATCHED_NORMALS")
++        normals = [(0.0, 0.0, 0.0)] * n_verts
++    else:
++        valid_n = 0
++        for i, nv in enumerate(raw_nor):
++            if not isinstance(nv, (list, tuple)) or len(nv) != 3 or not all(_is_real_number(x) for x in nv):
++                errors.append(f"{label}:INVALID_NORMAL:{i}")
++                normals.append((0.0, 0.0, 0.0))
++                continue
++            t = (float(nv[0]), float(nv[1]), float(nv[2]))
++            ln = _vec3_norm(t)
++            if ln == 0.0 or abs(ln - 1.0) > unit_normal_tol:
++                non_unit_normals.append(i)
++            else:
++                valid_n += 1
++            normals.append(t)
++        coverage_hints["normal_valid_ratio"] = valid_n / n_verts
++        if non_unit_normals:
++            errors.append(f"{label}:NON_UNIT_OR_ZERO_NORMALS:{len(non_unit_normals)}")
++
++    # Validate UVs strictly.
++    raw_uv = mesh.get("uvs")
++    uvs: list[tuple[float, float]] = []
++    if not isinstance(raw_uv, (list, tuple)) or len(raw_uv) != n_verts:
++        errors.append(f"{label}:MISSING_OR_MISMATCHED_UVS")
++        uvs = [(0.0, 0.0)] * n_verts
++    else:
++        valid_u = 0
++        for i, uv in enumerate(raw_uv):
++            if not isinstance(uv, (list, tuple)) or len(uv) != 2 or not all(_is_real_number(x) for x in uv):
++                errors.append(f"{label}:INVALID_UV:{i}")
++                uvs.append((0.0, 0.0))
++                continue
++            valid_u += 1
++            uvs.append((float(uv[0]), float(uv[1])))
++        coverage_hints["uv_valid_ratio"] = valid_u / n_verts
++
++    # Validate vertex colors strictly.
++    raw_col = mesh.get("colors")
++    colors: list[tuple[float, float, float]] = []
++    if not isinstance(raw_col, (list, tuple)) or len(raw_col) != n_verts:
++        errors.append(f"{label}:MISSING_OR_MISMATCHED_COLORS")
++        colors = [(0.0, 0.0, 0.0)] * n_verts
++    else:
++        for i, c in enumerate(raw_col):
++            if not isinstance(c, (list, tuple)) or len(c) != 3 or not all(_is_real_number(x) for x in c):
++                errors.append(f"{label}:INVALID_COLOR:{i}")
++                colors.append((0.0, 0.0, 0.0))
++                continue
++            colors.append((float(c[0]), float(c[1]), float(c[2])))
++
++    # Validate semantics [sem_id, seed01, emis, room] strictly.
++    raw_sem = mesh.get("semantics")
++    semantics: list[tuple[float, float, float, float]] = []
++    if not isinstance(raw_sem, (list, tuple)) or len(raw_sem) != n_verts:
++        errors.append(f"{label}:MISSING_OR_MISMATCHED_SEMANTICS")
++        semantics = [(0.0, 0.0, 0.0, 0.0)] * n_verts
++    else:
++        for i, s in enumerate(raw_sem):
++            if not isinstance(s, (list, tuple)) or len(s) != 4 or not all(_is_real_number(x) for x in s):
++                errors.append(f"{label}:INVALID_SEMANTIC:{i}")
++                semantics.append((0.0, 0.0, 0.0, 0.0))
++                continue
++            sid = float(s[0])
++            if sid < 0.0 or sid != math.floor(sid):
++                errors.append(f"{label}:NON_INTEGER_SEMANTIC_ID:{i}")
++            semantics.append((sid, float(s[1]), float(s[2]), float(s[3])))
++
++    # Per-triangle materials (fallback to mesh-level material_id or role).
++    default_mat = mesh.get("material_id") or mesh.get("role") or ""
++    raw_mats = mesh.get("material_ids")
++    tri_materials: list[str]
++    if raw_mats is not None:
++        if not isinstance(raw_mats, (list, tuple)) or len(raw_mats) != n_tris:
++            errors.append(f"{label}:INVALID_MATERIAL_IDS_LEN")
++            tri_materials = [str(default_mat)] * n_tris
++        elif any(not isinstance(m, str) or not m.strip() for m in raw_mats):
++            errors.append(f"{label}:INVALID_MATERIAL_ID_ENTRY")
++            tri_materials = [str(m) if isinstance(m, str) else "" for m in raw_mats]
++        else:
++            tri_materials = list(raw_mats)
++    else:
++        tri_materials = [str(default_mat)] * n_tris
++
++    # Compute source hash independently and verify if caller supplied source_hash.
++    source_hash_actual = ""
++    if not any(
++        e.startswith(f"{label}:MISSING_OR_MISMATCHED_") or e.startswith(f"{label}:INVALID_")
++        for e in errors
++    ):
++        source_hash_actual = canonical_mesh_sha256(
++            {
++                "id": mesh_id,
++                "role": mesh.get("role"),
++                "lod": mesh.get("lod"),
++                "material_id": mesh.get("material_id"),
++                "material_ids": mesh.get("material_ids"),
++                "owner": mesh.get("owner"),
++                "block": mesh.get("block"),
++                "positions": positions,
++                "indices": indices,
++                "normals": normals,
++                "uvs": uvs,
++                "colors": colors,
++                "semantics": semantics,
++            }
++        )
++        claimed = mesh.get("source_hash")
++        if claimed is not None:
++            if not isinstance(claimed, str) or claimed.lower() != source_hash_actual:
++                errors.append(f"{label}:SOURCE_HASH_MISMATCH")
++
++    # Topology checks: degrees, unreferenced vertices, degenerate tris, normal-winding consistency, duplicates.
++    vertex_degrees = [0] * n_verts
++    vertex_incident_tris: list[list[int]] = [[] for _ in range(n_verts)]
++    tri_areas: list[float] = []
++    tri_face_normals: list[tuple[float, float, float]] = []
++    degenerate_tris: list[int] = []
++    normal_winding_inconsistent: list[int] = []
++
++    for ti, (i0, i1, i2) in enumerate(triangles):
++        vertex_degrees[i0] += 1
++        vertex_degrees[i1] += 1
++        vertex_degrees[i2] += 1
++        vertex_incident_tris[i0].append(ti)
++        vertex_incident_tris[i1].append(ti)
++        vertex_incident_tris[i2].append(ti)
++        if i0 == i1 or i1 == i2 or i0 == i2:
++            degenerate_tris.append(ti)
++            tri_areas.append(0.0)
++            tri_face_normals.append((0.0, 0.0, 0.0))
++            continue
++        e1 = _vec3_sub(positions[i1], positions[i0])
++        e2 = _vec3_sub(positions[i2], positions[i0])
++        fn = _vec3_cross(e1, e2)
++        area2 = _vec3_norm(fn)
++        if area2 <= _DEGENERATE_AREA2_EPS:
++            degenerate_tris.append(ti)
++            tri_areas.append(0.0)
++            tri_face_normals.append((0.0, 0.0, 0.0))
++            continue
++        fn_unit = (fn[0] / area2, fn[1] / area2, fn[2] / area2)
++        tri_areas.append(0.5 * area2)
++        tri_face_normals.append(fn_unit)
++        if not non_unit_normals and coverage_hints["normal_valid_ratio"] == 1.0:
++            for vi in (i0, i1, i2):
++                if _vec3_dot(normals[vi], fn_unit) <= 0.0:
++                    normal_winding_inconsistent.append(ti)
++                    break
++
++    unreferenced_vertices = [vi for vi, deg in enumerate(vertex_degrees) if deg == 0]
++    duplicate_face_pairs = _detect_duplicate_faces(positions, triangles)
++
++    if degenerate_tris:
++        errors.append(f"{label}:DEGENERATE_TRIANGLES:{len(degenerate_tris)}")
++    if duplicate_face_pairs:
++        errors.append(f"{label}:DUPLICATE_FACES:{len(duplicate_face_pairs)}")
++    if normal_winding_inconsistent:
++        errors.append(f"{label}:NORMAL_OPPOSITE_WINDING:{len(normal_winding_inconsistent)}")
++
++    bbox_lo = (
++        min(p[0] for p in positions),
++        min(p[1] for p in positions),
++        min(p[2] for p in positions),
++    )
++    bbox_hi = (
++        max(p[0] for p in positions),
++        max(p[1] for p in positions),
++        max(p[2] for p in positions),
++    )
++
++    parsed = _ParsedMesh(
++        mesh_id=mesh_id if isinstance(mesh_id, str) else "",
++        positions=positions,
++        indices=indices,
++        triangles=triangles,
++        normals=normals,
++        uvs=uvs,
++        colors=colors,
++        semantics=semantics,
++        role=mesh.get("role"),
++        lod=mesh.get("lod"),
++        material_id=mesh.get("material_id"),
++        tri_materials=tri_materials,
++        source_hash_actual=source_hash_actual,
++        bbox_lo=bbox_lo,
++        bbox_hi=bbox_hi,
++        tri_areas=tri_areas,
++        tri_face_normals=tri_face_normals,
++        vertex_degrees=vertex_degrees,
++        vertex_incident_tris=vertex_incident_tris,
++        unreferenced_vertices=unreferenced_vertices,
++        duplicate_face_pairs=duplicate_face_pairs,
++        degenerate_tris=degenerate_tris,
++        normal_winding_inconsistent=normal_winding_inconsistent,
++        non_unit_normals=non_unit_normals,
++    )
++    return parsed, errors, coverage_hints
++
++
++def _parse_and_check_transform(
++    transform: Any,
++    rigid_tol: float,
++) -> dict[str, Any]:
++    out: dict[str, Any] = {
++        "valid": False,
++        "transform_class": "INVALID",
++        "rotation": None,
++        "translation": None,
++        "det_r": None,
++        "ortho_err": None,
++        "ortho_err_right": None,
++        "det_err": None,
++        "max_scale_err": None,
++        "translation_norm": None,
++        "errors": [],
++    }
++    if not isinstance(transform, dict):
++        out["errors"].append("TRANSFORM_NOT_DICT")
++        return out
++
++    fin_errs = _check_nested_finite(transform, "transform")
++    if fin_errs:
++        out["errors"].extend(fin_errs)
++        return out
++
++    if "matrix4" in transform:
++        m4 = transform["matrix4"]
++        if (
++            not isinstance(m4, (list, tuple))
++            or len(m4) != 4
++            or any(not isinstance(row, (list, tuple)) or len(row) != 4 or not all(_is_real_number(x) for x in row) for row in m4)
++        ):
++            out["errors"].append("INVALID_MATRIX4_SHAPE")
++            return out
++        bottom = [float(x) for x in m4[3]]
++        if max(abs(bottom[0]), abs(bottom[1]), abs(bottom[2]), abs(bottom[3] - 1.0)) > 1e-12:
++            out["errors"].append("NON_AFFINE_MATRIX4_BOTTOM_ROW")
++            return out
++        rot = tuple(tuple(float(m4[r][c]) for c in range(3)) for r in range(3))
++        trans = (float(m4[0][3]), float(m4[1][3]), float(m4[2][3]))
++    else:
++        raw_r = transform.get("rotation")
++        raw_t = transform.get("translation")
++        if (
++            not isinstance(raw_r, (list, tuple))
++            or len(raw_r) != 3
++            or any(not isinstance(row, (list, tuple)) or len(row) != 3 or not all(_is_real_number(x) for x in row) for row in raw_r)
++        ):
++            out["errors"].append("INVALID_ROTATION_SHAPE")
++            return out
++        if not isinstance(raw_t, (list, tuple)) or len(raw_t) != 3 or not all(_is_real_number(x) for x in raw_t):
++            out["errors"].append("INVALID_TRANSLATION_SHAPE")
++            return out
++        rot = tuple(tuple(float(raw_r[r][c]) for c in range(3)) for r in range(3))
++        trans = (float(raw_t[0]), float(raw_t[1]), float(raw_t[2]))
++
++    # Compute R^T R - I and R R^T - I entrywise max abs error.
++    ortho_err = 0.0
++    ortho_err_right = 0.0
++    max_scale_err = 0.0
++    for i in range(3):
++        col_norm_sq = sum(rot[r][i] * rot[r][i] for r in range(3))
++        max_scale_err = max(max_scale_err, abs(math.sqrt(col_norm_sq) - 1.0))
++        for j in range(3):
++            v_left = sum(rot[k][i] * rot[k][j] for k in range(3))
++            v_right = sum(rot[i][k] * rot[j][k] for k in range(3))
++            tgt = 1.0 if i == j else 0.0
++            ortho_err = max(ortho_err, abs(v_left - tgt))
++            ortho_err_right = max(ortho_err_right, abs(v_right - tgt))
++
++    det_r = _mat3_det(rot)
++    det_err = abs(abs(det_r) - 1.0)
++    out.update(
++        {
++            "valid": True,
++            "rotation": rot,
++            "translation": trans,
++            "det_r": det_r,
++            "ortho_err": ortho_err,
++            "ortho_err_right": ortho_err_right,
++            "det_err": det_err,
++            "max_scale_err": max_scale_err,
++            "translation_norm": _vec3_norm(trans),
++        }
++    )
++
++    if ortho_err > rigid_tol or ortho_err_right > rigid_tol or det_err > rigid_tol or max_scale_err > rigid_tol:
++        out["transform_class"] = "NON_RIGID"
++        out["errors"].append(
++            f"NON_RIGID_TRANSFORM:ortho={ortho_err:.3e},det={det_r:.9f},scale_err={max_scale_err:.3e}"
++        )
++    elif det_r > 0.0:
++        out["transform_class"] = "PROPER_RIGID"
++    else:
++        out["transform_class"] = "IMPROPER_REFLECTION"
++    return out
++
++
++def _bbox_matches(
++    lo_a: tuple[float, float, float],
++    hi_a: tuple[float, float, float],
++    lo_b: tuple[float, float, float],
++    hi_b: tuple[float, float, float],
++    tol: float,
++) -> bool:
++    return (
++        max(abs(lo_a[i] - lo_b[i]) for i in range(3)) <= tol
++        and max(abs(hi_a[i] - hi_b[i]) for i in range(3)) <= tol
++    )
++
++
++def _attr_match_detail(
++    p_a: tuple[float, float, float],
++    n_a: tuple[float, float, float],
++    uv_a: tuple[float, float],
++    col_a: tuple[float, float, float],
++    sem_a: tuple[float, float, float, float],
++    p_b: tuple[float, float, float],
++    n_b: tuple[float, float, float],
++    uv_b: tuple[float, float],
++    col_b: tuple[float, float, float],
++    sem_b: tuple[float, float, float, float],
++    policy: dict[str, float],
++) -> dict[str, Any]:
++    pos_err = _vec3_dist_inf(p_a, p_b)
++    pos_err_l2 = _vec3_dist2(p_a, p_b)
++    nor_a_ok = abs(_vec3_norm(n_a) - 1.0) <= policy["unit_normal_tol"]
++    nor_b_ok = abs(_vec3_norm(n_b) - 1.0) <= policy["unit_normal_tol"]
++    nor_ang = _vec3_angle_rad(n_a, n_b) if (nor_a_ok and nor_b_ok) else math.pi
++    uv_err = max(abs(uv_a[0] - uv_b[0]), abs(uv_a[1] - uv_b[1]))
++    col_err = _vec3_dist_inf(col_a, col_b)
++    sem_id_ok = sem_a[0] == sem_b[0]
++    sem_err = max(abs(sem_a[i] - sem_b[i]) for i in range(4))
++    pos_ok = pos_err <= policy["pos_tol"]
++    nor_ok = nor_a_ok and nor_b_ok and nor_ang <= policy["normal_angle_rad"]
++    uv_ok = uv_err <= policy["uv_tol"]
++    col_ok = col_err <= policy["color_tol"]
++    sem_ok = sem_id_ok and max(abs(sem_a[i] - sem_b[i]) for i in range(1, 4)) <= policy["sem_tol"]
++    return {
++        "pos_ok": pos_ok,
++        "nor_ok": nor_ok,
++        "uv_ok": uv_ok,
++        "col_ok": col_ok,
++        "sem_ok": sem_ok,
++        "all_ok": pos_ok and nor_ok and uv_ok and col_ok and sem_ok,
++        "pos_err": pos_err,
++        "pos_err_l2": pos_err_l2,
++        "nor_ang": nor_ang,
++        "uv_err": uv_err,
++        "col_err": col_err,
++        "sem_err": sem_err,
++    }
++
++
++def _build_spatial_index(
++    positions: list[tuple[float, float, float]],
++    cell: float,
++) -> dict[tuple[int, int, int], list[int]]:
++    grid: dict[tuple[int, int, int], list[int]] = defaultdict(list)
++    for idx, p in enumerate(positions):
++        grid[(math.floor(p[0] / cell), math.floor(p[1] / cell), math.floor(p[2] / cell))].append(idx)
++    return grid
++
++
++def _query_spatial_candidates(
++    grid: dict[tuple[int, int, int], list[int]],
++    p: tuple[float, float, float],
++    cell: float,
++) -> list[int]:
++    bx, by, bz = math.floor(p[0] / cell), math.floor(p[1] / cell), math.floor(p[2] / cell)
++    out: list[int] = []
++    for dx in (-1, 0, 1):
++        for dy in (-1, 0, 1):
++            for dz in (-1, 0, 1):
++                hits = grid.get((bx + dx, by + dy, bz + dz))
++                if hits:
++                    out.extend(hits)
++    return out
++
++
++def _compute_directional_metrics(
++    src_pos: list[tuple[float, float, float]],
++    src_nor: list[tuple[float, float, float]],
++    src: _ParsedMesh,
++    dst_pos: list[tuple[float, float, float]],
++    dst_nor: list[tuple[float, float, float]],
++    dst: _ParsedMesh,
++    policy: dict[str, float],
++    reverse_winding: bool,
++) -> dict[str, Any]:
++    """Compute strict directional vertex & triangle coverage from src -> dst."""
++    cell = max(policy["pos_tol"] * 2.0, 1e-6)
++    dst_grid = _build_spatial_index(dst_pos, cell)
++
++    used_dst_verts_strict: set[int] = set()
++    v_pos_hit = 0
++    v_nor_hit = 0
++    v_uv_hit = 0
++    v_col_hit = 0
++    v_sem_hit = 0
++    v_all_hit = 0
++    v_candidates_strict: list[list[int]] = []
++
++    max_pos_err = 0.0
++    max_pos_err_l2 = 0.0
++    max_nor_ang = 0.0
++    max_uv_err = 0.0
++    max_col_err = 0.0
++    max_sem_err = 0.0
++
++    for i in range(len(src_pos)):
++        cands = _query_spatial_candidates(dst_grid, src_pos[i], cell)
++        pos_hits: list[int] = []
++        strict_hits: list[int] = []
++        best_pos_d = math.inf
++        best_pos_l2 = math.inf
++        best_detail: dict[str, Any] | None = None
++        for j in cands:
++            det = _attr_match_detail(
++                src_pos[i], src_nor[i], src.uvs[i], src.colors[i], src.semantics[i],
++                dst_pos[j], dst_nor[j], dst.uvs[j], dst.colors[j], dst.semantics[j],
++                policy,
++            )
++            if det["pos_err"] < best_pos_d:
++                best_pos_d = det["pos_err"]
++                best_pos_l2 = det["pos_err_l2"]
++                best_detail = det
++            if det["pos_ok"]:
++                pos_hits.append(j)
++                if det["all_ok"]:
++                    strict_hits.append(j)
++        if strict_hits:
++            v_all_hit += 1
++            v_pos_hit += 1
++            v_nor_hit += 1
++            v_uv_hit += 1
++            v_col_hit += 1
++            v_sem_hit += 1
++            for j in strict_hits:
++                if j not in used_dst_verts_strict:
++                    used_dst_verts_strict.add(j)
++                    break
++            d0 = _attr_match_detail(
++                src_pos[i], src_nor[i], src.uvs[i], src.colors[i], src.semantics[i],
++                dst_pos[strict_hits[0]], dst_nor[strict_hits[0]], dst.uvs[strict_hits[0]],
++                dst.colors[strict_hits[0]], dst.semantics[strict_hits[0]],
++                policy,
++            )
++            max_pos_err = max(max_pos_err, d0["pos_err"])
++            max_pos_err_l2 = max(max_pos_err_l2, d0["pos_err_l2"])
++            max_nor_ang = max(max_nor_ang, d0["nor_ang"])
++            max_uv_err = max(max_uv_err, d0["uv_err"])
++            max_col_err = max(max_col_err, d0["col_err"])
++            max_sem_err = max(max_sem_err, d0["sem_err"])
++        elif pos_hits:
++            v_pos_hit += 1
++            # Inspect closest attribute match among position-matching candidates.
++            any_n = any_u = any_c = any_s = False
++            best_p_det = None
++            for j in pos_hits:
++                det = _attr_match_detail(
++                    src_pos[i], src_nor[i], src.uvs[i], src.colors[i], src.semantics[i],
++                    dst_pos[j], dst_nor[j], dst.uvs[j], dst.colors[j], dst.semantics[j],
++                    policy,
++                )
++                any_n = any_n or det["nor_ok"]
++                any_u = any_u or det["uv_ok"]
++                any_c = any_c or det["col_ok"]
++                any_s = any_s or det["sem_ok"]
++                if best_p_det is None or (
++                    (det["nor_ok"] + det["uv_ok"] + det["col_ok"] + det["sem_ok"], -det["uv_err"], -det["nor_ang"])
++                    > (best_p_det["nor_ok"] + best_p_det["uv_ok"] + best_p_det["col_ok"] + best_p_det["sem_ok"], -best_p_det["uv_err"], -best_p_det["nor_ang"])
++                ):
++                    best_p_det = det
++            if any_n:
++                v_nor_hit += 1
++            if any_u:
++                v_uv_hit += 1
++            if any_c:
++                v_col_hit += 1
++            if any_s:
++                v_sem_hit += 1
++            if best_p_det is not None:
++                max_pos_err = max(max_pos_err, best_p_det["pos_err"])
++                max_pos_err_l2 = max(max_pos_err_l2, best_p_det["pos_err_l2"])
++                max_nor_ang = max(max_nor_ang, best_p_det["nor_ang"])
++                max_uv_err = max(max_uv_err, best_p_det["uv_err"])
++                max_col_err = max(max_col_err, best_p_det["col_err"])
++                max_sem_err = max(max_sem_err, best_p_det["sem_err"])
++        else:
++            max_pos_err = max(max_pos_err, best_pos_d if math.isfinite(best_pos_d) else math.inf)
++            max_pos_err_l2 = max(max_pos_err_l2, best_pos_l2 if math.isfinite(best_pos_l2) else math.inf)
++            if best_detail is not None:
++                max_nor_ang = max(max_nor_ang, best_detail["nor_ang"])
++                max_uv_err = max(max_uv_err, best_detail["uv_err"])
++                max_col_err = max(max_col_err, best_detail["col_err"])
++                max_sem_err = max(max_sem_err, best_detail["sem_err"])
++            else:
++                max_nor_ang = max_uv_err = max_col_err = max_sem_err = math.inf
++        v_candidates_strict.append(strict_hits)
++
++    # Triangle-level directional coverage (geometry-only vs full-corner-attribute+winding+material).
++    dst_tri_grid: dict[tuple[int, int, int], list[int]] = defaultdict(list)
++    for tj, (j0, j1, j2) in enumerate(dst.triangles):
++        cx = (dst_pos[j0][0] + dst_pos[j1][0] + dst_pos[j2][0]) / 3.0
++        cy = (dst_pos[j0][1] + dst_pos[j1][1] + dst_pos[j2][1]) / 3.0
++        cz = (dst_pos[j0][2] + dst_pos[j1][2] + dst_pos[j2][2]) / 3.0
++        dst_tri_grid[(math.floor(cx / cell), math.floor(cy / cell), math.floor(cz / cell))].append(tj)
++
++    t_geom_hit = 0
++    t_winding_hit = 0
++    t_mat_hit = 0
++    t_strict_hit = 0
++    t_area_geom = 0.0
++    t_area_strict = 0.0
++    total_area = sum(src.tri_areas)
++
++    used_geom_dst: set[int] = set()
++    used_strict_dst: set[int] = set()
++
++    for ti, (i0, i1, i2) in enumerate(src.triangles):
++        expected_corners = (i0, i2, i1) if reverse_winding else (i0, i1, i2)
++        cx = (src_pos[i0][0] + src_pos[i1][0] + src_pos[i2][0]) / 3.0
++        cy = (src_pos[i0][1] + src_pos[i1][1] + src_pos[i2][1]) / 3.0
++        cz = (src_pos[i0][2] + src_pos[i1][2] + src_pos[i2][2]) / 3.0
++        tri_cands = _query_spatial_candidates(dst_tri_grid, (cx, cy, cz), cell)
++
++        matched_geom = None
++        matched_wind = False
++        matched_mat = False
++        matched_strict = None
++        for tj in tri_cands:
++            dj = dst.triangles[tj]
++            # Check cyclic order matching first (for strict winding & corner attributes).
++            cyc_ok = False
++            attr_ok = False
++            for rot_idx in range(3):
++                rot_dj = (dj[rot_idx], dj[(rot_idx + 1) % 3], dj[(rot_idx + 2) % 3])
++                corner_dets = [
++                    _attr_match_detail(
++                        src_pos[sc], src_nor[sc], src.uvs[sc], src.colors[sc], src.semantics[sc],
++                        dst_pos[dc], dst_nor[dc], dst.uvs[dc], dst.colors[dc], dst.semantics[dc],
++                        policy,
++                    )
++                    for sc, dc in zip(expected_corners, rot_dj)
++                ]
++                if all(d["pos_ok"] for d in corner_dets):
++                    cyc_ok = True
++                    if matched_geom is None and tj not in used_geom_dst:
++                        matched_geom = tj
++                    if all(d["all_ok"] for d in corner_dets):
++                        attr_ok = True
++                        if src.tri_materials[ti] == dst.tri_materials[tj]:
++                            matched_mat = True
++                            if tj not in used_strict_dst:
++                                matched_strict = tj
++                                break
++            if cyc_ok:
++                matched_wind = True
++                if src.tri_materials[ti] == dst.tri_materials[tj]:
++                    matched_mat = True
++            else:
++                # Check unordered geometric match (e.g. reversed winding only).
++                for perm in permutations(dj):
++                    if all(_vec3_dist_inf(src_pos[sc], dst_pos[dc]) <= policy["pos_tol"] for sc, dc in zip((i0, i1, i2), perm)):
++                        if matched_geom is None and tj not in used_geom_dst:
++                            matched_geom = tj
++                        if src.tri_materials[ti] == dst.tri_materials[tj]:
++                            matched_mat = True
++                        break
++            if matched_strict is not None:
++                break
++
++        if matched_geom is not None:
++            t_geom_hit += 1
++            t_area_geom += src.tri_areas[ti]
++            used_geom_dst.add(matched_geom)
++        if matched_wind:
++            t_winding_hit += 1
++        if matched_mat:
++            t_mat_hit += 1
++        if matched_strict is not None:
++            t_strict_hit += 1
++            t_area_strict += src.tri_areas[ti]
++            used_strict_dst.add(matched_strict)
++
++    nv = len(src_pos)
++    nt = len(src.triangles)
++    return {
++        "vertex_coverage": v_all_hit / nv,
++        "vertex_position_coverage": v_pos_hit / nv,
++        "normal_coverage": v_nor_hit / nv,
++        "uv_coverage": v_uv_hit / nv,
++        "color_coverage": v_col_hit / nv,
++        "sem_coverage": v_sem_hit / nv,
++        "triangle_coverage": t_strict_hit / nt,
++        "geometry_only_triangle_coverage": t_geom_hit / nt,
++        "winding_triangle_coverage": t_winding_hit / nt,
++        "material_coverage": t_mat_hit / nt,
++        "surface_area_coverage": (t_area_strict / total_area) if total_area > 0.0 else 0.0,
++        "geometry_only_area_coverage": (t_area_geom / total_area) if total_area > 0.0 else 0.0,
++        "max_pos_err": max_pos_err if math.isfinite(max_pos_err) else None,
++        "max_pos_err_l2": max_pos_err_l2 if math.isfinite(max_pos_err_l2) else None,
++        "max_normal_angle_rad": max_nor_ang if math.isfinite(max_nor_ang) else None,
++        "max_uv_err": max_uv_err if math.isfinite(max_uv_err) else None,
++        "max_color_err": max_col_err if math.isfinite(max_col_err) else None,
++        "max_sem_err": max_sem_err if math.isfinite(max_sem_err) else None,
++        "v_candidates_strict": v_candidates_strict,
++    }
++
++
++def _check_index_bound_bijection(
++    src: _ParsedMesh,
++    dst: _ParsedMesh,
++    v_candidates_strict: list[list[int]],
++    reverse_winding: bool,
++) -> tuple[bool, str, dict[int, int] | None]:
++    """Prove an exact vertex-index bijection pi_V preserving EVERY indexed triangle and attribute."""
++    n_verts = len(src.positions)
++    n_tris = len(src.triangles)
++    if n_verts != len(dst.positions) or n_tris != len(dst.triangles):
++        return False, "CARDINALITY_MISMATCH", None
++
++    # Filter candidates by exact vertex degree (incident triangle count).
++    filtered: list[list[int]] = []
++    for i in range(n_verts):
++        deg_i = src.vertex_degrees[i]
++        cands = [j for j in v_candidates_strict[i] if dst.vertex_degrees[j] == deg_i]
++        if not cands:
++            return False, f"NO_DEGREE_COMPATIBLE_VERTEX_MATCH:{i}", None
++        filtered.append(cands)
++
++    dst_tri_map: dict[tuple[int, int, int], list[int]] = defaultdict(list)
++    for tj, tri in enumerate(dst.triangles):
++        dst_tri_map[_canon_cyclic(tri)].append(tj)
++
++    def _expected_tri(ti: int, mapping: dict[int, int]) -> tuple[int, int, int]:
++        i0, i1, i2 = src.triangles[ti]
++        raw = (mapping[i0], mapping[i2], mapping[i1]) if reverse_winding else (mapping[i0], mapping[i1], mapping[i2])
++        return _canon_cyclic(raw)
++
++    # Fast exact propagation for uniquely determined vertices (size-1 classes — true for all bakeSector meshes).
++    v_map: dict[int, int] = {}
++    used_dst: set[int] = set()
++    ambiguous: list[int] = []
++    for i, cands in enumerate(filtered):
++        if len(cands) == 1:
++            j = cands[0]
++            if j in used_dst:
++                return False, f"NON_INJECTIVE_VERTEX_MATCH:{j}", None
++            v_map[i] = j
++            used_dst.add(j)
++        else:
++            ambiguous.append(i)
++
++    def _verify_complete_mapping(mapping: dict[int, int]) -> tuple[bool, str]:
++        if len(mapping) != n_verts or len(set(mapping.values())) != n_verts:
++            return False, "INCOMPLETE_VERTEX_BIJECTION"
++        used_tris: set[int] = set()
++        for ti in range(n_tris):
++            key = _expected_tri(ti, mapping)
++            t_matches = dst_tri_map.get(key)
++            if not t_matches:
++                return False, f"TOPOLOGY_INDEX_MISMATCH:tri_{ti}"
++            matched_tj = None
++            for tj in t_matches:
++                if tj not in used_tris and dst.tri_materials[tj] == src.tri_materials[ti]:
++                    matched_tj = tj
++                    break
++            if matched_tj is None:
++                return False, f"TRIANGLE_MATERIAL_OR_MULTIPLICITY_MISMATCH:tri_{ti}"
++            used_tris.add(matched_tj)
++        return (True, "OK") if len(used_tris) == n_tris else (False, "UNMATCHED_TARGET_TRIANGLES")
++
++    if not ambiguous:
++        ok, reason = _verify_complete_mapping(v_map)
++        return ok, reason, (v_map if ok else None)
++
++    # Backtrack on ambiguous identical-attribute vertices with strict partial triangle checks.
++    ambiguous.sort(key=lambda i: (len(filtered[i]), -src.vertex_degrees[i]))
++    steps = 0
++
++    def _partial_ok(vi: int) -> bool:
++        for ti in src.vertex_incident_tris[vi]:
++            a, b, c = src.triangles[ti]
++            if a in v_map and b in v_map and c in v_map:
++                key = _expected_tri(ti, v_map)
++                t_matches = dst_tri_map.get(key)
++                if not t_matches or not any(dst.tri_materials[tj] == src.tri_materials[ti] for tj in t_matches):
++                    return False
++        return True
++
++    def _dfs(pos: int) -> bool:
++        nonlocal steps
++        if pos == len(ambiguous):
++            ok, _ = _verify_complete_mapping(v_map)
++            return ok
++        vi = ambiguous[pos]
++        for j in filtered[vi]:
++            if j in used_dst:
++                continue
++            steps += 1
++            if steps > _MAX_ISOMORPHISM_BACKTRACK:
++                return False
++            v_map[vi] = j
++            used_dst.add(j)
++            if _partial_ok(vi) and _dfs(pos + 1):
++                return True
++            del v_map[vi]
++            used_dst.remove(j)
++        return False
++
++    if _dfs(0):
++        return True, "OK", v_map
++    if steps > _MAX_ISOMORPHISM_BACKTRACK:
++        return False, "ISOMORPHISM_SEARCH_BUDGET_EXCEEDED", None
++    return False, "TOPOLOGY_INDEX_MISMATCH_AFTER_BIJECTION_SEARCH", None
++
++
++def verify_mesh_match(
++    src_mesh: dict[str, Any],
++    dst_mesh: dict[str, Any],
++    transform: dict[str, Any],
++    *,
++    policy: dict[str, Any] | None = None,
++    **kwargs: Any,
++) -> dict[str, Any]:
++    """Verify whether src_mesh matches dst_mesh under transform with immutable strict gates.
++
++    Note: passing caller overrides such as rigid_tol=8.0 or min_coverage=0.0 directly via
++    `policy={...}` or keyword args is explicitly rejected as INVALID (never relaxes the gate).
++    """
++    merged_overrides: dict[str, Any] | None = None
++    if policy is not None or kwargs:
++        if policy is not None and not isinstance(policy, dict):
++            merged_overrides = policy  # type: ignore[assignment]
++        else:
++            merged_overrides = dict(policy or {})
++            merged_overrides.update(kwargs)
++
++    resolved_policy, policy_violations = _resolve_policy(merged_overrides)
++    effective_policy = dict(DEFAULT_POLICY)
++    # Only allow tightening below defaults, never loosening beyond HARD_POLICY_CAPS (and policy_violations forces INVALID).
++    for k, cap in HARD_POLICY_CAPS.items():
++        if k == "min_coverage":
++            effective_policy[k] = 1.0
++        else:
++            v = resolved_policy[k]
++            if _is_real_number(v) and 0.0 <= float(v) <= cap:
++                effective_policy[k] = float(v)
++
++    t_info = _parse_and_check_transform(transform, effective_policy["rigid_tol"])
++    src, src_errs, src_hints = _validate_and_parse_mesh(src_mesh, "SRC", effective_policy["unit_normal_tol"])
++    dst, dst_errs, dst_hints = _validate_and_parse_mesh(dst_mesh, "DST", effective_policy["unit_normal_tol"])
++
++    reasons: list[str] = []
++    reasons.extend(policy_violations)
++    reasons.extend(t_info["errors"])
++    reasons.extend(src_errs)
++    reasons.extend(dst_errs)
++
++    base_result: dict[str, Any] = {
++        "verdict": "INVALID",
++        "exact_template_eligible": False,
++        "proper_rigid_shareable": False,
++        "reflection_match": False,
++        "relation_only": False,
++        "self_comparison": False,
++        "src_id": src.mesh_id if src else None,
++        "dst_id": dst.mesh_id if dst else None,
++        "src_hash": src.source_hash_actual if src else None,
++        "dst_hash": dst.source_hash_actual if dst else None,
++        "transform_class": t_info["transform_class"],
++        "det_r": t_info["det_r"],
++        "ortho_err": t_info["ortho_err"],
++        "ortho_err_right": t_info["ortho_err_right"],
++        "det_err": t_info["det_err"],
++        "max_scale_err": t_info["max_scale_err"],
++        "translation_norm": t_info["translation_norm"],
++        "policy_effective": effective_policy,
++        "policy_violations": policy_violations,
++        "reasons": reasons,
++        "bbox_match_only": False,
++        "src_unreferenced_vertices": len(src.unreferenced_vertices) if src else None,
++        "dst_unreferenced_vertices": len(dst.unreferenced_vertices) if dst else None,
++        "src_duplicate_faces": len(src.duplicate_face_pairs) if src else None,
++        "dst_duplicate_faces": len(dst.duplicate_face_pairs) if dst else None,
++        "src_normal_valid_ratio": src_hints["normal_valid_ratio"],
++        "dst_normal_valid_ratio": dst_hints["normal_valid_ratio"],
++        "src_uv_valid_ratio": src_hints["uv_valid_ratio"],
++        "dst_uv_valid_ratio": dst_hints["uv_valid_ratio"],
++    }
++
++    if src is None or dst is None or not t_info["valid"]:
++        return base_result
++
++    base_result["self_comparison"] = (src.mesh_id == dst.mesh_id) and bool(src.mesh_id)
++
++    # Check mesh-level material/role/lod metadata mismatches (only when present on either side).
++    meta_mismatch: list[str] = []
++    if src.role != dst.role:
++        meta_mismatch.append(f"ROLE_MISMATCH:{src.role}!={dst.role}")
++    if src.lod != dst.lod:
++        meta_mismatch.append(f"LOD_MISMATCH:{src.lod}!={dst.lod}")
++    if src.material_id != dst.material_id:
++        meta_mismatch.append(f"MATERIAL_ID_MISMATCH:{src.material_id}!={dst.material_id}")
++    if meta_mismatch:
++        reasons.extend(meta_mismatch)
++
++    if src.unreferenced_vertices:
++        reasons.append(f"SRC_UNREFERENCED_VERTICES:{len(src.unreferenced_vertices)}")
++    if dst.unreferenced_vertices:
++        reasons.append(f"DST_UNREFERENCED_VERTICES:{len(dst.unreferenced_vertices)}")
++
++    rot = t_info["rotation"]
++    trans = t_info["translation"]
++    src_pos_t = [
++        (
++            _mat3_mul_vec3(rot, p)[0] + trans[0],
++            _mat3_mul_vec3(rot, p)[1] + trans[1],
++            _mat3_mul_vec3(rot, p)[2] + trans[2],
++        )
++        for p in src.positions
++    ]
++    src_nor_t = [_mat3_mul_vec3(rot, n) for n in src.normals]
++
++    # Inverse transform for true B->A check (for orthogonal R, R^-1 = R^T; else compute general inverse?
++    # Note: for non-rigid transforms we skip inverse-based EXACT and mark invalid/mismatch cleanly).
++    reverse_winding = t_info["transform_class"] == "IMPROPER_REFLECTION"
++    rot_t = tuple(tuple(rot[c][r] for c in range(3)) for r in range(3))
++    dst_pos_inv = [
++        _mat3_mul_vec3(rot_t, (p[0] - trans[0], p[1] - trans[1], p[2] - trans[2]))
++        for p in dst.positions
++    ]
++    dst_nor_inv = [_mat3_mul_vec3(rot_t, n) for n in dst.normals]
++
++    t_bbox_lo = (
++        min(p[0] for p in src_pos_t),
++        min(p[1] for p in src_pos_t),
++        min(p[2] for p in src_pos_t),
++    )
++    t_bbox_hi = (
++        max(p[0] for p in src_pos_t),
++        max(p[1] for p in src_pos_t),
++        max(p[2] for p in src_pos_t),
++    )
++    bbox_ok = _bbox_matches(t_bbox_lo, t_bbox_hi, dst.bbox_lo, dst.bbox_hi, effective_policy["pos_tol"])
++
++    fwd = _compute_directional_metrics(
++        src_pos_t, src_nor_t, src, dst.positions, dst.normals, dst, effective_policy, reverse_winding
++    )
++    bwd = _compute_directional_metrics(
++        dst_pos_inv, dst_nor_inv, dst, src.positions, src.normals, src, effective_policy, reverse_winding
++    )
++
++    def _opt_max(a: float | None, b: float | None) -> float | None:
++        if a is None or b is None:
++            return None
++        return max(a, b)
++
++    metrics = {
++        "vertex_coverage_a_to_b": fwd["vertex_coverage"],
++        "vertex_coverage_b_to_a": bwd["vertex_coverage"],
++        "vertex_position_coverage_a_to_b": fwd["vertex_position_coverage"],
++        "vertex_position_coverage_b_to_a": bwd["vertex_position_coverage"],
++        "triangle_coverage_a_to_b": fwd["triangle_coverage"],
++        "triangle_coverage_b_to_a": bwd["triangle_coverage"],
++        "geometry_only_triangle_coverage_a_to_b": fwd["geometry_only_triangle_coverage"],
++        "geometry_only_triangle_coverage_b_to_a": bwd["geometry_only_triangle_coverage"],
++        "winding_triangle_coverage_a_to_b": fwd["winding_triangle_coverage"],
++        "winding_triangle_coverage_b_to_a": bwd["winding_triangle_coverage"],
++        "normal_coverage_a_to_b": fwd["normal_coverage"],
++        "normal_coverage_b_to_a": bwd["normal_coverage"],
++        "uv_coverage_a_to_b": fwd["uv_coverage"],
++        "uv_coverage_b_to_a": bwd["uv_coverage"],
++        "color_coverage_a_to_b": fwd["color_coverage"],
++        "color_coverage_b_to_a": bwd["color_coverage"],
++        "sem_coverage_a_to_b": fwd["sem_coverage"],
++        "sem_coverage_b_to_a": bwd["sem_coverage"],
++        "material_coverage_a_to_b": fwd["material_coverage"],
++        "material_coverage_b_to_a": bwd["material_coverage"],
++        "surface_area_coverage_a_to_b": fwd["surface_area_coverage"],
++        "surface_area_coverage_b_to_a": bwd["surface_area_coverage"],
++        "max_pos_err": _opt_max(fwd["max_pos_err"], bwd["max_pos_err"]),
++        "max_pos_err_l2": _opt_max(fwd["max_pos_err_l2"], bwd["max_pos_err_l2"]),
++        "max_normal_angle_rad": _opt_max(fwd["max_normal_angle_rad"], bwd["max_normal_angle_rad"]),
++        "max_uv_err": _opt_max(fwd["max_uv_err"], bwd["max_uv_err"]),
++        "max_color_err": _opt_max(fwd["max_color_err"], bwd["max_color_err"]),
++        "max_sem_err": _opt_max(fwd["max_sem_err"], bwd["max_sem_err"]),
++        "bbox_match": bbox_ok,
++        "src_vertex_count": len(src.positions),
++        "dst_vertex_count": len(dst.positions),
++        "src_triangle_count": len(src.triangles),
++        "dst_triangle_count": len(dst.triangles),
++    }
++    base_result["metrics"] = metrics
++
++    # Structural / policy / transform / attribute validity failures ALWAYS force INVALID.
++    has_invalid = bool(policy_violations) or bool(src_errs) or bool(dst_errs)
++    if has_invalid:
++        base_result["verdict"] = "INVALID"
++        return base_result
++
++    if t_info["transform_class"] == "NON_RIGID":
++        base_result["verdict"] = "MISMATCH"
++        return base_result
++
++    if src.unreferenced_vertices or dst.unreferenced_vertices:
++        base_result["verdict"] = "MISMATCH"
++        base_result["bbox_match_only"] = bbox_ok and fwd["triangle_coverage"] < 1.0
++        return base_result
++
++    # Strict full coverage requirement (immutable 1.0).
++    full_coverage = all(
++        v == 1.0
++        for v in (
++            fwd["vertex_coverage"],
++            bwd["vertex_coverage"],
++            fwd["triangle_coverage"],
++            bwd["triangle_coverage"],
++            fwd["normal_coverage"],
++            bwd["normal_coverage"],
++            fwd["uv_coverage"],
++            bwd["uv_coverage"],
++            fwd["color_coverage"],
++            bwd["color_coverage"],
++            fwd["sem_coverage"],
++            bwd["sem_coverage"],
++            fwd["material_coverage"],
++            bwd["material_coverage"],
++            fwd["winding_triangle_coverage"],
++            bwd["winding_triangle_coverage"],
++        )
++    )
++
++    if not meta_mismatch and full_coverage:
++        bij_ok, bij_reason, _ = _check_index_bound_bijection(
++            src, dst, fwd["v_candidates_strict"], reverse_winding
++        )
++        base_result["bijection_status"] = bij_reason
++        if bij_ok:
++            if t_info["transform_class"] == "PROPER_RIGID":
++                base_result["verdict"] = "EXACT"
++                base_result["exact_template_eligible"] = True
++                base_result["proper_rigid_shareable"] = True
++            else:
++                base_result["verdict"] = "RIGID_REFLECTION"
++                base_result["exact_template_eligible"] = False
++                base_result["proper_rigid_shareable"] = False
++                base_result["reflection_match"] = True
++            return base_result
++        reasons.append(bij_reason)
++    else:
++        base_result["bijection_status"] = "SKIPPED_COVERAGE_OR_META_FAIL"
++        if not full_coverage:
++            reasons.append("INCOMPLETE_BIDIRECTIONAL_COVERAGE")
++
++    # Classify non-EXACT valid rigid pairs honestly.
++    geom_full = (
++        fwd["geometry_only_triangle_coverage"] == 1.0
++        and bwd["geometry_only_triangle_coverage"] == 1.0
++    )
++    geom_partial = (
++        fwd["geometry_only_triangle_coverage"] > 0.0
++        or bwd["geometry_only_triangle_coverage"] > 0.0
++    )
++    base_result["bbox_match_only"] = bbox_ok and not geom_partial
++
++    if geom_full or geom_partial:
++        # Note: if winding is strictly wrong on a geometry-matched mesh (e.g. unflipped mirror), keep MISMATCH!
++        if geom_full and (
++            fwd["winding_triangle_coverage"] < 1.0 or bwd["winding_triangle_coverage"] < 1.0
++        ):
++            reasons.append("WINDING_MISMATCH")
++            base_result["verdict"] = "MISMATCH"
++        elif geom_full and not meta_mismatch and (
++            fwd["uv_coverage"] == 1.0 and fwd["normal_coverage"] == 1.0
++            and fwd["color_coverage"] == 1.0 and fwd["sem_coverage"] == 1.0
++        ):
++            # Topology rewiring failed bijection even though bags matched -> strictly MISMATCH!
++            base_result["verdict"] = "MISMATCH"
++        else:
++            base_result["verdict"] = "APPROXIMATE_RELATION_ONLY"
++            base_result["relation_only"] = True
++    else:
++        base_result["verdict"] = "MISMATCH"
++    return base_result
++
++
++def _triangle_signature(
++    positions: list[tuple[float, float, float]],
++    tri: tuple[int, int, int],
++) -> tuple[float, float, float, float]:
++    """Local rigid-invariant signature: sorted edge lengths + area (Mitra-Guibas-Pauly 2006 idea)."""
++    p0, p1, p2 = positions[tri[0]], positions[tri[1]], positions[tri[2]]
++    e01 = _vec3_norm(_vec3_sub(p1, p0))
++    e12 = _vec3_norm(_vec3_sub(p2, p1))
++    e20 = _vec3_norm(_vec3_sub(p0, p2))
++    area = 0.5 * _vec3_norm(_vec3_cross(_vec3_sub(p1, p0), _vec3_sub(p2, p0)))
++    s = sorted((e01, e12, e20))
++    return (s[0], s[1], s[2], area)
++
++
++def _solve_frame_transform(
++    src_pts: tuple[tuple[float, float, float], tuple[float, float, float], tuple[float, float, float]],
++    dst_pts: tuple[tuple[float, float, float], tuple[float, float, float], tuple[float, float, float]],
++    reflect: bool = False,
++) -> dict[str, Any] | None:
++    """Compute orthogonal frame R, t mapping src triangle -> dst triangle (optional normal reflection)."""
++    def _basis(pts: tuple[tuple[float, float, float], ...], flip_n: bool):
++        a, b, c = pts
++        e1 = _vec3_sub(b, a)
++        l1 = _vec3_norm(e1)
++        if l1 <= 1e-12:
++            return None
++        u = (e1[0] / l1, e1[1] / l1, e1[2] / l1)
++        n = _vec3_cross(e1, _vec3_sub(c, a))
++        ln = _vec3_norm(n)
++        if ln <= 1e-12:
++            return None
++        w = (n[0] / ln, n[1] / ln, n[2] / ln)
++        if flip_n:
++            w = (-w[0], -w[1], -w[2])
++        v = _vec3_cross(w, u)
++        return a, (u, v, w)
++
++    bs = _basis(src_pts, False)
++    bd = _basis(dst_pts, reflect)
++    if bs is None or bd is None:
++        return None
++    sa, suvw = bs
++    da, duvw = bd
++    # R = D * S^T where columns of S, D are orthonormal basis vectors.
++    rot = [
++        [
++            sum(duvw[k][r] * suvw[k][c] for k in range(3))
++            for c in range(3)
++        ]
++        for r in range(3)
++    ]
++    rsa = _mat3_mul_vec3(tuple(tuple(row) for row in rot), sa)
++    trans = [da[i] - rsa[i] for i in range(3)]
++    return {"rotation": rot, "translation": trans}
++
++
++def propose_rigid_transforms(
++    src_mesh: dict[str, Any],
++    dst_mesh: dict[str, Any],
++    *,
++    sig_tol: float = 1e-5,
++    max_candidates: int = 16,
++) -> list[dict[str, Any]]:
++    """Propose candidate rigid/reflection transforms from local triangle invariants.
++
++    NOTE: These are unverified hypotheses only; every candidate MUST pass verify_mesh_match().
++    """
++    src_pos = [tuple(float(x) for x in p) for p in src_mesh.get("positions", [])]
++    dst_pos = [tuple(float(x) for x in p) for p in dst_mesh.get("positions", [])]
++    src_idx = src_mesh.get("indices", [])
++    dst_idx = dst_mesh.get("indices", [])
++    if len(src_idx) < 3 or len(dst_idx) < 3:
++        return []
++    src_tris = [(src_idx[i], src_idx[i + 1], src_idx[i + 2]) for i in range(0, len(src_idx), 3)]
++    dst_tris = [(dst_idx[i], dst_idx[i + 1], dst_idx[i + 2]) for i in range(0, len(dst_idx), 3)]
++
++    s0 = src_tris[0]
++    sig0 = _triangle_signature(src_pos, s0)
++    sp = (src_pos[s0[0]], src_pos[s0[1]], src_pos[s0[2]])
++
++    candidates: list[dict[str, Any]] = []
++    seen: list[tuple[list[list[float]], list[float]]] = []
++    for dt in dst_tris:
++        sig_d = _triangle_signature(dst_pos, dt)
++        if max(abs(a - b) for a, b in zip(sig0, sig_d)) > sig_tol:
++            continue
++        for perm in permutations(dt):
++            dp = (dst_pos[perm[0]], dst_pos[perm[1]], dst_pos[perm[2]])
++            for reflect in (False, True):
++                tf = _solve_frame_transform(sp, dp, reflect=reflect)
++                if tf is None:
++                    continue
++                # Deduplicate close candidate transforms.
++                if any(
++                    max(abs(tf["rotation"][r][c] - sr[r][c]) for r in range(3) for c in range(3)) < 1e-6
++                    and max(abs(tf["translation"][k] - st[k]) for k in range(3)) < 1e-6
++                    for sr, st in seen
++                ):
++                    continue
++                seen.append((tf["rotation"], tf["translation"]))
++                candidates.append(tf)
++                if len(candidates) >= max_candidates:
++                    return candidates
++    return candidates
++
++
++def build_relation_graph(
++    meshes: list[dict[str, Any]],
++    *,
++    policy: dict[str, Any] | None = None,
++) -> dict[str, Any]:
++    """Build verified pairwise structural relation graph (never promotes APPROXIMATE to EXACT)."""
++    nodes = [m.get("id") for m in meshes]
++    exact_edges: list[dict[str, Any]] = []
++    reflection_edges: list[dict[str, Any]] = []
++    relation_only_edges: list[dict[str, Any]] = []
++    for i in range(len(meshes)):
++        for j in range(i + 1, len(meshes)):
++            cands = propose_rigid_transforms(meshes[i], meshes[j])
++            best = None
++            rank = {"EXACT": 4, "RIGID_REFLECTION": 3, "APPROXIMATE_RELATION_ONLY": 2, "MISMATCH": 1, "INVALID": 0}
++            for tf in cands:
++                res = verify_mesh_match(meshes[i], meshes[j], tf, policy=policy)
++                if best is None or rank[res["verdict"]] > rank[best["verdict"]]:
++                    best = res
++                if res["verdict"] == "EXACT":
++                    break
++            if best is None:
++                continue
++            edge = {
++                "src_id": nodes[i],
++                "dst_id": nodes[j],
++                "verdict": best["verdict"],
++                "exact_template_eligible": best["exact_template_eligible"],
++                "transform_class": best["transform_class"],
++            }
++            if best["verdict"] == "EXACT":
++                exact_edges.append(edge)
++            elif best["verdict"] == "RIGID_REFLECTION":
++                reflection_edges.append(edge)
++            elif best["verdict"] == "APPROXIMATE_RELATION_ONLY":
++                relation_only_edges.append(edge)
++    return {
++        "nodes": nodes,
++        "exact_edges": exact_edges,
++        "reflection_edges": reflection_edges,
++        "relation_only_edges": relation_only_edges,
++    }

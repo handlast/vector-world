@@ -1,0 +1,49 @@
+{
+  "task": "VW-375",
+  "baseline_commit": "149ce7a9807f399219a0905b68eff081053c9367",
+  "baseline_tree": "7b2d188dda9ddd9ed443ca1107b7d92a039ab3e1",
+  "candidate_tree": "5b39908e0eef9ae9e8ebb618ba490b30f8d004cb",
+  "patch_file": "VW-375.patch",
+  "patch_bytes": 124562,
+  "patch_sha256": "f1f26b54b3ef9a6adea23b53a9efe2e2cbb058265e262955cf3701d07a851e37",
+  "apply_check": "PASS",
+  "applied_tree_match": true,
+  "existing_files_modified": 0,
+  "files": [
+    {
+      "path": "docs/research/VW-375-GEOMETRY-SYMMETRY.md",
+      "bytes": 7006,
+      "sha256": "b7d7021cfc360bdeaf3a3825120cc77f97872c5875669d3babebba3cf6c29d41"
+    },
+    {
+      "path": "tests/test_vw_geometry_symmetry_375.py",
+      "bytes": 12955,
+      "sha256": "b26a8f32143324eedec42b8e605e15416b812025e4b7a706ac10a22b0dcd9089"
+    },
+    {
+      "path": "tools/vw_geometry_symmetry_375/__init__.py",
+      "bytes": 475,
+      "sha256": "f4019fa983984931711133e90b39d7278aecb5d7e4084543eca685a12b929c39"
+    },
+    {
+      "path": "tools/vw_geometry_symmetry_375/__main__.py",
+      "bytes": 125,
+      "sha256": "928928102758785113d279f8e231610d62e910718766dbfe9feb74c0074dadeb"
+    },
+    {
+      "path": "tools/vw_geometry_symmetry_375/capture.mjs",
+      "bytes": 8576,
+      "sha256": "852d5bf3f538cfef6b3630ad71f4bfc447b5bba482a699dd34770698ab7423df"
+    },
+    {
+      "path": "tools/vw_geometry_symmetry_375/cli.py",
+      "bytes": 29950,
+      "sha256": "7b91ec39dc1b0fc9d001c1d425455ce0fddc5419b95db6395ae25b864e35217a"
+    },
+    {
+      "path": "tools/vw_geometry_symmetry_375/matcher.py",
+      "bytes": 61198,
+      "sha256": "76797c29a1f657ea4bbf124b59b50e0768d64a319757eb886b7f87809bac1b3e"
+    }
+  ]
+}

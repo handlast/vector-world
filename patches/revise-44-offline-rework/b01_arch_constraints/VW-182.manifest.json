@@ -1,0 +1,44 @@
+{
+  "task": "VW-182",
+  "baseline_commit": "7a505ccd74d3570e982eacd9a4bc7ee198f22bf1",
+  "baseline_tree": "7a696376d99f1b9769154c491538d8d9df3795bc",
+  "candidate_tree": "5beaa639bf5ec629af94bd8ea08702974556607c",
+  "patch_file": "VW-182.patch",
+  "patch_bytes": 73855,
+  "patch_sha256": "042f53b84c6edb0edbcfe72bb04b60b5ccfcc51a1924bc2a0212f4b0138fc630",
+  "apply_check": "PASS",
+  "applied_tree_match": true,
+  "existing_files_modified": 0,
+  "files": [
+    {
+      "path": "docs/research/VW-182-CONSTRAINT-GATE.md",
+      "bytes": 4977,
+      "sha256": "46180713aed430d05c74bbafdb622b8d2f9be3407e05d37408c238ffab465c66"
+    },
+    {
+      "path": "tests/test_vw_constraint_gate_182.py",
+      "bytes": 5565,
+      "sha256": "d896490f2bfd4e9db514b84b1336959d412258962dad9a3fe32d8f85c245fa06"
+    },
+    {
+      "path": "tools/vw_constraint_gate_182/__init__.py",
+      "bytes": 544,
+      "sha256": "9b89e1299c74f1f55225e6039b264ecc0d2d5073a3ef9427188db312dd9b6ef3"
+    },
+    {
+      "path": "tools/vw_constraint_gate_182/__main__.py",
+      "bytes": 2073,
+      "sha256": "de3bbb6eed5f44f5084cc95833a0bdfac6e3a9da523350e14683d07ee852f4f2"
+    },
+    {
+      "path": "tools/vw_constraint_gate_182/fixtures.py",
+      "bytes": 16694,
+      "sha256": "83cb1aeb39a5dc3ffce2c908babf09424df57e8798fc7730f3b2bd5b279d4dbc"
+    },
+    {
+      "path": "tools/vw_constraint_gate_182/gate.py",
+      "bytes": 41255,
+      "sha256": "ef3df3fb5a63df257c6ce4cfde66a2eeb05f23bf9acca3bfe957c64198087913"
+    }
+  ]
+}
