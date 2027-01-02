@@ -8,12 +8,22 @@ import {compileWalkWorld} from './walk_collision.mjs';
 const E=2e-5,clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
 const dot=(a,b)=>a.reduce((s,v,i)=>s+v*b[i],0),cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];
 export const hasExposedRafters=p=>p?.meta?.roof?.rafters==='exposed';
-export function assertRafterRecipe(p){if(hasExposedRafters(p)&&(p.role!=='tile'||p.meta.roof.style!=='gable'||p.meta.roof.footprintKind!=='rectangle'||p.meta.roof.cladding!=='craft'))throw Error('RAFTERS_REQUIRES_RECTANGULAR_CERAMIC_GABLE');}
+export const hasTimberRoofRecipe=p=>['exposed','underlay'].includes(p?.meta?.roof?.rafters);
+export const isTimberRoofWall=w=>w?.role==='wood'&&['solid','logWall'].includes(w.meta?.construction)&&Math.abs(w.meta?.tiltRad??0)<E&&Math.abs(w.meta?.rollRad??0)<E&&Array.isArray(w.poly)&&w.poly.length===4&&Math.abs(w.poly[1][1]-w.poly[0][1])<E&&Math.abs(w.poly[2][1]-w.poly[3][1])<E&&Math.abs(w.poly[1][0]-w.poly[2][0])<E&&Math.abs(w.poly[0][0]-w.poly[3][0])<E;
+export function explicitTimberHosts(parent,parts){
+ assertRafterRecipe(parent);const cfg=parent.meta.roof,index=new Map(parts.map(p=>[p.id,p]));
+ if(!cfg.wallIds||cfg.wallIds.length!==4||new Set(cfg.wallIds).size!==4||!cfg.wallIds.every(id=>isTimberRoofWall(index.get(id))))throw Error('RAFTERS_REQUIRES_UPRIGHT_TIMBER_HOSTS');
+ const hosts=cfg.wallIds.map(id=>index.get(id)),loop=detectClosedWallLoops(hosts.map(p=>({id:p.id,part:p,version:1,generation:1})),{wallIds:cfg.wallIds})[0];
+ if(!loop||loop.footprintKind!=='rectangle'||Math.abs(loop.spanX-cfg.spanX)>E||Math.abs(loop.spanZ-cfg.spanZ)>E||Math.hypot(...loop.center.map((v,i)=>v-parent.origin[i]))>E||Math.abs(Math.sin(loop.yaw-parent.yaw))>E)throw Error('RAFTERS_HOST_BINDING_MISMATCH');
+ if(hosts.some(w=>Math.abs(Math.max(...w.poly.map(q=>q[1]))-cfg.eaveY)>.012)||Math.abs(cfg.elevationOffsetM)>.015)throw Error('RAFTERS_HOST_HEIGHT');
+ return hosts;
+}
+export function assertRafterRecipe(p){if(hasTimberRoofRecipe(p)&&(p.role!=='tile'||p.meta.roof.style!=='gable'||p.meta.roof.footprintKind!=='rectangle'||p.meta.roof.cladding!=='craft'))throw Error('RAFTERS_REQUIRES_RECTANGULAR_CERAMIC_GABLE');}
 function tint(c,k,w){return [16,8,0].reduce((n,s,i)=>n|(Math.round(clamp(((c>>s)&255)*k+w*[1,.4,-.25][i],0,255))<<s),0);}
 function toLocal(p,world){const c=Math.cos(p.yaw),s=Math.sin(p.yaw),x=world[0]-p.origin[0],z=world[2]-p.origin[1];return [c*x-s*z,world[1],s*x+c*z]}
 function toWorld(p,v){const c=Math.cos(p.yaw),s=Math.sin(p.yaw);return [p.origin[0]+c*v[0]+s*v[2],v[1],p.origin[1]-s*v[0]+c*v[2]]}
 function hostBounds(w,deck){
- if(w.role!=='wood'||w.meta?.construction!=='logWall'||Math.abs(w.poly[1][1]-w.poly[0][1])>E)throw Error('RAFTERS_REQUIRES_UPRIGHT_TIMBER_HOSTS');
+ if(!isTimberRoofWall(w))throw Error('RAFTERS_REQUIRES_UPRIGHT_TIMBER_HOSTS');
  const points=w.poly.flatMap(([x,y])=>w.z.map(z=>toLocal(deck,toWorld(w,[x,y,z])))),span=i=>[Math.min(...points.map(p=>p[i])),Math.max(...points.map(p=>p[i]))];
  const diff=w.yaw-deck.yaw,ax=Math.abs(Math.cos(diff)),az=Math.abs(Math.sin(diff));
  if(Math.max(ax,az)<1-1e-6)throw Error('RAFTERS_HOST_AXIS_MISMATCH');

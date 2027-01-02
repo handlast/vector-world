@@ -16,6 +16,7 @@ import {suggestSmartConnection} from './connection_advisor.mjs';
 import {wallLocalBasis,buildDefaultOpeningSpec,previewAddOpening,previewUpdateOpening,previewRemoveOpening,previewResizeWithOpenings} from './wall_openings.mjs';
 import {hasSharedDoor,planRoundAperture,previewRoundAperture,previewRemoveRoundAperture} from './round_aperture.mjs';
 import {detectClosedWallLoops,detectDomeWallLoops,buildRoofSpecFromLoop,previewRoofParamEdit,previewSyncRoofToWalls} from './roof_generator.mjs';
+import {isTimberRoofWall} from './eave_timber.mjs';
 import {stableSubpartSeed} from '../../web/tw-buildings/city/material_local.mjs';
 import * as T from 'three';
 import {projectDualRings} from '../rotation_rings/ring_projection.mjs';
@@ -1853,17 +1854,17 @@ function updateBuildingUi(){
   for(const opt of $('roof-style').options)opt.disabled=p?.meta?.roof?(isDome?opt.value!=='dome':opt.value==='dome'):circular?opt.value!=='dome':opt.value==='dome';
   $('generate-roof').disabled=!buildingLoops.length||placing;
   $('roof-params').hidden=!p?.meta?.roof;
-  $('roof-rafters-new-row').hidden=!!p?.meta?.roof||!loop;
-  $('roof-rafters-new').disabled=!!p?.meta?.roof||!loop||circular||$('roof-style').value!=='gable'||!loop.wallIds.every(id=>board.get(id).part.role==='wood'&&board.get(id).part.meta.construction==='logWall');
+  $('roof-rafters-new-row').hidden=$('roof-bed-new-row').hidden=!!p?.meta?.roof||!loop;
+  $('roof-rafters-new').disabled=$('roof-bed-new').disabled=!!p?.meta?.roof||!loop||circular||$('roof-style').value!=='gable'||!loop.wallIds.every(id=>isTimberRoofWall(board.get(id).part));
   if(p?.meta?.roof){
     if(roofUiSelection!==p){
-      const r=p.meta.roof;$('roof-style').value=r.style;$('roof-pitch').value=String(r.pitchDeg||28);$('roof-overhang').value=String(r.overhangM);$('roof-elevation').value=String(r.elevationOffsetM);$('roof-cladding').value=r.cladding??'plain';$('roof-dome-height').value=String(p.meta.height);$('roof-rafters').checked=r.rafters==='exposed';$('roof-rafters-new').checked=false;roofUiSelection=p;
+      const r=p.meta.roof;$('roof-style').value=r.style;$('roof-pitch').value=String(r.pitchDeg||28);$('roof-overhang').value=String(r.overhangM);$('roof-elevation').value=String(r.elevationOffsetM);$('roof-cladding').value=r.cladding??'plain';$('roof-dome-height').value=String(p.meta.height);$('roof-rafters').checked=r.rafters==='exposed';$('roof-bed').checked=r.rafters==='underlay';$('roof-rafters-new').checked=$('roof-bed-new').checked=false;roofUiSelection=p;
     }
     $('roof-pitch-row').hidden=isDome;$('roof-dome-height-row').hidden=!isDome;
     $('roof-cladding').options[0].disabled=isDome&&p.role!=='tile';
-    $('roof-rafters').disabled=p.meta.roof.rafters!=='exposed'&&(p.role!=='tile'||p.meta.roof.style!=='gable'||p.meta.roof.footprintKind!=='rectangle'||p.meta.roof.cladding!=='craft'||!p.meta.roof.wallIds.every(id=>board.has(id)&&board.get(id).part.role==='wood'&&board.get(id).part.meta.construction==='logWall'));
+    $('roof-rafters').disabled=$('roof-bed').disabled=!p.meta.roof.rafters&&(p.role!=='tile'||p.meta.roof.style!=='gable'||p.meta.roof.footprintKind!=='rectangle'||p.meta.roof.cladding!=='craft'||!p.meta.roof.wallIds.every(id=>board.has(id)&&isTimberRoofWall(board.get(id).part)));
     const rafterCount=baked?.children?.filter(c=>c.sourceId===p.id&&c.exposedRafter).length??0;
-    $('roof-rafters-info').textContent=rafterCount?`已安装 ${rafterCount}件真木椽与檐头 · 贴实际木底板`:'选用后显示真实木椽 · 仅原木双坡陶瓦，受净高和预算约束';
+    $('roof-rafters-info').textContent=rafterCount?`已安装 ${rafterCount}件真木椽与檐头 · 贴实际木底板`:p.meta.roof.rafters==='underlay'?'已使用真实木坡底板 · 不额外占用室内净空':'真实木承托/木椽 · 直木墙双坡陶瓦；露椽受净高和预算约束';
     const tiles=baked?.children?.filter(c=>c.sourceId===p.id&&c.shingle)??[];
     const domeTiles=baked?.children?.filter(c=>c.sourceId===p.id&&c.domeTile)??[];
     $('roof-cladding-info').textContent=isDome?(domeTiles.length?`圆顶真实陶瓦 ${domeTiles.length}片 · 木底檐 · ${domeTiles[0].domeTile.detail==='coarse'?'预算粗排':'错缝环铺'}`:p.meta.roof.cladding==='craft'&&p.role==='tile'?'超瓦片预算 · 保留真实圆顶壳':'真实圆顶整板 · 陶瓦以外保留原材'):tiles.length?`真实${p.role==='wood'?'木':'陶'}瓦 ${tiles.length} 片 · ${tiles[0].shingle.detail==='coarse'?'预算粗排':'自然错缝叠铺'}`:p.meta.roof.cladding==='craft'?(p.meta.roof.style==='flat'?'平顶保留整板':!['tile','wood'].includes(p.role)?'此材质保留整板':'超瓦片预算 · 保留真实底板'):'整板屋面';
@@ -2589,13 +2590,14 @@ on($('shared-door-remove'),'click',()=>perform(({part},opts)=>{const op=part.met
 // eliminating any possibility of using display-preview triangles as source.
 on(canvas,'pointerdown',()=>{if(cancelSharedDoorPreview())sync();},true);
 export function getSharedDoorPreview(){return sharedDoorPreview?{id:sharedDoorPreview.plan.id,netWidthM:sharedDoorPreview.plan.netWidthM,clearHeightM:sharedDoorPreview.plan.clearHeightM,hosts:sharedDoorPreview.plan.results.map(q=>q.id),triangles:sharedDoorPreview.next.tris(),revision:sharedDoorPreview.revision}:null;}
-on($('roof-loop'),'change',()=>{$('roof-rafters-new').checked=false;updateToolUi();});
-on($('roof-style'),'change',()=>{if(!selected||!board.get(selected).part.meta?.roof){$('roof-rafters-new').checked=false;updateToolUi();}});
+on($('roof-loop'),'change',()=>{$('roof-rafters-new').checked=$('roof-bed-new').checked=false;updateToolUi();});
+on($('roof-style'),'change',()=>{if(!selected||!board.get(selected).part.meta?.roof){$('roof-rafters-new').checked=$('roof-bed-new').checked=false;updateToolUi();}});
+for(const [a,b] of [['roof-rafters','roof-bed'],['roof-bed','roof-rafters'],['roof-rafters-new','roof-bed-new'],['roof-bed-new','roof-rafters-new']])on($(a),'change',()=>{if($(a).checked)$(b).checked=false;});
 on($('generate-roof'),'click',()=>{
  const loop=buildingLoops[Number($('roof-loop').value)];if(!loop||placing)return;
  const current=board.revision;
  try{
-   const spec=buildRoofSpecFromLoop(loop,{id:'corner/屋顶 '+(current+1),style:$('roof-style').value,pitchDeg:loop.footprintKind==='circle'?45:28,cladding:'craft',rafters:$('roof-rafters-new').checked&&!$('roof-rafters-new').disabled?'exposed':undefined});
+   const spec=buildRoofSpecFromLoop(loop,{id:'corner/屋顶 '+(current+1),style:$('roof-style').value,pitchDeg:loop.footprintKind==='circle'?45:28,cladding:'craft',rafters:$('roof-rafters-new').checked&&!$('roof-rafters-new').disabled?'exposed':$('roof-bed-new').checked&&!$('roof-bed-new').disabled?'underlay':undefined});
    const draft=board.previewCreateBatch([spec],{expectedRevision:current,expectedHead:board.historyHead});
    let next;
    try{next=bakeCreativeParts([...board.list().map(r=>r.part),...draft.parts],{legacyManualUv});const [rec]=draft.commit();selected=rec.id;refresh(null,next);}
@@ -2606,7 +2608,7 @@ on($('generate-roof'),'click',()=>{
 on($('apply-roof'),'click',()=>perform(({part},opts)=>{
  const r=part.meta.roof;
  const pitch=r.style==='dome'?Math.atan((Number($('roof-dome-height').value)-r.thicknessM)/(Math.max(r.spanX,r.spanZ)*.5))*180/Math.PI:Number($('roof-pitch').value);
- const patch={style:$('roof-style').value,pitchDeg:pitch,overhangM:Number($('roof-overhang').value),elevationOffsetM:Number($('roof-elevation').value),cladding:$('roof-cladding').value,rafters:$('roof-rafters').checked?'exposed':undefined};
+ const patch={style:$('roof-style').value,pitchDeg:pitch,overhangM:Number($('roof-overhang').value),elevationOffsetM:Number($('roof-elevation').value),cladding:$('roof-cladding').value,rafters:$('roof-rafters').checked?'exposed':$('roof-bed').checked?'underlay':undefined};
  commitChecked(previewRoofParamEdit(board,selected,patch,opts));return '已调整真实屋顶';
 }));
 on($('sync-roof'),'click',()=>perform(({part},opts)=>{

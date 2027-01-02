@@ -15,7 +15,7 @@ import {derivePanelFamily} from './material_panel_family.mjs';
 import {deriveFramedPanelFamily,MATERIAL_CONSTRUCTION_PRESETS as P} from './framed_panel_family.mjs';
 import {applyRealBevelToCreativeBake} from './bevel_real_geometry.mjs';
 import {craftDecorativeChildren} from './handcraft_geometry.mjs';
-import {appendExposedRafters,validateExposedRafters,hasExposedRafters,assertRafterRecipe} from './eave_timber.mjs';
+import {appendExposedRafters,validateExposedRafters,hasTimberRoofRecipe,assertRafterRecipe} from './eave_timber.mjs';
 import {timberRoofFinish,timberRoofReserve} from './timber_roof_finish.mjs';
 import {manualTiltFrame} from './manual_tilt.mjs';
 import {validateManualPartState} from '../../research/vw_636/manualPartTransaction.mjs';
@@ -121,7 +121,7 @@ export function bakeCreativeParts(parts,{owner='corner',legacyManualUv=false,bev
   for(const part of parts){const shedClosure=part.meta?.roof?.style==='shed'?planShedTimberClosure(part,contextParts):undefined;if(shedClosure)shedClosures.set(part.id,{ok:shedClosure.ok,reason:shedClosure.reason});const c=deriveCreativeParts(part,{roofReserve:handcraftA?timberRoofReserve(part,contextParts,shedClosure):0,contextParts,shedClosure});if(children.length+c.length>MAX_BOARD_CHILDREN)throw Error('CREATIVE_BOARD_CHILD_BUDGET');counts.set(part.id,c.length);children.push(...c);}
   children=craftDecorativeChildren(children,handcraftA);
   if(handcraftA){children=timberRoofFinish(children,contextParts,MAX_BOARD_CHILDREN,MAX_PARENT_CHILDREN);children=appendExposedRafters(children,contextParts,MAX_BOARD_CHILDREN,MAX_PARENT_CHILDREN);counts.clear();for(const c of children)counts.set(c.sourceId,(counts.get(c.sourceId)??0)+1);}
-  if(!handcraftA&&parts.some(hasExposedRafters))throw Error('RAFTERS_REQUIRES_TIMBER_CRAFT');
+  if(!handcraftA&&parts.some(hasTimberRoofRecipe))throw Error('RAFTERS_REQUIRES_TIMBER_CRAFT');
   const craftPlanes=children.some(c=>c.openingTrimPlane||c.stoneFacet)||handcraftA?new Map(children.filter(c=>c.openingTrimPlane||c.stoneFacet||(handcraftA&&c.craftPlane)).map(c=>[c.childId,c.openingTrimPlane??c.stoneFacet??c.craftPlane])):null;
   const baked=bakeSector(children.map(c=>c.part),{owner,legacyManualUv,keyColors,smoothWallLogs,craftPlanes}),lookup=new Map(children.map(c=>[c.childId,c]));
   const childAt=hit=>lookup.get(baked.memberAt(hit))??null;

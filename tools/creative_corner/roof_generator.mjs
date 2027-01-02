@@ -441,7 +441,7 @@ export function validateRoofConfig(roof) {
   if('originAnchor' in roof&&(!Array.isArray(roof.originAnchor)||roof.originAnchor.length!==2||!roof.originAnchor.every(x=>finite(x)&&Math.abs(x)<=10000)))throw Error('ROOF_INVALID_ANCHOR');
   if('wallIds' in roof&&(!Array.isArray(roof.wallIds)||roof.wallIds.some(x=>typeof x!=='string'||!x)||new Set(roof.wallIds).size!==roof.wallIds.length))throw Error('ROOF_INVALID_WALL_IDS');
   if(roof.cladding!==undefined&&!['plain','craft'].includes(roof.cladding))throw Error('ROOF_INVALID_CLADDING');
-  if(roof.rafters!==undefined&&roof.rafters!=='exposed')throw Error('RAFTERS_INVALID_RECIPE');
+  if(roof.rafters!==undefined&&!['exposed','underlay'].includes(roof.rafters))throw Error('RAFTERS_INVALID_RECIPE');
   const style = roof.style ?? 'gable';
   if (!ALLOWED_ROOF_STYLES.has(style)) throw new Error(`INVALID_ROOF_STYLE:${String(style)}`);
   const pitchDeg = style === 'flat' ? 0 : (roof.pitchDeg ?? 28);
@@ -486,7 +486,7 @@ export function validateRoofConfig(roof) {
   }
   return deepFreezeClone({
     ...(roof.cladding!==undefined?{cladding:roof.cladding}:{}),
-    ...(roof.rafters==='exposed'?{rafters:roof.rafters}:{}),
+    ...(roof.rafters!==undefined?{rafters:roof.rafters}:{}),
     ...(domeRing?{domeRing}:{}),
     style,
     pitchDeg,

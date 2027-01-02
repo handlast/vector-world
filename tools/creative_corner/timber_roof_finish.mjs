@@ -3,6 +3,7 @@
 // hosts do not guess a material. Gable siding is a real strip of the triangular
 // prism with a backing, not a color stripe and not part of the structural ledger.
 import {stableSubpartSeed,defaultSurfaceFinish} from '../../web/tw-buildings/city/material_local.mjs';
+import {explicitTimberHosts,hasTimberRoofRecipe} from './eave_timber.mjs';
 import {planShedTimberClosure} from './roof_generator.mjs';
 const E=1e-8,area=p=>p.reduce((s,q,i)=>{const r=p[(i+1)%p.length];return s+q[0]*r[1]-q[1]*r[0]},0)/2;
 const rgb=c=>[(c>>16)&255,(c>>8)&255,c&255];
@@ -30,6 +31,7 @@ export function timberRoofHosts(parent,parts){
  const r=parent?.meta?.roof;
  if(parent?.role!=='tile'||r?.cladding!=='craft'||r?.footprintKind!=='rectangle'||r?.style==='flat'||!Array.isArray(r?.wallIds)||new Set(r.wallIds).size!==4)return null;
  const index=new Map(parts.map(p=>[p.id,p])),hosts=r.wallIds.map(id=>index.get(id));
+ if(hasTimberRoofRecipe(parent))return explicitTimberHosts(parent,parts);
  return hosts.length===4&&hosts.every(w=>w?.role==='wood'&&w.meta?.construction==='logWall')?hosts:null;
 }
 export function timberRoofReserve(parent,parts,shedClosure){
@@ -39,7 +41,8 @@ export function timberRoofReserve(parent,parts,shedClosure){
   if(!q.ok)return 0;
   return q.pieces.filter(p=>p.name!=='shed_low_end').reduce((n,p)=>n+boardCount(p.name==='shed_high_end'?p.z[1]-p.z[0]:Math.max(...p.poly.map(q=>q[0]))-Math.min(...p.poly.map(q=>q[0]))),0);
  }
- if(!timberRoofHosts(parent,parts)||r.style!=='gable'||!r.gableInfill)return 0;
+ const hosts=timberRoofHosts(parent,parts);
+ if(!hosts||r.style!=='gable'||!r.gableInfill||hosts.some(w=>w.meta.construction!=='logWall'))return 0;
  return 2*boardCount(r.ridgeAxis==='x'?r.spanZ:r.spanX);
 }
 function endWallColor(hosts,p,front){
@@ -84,10 +87,11 @@ function finishShedInfill(c,available){
  return [{...c,part:woodPart(p,c.childId,shade(p.color,.65),backingPoly,backingZ,c.sourceId),timberShedBacking:true},...generated];
 }
 export function timberRoofFinish(children,parts,maxBoard=1024,maxParent=256){
- const byId=new Map(parts.map(p=>[p.id,p])),parents=new Map(),out=[];let extra=0;
+ const byId=new Map(parts.map(p=>[p.id,p])),parents=new Map(),out=[],recipeHosts=new Map();let extra=0;
+ for(const p of parts.filter(hasTimberRoofRecipe)){const own=children.filter(c=>c.sourceId===p.id);if(!own.length)continue;recipeHosts.set(p.id,explicitTimberHosts(p,parts));if(!own.some(c=>c.shingle)||!own.some(c=>c.roofPart==='slope_left')||!own.some(c=>c.roofPart==='slope_right'))throw Error('RAFTERS_NO_REAL_TIMBER_DECK');}
  for(const c of children)parents.set(c.sourceId,(parents.get(c.sourceId)??0)+1);
  for(const c of children){
-  const p=c.part,parent=byId.get(c.sourceId),hosts=timberRoofHosts(parent,parts);
+  const p=c.part,parent=byId.get(c.sourceId),hosts=recipeHosts.get(c.sourceId)??timberRoofHosts(parent,parts);
   if(c.timberShedInfill){
    const next=finishShedInfill(c,Math.min(maxBoard-children.length-extra,maxParent-(parents.get(c.sourceId)??0)));
    out.push(...next);const n=next.length-1;extra+=n;parents.set(c.sourceId,(parents.get(c.sourceId)??0)+n);continue;
@@ -101,6 +105,8 @@ export function timberRoofFinish(children,parts,maxBoard=1024,maxParent=256){
   if(!['gable_front','gable_back'].includes(roofPart)){out.push(c);continue;}
   const x0=Math.min(...p.poly.map(q=>q[0])),x1=Math.max(...p.poly.map(q=>q[0])),w=x1-x0;
   const boards=boardCount(w),t=Math.min(.028,(p.z[1]-p.z[0])*.23),front=roofPart==='gable_front';
+  // Explicit board-wall option keeps the exact original roof geometry and tile count.
+  if(hosts.some(w=>w.meta.construction!=='logWall')){out.push({...c,part:woodPart(p,c.childId,shade(wallColor,.92),p.poly,p.z,c.sourceId),timberGable:true});continue;}
   // Deterministic budget fallback to real wood infill with no extra children.
   if(children.length+extra+boards>maxBoard||(parents.get(c.sourceId)??0)+boards>maxParent||t<.012){
    out.push({...c,part:woodPart(p,c.childId,shade(wallColor,.92),p.poly,p.z,c.sourceId),timberGable:true});continue;

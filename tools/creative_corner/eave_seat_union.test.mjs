@@ -1,0 +1,64 @@
+import test from 'node:test';import assert from 'node:assert/strict';
+import {Raycaster,Mesh,MeshBasicMaterial,Vector3,DoubleSide} from 'three';
+import {ManualPartTransactionPort as Board} from '../../research/vw_636/manualPartTransaction.mjs';
+import {bakeCreativeParts} from './creative_material_consumer.mjs';
+import {upperRoomWallSupport} from './upper_wall_support.mjs';
+import {previewFloorShaft,previewShaftRail} from './floor_shaft.mjs';
+import {planRoomBrush} from './room_brush.mjs';
+import {planDirectStair,validateStairClearance} from './direct_stair.mjs';
+import {detectClosedWallLoops,buildRoofSpecFromLoop,previewRoofParamEdit} from './roof_generator.mjs';
+import {buildDefaultOpeningSpec,previewAddOpening} from './wall_openings.mjs';
+import {previewWindowSash} from './window_sash.mjs';
+import {compileWalkWorld,resolveWalk} from './walk_collision.mjs';
+import {exportBoardState,importBoardState,validateScenePacket} from './scene_persistence_adapter.mjs';
+const id='corner/deck',cut={x0:-.75,x1:.75,z0:-.75,z1:.75},rev=b=>({expectedRevision:b.revision,expectedHead:b.historyHead}),opts=(b,i)=>({...rev(b),expectedVersion:b.get(i).version}),bake=b=>bakeCreativeParts(b.list().map(r=>r.part),{handcraftA:true}),state=b=>JSON.stringify([b.list(),b.revision,b.historyDepth]),near=(a,b)=>Math.abs(a-b)<.001;
+const rot=(a,b,yaw)=>[Math.cos(yaw)*a+Math.sin(yaw)*b,-Math.sin(yaw)*a+Math.cos(yaw)*b];
+function floor(b,i=id,y=2.65,yaw=0,c=cut,w=4,d=4){b.create({id:i,role:'wood',color:0xb88955,construction:'floorPlanks',widthM:w,depthM:d,height:.12,baseY:y-.12,origin:[0,0],yawRad:yaw},rev(b));if(c)previewFloorShaft(b,i,c,opts(b,i)).commit();return b}
+function ray(g,x,z,y){const m=new Mesh(g.geometry,new MeshBasicMaterial({side:DoubleSide}));m.updateMatrixWorld(true);const hit=new Raycaster(new Vector3(x,y+.004,z),new Vector3(0,-1,0),0,.008).intersectObject(m)[0];m.material.dispose();return hit&&g.childAt(hit)}
+function host(b,g,i=id,p=null){const r=b.get(i),top=r.part.meta.baseY+r.part.meta.height,c=p?ray(g,...p,top):g.children.find(c=>c.sourceId===i&&c.floorPlank);assert.ok(c);return {kind:'member',id:i,childId:c.childId,version:r.version,generation:r.generation,topY:top}}
+const spec=patch=>({id:'corner/wall',role:'wood',construction:'solid',origin:[0,1.5],widthM:3.4,depthM:.12,height:2,baseY:2.65,yawRad:0,...patch});
+const bad=(b,f)=>{const s=state(b);assert.throws(f);assert.equal(state(b),s)};
+function same(a,b){for(const k in a.geometry.attributes)assert.deepEqual(a.geometry.attributes[k].array,b.geometry.attributes[k].array);assert.deepEqual(a.geometry.index.array,b.geometry.index.array)}
+const d1='corner/deck2',d2='corner/deck3',s1='corner/stair1',s2='corner/stair2',c1={x0:-1.38,x1:1.79,z0:-2.15,z1:-1.15},c2={x0:-1.38,x1:1.79,z0:1.05,z1:2.05};
+function landing(b,g,i,p){return {pointXZ:p,host:host(b,g,i,p)}}
+function stairs(){const b=new Board('corner');floor(b,d1,2.65,0,c1,3.92,5.5);floor(b,d2,4.81,0,c2,3.92,5.5);let g=bake(b);let p=planDirectStair(b,g,{host:{kind:'platform',id:'platform',topY:.18},pointXZ:[-1.38,-.75]},landing(b,g,d1,[-1.72,-1.65]),{id:s1,expectedRevision:b.revision,turn:'u'});b.previewCreateBatch([p.spec],rev(b)).commit();g.geometry.dispose();g=bake(b);p=planDirectStair(b,g,landing(b,g,d1,[-1.38,.65]),landing(b,g,d2,[-1.72,1.55]),{id:s2,expectedRevision:b.revision,turn:'u'});b.previewCreateBatch([p.spec],rev(b)).commit();g.geometry.dispose();for(const i of [d1,d2])previewShaftRail(b,i,['x1','z0','z1'],opts(b,i)).commit();b.resize(d2,{axis:'x',deltaM:.32,anchor:'center'},opts(b,d2));return b}
+function room(b,points=[[-2.04,-2.64],[2.04,2.64]],i=d2){let g=bake(b);try{const h=host(b,g,i),p=planRoomBrush(points,{idPrefix:'corner/top',role:'wood',color:0xc79a63,construction:'solid',height:2,depthM:.12,baseY:h.topY,boardChildren:g.totalChildren,support:s=>!!upperRoomWallSupport(b,g,s,h)});b.previewCreateBatch(p.specs,rev(b)).commit();return p.specs.map(s=>s.id)}finally{g.geometry.dispose()}}
+function roof(b,w){const l=detectClosedWallLoops(b.list()).find(l=>w.every(i=>l.wallIds.includes(i)));assert.ok(l&&near(l.eaveY,6.81));const r=buildRoofSpecFromLoop(l,{id:'corner/toproof',role:'tile',style:'gable',cladding:'craft',pitchDeg:28,overhangM:.25,thicknessM:.14});b.create(r,rev(b));return r}
+function window(b,i,shape='rect'){const p=b.get(i).part,o={...buildDefaultOpeningSpec(p,{kind:'window',id:'win',widthM:.9,heightM:.9,sillV:.65,frameStyle:'glazed'}),...(shape==='rect'?{}:{shape}),frameWidthM:.045,frameRole:'wood'};previewAddOpening(b,i,o,opts(b,i)).commit()}
+function full(){const b=stairs(),w=room(b);window(b,w[0],'circle');window(b,w[1]);previewWindowSash(b,w[1],'win',{hinge:'left',outward:-1,angleDeg:35},opts(b,w[1])).commit();roof(b,w);return b}
+function wholePath(b){const g=bake(b),w=compileWalkWorld(g);let p={x:-2.10,z:-.75,footY:.18,bodyYaw:-Math.PI/2,grounded:true};for(const [dx,dz,n,y] of [[.04,0,91,1.415],[0,-.04,22,1.415],[-.04,0,82,2.65],[0,.04,58,2.65],[.04,0,74,3.73],[0,.04,22,3.73],[-.04,0,74,4.81],[.04,0,74,3.73],[0,-.04,22,3.73],[-.04,0,74,2.65],[0,-.04,58,2.65],[.04,0,82,1.415],[0,.04,22,1.415],[-.04,0,91,.18]]){for(let i=0;i<n;i++)p=resolveWalk(w,p,{dx,dz,yaw:-Math.PI/2,seconds:.05});assert.ok(near(p.footY,y)&&p.grounded&&!p.blocked,JSON.stringify(p))}g.geometry.dispose();return p}
+import {tableSupport} from './furniture_table.mjs';
+function addSeat(b,id,origin,baseY=.18,furnitureHost='platform',extra={}){return b.create({id:'corner/'+id,role:'wood',construction:'woodStool',furnitureHost,origin,widthM:.42,height:.16,depthM:.36,baseY,yawRad:0,...extra},rev(b));}
+function addDesk(b,id,origin,baseY=.18,furnitureHost='platform',extra={}){return b.create({id:'corner/'+id,role:'wood',construction:'woodTable',furnitureHost,origin,widthM:.55,height:.65,depthM:.42,baseY,yawRad:0,...extra},rev(b));}
+function checkSupports(b){const g=bake(b);try{for(const r of b.list().filter(r=>r.part.meta?.furnitureHost)){assert.equal(g.children.filter(c=>c.sourceId===r.id).length,5);assert(tableSupport(r.part,b.list(),g).every(v=>v>=.8));}}finally{g.geometry.dispose()}}
+const topSeat=[1.55,.1],midSeat=[1.55,-.1],groundSeat=[1.6,2.2],topDesk=[.8,-1.5],midDesk=[-.4,-.1];
+const P=(n,f)=>test('POS EAVE SEAT '+n,f),N=(n,f)=>test('NEG EAVE SEAT '+n,f);
+// Pure generated anonymous house, never a copied player save.
+const blank=exportBoardState(full()).json;
+function newHouse(){const b=new Board('corner');let r=importBoardState(b,blank,{expectedRevision:0,handcraftA:true});assert(r.ok,r.errors);r.baked?.geometry.dispose();return b;}
+function withFurn(){let b=newHouse();addSeat(b,'ground-seat',groundSeat);addSeat(b,'mid-seat',midSeat,2.65,d1);addSeat(b,'top-seat',topSeat,4.81,d2);addDesk(b,'mid-desk',midDesk,2.65,d1);addDesk(b,'top-desk',topDesk,4.81,d2);return b;}
+const R='corner/toproof', change=(b,patch)=>previewRoofParamEdit(b,R,patch,opts(b,R)).commit(), wood=b=>change(b,{rafters:'underlay'}), timber=()=>{const b=withFurn();wood(b);return b};
+const all=b=>b.list().map(r=>r.part),withBake=(b,f)=>{const g=bake(b);try{return f(g)}finally{g.geometry.dispose()}},buffer=(g,k)=>k==='index'?g.geometry.index.array:g.geometry.attributes[k].array;
+const states=b=>b.list().filter(r=>r.id!==R), reject=(b,f,pattern)=>{const s=state(b);assert.throws(f,pattern);assert.equal(state(b),s)};
+P('full anonymous 2-flight home changes only true roof semantic material, no extra triangles',()=>{const b=withFurn(),old=states(b),n=b.historyDepth;withBake(b,a=>{wood(b);assert.equal(b.historyDepth,n+1);assert.deepEqual(states(b),old);withBake(b,g=>{for(const k of ['position','normal','index'])assert.deepEqual(buffer(a,k),buffer(g,k));assert.equal(a.children.length,g.children.length);assert.equal(a.tris(),g.tris());assert.equal(g.children.filter(c=>c.sourceId===R&&c.timberUnderlay).length,2);assert.equal(g.children.filter(c=>c.sourceId===R&&c.timberGable).length,2);assert.ok(g.children.filter(c=>c.sourceId===R&&(c.timberUnderlay||c.timberGable)).every(c=>c.part.role==='wood'));assert.notDeepEqual(buffer(a,'aSem'),buffer(g,'aSem'));})})});
+P('two stairs fourteen genuine legs preserved after timber',()=>assert(near(wholePath(timber()).footY,.18)));
+P('two tables and two stools upper real support',()=>checkSupports(timber()));
+P('real wood slopes above upper mouse, rays hit actual underside',()=>{const b=timber();withBake(b,g=>{const mesh=new Mesh(g.geometry,new MeshBasicMaterial({side:DoubleSide}));try{for(const x of [-.5,.5]){let h=new Raycaster(new Vector3(x,6,0),new Vector3(0,1,0),0,5).intersectObject(mesh)[0];assert.ok(g.childAt(h)?.timberUnderlay)}}finally{mesh.material.dispose()}})});
+P('undo true roof exactly restores all arrays and old source',()=>{const b=withFurn(),previous=all(b);withBake(b,a=>{wood(b);b.undo();assert.deepEqual(all(b),previous);withBake(b,g=>same(a,g))})});
+P('save import restores true mixed source and all actual arrays',()=>{const b=timber(),q=new Board('corner');assert.ok(importBoardState(q,exportBoardState(b).json,{expectedRevision:0,handcraftA:true}).ok);assert.deepEqual(all(b),all(q));withBake(b,a=>withBake(q,g=>same(a,g)));wholePath(q)});
+P('middle stool move leaves roof source timber and true feet',()=>{const b=timber(),a=b.get(R);b.move('corner/mid-seat',{dzM:.12});assert.deepEqual(a,b.get(R));checkSupports(b)});
+P('top stool remove and undo remains exact timber assembly',()=>{const b=timber();withBake(b,a=>{b.remove('corner/top-seat');b.undo();withBake(b,g=>same(a,g))})});
+P('circle opening and sash source unchanged by roof and roof option after sash edit',()=>{const b=timber(),a=b.get(R),w=b.list().find(r=>r.part.meta.openings?.some(o=>o.sash));previewWindowSash(b,w.id,'win',{hinge:'left',outward:-1,angleDeg:0},opts(b,w.id)).commit();assert.deepEqual(b.get(R),a);assert.ok(b.list().some(r=>r.part.meta.openings?.some(o=>o.shape==='circle')));checkSupports(b)});
+P('roof recipe removal after furniture edits restores original physical source and stays walkable',()=>{const b=timber();change(b,{rafters:undefined});assert.equal(b.get(R).part.meta.roof.rafters,undefined);wholePath(b);checkSupports(b)});
+for(const [n,patch] of [['flat',{style:'flat'}],['shed',{style:'shed'}],['lift',{elevationOffsetM:.12}],['plain',{cladding:'plain'}],['exposed low clearance',{rafters:'exposed'}]])N('mixed room illegal roof '+n,()=>{const b=timber();reject(b,()=>change(b,patch),/RAFTERS|ROOF/)});
+N('roof source cannot move away from its four walls',()=>{const b=timber();reject(b,()=>b.move(R,{dxM:.1},opts(b,R)))});
+N('remove true bound wall rejects without damaging furniture',()=>{const b=timber();reject(b,()=>b.remove(b.get(R).part.meta.roof.wallIds[0]))});
+N('stool cannot use roof as fake floor',()=>{const b=timber();reject(b,()=>addSeat(b,'bad-seat',[.8,0],4.81,R),/FURNITURE/)});
+N('real stool case still guarded over actual upper shaft',()=>{const b=timber();reject(b,()=>addSeat(b,'bad-seat',[0,1.55],4.81,d2),/FURNITURE/)});
+N('stool intersects existing upper same-floor furniture',()=>{const b=timber();reject(b,()=>addSeat(b,'bad-seat',topSeat,4.81,d2),/FURNITURE/)});
+N('removing actual occupied deck still refused',()=>{const b=timber();reject(b,()=>b.remove(d2,opts(b,d2)))});
+N('real rail stair entrance still guarded from unsafe rail edit',()=>{const b=timber();reject(b,()=>previewShaftRail(b,d2,['x0','x1','z0','z1'],opts(b,d2)).commit(),/STAIR_OBSTRUCTED/)});
+N('source forged roof unsupported recipe rejects atomic imported mixed house',()=>{const b=timber(),r=JSON.parse(exportBoardState(b).json),s=state(b);r.records.find(x=>x.id===R).part.meta.roof.rafters='fake';assert.equal(importBoardState(b,JSON.stringify(r),{expectedRevision:b.revision,handcraftA:true}).ok,false);assert.equal(state(b),s)});
+N('source forged roof host missing rejects atomic imported mixed house',()=>{const b=timber(),r=JSON.parse(exportBoardState(b).json),s=state(b);r.records.find(x=>x.id===R).part.meta.roof.wallIds[0]='corner/ghost';assert.equal(importBoardState(b,JSON.stringify(r),{expectedRevision:b.revision,handcraftA:true}).ok,false);assert.equal(state(b),s)});
+N('source forged stool host missing rejects atomic even with valid roof',()=>{const b=timber(),r=JSON.parse(exportBoardState(b).json),s=state(b);r.records.find(x=>x.id==='corner/top-seat').part.meta.furnitureHost='corner/ghost';assert.equal(importBoardState(b,JSON.stringify(r),{expectedRevision:b.revision,handcraftA:true}).ok,false);assert.equal(state(b),s)});
+N('global scene cap real roof and furniture cannot silently exceed',()=>{const b=timber();let blocked=false;for(let i=0;i<16;i++){const s=state(b);try{b.create({id:'corner/budget'+i,role:'wood',construction:'floorPlanks',origin:[0,0],yawRad:0,widthM:5.2,depthM:5.2,height:.12,baseY:8+i*2})}catch(e){assert.match(e.message,/CREATIVE_BOARD_CHILD_BUDGET/);assert.equal(state(b),s);blocked=true;break}}assert(blocked);withBake(b,g=>assert(g.children.length<=1024&&g.children.length>900))});
