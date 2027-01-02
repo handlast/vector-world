@@ -1,5 +1,6 @@
 import {isBookRecipe,isDeskBook,bookAnchor,validateBookAgainst} from './desk_book.mjs';
 import {planSeatInteraction} from './seat_interaction.mjs';
+import {legalRotationRings,armFurnitureCenterClick,confirmFurnitureCenterClick,PLACEMENT_CLICK_PX,isHorizontalPlacementRecipe} from './placement_ring_intent.mjs';
 import {upperRoomWallSupport} from './upper_wall_support.mjs';
 import {validateTableAgainst,furnitureHostEligible,isFurnitureRecipe} from './furniture_table.mjs';
 import {normalizeWindowSlider,previewWindowSlider,validateWindowSliderClearance,windowSliderHandle} from './window_slider.mjs';
@@ -379,6 +380,7 @@ function rotationUi(){
   $('path-size').hidden=!pathMode;
   const fixedFloor=!placing&&board.has(selected)&&!!(board.get(selected).part.meta?.floorFit||board.get(selected).part.meta?.roundFloor||board.get(selected).part.meta?.ceiling);
   $('rotate').hidden=$('tilt').hidden=roundFloorMode||fixedFloor||pathMode||!!drawTool;
+  if(placing?isHorizontalPlacementRecipe(blueprintConstruction):board.has(selected)&&isHorizontalPlacementRecipe(board.get(selected).part.meta?.construction))$('tilt').hidden=true;
   $('camera-tool').hidden=!placing||pathMode||document.body.dataset.view?.startsWith('first');$('camera-tool').setAttribute('aria-pressed',String(cameraMode));
   $('camera-tool').querySelector('small').textContent=cameraMode?'回建造':'转视角';
   if(rotationOpen){const angle=placing?blueprintRotation(rotationKind):rotationDraft?partRotation(rotationDraft.part,rotationKind):rotationOriginal;
@@ -1183,7 +1185,7 @@ function updateHandles(){
     ['z',$('handle-z'),projected.z,[[xy(projected.z)[0]-24,bottomY],[leftX,foot[1]],[rightX,foot[1]]]],
     ...(portrait?[]:[
       ['rotation',$('selected-rotate'),projected.top??projected.center,[[t[0]-51,topY],[leftX,t[1]],[rightX,t[1]-45]]],
-      ['tilt',$('selected-tilt'),projected.top??projected.center,[[t[0]+51,topY],[rightX,t[1]],[leftX,t[1]-45]]],
+      ...(!isHorizontalPlacementRecipe(part.meta?.construction)?[['tilt',$('selected-tilt'),projected.top??projected.center,[[t[0]+51,topY],[rightX,t[1]],[leftX,t[1]-45]]]]:[]),
     ]),
     ['move',$('selected-move'),projected.foot??projected.center,[[foot[0],bottomY],[leftX,foot[1]],[rightX,foot[1]]]],
   ];
@@ -1193,6 +1195,7 @@ function updateHandles(){
       setLeader(name,null,null);
     }
   }
+  if(isHorizontalPlacementRecipe(part.meta?.construction)){$('selected-tilt').hidden=true;setLeader('tilt',null,null);}
   // The target beneath a captured pointer must stay put until its gesture ends.
   const frozen=!!(resizing||selectedGesture)&&selectedLayout?.width===innerWidth&&selectedLayout?.height===innerHeight;
   const positions=frozen?selectedLayout.positions:{};
@@ -1255,11 +1258,11 @@ function reachableArc(ring){
   const perimeter=[...lengths.values()].reduce((total,length)=>total+length,0);
   return Math.min(longest,perimeter);
 }
-function clippedRingProjection(frame,view,clip,portrait){
-  const clipProjection=projection=>({...projection,rings:projection.rings.map(r=>({...r,segments:trimOccludedSegments(r,clip)}))});
+function clippedRingProjection(frame,view,clip,portrait,part){
+  const clipProjection=projection=>{const legal=legalRotationRings(projection,part);return {...legal,rings:legal.rings.map(r=>({...r,segments:trimOccludedSegments(r,clip)}))};};
   const original=projectDualRings(frame,view);
   let best=clipProjection(original);
-  if(!portrait||original.rings.length!==2)return best;
+  if(!portrait||!best.rings.length||(!isHorizontalPlacementRecipe(part?.meta?.construction)&&original.rings.length!==2))return best;
   const score=projection=>Math.min(...projection.rings.map(reachableArc));
   let bestReach=score(best);
   if(bestReach>=64)return best;
@@ -1269,7 +1272,7 @@ function clippedRingProjection(frame,view,clip,portrait){
     const maxWorldRadius=original.radiusWorld*scale;
     if(maxWorldRadius<=.25)continue;
     const trial=clipProjection(projectDualRings(frame,view,{maxWorldRadius}));
-    if(trial.rings.length!==2)continue;
+    if(trial.rings.length!==best.rings.length)continue;
     const reach=score(trial);
     if(reach>bestReach){best=trial;bestReach=reach;}
     if(bestReach>=64)break;
@@ -1304,7 +1307,7 @@ function renderSelectedRings(){
       const projection=clippedRingProjection({center:vecObject(frame.center),corners:frame.corners.map(vecObject),
         axes:{x:vecObject(frame.axis.x),y:vecObject(frame.axis.y),z:vecObject(frame.axis.z)},yaw:part.yaw,tilt:frame.angleRad},
       {position:camera.position,target:viewpoint,up:camera.up,fovDeg:camera.getEffectiveFOV(),near:camera.near,far:camera.far,width:rect.width,height:rect.height},
-      {viewport,safeZones},portrait);
+      {viewport,safeZones},portrait,part);
       ringView={...projection,viewport,safeZones,placement:preview,left:rect.left,top:rect.top};
     }
   }
@@ -1353,6 +1356,14 @@ on(canvas,'pointerdown',e=>{
   if(preview){
     const anchor=placement;
     if(!anchoredSupport(anchor).valid)return;
+    // The support center is the real raw placement anchor, not the furniture's
+    // elevated visual center. Only mouse clicks within its 4px aperture may
+    // become placement when an otherwise legal horizontal ring overlaps.
+    const raw=anchor.rawSpec??anchor.spec;
+    const at=projection(new T.Vector3(raw.origin[0],raw.baseY,raw.origin[1]));
+    grip.centerIntent=armFurnitureCenterClick({part:anchor.part,axis:ring.axisKind,
+      pointer:{x:e.clientX,y:e.clientY},center:at,event:e,preview:anchor,
+      revision:board.revision,head:board.historyHead,cameraKey:grip.cameraKey});
     grip.placement=beginRingPlacement({anchor:vecObject(anchor.anchor),axisKind:ring.axisKind,initialYawRad:rad(blueprintAngle),
       initialTiltRad:rad(blueprintTilt),revision:board.revision,headId:board.historyHead,ledger:placementRingBoardState()});
     e.stopImmediatePropagation();
@@ -1377,9 +1388,18 @@ on(canvas,'pointerup',e=>{
   else if(directRotation?.ring&&directRotation.id===e.pointerId){
     e.stopImmediatePropagation();
     const r=directRotation;
-    const valid=e.isTrusted&&e.isPrimary&&e.button===0&&r.el.hasPointerCapture(r.id)&&
-      r.ring.cameraKey===ringCameraKey()&&placement?.valid&&anchoredSupport(r.anchor).valid;
+    const support=anchoredSupport(r.anchor);
+    const captured=r.el.hasPointerCapture(r.id);
+    const cameraKey=ringCameraKey();
+    const valid=e.isTrusted&&e.isPrimary&&e.button===0&&captured&&
+      r.ring.cameraKey===cameraKey&&placement?.valid&&support.valid;
+    const confirm=valid&&confirmFurnitureCenterClick(r.ring.centerIntent,{event:e,
+      pointer:{x:e.clientX,y:e.clientY},moved:r.moved,captured,onCanvas:mouseOnCanvas(e),
+      revision:board.revision,head:board.historyHead,cameraKey,preview:placement,verifiedSupport:support.support});
+    // Clear the captured ring first, then use exactly the visible frozen
+    // placement through the existing real support and ledger commit path.
     stopDirectRotation(valid);
+    if(confirm)commitPlacement(r.anchor);
   }
 },true);
 for(const type of ['pointercancel','lostpointercapture'])on(canvas,type,e=>{
@@ -1397,6 +1417,7 @@ function beginSelectedGesture(e,ringKind=null,ring=null){
   if(e.pointerType!=='touch'&&e.button!==0)return;
   e.preventDefault();e.stopPropagation();finishAppearance();pointer=null;
   const kind=ringKind??(e.currentTarget.id==='selected-tilt'?'tilt':'yaw'),rec=board.get(selected);
+  if(kind==='tilt'&&isHorizontalPlacementRecipe(rec.part.meta?.construction))return;
   if(kind==='tilt'&&rec.part.meta?.roof){tell('使用房屋面板调整屋顶坡度');return;}
   rotationKind=kind;rotationOriginal=partRotation(rec.part,kind);rotationOpen=true;
   selectedGesture={el:e.currentTarget,id:e.pointerId,x:e.clientX,y:e.clientY,kind,original:rotationOriginal,revision:board.revision,head:board.historyHead,memberId:selected,controls:controls.enabled,moved:false,ring};
@@ -1464,6 +1485,8 @@ for(const [id,kind] of [['selected-rotate','yaw'],['selected-tilt','tilt']]){
 on(window,'pointerdown',e=>{
   if(selectedGesture&&e.pointerId!==selectedGesture.id){
     cancelSelectedGesture();e.preventDefault();e.stopImmediatePropagation();
+  }else if(directRotation?.ring&&isHorizontalPlacementRecipe(directRotation.anchor.part.meta?.construction)&&e.isTrusted&&e.button!==0){
+    stopDirectRotation(false);
   }else if(directRotation?.ring&&e.pointerId!==directRotation.id){
     stopDirectRotation(false);e.preventDefault();e.stopImmediatePropagation();
   }
@@ -1481,8 +1504,9 @@ function updateGhostTools(){
   ui.hidden=false;
   angle.querySelector('output').textContent=Number(blueprintAngle.toFixed(1))+'°';
   angle.dataset.active=String(directRotation?.kind==='yaw');
+  $('preview-tilt').hidden=isHorizontalPlacementRecipe(blueprintConstruction);
   $('preview-tilt').querySelector('output').textContent=Number(blueprintTilt.toFixed(1))+'°';$('preview-tilt').dataset.active=String(directRotation?.kind==='tilt');
-  $('preview-angle-reset').hidden=directReset===null||!!directRotation||!!directSize;$('preview-tilt-reset').hidden=tiltReset===null||!!directRotation||!!directSize;
+  $('preview-angle-reset').hidden=directReset===null||!!directRotation||!!directSize;$('preview-tilt-reset').hidden=isHorizontalPlacementRecipe(blueprintConstruction)||tiltReset===null||!!directRotation||!!directSize;
   for(const [key,label,axis] of dimensions){const el=$('preview-size-'+axis);el.querySelector('output').textContent=Number(blueprintDims[key].toFixed(3))+'m';el.dataset.active=String(directSize?.axis===axis);}
   $('preview-size-reset').hidden=!sizeReset||!!directSize||!!directRotation;
   const suggest=$('preview-suggestion');suggest.hidden=!suggestion&&!adoptedSuggestion;
@@ -1539,6 +1563,7 @@ function beginDirectRotation(e,ringKind=null,ring=null){
   e.preventDefault();e.stopPropagation();if(e.pointerType!=='touch'&&e.button!==0)return;
   releaseSuggestion();suggestion=null;pointer=null;hover=null;
   const kind=ringKind??(e.currentTarget.id==='preview-tilt'?'tilt':'yaw');
+  if(kind==='tilt'&&isHorizontalPlacementRecipe(blueprintConstruction))return;
   directRotation={el:e.currentTarget,id:e.pointerId,x:e.clientX,y:e.clientY,kind,original:blueprintRotation(kind),previousReset:resetRotation(kind),revision:board.revision,anchor:placement,controls:controls.enabled,moved:false,ring,wasPinned:placementRingPinned};
   try{e.currentTarget.setPointerCapture(e.pointerId);}catch{stopDirectRotation(false);return;}
   controls.enabled=false;rotationUi();draw();
@@ -1548,7 +1573,12 @@ function moveDirectRotation(e){
   e.preventDefault();e.stopPropagation();
   if(board.revision!==r.revision){stopDirectRotation(false);return;}
   const dx=e.clientX-r.x,dy=e.clientY-r.y;
-  if(!r.moved&&Math.hypot(dx,dy)<=3)return;
+  // Keep the ordinary board ring threshold. Furniture has the same four-CSS-
+  // pixel short-click boundary as ordinary placement, including legal yaw.
+  const furnitureRing=r.ring&&isHorizontalPlacementRecipe(r.anchor.part.meta?.construction);
+  if(furnitureRing&&(r.ring.cameraKey!==ringCameraKey()||board.historyHead!==r.ring.placement.headId||
+      e.pointerType==='mouse'&&(!e.isTrusted||!e.isPrimary||e.buttons!==1))){stopDirectRotation(false);return;}
+  if(!r.moved&&Math.hypot(dx,dy)<=(furnitureRing?PLACEMENT_CLICK_PX:3))return;
   r.moved=true;
   if(r.ring){
     if(r.ring.cameraKey!==ringCameraKey()){stopDirectRotation(false);return;}
@@ -1571,7 +1601,7 @@ for(const [id,kind] of [['preview-rotate','yaw'],['preview-tilt','tilt']]){
   on(el,'pointerup',e=>{if(directRotation?.id===e.pointerId){moveDirectRotation(e);stopDirectRotation(true,true);}});
   on(el,'pointercancel',()=>stopDirectRotation(false));
   on(el,'lostpointercapture',()=>{if(directRotation)stopDirectRotation(false);});
-  on(el,'click',e=>{if(e.detail===0&&placing&&placement?.valid&&!rotationOpen){rotationOpen=true;rotationKind=kind;rotationOriginal=blueprintRotation(kind);rotationUi();draw();}});
+  on(el,'click',e=>{if(e.detail===0&&placing&&placement?.valid&&!rotationOpen&&!(kind==='tilt'&&isHorizontalPlacementRecipe(blueprintConstruction))){rotationOpen=true;rotationKind=kind;rotationOriginal=blueprintRotation(kind);rotationUi();draw();}});
 }
 function resetPreviewRotation(kind){const prior=resetRotation(kind);if(placing&&prior!==null){overlayExitGuard=lastScreenPointer;releaseSuggestion();setBlueprintRotation(kind,prior);setResetRotation(kind,null);restorePlacementAnchor();rotationUi();draw();tell('已复原本次预览'+rotationName(kind));}}
 on($('preview-angle-reset'),'click',()=>resetPreviewRotation('yaw'));
@@ -3218,6 +3248,7 @@ const firstPerson=bindFirstPerson({
   onReset(){cancel();},
   onTravel:ratView.travel,onRest:ratView.rest,
   onChange(reason,e,observing){
+    if(directRotation?.ring&&isHorizontalPlacementRecipe(directRotation.anchor.part.meta?.construction)&&['walk','observe','abort','mode'].includes(reason))stopDirectRotation(false);
     if(stairGesture&&(reason==='walk'||reason==='observe'||reason==='abort'||reason==='mode'))cancelStairGesture(reason!=='observe');
     if(openingGesture&&(reason==='walk'||reason==='observe'||reason==='abort'||reason==='mode'))cancelDirectOpeningGesture(reason!=='observe');
     if(reason==='abort'){if(directRoofMode)cancel();else stroke.cancel();pointer=null;draw();return;}

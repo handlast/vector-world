@@ -1,0 +1,37 @@
+import test from 'node:test';import assert from 'node:assert/strict';
+import {buildManualPartFromSpec,ManualPartTransactionPort as Board} from '../../research/vw_636/manualPartTransaction.mjs';
+import {manualTiltFrame} from './manual_tilt.mjs';
+import {projectDualRings,projectPoint,validateCamera} from '../rotation_rings/ring_projection.mjs';
+import {pickDualRing,trimOccludedSegments} from '../rotation_rings/ring_picking.mjs';
+import {legalRotationRings,armFurnitureCenterClick,confirmFurnitureCenterClick,PLACEMENT_CLICK_PX} from './placement_ring_intent.mjs';
+import {bakeCreativeParts} from './creative_material_consumer.mjs';
+import {tableSupport} from './furniture_table.mjs';
+const def={id:'corner/seat',role:'wood',construction:'woodStool',furnitureHost:'platform',origin:[0,0],baseY:.18,widthM:.42,depthM:.36,height:.16,yawRad:0};
+const part=buildManualPartFromSpec(def),support={kind:'platform',id:'platform',topY:.18},preview={valid:true,spec:def,rawSpec:def,anchor:[0,.18,0],support,revision:0};
+const down={pointerType:'mouse',isTrusted:true,isPrimary:true,button:0,buttons:1,pointerId:1},up={...down,buttons:0};
+const a={part,axis:'yaw_world_y',pointer:{x:480,y:340},center:{x:480,y:340},event:down,preview,revision:0,head:'h',cameraKey:'camera'};
+const click=armFurnitureCenterClick(a),b={event:up,pointer:a.pointer,moved:false,captured:true,onCanvas:true,revision:0,head:'h',cameraKey:'camera',preview,verifiedSupport:support};
+const P=(n,f)=>test('POS RING INTENT '+n,f),N=(n,f)=>test('NEG RING INTENT '+n,f);
+P('genuine furniture center press freezes owner point, anchor and ledger',()=>{assert(click);assert(Object.isFrozen(click));assert(Object.isFrozen(click.pointer));assert.equal(click.revision,0);assert.equal(click.head,'h')});
+P('same true mouse release qualifies ordinary single confirmation',()=>assert(confirmFurnitureCenterClick(click,b)));
+P('boundary 4 CSS pixels holds both origin and center',()=>assert(confirmFurnitureCenterClick(click,{...b,pointer:{x:484,y:340}})));
+P('slightly offset press and release inside true center aperture',()=>{let q=armFurnitureCenterClick({...a,pointer:{x:478,y:340}});assert(confirmFurnitureCenterClick(q,{...b,pointer:{x:482,y:340}}))});
+P('selected horizontal furniture retains legal yaw ring only',()=>{const r=legalRotationRings({rings:[{axisKind:'yaw_world_y'},{axisKind:'tilt_local_z'}]},part);assert.deepEqual(r.rings.map(x=>x.axisKind),['yaw_world_y'])});
+P('old ordinary board retains exact projection and includes both axes',()=>{const ordinary=buildManualPartFromSpec({...def,construction:'solid',furnitureHost:undefined});const r={rings:[{axisKind:'yaw_world_y'},{axisKind:'tilt_local_z'}]};assert.equal(legalRotationRings(r,ordinary),r)});
+P('platform actual support verified and sole ledger commit retains true dimensions',()=>{const board=new Board('corner');assert(confirmFurnitureCenterClick(click,b));board.create(preview.spec);assert.equal(board.revision,1);assert.deepEqual(board.get(def.id).part,part);const g=bakeCreativeParts(board.list().map(r=>r.part));assert.deepEqual(tableSupport(board.get(def.id).part,board.list(),g),[1,1,1,1]);g.geometry.dispose()});
+P('member support version and generation can be frozen exactly',()=>{const s={kind:'member',id:'corner/deck',childId:'corner/deck/plank',version:4,generation:3,topY:2.65};const q={...preview,support:s};assert(confirmFurnitureCenterClick(armFurnitureCenterClick({...a,preview:q}),{...b,preview:q,verifiedSupport:s}))});
+P('actual short-click guard does not alter canonical source bytes',()=>{const before=JSON.stringify(preview);confirmFurnitureCenterClick(click,b);assert.equal(JSON.stringify(preview),before)});
+P('only correct geometry axis allowed for a true table and stool',()=>{for(const s of [def,{...def,id:'corner/table',construction:'woodTable',widthM:.55,depthM:.42,height:.65}])assert.equal(legalRotationRings({rings:[{axisKind:'yaw_world_y'},{axisKind:'tilt_local_z'}]},buildManualPartFromSpec(s)).rings.length,1)});
+P('frozen readonly object remains unaffected by caller pointer mutation',()=>{let q={x:480,y:340};const i=armFurnitureCenterClick({...a,pointer:q});q.x=481;assert.equal(i.pointer.x,480)});
+const vec=([x,y,z])=>({x,y,z});
+P('actual 84 view geometry diagnostic retains yaw and removes all invalid tilt interception',()=>{
+let oldCount=0,oldTilt=0,newCount=0;for(const [kind,w,h,d] of [['woodTable',.55,.65,.42],['woodStool',.42,.16,.36]])for(const [width,height,pointerType] of [[960,680,'mouse'],[430,900,'touch']])for(const elevation of [15,30,45,60,75,85,89])for(const az of [0,45,90]){
+const p=buildManualPartFromSpec({...def,construction:kind,widthM:w,height:h,depthM:d,baseY:2.65,furnitureHost:'corner/deck'}),f=manualTiltFrame(p),frame={center:vec(f.center),corners:f.corners.map(vec),axes:{x:vec(f.axis.x),y:vec(f.axis.y),z:vec(f.axis.z)},yaw:p.yaw,tilt:f.angleRad};
+const e=elevation*Math.PI/180,k=az*Math.PI/180,dist=3,anchor=vec(f.lowestCenter);const view={position:{x:dist*Math.cos(e)*Math.sin(k),y:2.65+dist*Math.sin(e),z:dist*Math.cos(e)*Math.cos(k)},target:anchor,up:{x:0,y:1,z:0},fovDeg:48,near:.05,far:100,width,height},viewport={width,height,edgePaddingPx:7},safeZones=[],original=projectDualRings(frame,view),clip=x=>({...x,rings:x.rings.map(r=>({...r,segments:trimOccludedSegments(r,{viewport,safeZones})}))}),pp=projectPoint(anchor,validateCamera(view)),opt={pointerType,viewport,safeZones};
+const before=pickDualRing(clip(original),pp,opt),after=pickDualRing(clip(legalRotationRings(original,p)),pp,opt);
+if(before.hit){oldCount++;if(before.axisKind==='tilt_local_z')oldTilt++}if(after.hit){newCount++;assert.equal(after.axisKind,'yaw_world_y');const q={...preview,spec:{...def,construction:kind},revision:0};const intent=armFurnitureCenterClick({...a,part:p,preview:q,pointer:pp,center:pp,event:{...down,pointerType}});assert.equal(!!intent,pointerType==='mouse');}
+}
+assert.equal(oldCount,56);assert.equal(oldTilt,48);assert(newCount>0&&newCount<oldCount);console.log('Actual 84 projection old='+oldCount+', oldTilt='+oldTilt+', newYaw='+newCount);
+});
+for(const [name,change] of Object.entries({touch:{event:{...down,pointerType:'touch'}},pen:{event:{...down,pointerType:'pen'}},untrusted:{event:{...down,isTrusted:false}},secondary:{event:{...down,isPrimary:false}},right:{event:{...down,button:2,buttons:2}},chord:{event:{...down,buttons:3}},tilt:{axis:'tilt_local_z'},far:{pointer:{x:485,y:340}},nancenter:{center:{x:NaN,y:340}},invalid:{preview:{...preview,valid:false}},stale:{revision:1},missingSupport:{preview:{...preview,support:null}}}))N('arm rejects '+name,()=>assert.equal(armFurnitureCenterClick({...a,...change}),null));
+for(const [name,change] of Object.entries({touch:{event:{...up,pointerType:'touch'}},nonprimary:{event:{...up,isPrimary:false}},untrusted:{event:{...up,isTrusted:false}},owner:{event:{...up,pointerId:2}},right:{event:{...up,button:2}},chord:{event:{...up,buttons:2}},drag:{moved:true},nocapture:{captured:false},overlay:{onCanvas:false},revision:{revision:1},head:{head:'changed'},camera:{cameraKey:'top-down-new'},invalid:{preview:{...preview,valid:false}},support:{verifiedSupport:{...support,topY:.2}},spec:{preview:{...preview,spec:{...def,yawRad:.3}}},anchor:{preview:{...preview,anchor:[.1,.18,0]}},far:{pointer:{x:485,y:340}},wrongCenter:{pointer:{x:483,y:343}}}))N('release rejects '+name,()=>assert(!confirmFurnitureCenterClick(click,{...b,...change})));
