@@ -3,7 +3,7 @@
 import {buildManualPartFromSpec} from '../../research/vw_636/manualPartTransaction.mjs';
 import {deriveCreativeParts,MAX_BOARD_CHILDREN} from './creative_material_consumer.mjs';
 
-export function planRoomBrush(points,{idPrefix,role,color,construction,height,depthM,baseY,boardChildren,support}={}){
+export function planRoomBrush(points,{idPrefix,role,color,construction,height,depthM,baseY,boardChildren,support,logJoint}={}){
  if(!Array.isArray(points)||points.length<2||!points.every(p=>Array.isArray(p)&&p.length===2&&p.every(n=>Number.isFinite(n)&&Math.abs(n)<=5.00001)))throw Error('ROOM_INVALID_POINTS');
  if(![baseY,height,depthM].every(Number.isFinite)||height<1||height>5||depthM<.04||depthM>.55||!Number.isInteger(boardChildren)||boardChildren<0||typeof support!=='function'||typeof idPrefix!=='string'||!idPrefix.trim())throw Error('ROOM_INVALID_SETTINGS');
  if(!['solid','slats','runningBond','precast','thinRibs','openFrame','glazedFrame','logWall'].includes(construction))throw Error('ROOM_INVALID_CONSTRUCTION');
@@ -19,7 +19,7 @@ export function planRoomBrush(points,{idPrefix,role,color,construction,height,de
  const specs=[
  ['南墙',[cx,z1],w+depthM+2*endOverhang,0],['北墙',[cx,z0],w+depthM+2*endOverhang,0],
  ['东墙',[x1,cz],shortSpan,Math.PI/2],['西墙',[x0,cz],shortSpan,Math.PI/2],
- ].map(([name,origin,widthM,yawRad])=>({id:idPrefix+'-'+name,origin,widthM,height,depthM,baseY,role,color,construction,yawRad}));
+ ].map(([name,origin,widthM,yawRad])=>({id:idPrefix+'-'+name,origin,widthM,height,depthM,baseY,role,color,construction,yawRad,...(logJoint===undefined?{}:{logJoint})}));
  if(!specs.every(support))throw Error('FLOOR_SUPPORT');
  const newParts=specs.map(buildManualPartFromSpec),newChildren=newParts.reduce((n,p)=>n+deriveCreativeParts(p).length,0);
  if(boardChildren+newChildren>MAX_BOARD_CHILDREN)throw Error('CREATIVE_BOARD_CHILD_BUDGET');

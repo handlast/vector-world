@@ -197,7 +197,7 @@ export function validateScenePacket(packet, { expectedHostScope = null, owner = 
       if (!CREATIVE_ROLE_SET.has(p.role) || !isPlainObject(m) || !Number.isInteger(p.color) || p.color<0 || p.color>0xffffff)
         throw Error('INVALID_CREATIVE_PART');
       if (Object.keys(p).some(k=>!['id','role','color','poly','z','origin','yaw','lod','seedVal','meta'].includes(k)) ||
-          Object.keys(m).some(k=>!['widthM','height','baseY','depthM','yawRad','origin','construction','surfaceFinish','grainAxis','uvAnchorMode','openings','roof','connections','roundFloor','stair','ceiling','floorFit'].includes(k)))
+          Object.keys(m).some(k=>!['widthM','height','baseY','depthM','yawRad','origin','construction','surfaceFinish','grainAxis','uvAnchorMode','openings','roof','connections','roundFloor','stair','ceiling','floorFit','logJoint'].includes(k)))
         throw Error('UNKNOWN_PART_FIELD');
       if ('construction' in m && typeof m.construction!=='string') throw Error('UNKNOWN_CONSTRUCTION');
       if ('surfaceFinish' in m && typeof m.surfaceFinish!=='string') throw Error('INVALID_FINISH');

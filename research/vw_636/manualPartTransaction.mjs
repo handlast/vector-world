@@ -1,3 +1,4 @@
+import {validateLogJointPart} from '../../tools/creative_corner/log_wall.mjs';
 import {floorDoorPlan,validateFloorFitPart,validateFloorFitGroups,validateFloorFitClearance} from '../../tools/creative_corner/floor_door_fit.mjs';
 import {hasWindowCraft} from '../../tools/creative_corner/window_craft.mjs';
 import {validateCeilingPart,validateCeilingGroups,validateCeilingClearance} from '../../tools/creative_corner/ceiling.mjs';
@@ -27,7 +28,7 @@ export { createManualVectorPart, resizeManualMemberAxis, moveManualMember, valid
 const CREATE_FIELDS = new Set([
   'id', 'role', 'color', 'origin', 'widthM', 'height', 'depthM',
   'yawRad', 'lod', 'baseY', 'seedVal', 'tiltRad', 'construction',
-  'surfaceFinish', 'uvAnchorMode', 'grainAxis', 'openings', 'roof', 'connections', 'roundFloor', 'stair', 'ceiling', 'floorFit',
+  'surfaceFinish', 'uvAnchorMode', 'grainAxis', 'openings', 'roof', 'connections', 'roundFloor', 'stair', 'ceiling', 'floorFit', 'logJoint',
 ]);
 const DISPATCH_OPS = new Set(['add', 'move', 'resize', 'remove', 'copy', 'undo']);
 const DISPATCH_FIELDS = {
@@ -49,7 +50,7 @@ export function buildManualPartFromSpec(rawSpec) {
   for (const key of Object.keys(rawSpec)) {
     if (!CREATE_FIELDS.has(key)) throw new Error(`UNKNOWN_FIELD:${key}`);
   }
-  const { tiltRad = 0, construction, surfaceFinish, uvAnchorMode, grainAxis, openings, roof, connections, roundFloor, stair, ceiling, floorFit, ...spec } = rawSpec;
+  const { tiltRad = 0, construction, surfaceFinish, uvAnchorMode, grainAxis, openings, roof, connections, roundFloor, stair, ceiling, floorFit, logJoint, ...spec } = rawSpec;
   // Optional declarative creative shape ID only; source remains one vector rectangle.
   if(construction!==undefined && (typeof construction!=='string'||!/^[a-zA-Z][a-zA-Z0-9]{0,31}$/.test(construction)))throw Error('INVALID_CONSTRUCTION_ID');
   if(surfaceFinish!==undefined && (typeof surfaceFinish!=='string'||!/^[a-z][a-z0-9_]{0,31}$/.test(surfaceFinish)))throw Error('INVALID_SURFACE_FINISH_ID');
@@ -79,6 +80,7 @@ export function buildManualPartFromSpec(rawSpec) {
   if(stair!==undefined)extraMeta.stair=stair;
   if(ceiling!==undefined)extraMeta.ceiling=ceiling;
   if(floorFit!==undefined)extraMeta.floorFit=floorFit;
+  if(logJoint!==undefined)extraMeta.logJoint=logJoint;
   if (Object.keys(extraMeta).length > 0) part.meta = { ...part.meta, ...extraMeta };
   return validateBuildingMeta(resizeManualMemberAxis(part));
 }
@@ -87,7 +89,7 @@ export function buildManualPartFromSpec(rawSpec) {
 // uses its own geometric validation rather than mistaken rectangle metadata.
 export function validateBuildingMeta(part){
  const m=part.meta??{};
- validateFloorFitPart(part);validateRoundFloorPart(part);validateStairPart(part);validateCeilingPart(part);
+ validateLogJointPart(part);validateFloorFitPart(part);validateRoundFloorPart(part);validateStairPart(part);validateCeilingPart(part);
  if(m.connections!==undefined){
   if(!Array.isArray(m.connections)||m.connections.length>32||m.connections.some(c=>!c||Object.keys(c).some(k=>!['targetId','kind'].includes(k))||typeof c.targetId!=='string'||!c.targetId.startsWith(part.id.split('/')[0]+'/')||c.targetId===part.id||!['WALL_CONTINUATION','WALL_CORNER_JOIN','WALL_T_JUNCTION'].includes(c.kind)))throw Error('INVALID_CONNECTIONS');
  }

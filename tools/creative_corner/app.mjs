@@ -261,7 +261,7 @@ const roomBlueprint={id:'room-brush',label:'围墙',widthM:2,height:2.35,depthM:
 const dimsFrom=item=>({widthM:item.widthM,height:item.height,depthM:item.depthM});
 let blueprintDims=dimsFrom(blueprint);
 let blueprintConstruction=defaultConstruction(blueprint.id,blueprint.role),blueprintConstructionExplicit=false;
-let blueprintSurfaceFinish=null,blueprintColor=null;
+let blueprintSurfaceFinish=null,blueprintColor=null,blueprintLogJoint=undefined;
 const previewGood=new T.MeshBasicMaterial({color:0xffffff,vertexColors:true,transparent:true,opacity:.65,depthWrite:false,depthTest:false});
 const previewBad=new T.MeshBasicMaterial({color:0xe24c49,transparent:true,opacity:.56,depthWrite:false,depthTest:false});
 const marker = new T.Mesh(new T.BufferGeometry(),previewGood);
@@ -1766,6 +1766,9 @@ function updateBuildingUi(){
   const woodWallRecipe=placing?(blueprintRole==='wood'&&(blueprint.id==='wall'||isRoomTool()||pathMode)):!!(wall&&p?.role==='wood');
   $('wall-wood-recipe-row').hidden=!woodWallRecipe;
   if(woodWallRecipe)$('wall-wood-recipe').value=placing?blueprintConstruction:constructionOf(p);
+  const logJoint=woodWallRecipe&&(placing?blueprintConstruction:constructionOf(p))==='logWall';
+  $('log-joint-row').hidden=!logJoint;
+  if(logJoint)$('log-joint-style').value=(placing?blueprintLogJoint:p?.meta?.logJoint)??'legacy';
   $('room-brush').setAttribute('aria-pressed',String(isRoomTool()&&blueprintConstruction!=='logWall'));$('log-room-brush').setAttribute('aria-pressed',String(isRoomTool()&&blueprintConstruction==='logWall'));
   $('add-door').disabled=$('add-window').disabled=!wall;
   const shared=!!p&&hasSharedDoor(p);
@@ -1948,7 +1951,7 @@ for (const [role,[name,color]] of finishes) {
       if(isTwigTool()&&role!=='wood'){tell('枝栏由天然木枝组成，请切换构件再用其他材质',true);return;}
       if((['rawLog','logWall','floorPlanks'].includes(blueprintConstruction)&&role!=='wood')||(blueprintConstruction==='ceramicFloor'&&role!=='tile')||(['stoneWall','stoneFloor'].includes(blueprintConstruction)&&role!=='stone')){blueprintConstruction='solid';blueprintConstructionExplicit=false;}
       if(roundFloorMode){clearRoundFloor();if(!(fitFloorMode?['wood','tile','stone']:ceilingMode?['wood','concrete']:['wood','tile']).includes(role))cancelRoundFloorMode();}
-      releaseSuggestion();blueprintRole=role;blueprintSurfaceFinish=null;blueprintColor=null;
+      releaseSuggestion();blueprintRole=role;blueprintSurfaceFinish=null;blueprintColor=null;if(role!=='wood')blueprintLogJoint=undefined;
       if(!blueprintConstructionExplicit)blueprintConstruction=defaultConstruction(role==='stone'&&blueprint.id==='room-brush'?'wall':blueprint.id,role);
       updateToolUi();
       const hadAnchor=!!lastPlacement;if(hadAnchor)restorePlacementAnchor();else refreshPlacement();
@@ -1974,14 +1977,14 @@ function changeConstructionChoice(id){
   if(placing){
     if(id==='ceiling'||id==='stair'||id==='roundFloor'||id==='roof'||(isFloorFinish(id)&&(id!==floorRecipeForRole(blueprintRole)||blueprint.id!=='slab'||pathMode))||(id==='stoneWall'&&blueprintRole!=='stone')||(['rawLog','logWall'].includes(id)&&blueprintRole!=='wood')||(id==='logWall'&&!['wall','room'].includes(mouseDrawTool())&&!pathMode&&blueprint.id!=='wall')||(isTwigTool()&&id!=='rawLog')){updateToolUi();tell('天然圆木仅适用于木材，枝栏只使用整根木枝',true);return;}
     if(roundFloorMode)clearRoundFloor();
-    releaseSuggestion();blueprintConstruction=id;blueprintConstructionExplicit=true;if(id==='logWall'&&blueprintDims.depthM<.20)blueprintDims={...blueprintDims,depthM:.28};
+    releaseSuggestion();blueprintConstruction=id;blueprintConstructionExplicit=true;if(id!=='logWall')blueprintLogJoint=undefined;if(id==='logWall'&&blueprintDims.depthM<.20)blueprintDims={...blueprintDims,depthM:.28};
     updateToolUi();const hadAnchor=!!lastPlacement;if(hadAnchor)restorePlacementAnchor();else refreshPlacement();draw();
     if(placement||!hadAnchor)tell('构法：'+CONSTRUCTION_LABELS[id]+' · 继续预览');return;
   }
   perform(({part},opts)=>{
     if(constructionOf(part)===id)return '构法未变';
     if(part.meta?.ceiling||id==='ceiling'||part.meta?.stair||id==='stair'||part.meta?.roundFloor||id==='roundFloor'||part.meta?.roof||id==='roof')throw Error('ROOF_RECIPE_BOUND');
-    const draft=board.previewControlledEdit(selected,{...opts,op:'construction',transform:p=>({...p,meta:{...p.meta,construction:id}})});
+    const draft=board.previewControlledEdit(selected,{...opts,op:'construction',transform:p=>{const meta={...p.meta,construction:id};if(id!=='logWall')delete meta.logJoint;return {...p,meta};}});
     commitChecked(draft);return '构法已更新 · 保留材质、尺寸和构件身份';
   });
 }
@@ -2000,6 +2003,25 @@ on($('floor-recipe'),'click',()=>{
   if(recipe)changeConstructionChoice(cons===recipe?'solid':recipe);
 });
 on($('wall-wood-recipe'),'change',e=>changeConstructionChoice(e.target.value));
+on($('log-joint-style'),'change',e=>{
+  const id=e.target.value;if(!['legacy','natural','fitted'].includes(id)){updateBuildingUi();return;}
+  const next=id==='legacy'?undefined:id;
+  if(placing){
+    if(blueprintRole!=='wood'||blueprintConstruction!=='logWall'){updateBuildingUi();return;}
+    if(stroke.read().active)stroke.cancel('填缝工法已变 · 重新拖绘');
+    blueprintLogJoint=next;releaseSuggestion();updateToolUi();
+    const hadAnchor=!!lastPlacement;if(hadAnchor)restorePlacementAnchor();else refreshPlacement();draw();
+    tell(next==='fitted'?'贴合细缝 · 继续真实几何预览':next?'天然劈木填缝 · 保留原木实体封闭':'旧式灰缝 · 继续预览');return;
+  }
+  perform(({part},opts)=>{
+    if(part.role!=='wood'||constructionOf(part)!=='logWall')throw Error('INVALID_LOG_JOINT');
+    if(part.meta.logJoint===next)return '填缝未变';
+    const draft=board.previewControlledEdit(selected,{...opts,op:'log-joint',transform:p=>{
+      const meta={...p.meta};if(next)meta.logJoint=next;else delete meta.logJoint;return {...p,meta};
+    }});
+    commitChecked(draft);return next==='fitted'?'贴合细缝已应用 · 真实截面裁切':next?'天然劈木填缝已应用 · 实体尺寸和封缝不变':'旧式灰缝已恢复';
+  });
+});
 if($('surface-finish-select')){
   on($('surface-finish-select'),'change',()=>{
     const id=$('surface-finish-select').value;
@@ -2280,7 +2302,7 @@ function chooseBlueprint(item){
   cancelRoundFloorMode();blueprint=item;blueprintDims=dimsFrom(item);
   placing=true; touchPlacement=matchMedia('(hover: none) and (pointer: coarse)').matches;
   outline.visible=false;
-  blueprintRole=item.role;blueprintConstruction=defaultConstruction(item.id,item.role);blueprintConstructionExplicit=false;blueprintSurfaceFinish=null;blueprintColor=null;blueprintAngle=0;blueprintTilt=0;lastPlacement=null;
+  blueprintRole=item.role;blueprintConstruction=defaultConstruction(item.id,item.role);blueprintConstructionExplicit=false;blueprintSurfaceFinish=null;blueprintColor=null;blueprintLogJoint=undefined;blueprintAngle=0;blueprintTilt=0;lastPlacement=null;
   canvas.style.cursor='crosshair';
   $('select-mode').setAttribute('aria-pressed','false');
   updateToolUi();
@@ -2478,6 +2500,7 @@ function makePlacementSpec(x,z,baseY){
   if(blueprintConstruction!=='solid')spec.construction=blueprintConstruction;
   if(blueprintConstruction==='rawLog')spec.seedVal=stableSubpartSeed(spec.id,spec.id,'wood');
   if(blueprintSurfaceFinish!==null)spec.surfaceFinish=blueprintSurfaceFinish;
+  if(blueprintConstruction==='logWall'&&blueprintLogJoint)spec.logJoint=blueprintLogJoint;
   return spec;
 }
 function updatePlacementGuides(){
@@ -2786,7 +2809,7 @@ const stroke=bindStrokeInput({
       height:mode?blueprintDims.height:$('path-height').valueAsNumber,
       depthM:mode?blueprintDims.depthM:$('path-depth').valueAsNumber,
       grainAxis:blueprintRole==='wood'?grainForTool(mode==='floor'?'slab':mode==='twig'?'twig-row':'wall',blueprintConstruction):undefined,
-      color:blueprintColor??finishes.get(blueprintRole)[1],surfaceFinish:blueprintSurfaceFinish??undefined};
+      color:blueprintColor??finishes.get(blueprintRole)[1],surfaceFinish:blueprintSurfaceFinish??undefined,logJoint:blueprintConstruction==='logWall'?blueprintLogJoint:undefined};
   },
   publish(records,next,direct,sizes,receipt){
     const committedHead=board.historyHead;
@@ -2808,7 +2831,7 @@ const stroke=bindStrokeInput({
     else tell('已建造 '+records.length+' 段 · 可继续连绘 · 一次撤销整笔');
   }
 });
-const cpConfigInputs='#construction-select,#wall-wood-recipe,#path-height,#path-depth,#surface-finish-select,#surface-color-input';
+const cpConfigInputs='#construction-select,#wall-wood-recipe,#log-joint-style,#path-height,#path-depth,#surface-finish-select,#surface-color-input';
 function cancelAdjustedDraft(){
   if(stroke.read().phase==='draft')stroke.cancel('构法或尺寸已改变 · 已取消控制点草稿');
 }
@@ -2832,7 +2855,7 @@ on($('draw-path'),'click',()=>{
   blueprintConstruction=defaultConstruction('wall',blueprintRole);
   blueprintConstructionExplicit=false;
   blueprintAngle=blueprintTilt=0;
-  blueprintSurfaceFinish=blueprintColor=hover=null;
+  blueprintSurfaceFinish=blueprintColor=hover=null;blueprintLogJoint=undefined;
   outline.visible=false;
   canvas.style.cursor='crosshair';
   $('select-mode').setAttribute('aria-pressed','false');

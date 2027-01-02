@@ -108,7 +108,7 @@ export function bindStrokeInput({on,canvas,camera,controls,board,marker,markerOu
       plan=err;
       }
     }
-    const parts=coarse?plan.specs.map(spec=>buildManualPartFromSpec({...spec,construction:'solid'})):plan.newParts;
+    const parts=coarse?plan.specs.map(({logJoint,...spec})=>buildManualPartFromSpec({...spec,construction:'solid'})):plan.newParts;
     const next=bakeParts(parts,{owner:'corner_stroke_preview',legacyManualUv:legacyUV()});
     if(g.direct==='beam'&&!blocked){try{verifyBeamBearingAgainstGhost(plan,g.boardBake,next.geometry);}catch(err){blocked=true;beamReason=err.message;}}
     marker.geometry.dispose();

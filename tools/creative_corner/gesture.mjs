@@ -10,7 +10,7 @@ import {
 const MIN_SEG_M = 0.05;
 const MAX_PREVIEW_CHILDREN = 256;
 const fields = new Set(['parts','role','construction','height','depthM','baseY','color',
-  'grainAxis','surfaceFinish','idPrefix','mode','quantizeM','simplifyTolM']);
+  'grainAxis','surfaceFinish','logJoint','idPrefix','mode','quantizeM','simplifyTolM']);
 
 function perpDist(p, a, b) {
   const dx = b[0] - a[0];
@@ -120,7 +120,7 @@ function pathPoints(samples, quantizeM, simplifyTolM) {
   return points;
 }
 
-function segmentSpec(id,a,b,{role,construction,height,depthM,baseY,color,surfaceFinish,grainAxis}) {
+function segmentSpec(id,a,b,{role,construction,height,depthM,baseY,color,surfaceFinish,grainAxis,logJoint}) {
   const dx=b[0]-a[0], dz=b[1]-a[1], widthM=Math.hypot(dx,dz);
   if (widthM < MIN_SEG_M-1e-9) throw Error('SEGMENT_TOO_SHORT');
   // bakeSector maps local +X to (cos(yaw), -sin(yaw)) in XZ.
@@ -129,6 +129,7 @@ function segmentSpec(id,a,b,{role,construction,height,depthM,baseY,color,surface
   if (color!==undefined) spec.color=color;
   if (surfaceFinish!==undefined) spec.surfaceFinish=surfaceFinish;
   if (grainAxis!==undefined) spec.grainAxis=grainAxis;
+  if (logJoint!==undefined) spec.logJoint=logJoint;
   return spec;
 }
 

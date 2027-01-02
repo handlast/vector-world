@@ -1,0 +1,50 @@
+import test from 'node:test';import assert from 'node:assert/strict';import {createHash} from 'node:crypto';
+import {Mesh,MeshBasicMaterial,Raycaster,Vector3,DoubleSide} from 'three';
+import {ManualPartTransactionPort,buildManualPartFromSpec,validateBuildingMeta} from '../../research/vw_636/manualPartTransaction.mjs';
+import {deriveLogWall,validateLogJointPart} from './log_wall.mjs';
+import {bakeCreativeParts} from './creative_material_consumer.mjs';
+import {planRoomBrush} from './room_brush.mjs';import {planGesture} from './gesture.mjs';
+import {exportBoardState,importBoardState} from './scene_persistence_adapter.mjs';
+import {compileWalkWorld,resolveWalk} from './walk_collision.mjs';
+const P={id:'corner/小屋 24-北墙',role:'wood',color:0xd28a49,construction:'logWall',widthM:3.704000493146595,height:2.35,depthM:.28,baseY:.18,origin:[1.200000059937691,-1.45],yawRad:0};
+const part=(q={})=>buildManualPartFromSpec({...P,...q}),natural=(p)=>({...p,meta:{...p.meta,logJoint:'natural'}});
+const pos=(n,f)=>test('POS LJ '+n,f),neg=(n,f)=>test('NEG LJ '+n,f);
+const bytes=a=>createHash('sha256').update(Buffer.from(a.buffer,a.byteOffset,a.byteLength)).digest('hex');
+const hashes=g=>Object.fromEntries([...Object.entries(g.geometry.attributes).map(([k,v])=>[k,bytes(v.array)]),['index',bytes(g.geometry.index.array)]]);
+const physical=g=>Object.fromEntries(['position','normal','aLogSurface','index'].map(k=>[k,k==='index'?bytes(g.geometry.index.array):bytes(g.geometry.attributes[k].array)]));
+function two(p,fn){const a=bakeCreativeParts([p]),b=bakeCreativeParts([natural(p)]);try{return fn(a,b)}finally{a.geometry.dispose();b.geometry.dispose();}}
+const door={id:'door',kind:'door',u0:1.28,u1:2.20,v0:0,v1:1.72,frameStyle:'none'};
+const win={id:'win',kind:'window',u0:.45,u1:1.10,v0:.7,v1:1.43,frameStyle:'none'};
+const withOpen=()=>part({openings:[door,win]});
+function hits(p,g,{openings=false}={}){
+ const mesh=new Mesh(g.geometry,new MeshBasicMaterial({side:DoubleSide}));mesh.updateMatrixWorld(true);
+ const out={log:0,chink:0,miss:0,other:0},distances=[],c=Math.cos(p.yaw),s=Math.sin(p.yaw),w=p.meta.widthM,H=p.meta.height,y0=p.meta.baseY;
+ for(const side of [-1,1])for(let i=0;i<16;i++)for(let j=0;j<220;j++){
+  const u=(i+.5)*w/16,v=(j+.5)*H/220,x=u-w/2,z=side*1,wx=p.origin[0]+c*x+s*z,wz=p.origin[1]-s*x+c*z;
+  const h=new Raycaster(new Vector3(wx,y0+v,wz),new Vector3(-side*s,0,-side*c),0,2).intersectObject(mesh)[0],child=h?g.childAt(h):null,k=child?.logWallPart??(h?'other':'miss');
+  if(openings){const inside=[door,win].some(o=>u>o.u0+1e-5&&u<o.u1-1e-5&&v>o.v0+1e-5&&v<o.v1-1e-5);assert.equal(!h,inside,JSON.stringify({u,v,k}));}
+  out[k]++;distances.push(h?.distance??null);
+ }
+ mesh.material.dispose();return {out,distances}
+}
+pos('legacy absent stays fixed concrete, natural is real wood packing',()=>{const a=deriveLogWall(part()),b=deriveLogWall(part({logJoint:'natural'}));assert.equal(a.filter(c=>c.logWallPart==='log').length,8);assert.equal(a.filter(c=>c.logWallPart==='chink').length,9);assert.ok(a.filter(c=>c.logWallPart==='chink').every(c=>c.part.role==='concrete'&&c.part.color===0x8a7358));assert.ok(b.filter(c=>c.logWallPart==='chink').every(c=>c.part.role==='wood'&&c.naturalPacking&&c.part.meta.grainAxis==='x'&&c.part.meta.uvAnchorMode==='local'));});
+pos('natural packing only child role/color/material changes, original logs exactly same',()=>{const a=deriveLogWall(part()),b=deriveLogWall(part({logJoint:'natural'}));assert.deepEqual(a.filter(c=>c.logWallPart==='log'),b.filter(c=>c.logWallPart==='log'));assert.deepEqual(a.map(c=>[c.childId,c.part.poly,c.part.z]),b.map(c=>[c.childId,c.part.poly,c.part.z]));});
+pos('all original world positions normals indices logSurface same',()=>two(part(),(a,b)=>{assert.deepEqual(physical(a),physical(b));assert.notEqual(hashes(a).aCol,hashes(b).aCol);assert.notEqual(hashes(a).aSem,hashes(b).aSem);}));
+pos('7040 actual ray hits zero leaks, exact distances/ownership both sides',()=>{const p=part();two(p,(a,b)=>{const x=hits(p,a),y=hits(p,b);assert.equal(x.out.miss,0);assert.equal(x.out.log+x.out.chink,7040);assert.ok(x.out.chink>1000);assert.deepEqual(x,y);});});
+pos('7040 rotated actual real doorway/window rays exact and all actual openings unfilled',()=>{const p=part({yawRad:.37,origin:[.2,.6],openings:[door,win]});two(p,(a,b)=>{const x=hits(p,a,{openings:true}),y=hits(p,b,{openings:true});assert.ok(x.out.miss>1200);assert.deepEqual(x,y);assert.deepEqual(physical(a),physical(b));});});
+pos('stable restrained different wood colors anchored to same seam identity',()=>{const a=deriveLogWall(part({logJoint:'natural'})).filter(c=>c.naturalPacking),b=deriveLogWall(part({logJoint:'natural',yawRad:1,origin:[2,2]})).filter(c=>c.naturalPacking);assert.ok(new Set(a.map(c=>c.part.color)).size>6);assert.deepEqual(a.map(c=>[c.childId,c.part.color]),b.map(c=>[c.childId,c.part.color]));assert.ok(a.every(c=>((c.part.color>>>16)&255)>=(c.part.color&255)*1.7));});
+pos('natural does not inherit varnished panel grain or world anchor',()=>{const a=deriveLogWall(part({surfaceFinish:'planed_varnish',uvAnchorMode:'world',logJoint:'natural'}));assert.ok(a.filter(c=>c.naturalPacking).every(c=>c.part.meta.surfaceFinish==='natural_grain'&&c.part.meta.uvAnchorMode==='local'));});
+pos('exact canonical selected edit one transaction and undo, no extra source',()=>{const b=new ManualPartTransactionPort('corner');b.create(P);const before=b.get(P.id);const d=b.previewControlledEdit(P.id,{expectedRevision:b.revision,op:'log-joint',transform:natural});d.commit();assert.equal(b.revision,2);assert.equal(b.list().length,1);assert.equal(b.get(P.id).part.meta.logJoint,'natural');b.undo();assert.deepEqual(b.get(P.id).part,before.part);});
+pos('natural save restore exact all arrays and old remains absent',()=>{const b=new ManualPartTransactionPort('corner');b.create({...P,logJoint:'natural'});const h=bakeCreativeParts(b.list().map(r=>r.part));const q=new ManualPartTransactionPort('corner'),res=importBoardState(q,exportBoardState(b).json,{expectedRevision:q.revision});assert.ok(res.ok);assert.equal(q.get(P.id).part.meta.logJoint,'natural');const newG=bakeCreativeParts(q.list().map(r=>r.part));assert.deepEqual(hashes(h),hashes(newG));[h,newG,res.baked].forEach(g=>g?.geometry.dispose());});
+pos('old save unchanged missing field',()=>{const b=new ManualPartTransactionPort('corner');b.create(P);const q=new ManualPartTransactionPort('corner'),r=importBoardState(q,exportBoardState(b).json,{expectedRevision:q.revision});assert.ok(r.ok);assert.equal(Object.hasOwn(q.get(P.id).part.meta,'logJoint'),false);r.baked?.geometry.dispose();});
+pos('room actual four source brush option transmitted',()=>{const a=planRoomBrush([[-1.7,-1.5],[1.7,1.5]],{idPrefix:'corner/room',role:'wood',color:P.color,construction:'logWall',height:2.35,depthM:.28,baseY:.18,boardChildren:0,support:()=>true,logJoint:'natural'});assert.equal(a.newParts.length,4);assert.ok(a.newParts.every(p=>p.meta.logJoint==='natural'));});
+pos('actual path gesture option on all segments, default untouched',()=>{const opts={idPrefix:'corner/path',parts:[],role:'wood',color:P.color,construction:'logWall',height:1.8,depthM:.24,baseY:.18};const a=planGesture([[0,0],[1,0],[1,1]],{...opts,logJoint:'natural'}),b=planGesture([[0,0],[1,0],[1,1]],opts);assert.ok(a.newParts.every(p=>p.meta.logJoint==='natural'));assert.ok(b.newParts.every(p=>!Object.hasOwn(p.meta,'logJoint')));assert.equal(a.newChildren,b.newChildren);});
+pos('copy and resize preserve selected natural method',()=>{const b=new ManualPartTransactionPort('corner');b.create({...P,logJoint:'natural'});b.copy(P.id,'corner/copy',[1,0]);assert.equal(b.get('corner/copy').part.meta.logJoint,'natural');b.resize(P.id,{axis:'x',deltaM:.1,anchor:'center'},{expectedRevision:b.revision});assert.equal(b.get(P.id).part.meta.logJoint,'natural');});
+pos('actual walking collision same between natural and legacy',()=>two(withOpen(),(a,b)=>{const w1=compileWalkWorld(a),w2=compileWalkWorld(b);let p={x:1.10,z:-.6,bodyYaw:0,footY:.18,grounded:true,fallVelocity:0},q={...p};for(let i=0;i<30;i++){p=resolveWalk(w1,p,{dx:0,dz:-.04,seconds:.016});q=resolveWalk(w2,q,{dx:0,dz:-.04,seconds:.016});assert.deepEqual(p,q);}}));
+pos('all original trim children and actual doors/windows unchanged',()=>{const p=part({openings:[{...door,frameStyle:'frame',frameRole:'wood',frameWidthM:.045},{...win,frameStyle:'glazed',frameRole:'wood',frameWidthM:.045}]});const a=deriveLogWall(p),b=deriveLogWall(natural(p));assert.deepEqual(a.filter(c=>!c.logWallPart),b.filter(c=>!c.logWallPart));});
+for(const v of ['legacy','fake-fit','wood','',null,0,1,{},[],true])neg('invalid mode '+JSON.stringify(v),()=>assert.throws(()=>part({logJoint:v}),/INVALID_LOG_JOINT/));
+for(const [role,construction] of [['tile','logWall'],['stone','logWall'],['concrete','logWall'],['glass','logWall'],['metal','logWall'],['wood','solid'],['wood','slats'],['wood','rawLog'],['wood','floorPlanks']])neg('incompatible '+role+'/'+construction,()=>assert.throws(()=>part({role,construction,logJoint:'natural'})));
+neg('forged derived geometry not accepted',()=>{const p=natural(part());assert.throws(()=>validateLogJointPart({...p,meta:{...p.meta,construction:'rawLog'}}));});
+neg('direct malformed edit cannot mutate board',()=>{const b=new ManualPartTransactionPort('corner');b.create(P);assert.throws(()=>b.previewControlledEdit(P.id,{expectedRevision:b.revision,op:'log-joint',transform:p=>({...p,meta:{...p.meta,logJoint:'x'}})}));assert.equal(b.revision,1);});
+neg('invalid saved option rejected atomically',()=>{const b=new ManualPartTransactionPort('corner');b.create(P);const p=exportBoardState(b).packet;p.records[0].part.meta.logJoint='x';const q=importBoardState(b,JSON.stringify(p),{expectedRevision:b.revision});assert.equal(q.ok,false);assert.equal(b.revision,1);});
+neg('stale preview cannot commit',()=>{const b=new ManualPartTransactionPort('corner');b.create(P);const d=b.previewControlledEdit(P.id,{expectedRevision:b.revision,op:'log-joint',transform:natural});b.create({...P,id:'corner/new'});assert.throws(()=>d.commit(),/STALE/);});
