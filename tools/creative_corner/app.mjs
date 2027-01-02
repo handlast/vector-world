@@ -1,7 +1,16 @@
+import {floorDoorPlan,validateFloorFitClearance} from './floor_door_fit.mjs';
+import {normalizeWindowCraft} from './window_craft.mjs';
+import {ceilingSpecAt,previewCeiling,ceilingContainsPoint} from './ceiling.mjs';
+import {hasDoorLeaf,previewDoorLeaf,normalizeDoorLeaf,doorLeafPose,validateDoorLeafClearance} from './door_leaf.mjs';
+import {planDirectStair,validateStairClearance} from './direct_stair.mjs';
+import {roundFloorSpecAt,previewRoundFloor,assertRoundFloorGeometry} from './round_floor.mjs';
+import {directOpeningHost,directOpeningPoint,directOpeningCorners,directOpeningRect,previewDirectOpening} from './direct_openings.mjs';
+import {createRoofChord,roofChordStep} from './roof_chord.mjs';
 import {woodlandSample} from './woodland_sample.mjs';
 import {suggestSmartConnection} from './connection_advisor.mjs';
-import {buildDefaultOpeningSpec,previewAddOpening,previewUpdateOpening,previewRemoveOpening,previewResizeWithOpenings} from './wall_openings.mjs';
-import {detectClosedWallLoops,buildRoofSpecFromLoop,previewRoofParamEdit,previewSyncRoofToWalls} from './roof_generator.mjs';
+import {wallLocalBasis,buildDefaultOpeningSpec,previewAddOpening,previewUpdateOpening,previewRemoveOpening,previewResizeWithOpenings} from './wall_openings.mjs';
+import {hasSharedDoor,planRoundAperture,previewRoundAperture,previewRemoveRoundAperture} from './round_aperture.mjs';
+import {detectClosedWallLoops,detectDomeWallLoops,buildRoofSpecFromLoop,previewRoofParamEdit,previewSyncRoofToWalls} from './roof_generator.mjs';
 import {stableSubpartSeed} from '../../web/tw-buildings/city/material_local.mjs';
 import * as T from 'three';
 import {projectDualRings} from '../rotation_rings/ring_projection.mjs';
@@ -19,7 +28,11 @@ import {bindSelectedMove} from './selected_move.mjs';
 import {clampControlsSlot,emptyBoardUiState,canRemoveSelected,removeSelectedPart,resolveSelectionAfterUndo,shouldIgnoreDeleteKey} from './edit_actions.mjs';
 import {bindButtonActions} from './button_action.mjs';
 import {createPlacementSound} from './placement_sound.mjs';
+import {buildRevealPlan,makeRevealGeometry,disposeRevealGeometry,revealCount,revealProgress} from './direct_build_feedback.mjs';
 import {OrbitControls} from '../../web/vendor/three/examples/jsm/controls/OrbitControls.js';
+import {floorPlankEligible} from './floor_planks.mjs';
+import {stoneFloorEligible} from './floor_stone.mjs';
+import {ceramicFloorEligible,floorRecipeForRole,isFloorFinish} from './floor_ceramic.mjs';
 import {bakeCreativeParts as bakeParts,validateCreativeCandidate,constructionOf,defaultConstruction,CONSTRUCTION_LABELS,MAX_BOARD_CHILDREN} from './creative_material_consumer.mjs';
 import {copyPartWithMaterialAnchor,restoreMaterialAnchorBatch} from './material_anchor.mjs';
 import {listSurfaceFinishes,surfaceFinishOf,defaultSurfaceFinish,previewSurfaceFinishChange,previewCreativeMaterialChange} from './material_realism.mjs';
@@ -188,7 +201,7 @@ function displayDistrict(next,value,key){
 const finishes = new Map([
   ['wood',['原木',0xd28a49]],['tile',['陶砖',0xdc6041]],
   ['metal',['金属',0x287c7a]],['concrete',['水泥',0xe0ddd2]],
-  ['glass',['玻璃',0x7ca2bd]]
+  ['glass',['玻璃',0x7ca2bd]],['stone',['天然石',0x9c9b8c]]
 ]);
 const dimensions = [['widthM','宽度','x'],['height','高度','y'],['depthM','厚度','z']];
 const board = new ManualPartTransactionPort('corner');
@@ -214,7 +227,7 @@ let legacyManualUv=false, lastGlassStats={paneCount:0,triangleCount:0,intersecti
 const manual = new T.Mesh(new T.BufferGeometry(),null); // bound by loadDistrict before first draw
 // One shared Fresnel glass ShaderMaterial across ALL independent glass panes (0 per-pane full Material objects).
 const creativeOpaque=new T.ShaderMaterial({vertexShader:CITY_VS,fragmentShader:CITY_FS,uniforms:{},
-  defines:{CREATIVE_HOUSE_SHADOW:1,CREATIVE_LOG_SURFACE:1,...(woodSwatch.available?{CREATIVE_WOOD_SWATCH:1}:{})}});
+  defines:{CREATIVE_HOUSE_SHADOW:1,CREATIVE_WOODLAND_SHADOW:1,CREATIVE_LOG_SURFACE:1,CREATIVE_STONE_SURFACE:1,...(woodSwatch.available?{CREATIVE_WOOD_SWATCH:1}:{})}});
 creativeOpaque.defaultAttributeValues.aLogSurface=[0];
 const creativeGlass=new T.ShaderMaterial({vertexShader:CREATIVE_GLASS_VS,fragmentShader:CREATIVE_GLASS_FS,uniforms:{},transparent:true,depthWrite:false,side:T.FrontSide});
 creativeGlass.opacity=.30;
@@ -225,7 +238,17 @@ function materialFor(result){return result.hasGlass?[creativeOpaque,hiddenGlassS
 function materialForAppearance(result){return result.hasGlass?[creativeOpaque,creativeGlass]:creativeOpaque;}
 function syncDisplayGlass(result){lastGlassStats=syncGlassPaneGroup(glassGroup,result,creativeGlass);}
 function bakeCandidate(part,owner='corner'){const result=bakeCreativeParts([part],{owner,legacyManualUv});if(baked&&baked.totalChildren-(baked.counts.get(part.id)??0)+result.totalChildren>MAX_BOARD_CHILDREN){result.geometry.dispose();throw Error('CREATIVE_BOARD_CHILD_BUDGET');}return result;}
-function commitChecked(draft){try{validateCreativeCandidate(draft.part,baked);return draft.commit();}catch(err){draft.cancel();throw err;}}
+function commitChecked(draft){
+ try{
+  const next=draft.part,parts=board.list().map(r=>r.part);
+  // A real timber shed's derived closure depends on the linked walls. Preflight
+  // the entire prospective source state before mutating this one ledger.
+  if(next.meta?.openings?.some(o=>o.craft)||parts.some(p=>p.meta?.openings?.some(o=>o.craft))||next.meta?.roof?.style==='shed'||parts.some(p=>p.meta?.roof?.style==='shed'&&(p.id===next.id||p.meta.roof.wallIds.includes(next.id)))){
+   const result=bakeCreativeParts(parts.map(p=>p.id===next.id?next:p),{legacyManualUv});result.geometry.dispose();
+  }else validateCreativeCandidate(next,baked);
+  return draft.commit();
+ }catch(err){draft.cancel();throw err;}
+}
 manual.castShadow=manual.receiveShadow=true;
 const outline = new T.Box3Helper(new T.Box3(),0xffdaad);
 // Placement shows the exact canonical vector part that would be committed, in world coordinates.
@@ -294,7 +317,11 @@ const partRotation=(part,kind)=>deg(kind==='tilt'?manualTiltFrame(part).angleRad
 const resetRotation=kind=>kind==='tilt'?tiltReset:directReset;
 function setResetRotation(kind,value){if(kind==='tilt')tiltReset=value;else directReset=value;}
 const rotationName=kind=>kind==='tilt'?'倾斜':'水平旋转';
+let beamSpanMode=true,roundFloorMode=false,ceilingMode=false,fitFloorMode=false;
+const isGuidedBeam=()=>placing&&blueprint.id==='beam'&&beamSpanMode&&!pathMode&&!cameraMode&&blueprintConstruction==='solid'&&blueprintRole!=='glass'&&!$('legacy-point-place').checked;
 function mouseDrawTool(){
+  if(roundFloorMode)return null;
+  if(isGuidedBeam())return 'beam';
   if(isRoomTool()&&!cameraMode)return 'room';
   if(isTwigTool()&&!cameraMode)return 'twig';
   if(!placing||pathMode||cameraMode||touchPlacement||$('legacy-point-place').checked)return null;
@@ -305,12 +332,31 @@ function mouseDrawTool(){
 function directToolUi(){
   const mode=mouseDrawTool();
   $('tools').dataset.mouseDraw=String(!!mode);
-  $('direct-build').hidden=!mode||['twig','room'].includes(mode);
-  $('direct-build-hint').textContent=mode==='floor'?'拖矩形铺地 · 滚轮改厚':'拖动起墙 · 滚轮改厚';
+  const part=!placing&&selected&&board.has(selected)?board.get(selected).part:null;
+  const role=placing?blueprintRole:part?.role,recipe=floorRecipeForRole(role);
+  const floor=placing?blueprint.id==='slab'&&!!recipe&&!pathMode:!!part&&!!recipe&&(!!part.meta?.roundFloor||(['solid',recipe].includes(constructionOf(part))&&(role==='wood'?floorPlankEligible(part):role==='stone'?stoneFloorEligible(part):ceramicFloorEligible(part))));
+  const beam=placing&&blueprint.id==='beam'&&!pathMode&&!cameraMode;
+  const draw=!!mode&&!['twig','room'].includes(mode);
+  const interior=placing&&blueprint.id==='slab'&&!pathMode&&!cameraMode;
+  $('round-floor-mode').hidden=!interior;
+  $('round-floor-mode').setAttribute('aria-pressed',String(roundFloorMode&&!ceilingMode&&!fitFloorMode));
+  $('fit-floor-mode').hidden=!interior;$('fit-floor-mode').setAttribute('aria-pressed',String(roundFloorMode&&fitFloorMode));
+  $('ceiling-mode').hidden=!interior;
+  $('ceiling-mode').setAttribute('aria-pressed',String(roundFloorMode&&ceilingMode));
+  $('direct-build').hidden=!draw&&!floor&&!beam&&!interior;
+  $('direct-adjust').hidden=!draw||mode==='beam';
+  $('beam-mode').hidden=!beam;
+  if(beam){$('beam-mode').textContent=isGuidedBeam()?'双支点梁':'自由梁';$('beam-mode').setAttribute('aria-pressed',String(isGuidedBeam()));}
+  $('direct-build-hint').hidden=!draw&&!roundFloorMode;
+  $('floor-recipe').hidden=!floor||ceilingMode||fitFloorMode;
+  if(floor){const tiled=part?.meta?.roundFloor?part.meta.roundFloor.finish==='segmented':(placing?blueprintConstruction:constructionOf(part))===recipe;
+    $('floor-recipe').textContent=role==='wood'?(tiled?'错缝木铺':'整木板'):role==='stone'?(tiled?'天然石铺':'整石板'):(tiled?'错缝陶铺':'整陶板');
+    $('floor-recipe').setAttribute('aria-pressed',String(tiled));}
+  $('direct-build-hint').textContent=roundFloorMode?(fitFloorMode?'瞄四墙内空地 · 预览整铺和门槛 · 确认后抬高门底':ceilingMode?'瞄室内地面或从屋内瞄上方 · 点击吊顶':'瞄空地内侧 · 点击铺设 · Esc取消'):mode==='beam'?'拖到另一同高支点 · 滚轮改厚':mode==='floor'?'拖矩形铺地 · 滚轮改厚':'拖动起墙 · 滚轮改厚';
 }
 function rotationUi(){
   const drawTool=mouseDrawTool();
-  $('tools').dataset.placement=placing&&!pathMode&&!drawTool?'point':'';
+  $('tools').dataset.placement=placing&&!roundFloorMode&&!pathMode&&!drawTool?'point':'';
   const construction=$('construction-select');
   const dockConstruction=pathMode||placing&&!drawTool;
   const constructionHost=dockConstruction?$('path-size').parentElement:$('precise-placement');
@@ -321,7 +367,8 @@ function rotationUi(){
   $('draw-path').setAttribute('aria-pressed',String(pathMode));
   $('cp-options').hidden=!pathMode;
   $('path-size').hidden=!pathMode;
-  $('rotate').hidden=$('tilt').hidden=pathMode||!!drawTool;
+  const fixedFloor=!placing&&board.has(selected)&&!!(board.get(selected).part.meta?.floorFit||board.get(selected).part.meta?.roundFloor||board.get(selected).part.meta?.ceiling);
+  $('rotate').hidden=$('tilt').hidden=roundFloorMode||fixedFloor||pathMode||!!drawTool;
   $('camera-tool').hidden=!placing||pathMode||document.body.dataset.view?.startsWith('first');$('camera-tool').setAttribute('aria-pressed',String(cameraMode));
   $('camera-tool').querySelector('small').textContent=cameraMode?'回建造':'转视角';
   if(rotationOpen){const angle=placing?blueprintRotation(rotationKind):rotationDraft?partRotation(rotationDraft.part,rotationKind):rotationOriginal;
@@ -330,10 +377,10 @@ function rotationUi(){
     $('rotation-apply').textContent=placing?'完成':'应用旋转';
     $('rotation-apply').disabled=!placing&&!rotationDraft;
   }
-  $('touch-actions').hidden=isBrush()||!(placing&&(touchPlacement||adoptedSuggestion||placementRingPinned));$('confirm-placement').disabled=cameraMode||!placement?.valid||!!directRotation||!!directSize||!!sizePanelState;
+  $('touch-actions').hidden=roundFloorMode||isBrush()||drawTool==='beam'||!(placing&&(touchPlacement||adoptedSuggestion||placementRingPinned));$('confirm-placement').disabled=cameraMode||!placement?.valid||!!directRotation||!!directSize||!!sizePanelState;
   $('preview-size-panel').hidden=!sizePanelState;
   directToolUi();
-  $('suggest-mode').hidden=!placing||pathMode||!!drawTool;$('suggest-mode').setAttribute('aria-pressed',String(suggestionEnabled));$('suggest-mode').querySelector('small').textContent=!suggestionEnabled?'建议关':Math.abs(blueprintTilt)>1e-9?'建议暂停':'建议开';
+  $('suggest-mode').hidden=roundFloorMode||!placing||pathMode||!!drawTool;$('suggest-mode').setAttribute('aria-pressed',String(suggestionEnabled));$('suggest-mode').querySelector('small').textContent=!suggestionEnabled?'建议关':Math.abs(blueprintTilt)>1e-9?'建议暂停':'建议开';
 }
 function closeRotation(commit=false){
   if(selectedGesture)releaseSelectedGesture();
@@ -362,10 +409,40 @@ export function getPlacementSize(){return {dimensions:{...blueprintDims},activeA
 export function getPlacementSuggestion(){return JSON.parse(JSON.stringify({enabled:suggestionEnabled,suggestion,adopted:!!adoptedSuggestion}));}
 let appearance=null, appearanceFrame=0;
 const sound=createPlacementSound(board,$('sound'));
-let materialSound=false;
+let materialSound=true;
 const appearanceMesh=new T.Mesh(new T.BufferGeometry(),null);
 appearanceMesh.name='construction_appearance';appearanceMesh.visible=false;appearanceMesh.castShadow=appearanceMesh.receiveShadow=true;appearanceMesh.frustumCulled=false;scene.add(appearanceMesh);
+let buildReveal=null,buildRevealFrame=0,buildRevealLast=null;
+function finishBuildReveal(reason='complete'){
+  if(!buildReveal)return;
+  const q=buildReveal;buildReveal=null;cancelAnimationFrame(buildRevealFrame);buildRevealFrame=0;
+  disposeRevealGeometry(q.geometry);
+  buildRevealLast={...q.summary,active:false,reason,shown:q.plan.childIds.length,progress:1,frames:q.frames,totalTriangles:q.plan.totalTriangles};
+}
+function startBuildReveal(records,prior,mode,receipt){
+  let p;
+  try{p=buildRevealPlan({board,baked,prior,records,mode,revisionBefore:receipt.revisionBefore,start:receipt.start,player:firstPerson.playerPose()});}
+  catch(e){buildRevealLast={active:false,reason:e.message,ids:records.map(r=>r.id),revision:board.revision};return;}
+  if(!p.ok){buildRevealLast={active:false,reason:p.reason,ids:records.map(r=>r.id),revision:board.revision};return;}
+  const geometry=makeRevealGeometry(baked.geometry,p),summary={ids:p.ids,revision:board.revision,parentOrder:p.parentOrder,childCount:p.childIds.length,oldChildren:p.oldChildren,oldTriangles:p.oldIndexCount/3,totalTriangles:p.totalTriangles};
+  const a=buildReveal={plan:p,geometry,summary,source:baked.geometry,head:board.historyHead,start:performance.now(),frames:0,progress:0,shown:0};
+  const tick=ts=>{
+    if(buildReveal!==a||closed)return;
+    if(firstPerson.state().active||board.historyHead!==a.head||manual.geometry!==a.source){finishBuildReveal('authoritative-change');draw();return;}
+    const progress=revealProgress({start:a.start,now:Math.max(ts,a.start),frames:a.frames,duration:p.duration});
+    if(progress>=1){finishBuildReveal();draw();return;}
+    a.progress=progress;a.frames++;
+    const r=revealCount(p,progress);a.shown=r.shown;geometry.setDrawRange(0,r.indexCount);draw();
+    if(buildReveal===a)buildRevealFrame=requestAnimationFrame(tick);
+  };
+  buildRevealFrame=requestAnimationFrame(tick);
+}
+export function getDirectBuildFeedback(){
+  const q=buildReveal;
+  return q?{...q.summary,active:true,reason:null,shown:q.shown,progress:q.progress,frames:q.frames,visibleTriangles:q.geometry.drawRange.count/3,sourceTriangles:q.source.index.count/3,authorityIntact:manual.geometry===q.source}:buildRevealLast;
+}
 function finishAppearance(){
+  finishBuildReveal('next-operation');
   if(!appearance)return;
   cancelAnimationFrame(appearanceFrame);appearanceFrame=0;
   manual.geometry.dispose();manual.geometry=baked.geometry;manual.material=materialFor(baked);syncDisplayGlass(baked);
@@ -405,18 +482,517 @@ function on(el,type,fn,capture=false) {
   const options=typeof capture==='boolean'?{capture}:capture;
   el.addEventListener(type,fn,{...options,signal:subscription.signal});
 }
+// Direct roof tools use the same canonical roof compiler and transaction port as
+// the advanced panel. A gesture owns only a cancelable draft, never a second ledger.
+let directRoofMode=false, roofTarget=null, roofDraft=null, roofGesture=null, roofPreviewBase=null;
+const roofGhost=new T.Mesh(new T.BufferGeometry(),new T.MeshBasicMaterial({color:0xffd789,transparent:true,opacity:.42,depthWrite:false,depthTest:true,side:T.DoubleSide}));
+roofGhost.name='direct_roof_preview';roofGhost.visible=false;roofGhost.renderOrder=12;scene.add(roofGhost);
+function clearRoofDraft(preserveDisplay=false){
+  roofDraft?.cancel();roofDraft=null;
+  if(roofPreviewBase&&!preserveDisplay){manual.geometry=baked.geometry;manual.material=materialFor(baked);syncDisplayGlass(baked);roofPreviewBase.geometry.dispose();roofPreviewBase=null;}
+  roofGhost.visible=false;roofGhost.geometry.dispose();roofGhost.geometry=new T.BufferGeometry();
+}
+function cancelRoofDirect(){
+  const g=roofGesture;roofGesture=null;directRoofMode=false;roofTarget=null;clearRoofDraft();
+  if(g){try{if(g.el.hasPointerCapture(g.id))g.el.releasePointerCapture(g.id);}catch{}controls.enabled=true;}
+  $('roof-direct-controls').hidden=true;$('roof-height-grip').hidden=true;$('roof-height-leader').toggleAttribute('hidden',true);
+  $('roof-direct-tool').setAttribute('aria-pressed','false');
+}
+function roofKey(loop){return loop.wallIds.slice().sort().join('|');}
+function targetRoof(id,loop){
+  const rec=id?board.get(id):null, roof=rec?.part.meta.roof;
+  const circle=(roof??loop).footprintKind==='circle';
+  const legal=circle?['dome']:['gable','shed'];
+  return {id,loop,key:id??roofKey(loop),legal,style:roof?.style??legal[0],
+    pitch:roof?.pitchDeg|| (circle?45:28),startRevision:board.revision,startHead:board.historyHead,record:rec,touchArmed:false};
+}
+function targetForPointer(e){
+  const h=hit(e);
+  const id=h?.object===manual?baked.memberAt(h):null;
+  if(id&&board.has(id)&&board.get(id).part.meta?.roof)return targetRoof(id,null);
+  const bound=id&&board.list().find(r=>r.part.meta?.roof?.wallIds.includes(id));
+  if(bound)return targetRoof(bound.id,null);
+  const loop=buildingLoops.find(l=>id&&l.wallIds.includes(id));
+  if(loop)return targetRoof(null,loop);
+  // A ray inside a closed footprint is also an explicit host, provided the
+  // forefront hit was ground/platform and no unrelated object occludes it.
+  if(h?.object!==platform)return null;
+  const near=buildingLoops.filter(l=>{
+    const v=new T.Vector3();if(!ray.ray.intersectPlane(new T.Plane(new T.Vector3(0,1,0),-l.eaveY),v))return false;
+    const dx=v.x-l.center[0],dz=v.z-l.center[1];
+    if(l.footprintKind==='circle')return Math.hypot(dx,dz)<=l.spanX/2;
+    const c=Math.cos(l.yaw),s=Math.sin(l.yaw);
+    return Math.abs(c*dx-s*dz)<=l.spanX/2&&Math.abs(s*dx+c*dz)<=l.spanZ/2;
+  });
+  return near.length===1?targetRoof(null,near[0]):null;
+}
+function roofPart(){return roofDraft?(roofDraft.part??roofDraft.parts[0]):roofTarget?.record?.part;}
+function updateRoofDraft(style,pitch){
+  if(!roofTarget||roofTarget.startRevision!==board.revision||roofTarget.startHead!==board.historyHead)return false;
+  if(!roofTarget.legal.includes(style))return false;
+  const t=roofTarget;pitch=Math.max(5,Math.min(65,pitch));
+  clearRoofDraft(true);
+  try{
+    if(t.id){
+      // An unchanged selected roof needs no draft or duplicated preview mesh.
+      if(style===t.record.part.meta.roof.style&&Math.abs(pitch-t.record.part.meta.roof.pitchDeg)<1e-8){clearRoofDraft();t.style=style;t.pitch=pitch;return true;}
+      roofDraft=previewRoofParamEdit(board,t.id,{style,pitchDeg:pitch},{expectedRevision:t.startRevision,expectedVersion:t.record.version});
+    }else{
+      const spec=buildRoofSpecFromLoop(t.loop,{id:'corner/屋顶 '+(board.revision+1),style,pitchDeg:pitch,cladding:'craft'});
+      roofDraft=board.previewCreateBatch([spec],{expectedRevision:t.startRevision,expectedHead:t.startHead});
+    }
+    const result=bakeCandidate(roofPart());
+    roofGhost.geometry.dispose();roofGhost.geometry=result.geometry;roofGhost.visible=true;
+    if(t.id&&!roofPreviewBase){roofPreviewBase=bakeCreativeParts(board.list().filter(r=>r.id!==t.id).map(r=>r.part),{legacyManualUv});manual.geometry=roofPreviewBase.geometry;manual.material=materialFor(roofPreviewBase);syncDisplayGlass(roofPreviewBase);}
+    t.style=style;t.pitch=pitch;return true;
+  }catch(err){clearRoofDraft();tell('当前屋顶无法预览 · '+err.message,true);return false;}
+}
+function aimRoof(e){
+  const next=targetForPointer(e);
+  if(!next)return false; // keep the anchored preview reachable when approaching its controls
+  if(roofTarget?.key===next.key)return true;
+  clearRoofDraft();roofTarget=next;selected=next.id??null;outline.visible=false;
+  if(!next.id)updateRoofDraft(next.style,next.pitch);
+  return true;
+}
+function commitDirectRoof(){
+  if(!roofDraft||!roofTarget)return false;
+  const t=roofTarget, draft=roofDraft, part=roofPart();let next;
+  try{
+    if(t.startRevision!==board.revision||t.startHead!==board.historyHead)throw Error('ROOF_DRAFT_STALE');
+    const parts=board.list().map(r=>r.id===t.id?part:r.part);
+    if(!t.id)parts.push(part);
+    next=bakeCreativeParts(parts,{legacyManualUv});
+    const committed=draft.commit();roofDraft=null;selected=(Array.isArray(committed)?committed[0]:committed).id;
+    clearRoofDraft();roofTarget=targetRoof(selected,null);refresh(null,next);outline.visible=false;draw();
+    tell('屋顶已建造 · 可直接拖动调整');return true;
+  }catch(err){next?.geometry.dispose();clearRoofDraft();tell('屋顶未提交 · '+err.message,true);draw();return false;}
+}
+function roofApex(part){
+  if(!part)return null;
+  const {roof:r,baseY,height}=part.meta;
+  const p=new T.Vector3(part.origin[0],baseY+height,part.origin[1]);
+  if(r.style==='shed'){
+    const yaw=part.yaw??0, span=(r.ridgeAxis==='x'?r.spanZ:r.spanX)/2+r.overhangM;
+    p.y+=r.overhangM*Math.tan(r.pitchDeg*Math.PI/180);
+    // Existing roof compiler rises toward positive local across-ridge axis.
+    if(r.ridgeAxis==='x'){p.x+=Math.sin(yaw)*span;p.z+=Math.cos(yaw)*span;}
+    else{p.x+=Math.cos(yaw)*span;p.z-=Math.sin(yaw)*span;}
+  }
+  return p;
+}
+function updateRoofDirectUi(){
+  const bar=$('roof-direct-controls'),grip=$('roof-height-grip');
+  const part=roofPart(),leader=$('roof-height-leader');
+  leader.toggleAttribute('hidden',true);
+  if(directRoofMode)$('selection').textContent='屋顶'+(roofTarget?' · '+({gable:'双坡',shed:'单坡',dome:'圆顶',flat:'平顶'}[roofTarget.style])+' · '+Math.round(roofTarget.pitch)+'°':'');
+  if(!directRoofMode||!roofTarget||!part||!firstPerson.canEdit()){bar.hidden=grip.hidden=true;return;}
+  const anchor=projection(roofApex(part));
+  if(!anchor||anchor.z>1||(!roofGesture&&(anchor.x<0||anchor.x>innerWidth||anchor.y<0||anchor.y>innerHeight))){bar.hidden=grip.hidden=true;return;}
+  bar.hidden=false;grip.hidden=roofTarget.style==='flat';
+  for(const el of bar.querySelectorAll('[data-roof-shape]')){
+    el.hidden=!roofTarget.legal.includes(el.dataset.roofShape);
+    el.setAttribute('aria-pressed',String(roofTarget.style===el.dataset.roofShape));
+  }
+  $('roof-confirm-direct').disabled=!roofDraft;
+  grip.setAttribute('aria-label','拖动屋顶高度 '+Math.round(roofTarget.pitch)+'°');
+  if(roofGesture){const line=leader.querySelector('line'),point=leader.querySelector('circle');line.setAttribute('x1',anchor.x);line.setAttribute('y1',anchor.y);point.setAttribute('cx',anchor.x);point.setAttribute('cy',anchor.y);leader.toggleAttribute('hidden',false);return;}
+  const fixed=['tools','menu','advanced','building-panel','fps-ui','selection','title','direct-build'].map(visibleRect).filter(Boolean);
+  const g=freeScreenSlot([[anchor.x,anchor.y-20],[anchor.x+32,anchor.y]],44,44,fixed);
+  if(g&&!grip.hidden){placeElement(grip,g);fixed.push(rectAt(...g,44,44));
+    leader.toggleAttribute('hidden',false);const line=leader.querySelector('line'),point=leader.querySelector('circle');
+    line.setAttribute('x1',anchor.x);line.setAttribute('y1',anchor.y);line.setAttribute('x2',g[0]);line.setAttribute('y2',g[1]);point.setAttribute('cx',anchor.x);point.setAttribute('cy',anchor.y);
+  }else grip.hidden=true;
+  const w=bar.offsetWidth,h=bar.offsetHeight;
+  const b=freeScreenSlot([[anchor.x,anchor.y-76],[anchor.x+70,anchor.y-30]],w,h,fixed);
+  if(b)placeElement(bar,b);else bar.hidden=true;
+}
+function roofGestureMetrics(part){
+  const a=roofApex(part),p=projection(a),q=projection(a.clone().add(new T.Vector3(0,1,0))),r=part.meta.roof;
+  return {run:r.style==='dome'?r.spanX/2:(r.ridgeAxis==='x'?r.spanZ:r.spanX)*(r.style==='shed'?1:.5),
+    pxPerM:Math.max(12,Math.abs((q?.y??0)-(p?.y??0)))};
+}
+function roofGestureCurrent(){return roofTarget&&roofTarget.startRevision===board.revision&&roofTarget.startHead===board.historyHead;}
+function beginRoofGesture(e,el,force=false){
+  if(!e.isTrusted||!e.isPrimary||e.button!==0||!firstPerson.canEdit()||roofGesture)return;
+  if(!force&&!aimRoof(e))return;
+  const part=roofPart();if(!part||!roofTarget)return;
+  e.preventDefault();e.stopImmediatePropagation();
+  const fps=firstPerson.state().active, chord=createRoofChord(e.pointerId,{fps,pointerType:e.pointerType});
+  // A mouse drag begun at the attached grip in FPS uses canvas capture so
+  // the existing right-look path sees the same real canvas owner. Touch and
+  // orbit grips retain their ordinary element capture.
+  const captureEl=chord.eligible?canvas:el;
+  roofGesture={id:e.pointerId,el:captureEl,x:e.clientX,y:e.clientY,...roofGestureMetrics(part),
+    pitch:roofTarget.pitch,changed:false,touchFirst:e.pointerType==='touch'&&!roofTarget.touchArmed&&!force,chord};
+  controls.enabled=false;
+  try{captureEl.setPointerCapture(e.pointerId);}catch{endRoofGesture(e,false);}
+}
+function moveRoofGesture(e){
+  const g=roofGesture;if(!g||g.id!==e.pointerId||!e.isTrusted)return;
+  e.preventDefault();e.stopImmediatePropagation();
+  if(!roofGestureCurrent()||g.chord.eligible&&!(e.buttons&1)){endRoofGesture(e,false);return;}
+  if(g.chord.phase==='paused'||g.chord.eligible&&(e.buttons&2))return;
+  if(!g.changed&&Math.hypot(e.clientX-g.x,e.clientY-g.y)<4)return;
+  const rise=g.run*Math.tan(g.pitch*Math.PI/180)+(g.y-e.clientY)/g.pxPerM;
+  const pitch=Math.max(5,Math.min(65,Math.atan(rise/g.run)*180/Math.PI));
+  if(updateRoofDraft(roofTarget.style,pitch))g.changed=true;
+  draw();
+}
+function endRoofGesture(e,commit){
+  const g=roofGesture;if(!g||g.id!==e.pointerId||!e.isTrusted)return;
+  e.preventDefault();e.stopImmediatePropagation();roofGesture=null;
+  if(!roofGestureCurrent()||g.chord.phase==='paused'||g.chord.eligible&&((e.buttons&3)!==0||e.button!==0))commit=false;
+  try{if(g.el.hasPointerCapture(g.id))g.el.releasePointerCapture(g.id);}catch{}
+  controls.enabled=true;
+  if(commit) {if(g.changed||(!g.touchFirst&&roofDraft))commitDirectRoof();else if(roofTarget&&g.touchFirst)roofTarget.touchArmed=true;}
+  else {clearRoofDraft();roofTarget=null;}
+  draw();
+}
+function roofChordEvent(kind,e){
+  const g=roofGesture;if(!g?.chord.eligible)return 'ignore';
+  const {state,action}=roofChordStep(g.chord,{kind,trusted:!!e?.isTrusted,pointerId:e?.pointerId,buttons:e?.buttons,button:e?.button});
+  g.chord=state;
+  return action;
+}
+function roofCaptureLost(e){
+  const g=roofGesture;if(!g||g.id!==e.pointerId||!e.isTrusted)return;
+  if(roofChordEvent('lost',e)==='hold'&&roofGestureCurrent())return;
+  endRoofGesture(e,false);
+}
+function observeRoofGesture(e){
+  if(roofChordEvent('observe',e)==='cancel')cancelRoofDirect();
+}
+function resumeRoofGesture(e){
+  const action=roofChordEvent('resume',e),g=roofGesture;
+  if(action==='cancel'||g&&!roofGestureCurrent()){cancelRoofDirect();return;}
+  if(action==='rebase'){
+    // Do not interpret the right-look cursor travel as a height change.
+    Object.assign(g,roofGestureMetrics(roofPart()),{x:e.clientX,y:e.clientY,pitch:roofTarget.pitch});
+  }
+}
+on($('roof-direct-tool'),'click',()=>{
+  const previous=directRoofMode;const p=selected&&board.has(selected)?board.get(selected).part:null;
+  cancel();if(previous){draw();return;}
+  firstPerson.enterEdit();$('building-panel').open=false;directRoofMode=true;$('select-mode').setAttribute('aria-pressed','false');
+  $('roof-direct-tool').setAttribute('aria-pressed','true');outline.visible=false;
+  if(p?.meta.roof)roofTarget=targetRoof(p.id,null);
+  else if(p){const loop=buildingLoops.find(l=>l.wallIds.includes(p.id));if(loop){selected=null;roofTarget=targetRoof(null,loop);updateRoofDraft(roofTarget.style,roofTarget.pitch);}}
+  canvas.style.cursor='crosshair';draw();
+});
+for(const b of $('roof-direct-controls').querySelectorAll('[data-roof-shape]'))on(b,'click',()=>{
+  if(roofTarget){updateRoofDraft(b.dataset.roofShape,roofTarget.pitch);draw();}
+});
+on($('roof-confirm-direct'),'click',()=>commitDirectRoof());
+const rh=$('roof-height-grip');
+on(rh,'pointerdown',e=>beginRoofGesture(e,rh,true));on(rh,'pointermove',moveRoofGesture);
+on(rh,'pointerup',e=>endRoofGesture(e,true));on(rh,'pointercancel',e=>endRoofGesture(e,false));on(rh,'lostpointercapture',roofCaptureLost);
+on(canvas,'pointerdown',e=>{if(!directRoofMode||!firstPerson.canEdit()||e.button!==0)return;e.stopImmediatePropagation();beginRoofGesture(e,canvas);},true);
+on(canvas,'pointermove',e=>{if(!directRoofMode||!firstPerson.canEdit())return;if(roofGesture){moveRoofGesture(e);return;}if(e.buttons)return;e.stopImmediatePropagation();if(e.pointerType!=='touch'){aimRoof(e);draw();}},true);
+on(canvas,'pointerup',e=>{if(directRoofMode&&roofGesture)endRoofGesture(e,true);},true);
+on(canvas,'pointercancel',e=>{if(roofGesture)endRoofGesture(e,false);},true);
+on(canvas,'lostpointercapture',roofCaptureLost,true);
+// One explicit interior floor brush. Same real board, actual ground hit and
+// one transaction; visual preview is separate from authoritative collision.
+const roundFloorGhost=new T.Mesh(new T.BufferGeometry(),new T.MeshBasicMaterial({color:0xeac584,transparent:true,opacity:.65,depthWrite:false,side:T.DoubleSide}));
+roundFloorGhost.name='round_floor_preview';roundFloorGhost.visible=false;roundFloorGhost.renderOrder=12;scene.add(roundFloorGhost);
+let roundFloorDraft=null,roundFloorPress=null,roundFloorKey=null,roundFloorReceipt=null,ceilingReceipt=null;
+function clearRoundFloor(){
+ roundFloorDraft?.cancel();roundFloorDraft=null;roundFloorKey=null;
+ roundFloorGhost.visible=false;roundFloorGhost.geometry.dispose();roundFloorGhost.geometry=new T.BufferGeometry();
+ $('round-floor-confirm').hidden=true;
+}
+function cancelRoundFloorMode(){roundFloorMode=false;ceilingMode=false;fitFloorMode=false;roundFloorPress=null;clearRoundFloor();}
+function aimRoundFloor(e){
+ if(!roundFloorMode||cameraMode||!firstPerson.canEdit()||!placing||!(fitFloorMode?['wood','tile','stone']:ceilingMode?['wood','concrete']:['wood','tile']).includes(blueprintRole))return false;
+ const h=hit(e),pose=firstPerson.playerPose();let roofAim=false;
+ if(h?.object!==platform){
+   if(!ceilingMode||h?.object!==manual){clearRoundFloor();return false;}
+   const id=baked.memberAt(h),host=id&&board.has(id)?board.get(id).part:null;
+   roofAim=!!(pose.active&&host?.meta?.roof&&h.face.normal.y<-.05&&h.point.y>camera.position.y);
+   const floorAim=!!(host&&h.face.normal.y>.999&&h.point.y<.6&&host.meta.baseY<.4&&Math.min(host.meta.widthM,host.meta.depthM)>host.meta.height*2);
+   if(!roofAim&&!floorAim){clearRoundFloor();return false;}
+ }
+ const opts={expectedRevision:board.revision,expectedHead:board.historyHead};
+ // Refresh proof each aim but avoid rebuilding the same exact legal interior.
+ const role=blueprintRole;let draft;
+ try{
+  const options={id:board.hostScope+(fitFloorMode?'/整室铺装 ':ceilingMode?'/室内吊顶 ':'/室内地板 ')+(board.revision+1),role,color:blueprintColor??finishes.get(role)[1],...(ceilingMode?{}:{height:.12,finish:blueprintConstruction===floorRecipeForRole(role)?'segmented':undefined})},point=[h.point.x,h.point.z];
+  const existing=roundFloorDraft?.parts[0];
+  if(ceilingMode&&existing?.meta?.ceiling&&roundFloorDraft.revision===board.revision&&existing.role===role&&existing.color===options.color&&ceilingContainsPoint(existing,point)&&(!roofAim||ceilingContainsPoint(existing,[pose.x,pose.z])))return true;
+  const spec=fitFloorMode?floorDoorPlan(board.list(),point,options).spec:ceilingMode?ceilingSpecAt(board.list(),point,options):roundFloorSpecAt(board.list(),point,options);
+  if(roofAim){const c={origin:spec.origin,yaw:spec.yawRad,meta:{ceiling:spec.ceiling,widthM:spec.widthM,depthM:spec.depthM}};if(!ceilingContainsPoint(c,[pose.x,pose.z]))throw Error('CEILING_NOT_PLAYER_ROOM');}
+  const key=JSON.stringify(spec);
+  if(key===roundFloorKey&&roundFloorDraft?.revision===board.revision)return true;
+  draft=fitFloorMode?board.previewFloorDoorFit(point,options,opts):ceilingMode?previewCeiling(board,point,options,opts):previewRoundFloor(board,point,options,opts);
+  clearRoundFloor();
+  const b=bakeCandidate(draft.parts[0]);roundFloorGhost.geometry.dispose();roundFloorGhost.geometry=b.geometry;
+  const colored=fitFloorMode||ceilingMode||options.finish==='segmented';
+  roundFloorGhost.material.vertexColors=colored;roundFloorGhost.material.color.setHex(colored?0xffffff:0xeac584);roundFloorGhost.material.needsUpdate=true;
+  if(colored)b.geometry.setAttribute('color',b.geometry.attributes.aCol);
+  roundFloorGhost.visible=true;roundFloorDraft=draft;roundFloorKey=key;$('round-floor-confirm').textContent=fitFloorMode?'整铺＋门底抬高12cm ✓':ceilingMode?'吊顶 ✓':'铺设 ✓';$('round-floor-confirm').hidden=false;return true;
+ }catch(err){draft?.cancel();clearRoundFloor();if(String(err.message).includes('BUDGET'))tell('当前构件预算不足',true);else if(fitFloorMode&&String(err.message).includes('FLOOR_FIT')&&!String(err.message).includes('NEEDS_ONE'))tell('整室铺装不可放置 · '+err.message,true);else if(ceilingMode&&String(err.message).includes('CEILING')&&!String(err.message).includes('NEEDS_ONE'))tell('吊顶不可放置 · '+err.message,true);return false;}
+}
+function commitRoundFloor(){
+ if(!roundFloorMode||cameraMode||!firstPerson.canEdit()||!roundFloorDraft)return false;let next;
+ try{
+  const draft=roundFloorDraft;if(draft.revision!==board.revision)throw Error('STALE_PREVIEW');
+  const part=draft.parts[0],door=fitFloorMode?draft.parts[1]:null;const records=[...board.list().map(r=>door&&r.id===door.id?{...r,part:door}:r),{id:part.id,part}];next=bakeCreativeParts(records.map(r=>r.part),{legacyManualUv});
+  if(fitFloorMode){validateFloorFitClearance(records,next,activeDoorPlayer());validateDoorLeafClearance(records,next,activeDoorPlayer(),(p,o)=>p.id===door.id&&o.leaf?.fit?.floorId===part.id);}
+  const receipt=assertRoundFloorGeometry(roundFloorGhost.geometry,next,part.id);
+  const isCeiling=ceilingMode,isFit=fitFloorMode;const [r]=draft.commit();if(isCeiling)ceilingReceipt=receipt;else roundFloorReceipt=receipt;roundFloorDraft=null;cancelRoundFloorMode();cancel();selected=r.id;refresh(null,next);draw();tell(isFit?'整室铺装及木门适配已提交 · 一次撤销':isCeiling?'室内吊顶已安装 · 可撤销':'室内地板已铺设 · 可撤销');return true;
+ }catch(e){next?.geometry.dispose();clearRoundFloor();tell('室内铺设未提交 · '+e.message,true);draw();return false;}
+}
+on($('round-floor-mode'),'click',()=>{
+ if(roundFloorMode&&!ceilingMode&&!fitFloorMode){cancelRoundFloorMode();updateToolUi();draw();return;}
+ if(!placing||blueprint.id!=='slab')return;
+ if(roundFloorMode)cancelRoundFloorMode();
+ if(!['wood','tile'].includes(blueprintRole)){blueprintRole='wood';blueprintConstruction='floorPlanks';blueprintConstructionExplicit=false;blueprintColor=blueprintSurfaceFinish=null;tell('室内铺地：默认木材，可选陶砖');}
+ stroke.cancel();clearPlacement();roundFloorMode=true;firstPerson.enterEdit();updateToolUi();draw();
+});
+on($('fit-floor-mode'),'click',()=>{
+ if(roundFloorMode&&fitFloorMode){cancelRoundFloorMode();updateToolUi();draw();return;}
+ if(!placing||blueprint.id!=='slab')return;
+ if(roundFloorMode)cancelRoundFloorMode();
+ if(!['wood','tile','stone'].includes(blueprintRole)){blueprintRole='stone';blueprintConstruction='stoneFloor';blueprintConstructionExplicit=false;blueprintColor=blueprintSurfaceFinish=null;}
+ stroke.cancel();clearPlacement();roundFloorMode=true;fitFloorMode=true;firstPerson.enterEdit();updateToolUi();draw();tell('整室铺装：先瞄空地，确认同时调整原木门底和门槛');
+});
+on($('ceiling-mode'),'click',()=>{
+ if(roundFloorMode&&ceilingMode){cancelRoundFloorMode();updateToolUi();draw();return;}
+ if(!placing||blueprint.id!=='slab')return;
+ if(roundFloorMode)cancelRoundFloorMode();
+ if(!['wood','concrete'].includes(blueprintRole)){blueprintRole='wood';blueprintConstruction='floorPlanks';blueprintConstructionExplicit=false;blueprintColor=blueprintSurfaceFinish=null;}
+ stroke.cancel();clearPlacement();roundFloorMode=true;ceilingMode=true;firstPerson.enterEdit();updateToolUi();draw();tell('吊顶：四墙同高 · 瞄室内地面或屋内上方');
+});
+on($('round-floor-confirm'),'click',commitRoundFloor);
+on(canvas,'pointermove',e=>{if(!roundFloorMode||cameraMode)return;if(e.buttons){if(e.buttons&2)clearRoundFloor();return;}e.stopImmediatePropagation();if(e.pointerType!=='touch'){aimRoundFloor(e);draw();}},true);
+on(canvas,'pointerdown',e=>{if(!roundFloorMode)return;if(e.button!==0){clearRoundFloor();return;}if(cameraMode||!e.isPrimary)return;e.stopImmediatePropagation();e.preventDefault();roundFloorPress={id:e.pointerId,x:e.clientX,y:e.clientY,touch:e.pointerType==='touch',revision:board.revision};aimRoundFloor(e);draw();},true);
+on(canvas,'pointerup',e=>{if(!roundFloorMode||!roundFloorPress||roundFloorPress.id!==e.pointerId)return;e.stopImmediatePropagation();const p=roundFloorPress;roundFloorPress=null;if(p.revision!==board.revision||Math.hypot(p.x-e.clientX,p.y-e.clientY)>6){clearRoundFloor();draw();return;}if(!p.touch&&!fitFloorMode&&aimRoundFloor(e))commitRoundFloor();},true);
+on(canvas,'pointercancel',()=>{if(roundFloorMode){roundFloorPress=null;clearRoundFloor();draw();}},true);
+on(window,'pointerdown',e=>{if(roundFloorMode&&roundFloorPress&&e.pointerId!==roundFloorPress.id){roundFloorPress=null;clearRoundFloor();draw();}},true);
+export function getRoundFloorPreview(){return {active:roundFloorMode&&!ceilingMode,fit:fitFloorMode,revision:!ceilingMode?roundFloorDraft?.revision??null:null,part:!ceilingMode?roundFloorDraft?.parts[0]??null:null,triangles:!ceilingMode&&roundFloorGhost.visible?(roundFloorGhost.geometry.index?.count??0)/3:0,lastRelease:roundFloorReceipt};}
+export function getCeilingPreview(){return {active:roundFloorMode&&ceilingMode,revision:ceilingMode?roundFloorDraft?.revision??null:null,part:ceilingMode?roundFloorDraft?.parts[0]??null:null,triangles:ceilingMode&&roundFloorGhost.visible?(roundFloorGhost.geometry.index?.count??0)/3:0,lastRelease:ceilingReceipt};}
+export function getDirectRoofDiagnostic(){return {active:directRoofMode,key:roofTarget?.key??null,style:roofTarget?.style??null,pitch:roofTarget?.pitch??null,legal:roofTarget?.legal??[],draft:!!roofDraft,ghostTriangles:roofGhost.visible?(roofGhost.geometry.index?.count??0)/3:0,gesture:roofGesture?{phase:roofGesture.chord.phase,fallback:roofGesture.chord.fallback,pointerId:roofGesture.id}:null};}
+
+// Direct door/window drawing reuses the actual opening transaction compiler.
+// Display the complete prospective mesh, never change baked/collision until
+// a valid final pointer sample has been shown and the original draft commits.
+let directOpeningMode=null,openingGesture=null,openingCandidate=null;
+const openingGuide=new T.Line(new T.BufferGeometry(),new T.LineBasicMaterial({color:0xffe9ac,depthTest:false,transparent:true,opacity:.93}));
+openingGuide.name='direct_opening_guide';openingGuide.visible=false;openingGuide.renderOrder=18;scene.add(openingGuide);
+function clearDirectOpeningCandidate(){
+  if(openingCandidate){
+    const q=openingCandidate;openingCandidate=null;q.draft.cancel();
+    manual.geometry=baked.geometry;manual.material=materialFor(baked);syncDisplayGlass(baked);q.next.geometry.dispose();
+  }
+  openingGuide.visible=false;
+}
+function cancelDirectOpeningGesture(releaseCapture=true){
+  const g=openingGesture;openingGesture=null;clearDirectOpeningCandidate();
+  if(g){if(g.raf)cancelAnimationFrame(g.raf);try{if(releaseCapture&&canvas.hasPointerCapture(g.id))canvas.releasePointerCapture(g.id);}catch{}controls.enabled=true;}
+}
+function cancelDirectOpening(){
+  cancelDirectOpeningGesture();directOpeningMode=null;
+  for(const kind of ['door','window'])$(kind+'-direct-tool').setAttribute('aria-pressed','false');
+}
+function openingRectGuide(host,rect,side,valid){
+  const pts=directOpeningCorners(host,rect,side).map(p=>new T.Vector3(...p));
+  openingGuide.geometry.dispose();openingGuide.geometry=new T.BufferGeometry().setFromPoints(pts);
+  openingGuide.material.color.setHex(valid?0xffe9ac:0xff706a);openingGuide.visible=true;
+}
+function openingAtPointer(e,g){
+  if(!mouseOnCanvas(e))throw Error('DIRECT_OPENING_OUTSIDE_CANVAS');
+  const h=hit(e);
+  const q=directOpeningPoint(g.host,ray.ray.origin.toArray(),ray.ray.direction.toArray(),g.side);
+  // The only source is the original selected host, not the prospective
+  // clipped triangle map. An actual other host in front invalidates the drag.
+  if(h&&(h.object!==manual||baked.memberAt(h)!==g.host.id)&&h.distance<q.distance+.003)throw Error('DIRECT_OPENING_OCCLUDED');
+  return q.uv;
+}
+function currentOpeningGesture(g){
+  return g&&board.revision===g.revision&&board.historyHead===g.head&&board.has(g.host.id)&&board.get(g.host.id).version===g.version;
+}
+function updateDirectOpening(e){
+  const g=openingGesture;if(!g||!currentOpeningGesture(g))return false;
+  clearDirectOpeningCandidate();
+  let b,rect,draft,next;
+  try{
+    b=openingAtPointer(e,g);rect=directOpeningRect(g.kind,g.a,b);
+    draft=previewDirectOpening(board,g.host.id,g.kind,g.a,b,g.kind+'_'+(g.revision+1),{expectedRevision:g.revision,expectedHead:g.head,expectedVersion:g.version});
+    const part=draft.part;
+    next=bakeCreativeParts(board.list().map(r=>r.id===g.host.id?part:r.part),{legacyManualUv});
+    openingCandidate={draft,next,op:part.meta.openings.at(-1)};
+    manual.geometry=next.geometry;manual.material=materialFor(next);syncDisplayGlass(next);
+    openingRectGuide(g.host,rect,g.side,true);outline.visible=false;
+    tell((g.kind==='door'?'门':'窗')+' · '+(rect.u1-rect.u0).toFixed(2)+' × '+(rect.v1-rect.v0).toFixed(2)+' m');
+    return true;
+  }catch(err){
+    if(openingCandidate)clearDirectOpeningCandidate();else{draft?.cancel();next?.geometry.dispose();}
+    if(rect)openingRectGuide(g.host,rect,g.side,false);
+    tell('当前洞口不可建立',true);g.reason=err.message;return false;
+  }
+}
+function beginDirectOpening(e){
+  if(!directOpeningMode||e.button!==0||!firstPerson.canEdit())return;
+  e.stopImmediatePropagation();e.preventDefault();
+  if(!e.isTrusted||!e.isPrimary||openingGesture)return;
+  try{
+    if(!mouseOnCanvas(e))throw Error('DIRECT_OPENING_OUTSIDE_CANVAS');
+    const h=hit(e),id=h?.object===manual?baked.memberAt(h):null;
+    if(!id||!board.has(id))throw Error('DIRECT_OPENING_NO_HOST');
+    const r=board.get(id),host=directOpeningHost(r.part);
+    const side=ray.ray.direction.dot(new T.Vector3(...host.axis.z))<0?1:-1;
+    // Real masonry seams can expose a child side face even while the player
+    // points straight at the wall. Require the actual host and its interior
+    // face projection, not a particular individual brick triangle normal.
+    if(!h.face)throw Error('DIRECT_OPENING_FACE_ONLY');
+    const local=new T.Vector3(...h.point.toArray()).sub(new T.Vector3(...host.origin));
+    const hu=local.dot(new T.Vector3(...host.axis.x))+host.width/2,hv=local.dot(new T.Vector3(...host.axis.y))+host.height/2;
+    if(hu<.025||hu>host.width-.025||hv<.025||hv>host.height-.025)throw Error('DIRECT_OPENING_FACE_ONLY');
+    const g={id:e.pointerId,kind:directOpeningMode,host,side,version:r.version,revision:board.revision,head:board.historyHead,phase:'drag'};
+    g.a=openingAtPointer(e,g);
+    if(g.a[0]<0||g.a[0]>host.width||g.a[1]<0||g.a[1]>host.height)throw Error('DIRECT_OPENING_OUTSIDE_HOST');
+    openingGesture=g;selected=id;outline.visible=false;controls.enabled=false;canvas.setPointerCapture(e.pointerId);draw();
+  }catch(err){cancelDirectOpeningGesture();tell('请在木墙或砖墙正面拖画',true);draw();}
+}
+function moveDirectOpening(e){
+  if(!directOpeningMode||!firstPerson.canEdit())return;
+  const g=openingGesture;
+  if(!g){if(e.buttons===0)e.stopImmediatePropagation();return;}
+  e.stopImmediatePropagation();e.preventDefault();
+  if(!e.isTrusted||g.id!==e.pointerId||g.phase!=='drag')return;
+  if((e.buttons&1)===0||(e.buttons&2)!==0||!currentOpeningGesture(g)){cancelDirectOpeningGesture();draw();return;}
+  updateDirectOpening(e);draw();
+}
+function finishDirectOpening(e){
+  if(!directOpeningMode||e.button!==0)return;
+  e.stopImmediatePropagation();e.preventDefault();
+  const g=openingGesture;if(!g||!e.isTrusted||g.id!==e.pointerId||g.phase!=='drag')return;
+  if(e.buttons!==0||!updateDirectOpening(e)){cancelDirectOpeningGesture();draw();return;}
+  const q=openingCandidate;g.phase='released';draw();
+  try{if(canvas.hasPointerCapture(g.id))canvas.releasePointerCapture(g.id);}catch{}
+  // First RAF permits the exact prospective last sample to be painted. The
+  // second consumes that very bake; no re-evaluation or offscreen substitute.
+  g.raf=requestAnimationFrame(()=>{g.raf=requestAnimationFrame(()=>{
+    if(openingGesture!==g||openingCandidate!==q||!currentOpeningGesture(g)||!firstPerson.canEdit()||manual.geometry!==q.next.geometry){cancelDirectOpeningGesture();draw();return;}
+    openingGesture=null;openingCandidate=null;openingGuide.visible=false;
+    manual.geometry=baked.geometry;manual.material=materialFor(baked);syncDisplayGlass(baked);controls.enabled=true;
+    try{q.draft.commit();cancelDirectOpening();canvas.style.cursor='grab';$('select-mode').setAttribute('aria-pressed','true');refresh(null,q.next);tell('已开'+(g.kind==='door'?'门':'窗')+' · 可撤销');}
+    catch(err){q.draft.cancel();q.next.geometry.dispose();cancelDirectOpening();draw();tell('洞口未提交',true);}
+  });});
+}
+for(const kind of ['door','window'])on($(kind+'-direct-tool'),'click',()=>{
+  const previous=directOpeningMode;cancel();if(previous===kind){sync();return;}
+  firstPerson.enterEdit();$('building-panel').open=false;directOpeningMode=kind;
+  $('select-mode').setAttribute('aria-pressed','false');$(kind+'-direct-tool').setAttribute('aria-pressed','true');
+  selected=null;outline.visible=false;canvas.style.cursor='crosshair';draw();
+});
+on(canvas,'pointerdown',beginDirectOpening,true);on(canvas,'pointermove',moveDirectOpening,true);on(canvas,'pointerup',finishDirectOpening,true);
+for(const type of ['pointercancel','lostpointercapture'])on(canvas,type,e=>{
+  if(openingGesture?.id===e.pointerId&&openingGesture.phase==='drag'&&e.isTrusted){cancelDirectOpeningGesture();draw();}
+},true);
+on(window,'pointerdown',e=>{if(openingGesture&&e.isTrusted&&openingGesture.id!==e.pointerId){cancelDirectOpeningGesture();draw();}},true);
+// First-person observation owns its original canvas capture until actual
+// button release. Discard the opening draft without stealing that capture.
+on(window,'mousedown',e=>{if(openingGesture&&e.isTrusted&&e.button===2&&!firstPerson.state().active){cancelDirectOpeningGesture();draw();}},true);
+on(document,'visibilitychange',()=>{if(document.hidden&&openingGesture)cancelDirectOpening();});
+export function getDirectOpeningDiagnostic(){return {mode:directOpeningMode,id:openingGesture?.host.id??null,phase:openingGesture?.phase??null,revision:openingGesture?.revision??null,op:openingCandidate?.op??null,reason:openingGesture?.reason??null,triangles:openingCandidate?.next.tris()??0};}
+
+// One short, directly drawn ground-to-landing gesture. Show the complete
+// prospective real steps, preserve committed collision until final release.
+let directStairMode=false,stairGesture=null,stairCandidate=null,stairLastRelease=null;
+function clearStairCandidate(){
+ if(!stairCandidate)return;
+ const q=stairCandidate;stairCandidate=null;q.draft.cancel();
+ manual.geometry=baked.geometry;manual.material=materialFor(baked);syncDisplayGlass(baked);q.next.geometry.dispose();
+}
+function cancelStairGesture(release=true){
+ const g=stairGesture;stairGesture=null;clearStairCandidate();
+ if(g){if(g.raf)cancelAnimationFrame(g.raf);try{if(release&&canvas.hasPointerCapture(g.id))canvas.releasePointerCapture(g.id);}catch{}controls.enabled=true;}
+}
+function cancelDirectStair(){cancelStairGesture();directStairMode=false;$('stair-direct-tool').setAttribute('aria-pressed','false');}
+function stairHit(e){
+ if(!mouseOnCanvas(e))throw Error('STAIR_OUTSIDE_CANVAS');
+ const h=hit(e),host=surfaceFromHit(h);if(!host)throw Error('STAIR_HORIZONTAL_SUPPORT_REQUIRED');
+ return {host,pointXZ:[h.point.x,h.point.z]};
+}
+function currentStair(g){return g&&g.revision===board.revision&&g.head===board.historyHead;}
+function updateStair(e){
+ const g=stairGesture;if(!currentStair(g))return false;
+ clearStairCandidate();let draft,next;
+ try{
+  const plan=planDirectStair(board,baked,g.start,stairHit(e),{id:'corner/楼梯 '+(g.revision+1),expectedRevision:g.revision});
+  draft=board.previewCreateBatch([plan.spec],{expectedRevision:g.revision,expectedHead:g.head});
+  const parts=[...board.list().map(r=>r.part),...draft.parts];
+  next=bakeCreativeParts(parts,{legacyManualUv});
+  validateStairClearance(parts.map(part=>({id:part.id,part})),next);
+  stairCandidate={plan,draft,next};manual.geometry=next.geometry;manual.material=materialFor(next);syncDisplayGlass(next);
+  g.reason=null;tell(plan.levels+' 级 · '+Math.round(plan.rise*100)+' cm / '+Math.round(plan.tread*100)+' cm');return true;
+ }catch(err){if(stairCandidate)clearStairCandidate();else{draft?.cancel();next?.geometry.dispose();}g.reason=err.message;tell('楼梯需连接可达高台 · '+err.message,true);return false;}
+}
+on($('stair-direct-tool'),'click',()=>{
+ const prev=directStairMode;cancel();if(prev){sync();return;}
+ firstPerson.enterEdit();$('building-panel').open=false;directStairMode=true;selected=null;outline.visible=false;
+ $('select-mode').setAttribute('aria-pressed','false');$('stair-direct-tool').setAttribute('aria-pressed','true');canvas.style.cursor='crosshair';draw();
+});
+on(canvas,'pointerdown',e=>{
+ if(!directStairMode||e.button!==0||!firstPerson.canEdit())return;
+ e.preventDefault();e.stopImmediatePropagation();if(!e.isTrusted||!e.isPrimary||stairGesture)return;
+ try{
+  const start=stairHit(e);if(start.host.kind!=='platform')throw Error('STAIR_START_GROUND');
+  stairGesture={id:e.pointerId,start,revision:board.revision,head:board.historyHead,phase:'drag',reason:null};
+  controls.enabled=false;canvas.setPointerCapture(e.pointerId);tell('楼梯 · 拖到高台');draw();
+ }catch(err){cancelStairGesture();tell('楼梯从低地起步',true);draw();}
+},true);
+on(canvas,'pointermove',e=>{
+ if(!directStairMode||!firstPerson.canEdit())return;
+ const g=stairGesture;if(!g){if(!e.buttons)e.stopImmediatePropagation();return;}
+ e.preventDefault();e.stopImmediatePropagation();if(!e.isTrusted||e.pointerId!==g.id||g.phase!=='drag')return;
+ if((e.buttons&1)===0||(e.buttons&2)!==0||!currentStair(g)){cancelStairGesture();draw();return;}
+ updateStair(e);draw();
+},true);
+on(canvas,'pointerup',e=>{
+ if(!directStairMode||e.button!==0)return;
+ e.preventDefault();e.stopImmediatePropagation();const g=stairGesture;
+ if(!g||!e.isTrusted||e.pointerId!==g.id||g.phase!=='drag')return;
+ if(e.buttons!==0||!updateStair(e)){cancelStairGesture();draw();return;}
+ const q=stairCandidate;g.phase='released';draw();
+ try{if(canvas.hasPointerCapture(g.id))canvas.releasePointerCapture(g.id);}catch{}
+ g.raf=requestAnimationFrame(()=>{g.raf=requestAnimationFrame(()=>{
+  if(stairGesture!==g||stairCandidate!==q||!currentStair(g)||!firstPerson.canEdit()||manual.geometry!==q.next.geometry){cancelStairGesture();draw();return;}
+  stairGesture=null;stairCandidate=null;manual.geometry=baked.geometry;manual.material=materialFor(baked);syncDisplayGlass(baked);
+  controls.enabled=true;
+  try{const [r]=q.draft.commit();stairLastRelease={id:r.id,revisionBefore:g.revision,revisionAfter:board.revision,levels:q.plan.levels};
+   cancelDirectStair();selected=r.id;canvas.style.cursor='grab';$('select-mode').setAttribute('aria-pressed','true');refresh(null,q.next);tell('楼梯已建好 · 一步撤销');
+  }catch(err){q.draft.cancel();q.next.geometry.dispose();cancelDirectStair();tell('楼梯未提交',true);draw();}
+ });});
+},true);
+for(const type of ['pointercancel','lostpointercapture'])on(canvas,type,e=>{if(stairGesture?.id===e.pointerId&&stairGesture.phase==='drag'&&e.isTrusted){cancelStairGesture();draw();}},true);
+on(window,'pointerdown',e=>{if(stairGesture&&e.isTrusted&&stairGesture.id!==e.pointerId){cancelStairGesture();draw();}},true);
+on(window,'mousedown',e=>{if(stairGesture&&e.isTrusted&&e.button===2&&!firstPerson.state().active){cancelStairGesture();draw();}},true);
+on(document,'visibilitychange',()=>{if(document.hidden&&stairGesture)cancelDirectStair();});
+export function getDirectStairDiagnostic(){return {active:directStairMode,phase:stairGesture?.phase??null,revision:stairGesture?.revision??null,plan:stairCandidate?.plan??null,reason:stairGesture?.reason??null,triangles:stairCandidate?.next.tris()??0,lastRelease:stairLastRelease};}
+
 function draw() {
   if (closed || !city) return;
   camera.updateMatrixWorld();
   city.update(camera,0);
-  woodlandHouseShadow.update(renderer,baked,city.uniforms.uSunDir.value,city.group.name==='woodland-clearing',{hold:!!appearance});
-  updateHandles();updateGhostTools();renderSelectedRings();updatePlacementGuides();
+  woodlandHouseShadow.update(renderer,baked,city.uniforms.uSunDir.value,city.group.name==='woodland-clearing',{hold:!!appearance||!!buildReveal});
+  updateHandles();updateGhostTools();renderSelectedRings();updateRoofDirectUi();updatePlacementGuides();updateDoorLeafAction();
+  if(directStairMode)$('selection').textContent='楼梯'+(stairCandidate?' · '+stairCandidate.plan.levels+' 级':'');
+  if(directOpeningMode)$('selection').textContent=directOpeningMode==='door'?'门洞':'窗洞';
   stroke.renderControls((point,y)=>{
     const p=projection(new T.Vector3(point[0],y+.025,point[1]));
     if(!p||p.z>1||p.x<0||p.y<0||p.x>innerWidth||p.y>innerHeight)return null;
     return p;
   },()=>['tools','menu','advanced','direct-build','cp-draft','fps-ui','selection'].map(visibleRect).filter(Boolean));
-  ratView.render(renderer,camera,firstPerson.playerPose());
+  const player=firstPerson.playerPose();
+  if(buildReveal&&(player.active||manual.geometry!==buildReveal.source||board.historyHead!==buildReveal.head))finishBuildReveal('authoritative-change');
+  const sourceGeometry=manual.geometry,reveal=buildReveal;
+  if(reveal)manual.geometry=reveal.geometry;
+  const worldTarget=renderer.getRenderTarget()===null;
+  try{ratView.render(renderer,camera,player);}finally{manual.geometry=sourceGeometry;}
+  return worldTarget&&renderer.getRenderTarget()===null;
 }
 // A render-scale change only reallocates the drawing buffer. Real viewport
 // resize owns camera projection and invalidates screen-space edit gestures.
@@ -523,12 +1099,12 @@ function updateHandles(){
   if(!baked)return;
   const controlsBox=$('selected-rotation-tools'),leaders=$('selected-leaders');
   $('move-selected').hidden=placing;
-  const hasSel=board.has(selected);
-  $('move-selected').disabled=!hasSel||!!(rotationOpen||resizing||selectedGesture);
-  if($('selected-move'))$('selected-move').disabled=!hasSel||!!(rotationOpen||resizing||selectedGesture);
+  const hasSel=board.has(selected),fixedFloor=hasSel&&!!(board.get(selected).part.meta?.floorFit||board.get(selected).part.meta?.roundFloor||board.get(selected).part.meta?.stair||board.get(selected).part.meta?.ceiling);
+  $('move-selected').disabled=!hasSel||fixedFloor||!!(rotationOpen||resizing||selectedGesture);
+  if($('selected-move'))$('selected-move').disabled=!hasSel||fixedFloor||!!(rotationOpen||resizing||selectedGesture);
   if($('remove-selected')){$('remove-selected').hidden=placing;$('remove-selected').disabled=!hasSel||!!(rotationOpen||resizing||selectedGesture);}
   if($('selected-remove'))$('selected-remove').disabled=!hasSel||!!(rotationOpen||resizing||selectedGesture);
-  const visible=document.body.dataset.view!=='first-look'&&!placing&&!move.enabled&&board.has(selected);
+  const visible=!fixedFloor&&!directStairMode&&!directOpeningMode&&!directRoofMode&&document.body.dataset.view!=='first-look'&&!placing&&!move.enabled&&board.has(selected);
   controlsBox.hidden=!visible;leaders.style.display=visible?'':'none';
   for(const el of handleEls)el.hidden=!visible;
   if(!visible){selectedLayout=null;$('measure').hidden=true;return;}
@@ -662,13 +1238,13 @@ function clippedRingProjection(frame,view,clip,portrait){
   return best;
 }
 function canEditPlacementRing(){
-  return placing&&!pathMode&&!mouseDrawTool()&&!cameraMode&&!adoptedSuggestion&&!rotationOpen&&!directRotation&&!directSize&&!sizePanelState&&
+  return placing&&!roundFloorMode&&!pathMode&&!mouseDrawTool()&&!cameraMode&&!adoptedSuggestion&&!rotationOpen&&!directRotation&&!directSize&&!sizePanelState&&
     touchId===null&&marker.visible&&placement?.valid&&placement.revision===board.revision&&head===board.historyHead;
 }
 function renderSelectedRings(){
   const active=selectedGesture?.ring??directRotation?.ring;
   const preview=canEditPlacementRing();
-  const selectedPart=!placing&&!rotationOpen&&!resizing&&!move.enabled&&!cameraMode&&board.has(selected)?board.get(selected).part:null;
+  const selectedPart=!directStairMode&&!directOpeningMode&&!directRoofMode&&!placing&&!rotationOpen&&!resizing&&!move.enabled&&!cameraMode&&board.has(selected)&&!board.get(selected).part.meta?.floorFit&&!board.get(selected).part.meta?.roundFloor&&!board.get(selected).part.meta?.stair&&!board.get(selected).part.meta?.ceiling?board.get(selected).part:null;
   const part=preview?placement.part:selectedPart;
   ringView=null;
   if(active)ringView=active.view;
@@ -1121,6 +1697,11 @@ for(const handle of handleEls){
   on(handle,'lostpointercapture',()=>{if(resizing){stopResize(false);draw();}});
 }
 function cancel() {
+  cancelDirectStair();
+  cancelRoundFloorMode();
+  cancelDirectOpening();
+  cancelSharedDoorPreview();
+  cancelRoofDirect();
   ratView.cancelConfirmation();
   stroke.cancel();pathMode=false;
   move.cancel();
@@ -1141,6 +1722,44 @@ function previewWallResize(id,change,opts){
   return board.get(id).part.meta?.openings?.length?previewResizeWithOpenings(board,id,change,opts):board.previewResize(id,change,opts);
 }
 let buildingLoopsRevision=-1,buildingLoops=[],roofUiSelection=null,openingUiSelection=null;
+let sharedDoorPreview=null,sharedEligibilityKey='',sharedEligibility=[];
+function cancelSharedDoorPreview(){
+ if(!sharedDoorPreview)return false;
+ const q=sharedDoorPreview;sharedDoorPreview=null;q.draft.cancel();
+ manual.geometry=baked.geometry;manual.material=materialFor(baked);syncDisplayGlass(baked);q.next.geometry.dispose();
+ $('shared-door-confirm-row').hidden=true;$('shared-door-preview-info').textContent='';return true;
+}
+function startSharedDoorPreview(side){
+ if(placing||directRoofMode||!selected||!board.has(selected))return;
+ cancel();const r=board.get(selected),opts={expectedRevision:board.revision,expectedHead:board.historyHead,expectedVersion:r.version};
+ let d=null,next=null;
+ try{
+  const frame=$('shared-door-style').value;
+  const width=optionalNumber('opening-width')??.95,height=optionalNumber('opening-height');
+  const result=previewRoundAperture(board,selected,{side,id:'rounddoor_'+(board.revision+1),widthM:width,heightM:height,frameStyle:frame},opts);d=result.draft;
+  const replacements=new Map(d.parts.map(p=>[p.id,p]));
+  next=bakeCreativeParts(board.list().map(rec=>replacements.get(rec.id)??rec.part),{legacyManualUv});
+  // Show the exact prospective material mesh, not the uncut solid wall
+  // with an outlined empty box. Source, collision and save still read baked.
+  sharedDoorPreview={draft:d,next,plan:result.plan,selected,revision:opts.expectedRevision};
+  manual.geometry=next.geometry;manual.material=materialFor(next);syncDisplayGlass(next);
+  outline.visible=false;
+  $('shared-door-confirm-row').hidden=false;
+  $('shared-door-preview-info').textContent='预览跨两墙 · 地面净宽 '+result.plan.netWidthM.toFixed(2)+' m · 净高 '+result.plan.clearHeightM.toFixed(2)+' m';
+  tell('真实共用门洞预览 · 确认后一次写入两面墙');draw();
+ }catch(e){if(sharedDoorPreview?.draft===d)cancelSharedDoorPreview();else{d?.cancel();next?.geometry.dispose()}tell('未能生成共用门洞 · '+e.message,true);draw();}
+}
+function commitSharedDoorPreview(){
+ const q=sharedDoorPreview;if(!q)return;
+ // Restore authoritative display first; refresh must dispose only the old
+ // actual geometry, never the exact candidate it is about to publish.
+ sharedDoorPreview=null;manual.geometry=baked.geometry;manual.material=materialFor(baked);syncDisplayGlass(baked);
+ $('shared-door-confirm-row').hidden=true;$('shared-door-preview-info').textContent='';
+ try{
+  if(q.selected!==selected||q.revision!==board.revision)throw Error('STALE_SHARED_DOOR_PREVIEW');
+  q.draft.commit();refresh(null,q.next);$('building-panel').open=false;tell('已建成共享门洞 · 一步撤销');
+ }catch(e){q.draft.cancel();q.next.geometry.dispose();tell('共用门洞未应用 · '+e.message,true);draw();}
+}
 function updateBuildingUi(){
   const p=!placing&&selected&&board.has(selected)?board.get(selected).part:null;
   const wall=!!p&&!p.meta?.roof&&p.meta?.construction!=='rawLog'&&p.meta.height>=.7&&p.meta.widthM>=.65&&p.meta.depthM<p.meta.widthM*.7;
@@ -1149,29 +1768,59 @@ function updateBuildingUi(){
   if(woodWallRecipe)$('wall-wood-recipe').value=placing?blueprintConstruction:constructionOf(p);
   $('room-brush').setAttribute('aria-pressed',String(isRoomTool()&&blueprintConstruction!=='logWall'));$('log-room-brush').setAttribute('aria-pressed',String(isRoomTool()&&blueprintConstruction==='logWall'));
   $('add-door').disabled=$('add-window').disabled=!wall;
-  $('remove-opening').disabled=!wall||!p.meta?.openings?.length;
-  const list=wall?(p.meta?.openings??[]):[];
+  const shared=!!p&&hasSharedDoor(p);
+  const key=board.revision+'|'+(p?.id??'');
+  if(key!==sharedEligibilityKey){
+   sharedEligibilityKey=key;sharedEligibility=[];
+   if(p&&!shared&&!p.meta?.roof)for(const side of ['left','right'])try{
+    planRoundAperture(board.list(),p.id,{side,id:'eligibility_'+board.revision,widthM:.95,frameStyle:'frame'});sharedEligibility.push(side);
+   }catch{}
+  }
+  $('shared-door-row').hidden=!shared&&!sharedEligibility.length;
+  $('shared-door-left').disabled=shared||!sharedEligibility.includes('left');
+  $('shared-door-right').disabled=shared||!sharedEligibility.includes('right');
+  $('shared-door-remove').hidden=!shared;
+  $('remove-opening').disabled=(!wall&&!shared)||!p.meta?.openings?.length;
+  const list=(wall||shared)?(p.meta?.openings??[]):[];
   if(openingUiSelection!==p){
-   $('opening-list').replaceChildren(new Option('新洞口',''),...list.map(o=>new Option((o.kind==='door'?'门':'窗')+' · '+o.id,o.id)));
+   $('opening-list').replaceChildren(new Option('新洞口',''),...list.map(o=>new Option((o.shared?'跨墙共用门':o.kind==='door'?'门':'窗')+' · '+o.id,o.id)));
    openingUiSelection=p;
    $('opening-width').value=$('opening-height').value=$('opening-sill').value='';
   }
-  $('apply-opening').disabled=!wall||!$('opening-list').value;
-  $('opening-info').textContent=wall?'当前墙体 · '+(p.meta?.openings?.length??0)+' 个真实洞口':p?.meta?.roof?'当前选中屋顶':'先选择墙体再开门窗';
+  $('apply-opening').disabled=!wall||!$('opening-list').value||!!list.find(o=>o.id===$('opening-list').value)?.shared;
+  updateDoorLeafEditor(p,list.find(o=>o.id===$('opening-list').value));
+  $('opening-info').textContent=shared?'共用门洞 · 先移除整扇门，才能移动或拆除两段围墙':wall?'当前墙体 · '+(p.meta?.openings?.length??0)+' 个真实洞口':p?.meta?.roof?'当前选中屋顶':'先选择墙体再开门窗';
   if(buildingLoopsRevision!==board.revision){
     buildingLoopsRevision=board.revision;
     const roofs=board.list().filter(r=>r.part.meta?.roof).map(r=>r.part.meta.roof.wallIds.slice().sort().join('|'));
-    try{buildingLoops=detectClosedWallLoops(board.list(),{revision:board.revision,expectedRevision:board.revision}).filter(l=>l.footprintKind==='rectangle'&&!roofs.includes(l.wallIds.slice().sort().join('|')));}catch{buildingLoops=[];}
-    $('roof-loop').replaceChildren(...buildingLoops.map((l,i)=>new Option('围墙 '+(i+1)+' · '+l.spanX.toFixed(1)+' × '+l.spanZ.toFixed(1)+' m',String(i))));
+    try{const opts={revision:board.revision,expectedRevision:board.revision};buildingLoops=[...detectClosedWallLoops(board.list(),opts).filter(l=>l.footprintKind==='rectangle'),...detectDomeWallLoops(board.list(),opts)].filter(l=>!roofs.includes(l.wallIds.slice().sort().join('|')));}catch{buildingLoops=[];}
+    $('roof-loop').replaceChildren(...buildingLoops.map((l,i)=>new Option((l.footprintKind==='circle'?'圆形围墙 ':'围墙 ')+(i+1)+' · '+l.spanX.toFixed(1)+' × '+l.spanZ.toFixed(1)+' m',String(i))));
   }
+  const loop=buildingLoops[Number($('roof-loop').value)];
+  const circular=loop?.footprintKind==='circle';
+  const isDome=p?.meta?.roof?.style==='dome';
+  if(!p?.meta?.roof){if(circular)$('roof-style').value='dome';else if($('roof-style').value==='dome')$('roof-style').value='gable';}
+  for(const opt of $('roof-style').options)opt.disabled=p?.meta?.roof?(isDome?opt.value!=='dome':opt.value==='dome'):circular?opt.value!=='dome':opt.value==='dome';
   $('generate-roof').disabled=!buildingLoops.length||placing;
   $('roof-params').hidden=!p?.meta?.roof;
+  $('roof-rafters-new-row').hidden=!!p?.meta?.roof||!loop;
+  $('roof-rafters-new').disabled=!!p?.meta?.roof||!loop||circular||$('roof-style').value!=='gable'||!loop.wallIds.every(id=>board.get(id).part.role==='wood'&&board.get(id).part.meta.construction==='logWall');
   if(p?.meta?.roof){
     if(roofUiSelection!==p){
-      const r=p.meta.roof;$('roof-style').value=r.style;$('roof-pitch').value=String(r.pitchDeg||28);$('roof-overhang').value=String(r.overhangM);$('roof-elevation').value=String(r.elevationOffsetM);$('roof-cladding').value=r.cladding??'plain';roofUiSelection=p;
+      const r=p.meta.roof;$('roof-style').value=r.style;$('roof-pitch').value=String(r.pitchDeg||28);$('roof-overhang').value=String(r.overhangM);$('roof-elevation').value=String(r.elevationOffsetM);$('roof-cladding').value=r.cladding??'plain';$('roof-dome-height').value=String(p.meta.height);$('roof-rafters').checked=r.rafters==='exposed';$('roof-rafters-new').checked=false;roofUiSelection=p;
     }
+    $('roof-pitch-row').hidden=isDome;$('roof-dome-height-row').hidden=!isDome;
+    $('roof-cladding').options[0].disabled=isDome&&p.role!=='tile';
+    $('roof-rafters').disabled=p.meta.roof.rafters!=='exposed'&&(p.role!=='tile'||p.meta.roof.style!=='gable'||p.meta.roof.footprintKind!=='rectangle'||p.meta.roof.cladding!=='craft'||!p.meta.roof.wallIds.every(id=>board.has(id)&&board.get(id).part.role==='wood'&&board.get(id).part.meta.construction==='logWall'));
+    const rafterCount=baked?.children?.filter(c=>c.sourceId===p.id&&c.exposedRafter).length??0;
+    $('roof-rafters-info').textContent=rafterCount?`已安装 ${rafterCount}件真木椽与檐头 · 贴实际木底板`:'选用后显示真实木椽 · 仅原木双坡陶瓦，受净高和预算约束';
     const tiles=baked?.children?.filter(c=>c.sourceId===p.id&&c.shingle)??[];
-    $('roof-cladding-info').textContent=tiles.length?`真实${p.role==='wood'?'木':'陶'}瓦 ${tiles.length} 片 · ${tiles[0].shingle.detail==='coarse'?'预算粗排':'自然错缝叠铺'}`:p.meta.roof.cladding==='craft'?(p.meta.roof.style==='flat'?'平顶保留整板':!['tile','wood'].includes(p.role)?'此材质保留整板':'超瓦片预算 · 保留真实底板'):'整板屋面';
+    const domeTiles=baked?.children?.filter(c=>c.sourceId===p.id&&c.domeTile)??[];
+    $('roof-cladding-info').textContent=isDome?(domeTiles.length?`圆顶真实陶瓦 ${domeTiles.length}片 · 木底檐 · ${domeTiles[0].domeTile.detail==='coarse'?'预算粗排':'错缝环铺'}`:p.meta.roof.cladding==='craft'&&p.role==='tile'?'超瓦片预算 · 保留真实圆顶壳':'真实圆顶整板 · 陶瓦以外保留原材'):tiles.length?`真实${p.role==='wood'?'木':'陶'}瓦 ${tiles.length} 片 · ${tiles[0].shingle.detail==='coarse'?'预算粗排':'自然错缝叠铺'}`:p.meta.roof.cladding==='craft'?(p.meta.roof.style==='flat'?'平顶保留整板':!['tile','wood'].includes(p.role)?'此材质保留整板':'超瓦片预算 · 保留真实底板'):'整板屋面';
+    if(p.meta.roof.style==='shed'&&p.meta.roof.gableInfill){
+      const closure=baked?.shedClosures?.get(p.id);
+      $('roof-cladding-info').textContent+=closure?.ok?' · 随四面原木墙真实封檐':' · 封檐待匹配四面等高原木墙';
+    }
   }else roofUiSelection=null;
 }
 function updateToolUi(){
@@ -1183,19 +1832,35 @@ function updateToolUi(){
   const rawOption=[...$('construction-select').options].find(o=>o.value==='rawLog');
   if(rawOption)rawOption.disabled=role!=='wood';
   const logOption=[...$('construction-select').options].find(o=>o.value==='logWall');if(logOption)logOption.disabled=role!=='wood'||(placing&&!['wall','room'].includes(mouseDrawTool())&&!pathMode&&blueprint.id!=='wall');
+  const stoneOption=[...$('construction-select').options].find(o=>o.value==='stoneWall');if(stoneOption)stoneOption.disabled=role!=='stone'||(placing&&!['wall','room'].includes(mouseDrawTool())&&!pathMode&&blueprint.id!=='wall');
+  const floorOption=[...$('construction-select').options].find(o=>o.value==='floorPlanks');
+  if(floorOption)floorOption.disabled=placing?role!=='wood'||blueprint.id!=='slab'||pathMode:!p||!floorPlankEligible(p);
+  const stoneFloorOption=[...$('construction-select').options].find(o=>o.value==='stoneFloor');if(stoneFloorOption)stoneFloorOption.disabled=placing?role!=='stone'||blueprint.id!=='slab'||pathMode:!p||!stoneFloorEligible(p);
+  const ceramicOption=[...$('construction-select').options].find(o=>o.value==='ceramicFloor');
+  if(ceramicOption)ceramicOption.disabled=placing?role!=='tile'||blueprint.id!=='slab'||pathMode:!p||!ceramicFloorEligible(p);
   const roofOption=[...$('construction-select').options].find(o=>o.value==='roof');if(roofOption)roofOption.disabled=true;
+  const ceilingOption=[...$('construction-select').options].find(o=>o.value==='ceiling');if(ceilingOption)ceilingOption.disabled=true;
+  const stairOption=[...$('construction-select').options].find(o=>o.value==='stair');if(stairOption)stairOption.disabled=true;
+  const ringFloorOption=[...$('construction-select').options].find(o=>o.value==='roundFloor');if(ringFloorOption)ringFloorOption.disabled=true;
   if(mouseDrawTool()){
-    $('selection').textContent=({wall:'画墙',floor:'铺地',twig:'拖绘枝栏',room:'拖绘围墙'}[mouseDrawTool()])+' · '+finishes.get(role)[0];
+    $('selection').textContent=({wall:'画墙',floor:'铺地',beam:'双支点梁',twig:'拖绘枝栏',room:'拖绘围墙'}[mouseDrawTool()])+' · '+finishes.get(role)[0]+(cons==='floorPlanks'?' · 错缝木铺':cons==='ceramicFloor'?' · 错缝陶铺':cons==='stoneFloor'?' · 天然石铺':'');
   }else if(pathMode){
     $('selection').textContent='连绘 · '+finishes.get(role)[0]+' · '+CONSTRUCTION_LABELS[cons];
   }else if(placing&&n){
     $('selection').textContent=blueprint.label+'预览 · '+finishes.get(role)[0]+' · '+[n.widthM,n.height,n.depthM].map(v=>+v.toFixed(2)).join(' × ')+' m';
   }else if(p&&n){
-    $('selection').textContent=selected.slice(board.hostScope.length+1)+' · '+[n.widthM,n.height,n.depthM].map(v=>+v.toFixed(2)).join(' × ')+' m';
+    const masonryCoarse=baked?.children?.some(c=>c.sourceId===p.id&&c.masonryCoarse>1);
+    $('selection').textContent=selected.slice(board.hostScope.length+1)+' · '+[n.widthM,n.height,n.depthM].map(v=>+v.toFixed(2)).join(' × ')+' m'+(masonryCoarse?' · 砌块预算粗排':'');
   }else{
     $('selection').textContent='场景为空 · 选择下方构件继续建造';
   }
-  for(const el of $('finish').children)el.setAttribute('aria-pressed',String(el.dataset.role===role));
+  for(const el of $('finish').children){
+    el.setAttribute('aria-pressed',String(el.dataset.role===role));
+    if(el.dataset.role==='glass'){
+      const curved=!placing&&p?.meta?.roof?.style==='dome';
+      el.disabled=curved;el.title=curved?'圆顶曲面暂不支持玻璃':'玻璃（创作预览可透视）';
+    }
+  }
   for(const el of $('tools').querySelectorAll('[data-tool-id]'))el.setAttribute('aria-pressed',String(placing&&!pathMode&&el.dataset.toolId===blueprint.id));
   $('construction-select').value=cons;
   const finishSel=$('surface-finish-select');
@@ -1225,7 +1890,7 @@ function sync() {
   updateToolUi();
   for (const [key] of dimensions) $(key).value=p?String(+p.meta[key].toPrecision(13)):'';
   outline.box.makeEmpty();
-  outline.visible=ui.showOutline&&!placing;
+  outline.visible=ui.showOutline&&!placing&&!p?.meta?.roundFloor&&!p?.meta?.ceiling;
   if(ui.hasSelected){
     const g=baked.geometry, pos=g.attributes.position, v=new T.Vector3();
     for (let i=0;i<g.drawRange.count;i+=3) {
@@ -1236,17 +1901,23 @@ function sync() {
   }
   draw();
 }
-function refresh(animateId=null,prepared=null) {
+function refresh(animateId=null,prepared=null,feedback=null) {
+  cancelDirectStair();
+  cancelDirectOpening();
+  cancelSharedDoorPreview();
   finishAppearance();
+  const prior=baked;
   baked=prepared??bakeCreativeParts(board.list().map(r=>r.part),{legacyManualUv});
-  if(animateId){startAppearance(animateId);}
+  if(animateId&&!firstPerson.state().active){startAppearance(animateId);}
   else{manual.geometry.dispose();manual.geometry=baked.geometry;manual.material=materialFor(baked);syncDisplayGlass(baked);}
   revision=board.revision;
   head=board.historyHead;
   firstPerson.updateWorld();
+  if(feedback&&prior)startBuildReveal(feedback.records,prior,feedback.mode,feedback.receipt);
   sync();
 }
 function perform(fn) {
+  if(directRoofMode){tell('先确认或退出屋顶，再调整其他参数');return;}
   finishAppearance();
   cancel();
   if (revision!==board.revision || head!==board.historyHead) {
@@ -1261,21 +1932,24 @@ function perform(fn) {
     else sync();
     tell(msg);
   } catch (err) {
-    tell('未应用，请检查尺寸、材质或版本。',true);
+    tell(err.message.includes('RAFTERS')?'未应用露木椽：请检查原木双坡陶瓦、实际净空与剩余构件预算。':err.message.includes('ROUND_FLOOR')?'先移除室内地板，再改变围墙轮廓。':err.message.includes('SHARED_DOOR')?'先移除共用门洞，再改变相连围墙。':'未应用，请检查尺寸、材质或版本。',true);
     draw();
   }
 }
 for (const [role,[name,color]] of finishes) {
   const button=document.createElement('button'), sample=document.createElement('i');
   sample.style.background='#'+color.toString(16).padStart(6,'0');
+  if(role==='stone')sample.style.clipPath='polygon(18% 9%,72% 0,100% 41%,86% 85%,36% 100%,0 60%)';
   button.append(sample,name); button.title=role==='glass'?'玻璃（创作预览可透视）':name; button.setAttribute('aria-label',name);
   button.dataset.role=role;
   on(button,'click',()=>{
+    if(directRoofMode){tell('先确定屋顶，再调整材质');return;}
     if(placing){
       if(isTwigTool()&&role!=='wood'){tell('枝栏由天然木枝组成，请切换构件再用其他材质',true);return;}
-      if(['rawLog','logWall'].includes(blueprintConstruction)&&role!=='wood'){blueprintConstruction='solid';blueprintConstructionExplicit=false;}
+      if((['rawLog','logWall','floorPlanks'].includes(blueprintConstruction)&&role!=='wood')||(blueprintConstruction==='ceramicFloor'&&role!=='tile')||(['stoneWall','stoneFloor'].includes(blueprintConstruction)&&role!=='stone')){blueprintConstruction='solid';blueprintConstructionExplicit=false;}
+      if(roundFloorMode){clearRoundFloor();if(!(fitFloorMode?['wood','tile','stone']:ceilingMode?['wood','concrete']:['wood','tile']).includes(role))cancelRoundFloorMode();}
       releaseSuggestion();blueprintRole=role;blueprintSurfaceFinish=null;blueprintColor=null;
-      if(!blueprintConstructionExplicit)blueprintConstruction=defaultConstruction(blueprint.id,role);
+      if(!blueprintConstructionExplicit)blueprintConstruction=defaultConstruction(role==='stone'&&blueprint.id==='room-brush'?'wall':blueprint.id,role);
       updateToolUi();
       const hadAnchor=!!lastPlacement;if(hadAnchor)restorePlacementAnchor();else refreshPlacement();
       if(pathMode)tell('连绘 · '+name+' · 拖动绘制，松开确认');
@@ -1283,7 +1957,8 @@ for (const [role,[name,color]] of finishes) {
       draw();
       return;
     }
-    if(selected&&['rawLog','logWall'].includes(board.get(selected)?.part?.meta?.construction)&&role!=='wood'){tell('圆木不能直接换成其他材质。先把构法改为整板。',true);return;}
+    const existing=selected?board.get(selected)?.part?.meta?.construction:null;
+    if((['rawLog','logWall','floorPlanks'].includes(existing)&&role!=='wood')||(existing==='ceramicFloor'&&role!=='tile')||(existing==='stoneFloor'&&role!=='stone')){tell('此铺法不能直接换成其他材质。先把构法改为整板。',true);return;}
     perform(({part},opts)=>{
       if (part.role===role) return '已是该材质';
       commitChecked(previewCreativeMaterialChange(board,selected,{role,color},opts));
@@ -1297,19 +1972,33 @@ for(const [id,label] of Object.entries(CONSTRUCTION_LABELS))$('construction-sele
 function changeConstructionChoice(id){
   if(!Object.hasOwn(CONSTRUCTION_LABELS,id)){updateToolUi();return;}
   if(placing){
-    if(id==='roof'||(['rawLog','logWall'].includes(id)&&blueprintRole!=='wood')||(id==='logWall'&&!['wall','room'].includes(mouseDrawTool())&&!pathMode&&blueprint.id!=='wall')||(isTwigTool()&&id!=='rawLog')){updateToolUi();tell('天然圆木仅适用于木材，枝栏只使用整根木枝',true);return;}
+    if(id==='ceiling'||id==='stair'||id==='roundFloor'||id==='roof'||(isFloorFinish(id)&&(id!==floorRecipeForRole(blueprintRole)||blueprint.id!=='slab'||pathMode))||(id==='stoneWall'&&blueprintRole!=='stone')||(['rawLog','logWall'].includes(id)&&blueprintRole!=='wood')||(id==='logWall'&&!['wall','room'].includes(mouseDrawTool())&&!pathMode&&blueprint.id!=='wall')||(isTwigTool()&&id!=='rawLog')){updateToolUi();tell('天然圆木仅适用于木材，枝栏只使用整根木枝',true);return;}
+    if(roundFloorMode)clearRoundFloor();
     releaseSuggestion();blueprintConstruction=id;blueprintConstructionExplicit=true;if(id==='logWall'&&blueprintDims.depthM<.20)blueprintDims={...blueprintDims,depthM:.28};
     updateToolUi();const hadAnchor=!!lastPlacement;if(hadAnchor)restorePlacementAnchor();else refreshPlacement();draw();
     if(placement||!hadAnchor)tell('构法：'+CONSTRUCTION_LABELS[id]+' · 继续预览');return;
   }
   perform(({part},opts)=>{
     if(constructionOf(part)===id)return '构法未变';
-    if(part.meta?.roof||id==='roof')throw Error('ROOF_RECIPE_BOUND');
+    if(part.meta?.ceiling||id==='ceiling'||part.meta?.stair||id==='stair'||part.meta?.roundFloor||id==='roundFloor'||part.meta?.roof||id==='roof')throw Error('ROOF_RECIPE_BOUND');
     const draft=board.previewControlledEdit(selected,{...opts,op:'construction',transform:p=>({...p,meta:{...p.meta,construction:id}})});
     commitChecked(draft);return '构法已更新 · 保留材质、尺寸和构件身份';
   });
 }
 on($('construction-select'),'change',e=>changeConstructionChoice(e.target.value));
+on($('floor-recipe'),'click',()=>{
+  if(stroke.read().active)stroke.cancel('铺法已变 · 重新拖动');
+  const p=!placing&&selected&&board.has(selected)?board.get(selected).part:null;
+  const cons=placing?blueprintConstruction:p?constructionOf(p):null;
+  const recipe=floorRecipeForRole(placing?blueprintRole:p?.role);
+  if(p?.meta?.roundFloor){
+    perform(({part},opts)=>{const cfg={...part.meta.roundFloor};if(cfg.finish==='segmented')delete cfg.finish;else cfg.finish='segmented';
+      const draft=board.previewControlledEdit(selected,{...opts,op:'round floor finish',transform:q=>({...q,meta:{...q.meta,roundFloor:cfg}})});
+      commitChecked(draft);return cfg.finish?'室内错缝铺面已更新':'室内整面已恢复';});return;
+  }
+  if(roundFloorMode)clearRoundFloor();
+  if(recipe)changeConstructionChoice(cons===recipe?'solid':recipe);
+});
 on($('wall-wood-recipe'),'change',e=>changeConstructionChoice(e.target.value));
 if($('surface-finish-select')){
   on($('surface-finish-select'),'change',()=>{
@@ -1372,7 +2061,12 @@ function undo() {
     tell('构件已变化，请刷新后重试撤销。',true);draw();return;
   }
   try{
-    const entry=board.undo({expectedRevision:revision,expectedHead:head});
+    const player=activeDoorPlayer(),before=new Map(board.list().map(r=>[r.id,r.part]));
+    const entry=board.undo({expectedRevision:revision,expectedHead:head,...(player?{preValidate:records=>{
+      const changed=(p,o)=>{const prev=before.get(p.id),a=prev?.meta?.openings?.find(a=>a.id===o.id);return !a?.leaf||JSON.stringify(a.leaf)!==JSON.stringify(o.leaf)||JSON.stringify(prev.origin)!==JSON.stringify(p.origin)||prev.yaw!==p.yaw||JSON.stringify(prev.poly)!==JSON.stringify(p.poly);};
+      if(records.some(r=>r.part.meta?.openings?.some(o=>o.leaf&&changed(r.part,o)))){const next=bakeCreativeParts(records.map(r=>r.part),{legacyManualUv});try{validateDoorLeafClearance(records,next,player,changed);}finally{next.geometry.dispose();}}
+      return true;
+    }}:{})});
     selected=resolveSelectionAfterUndo(board,entry);
     refresh();
     tell('已撤销上一步');
@@ -1387,7 +2081,8 @@ function removeSelected() {
     draw();return;
   }
   cancel();
-  const res=removeSelectedPart(board,{selected,expectedRevision:revision,expectedHead:head});
+  let res;try{res=removeSelectedPart(board,{selected,expectedRevision:revision,expectedHead:head});}
+  catch(e){tell(e.message.includes('SHARED_DOOR')?'先移除共用门洞，再拆除该墙或改变闭环。':'未能拆除；构件未变。',true);draw();return;}
   if(!res.removed){tell('未能拆除；构件未变。',true);draw();return;}
   selected=res.nextSelected;
   refresh(); // No placement sound on delete (E5)
@@ -1413,6 +2108,8 @@ on($('empty-work'),'click',()=>{
  else tell('未清空场地 · '+result.errors.join('，'),true);
 });
 on($('save-work'),'click',()=>{
+  if(buildReveal){finishBuildReveal('save');draw();}
+  if(cancelSharedDoorPreview())draw();
   try{
     const result=exportBoardState(board,{district:{seed,type:city.group.name,lighting:look},selectedId:selected});
     if(!result.ok)throw Error(result.errors[0]);
@@ -1430,6 +2127,7 @@ on(fileInput,'change',async()=>{
   const file=fileInput.files?.[0],ticket=++readSerial;
   fileInput.value='';
   if(!file)return;
+  if(cancelSharedDoorPreview())draw();
   const expected=board.revision,oldSeed=seed,oldLook=look,oldType=city.group.name;
   if(file.size>MAX_PACKET_BYTES)return fileStatus('文件超过 8 MiB，未打开',true);
   let text;
@@ -1442,19 +2140,20 @@ on(fileInput,'change',async()=>{
   }
   if(closed||ticket!==readSerial)return;
   if(expected!==board.revision||seed!==oldSeed||look!==oldLook||city.group.name!==oldType||revision!==expected||
-     stroke.read().active||resizing||selectedGesture||directSize||directRotation||move.preview)
+     stroke.read().active||resizing||selectedGesture||directSize||directRotation||move.preview||sharedDoorPreview)
     return fileStatus('作品或操作已变化，请重新打开文件',true);
   const previous={city,baked,selected,initialHead};
   let staged=null,published=false,declined=false;
   const result=importBoardState(board,text,{
     expectedRevision:expected,legacyManualUv,bevelMeters:creativeBevel,smoothWallLogs:smoothLogWalls,handcraftA,
-    preValidate(snapshot,district){
+    preValidate(snapshot,district,candidateBake){
       // Legacy packets with no scene type were exported by the city-only
       // editor, so restore city; explicit woodland is persisted independently.
       const type=normalizeDistrictType(district?.type);
       if(!window.confirm('打开作品（'+snapshot.records.length+' 件）？\n将替换当前作品并清空撤销历史。未保存的修改会丢失。')){
         declined=true;return false;
       }
+      if(firstPerson.state().active&&!firstPerson.previewSnapshotSupport(compileWalkWorld(candidateBake,{floorY,extent:4.62})).ok)throw Error('SNAPSHOT_PLAYER_BLOCKED');
       const nextSeed=district?.seed??seed,key=district?.lighting??look;
       if(nextSeed!==seed||key!==look||type!==city.group.name)staged=prepareDistrict(nextSeed,key,type);
       cancel();
@@ -1462,10 +2161,10 @@ on(fileInput,'change',async()=>{
     },
     publish(next,district,selection){
       published=true;
-      if(staged)displayDistrict(staged,district.seed??seed,district.lighting??look);
+      if(staged)displayDistrict(staged,district?.seed??seed,district?.lighting??look);
       initialHead=board.historyHead;
       selected=selection??board.list().at(-1)?.id??null;
-      attachSnapshot(next);
+      attachSnapshot(next,{restoreSupport:firstPerson.state().active});
     }
   });
   if(!result.ok){
@@ -1476,7 +2175,7 @@ on(fileInput,'change',async()=>{
     }
     staged?.dispose();
     const reason=result.errors[0]??'';
-    const hint=reason.includes('BUDGET')?'构件超出预算':reason.includes('SCHEMA_VERSION')?'不支持此存档版本':
+    const hint=reason.includes('SNAPSHOT_PLAYER_BLOCKED')?'角色所在位置会被存档构件占据，请先走到空地后再打开':reason.includes('BUDGET')?'构件超出预算':reason.includes('SCHEMA_VERSION')?'不支持此存档版本':
       reason.includes('DISTRICT')?'街区信息不受支持':'存档内容无效';
     fileStatus(declined?'已取消，当前作品未变':hint+'，当前作品未变',!declined);
     return;
@@ -1485,10 +2184,11 @@ on(fileInput,'change',async()=>{
   if(staged)previous.city.dispose();
   fileStatus('已打开 '+result.recordCount+' 件 · 新操作可撤销');
 });
-function attachSnapshot(next){
+function attachSnapshot(next,{restoreSupport=false}={}){
+  cancelSharedDoorPreview();
   baked=next;manual.geometry=next.geometry;manual.material=materialFor(next);
   syncDisplayGlass(next);
-  revision=board.revision;head=board.historyHead;firstPerson.updateWorld();sync();
+  revision=board.revision;head=board.historyHead;firstPerson.updateWorld({restoreSupport});sync();
 }
 on($('parts'),'change',()=>{cancel(); selected=$('parts').value; sync(); tell('');});
 // Player-facing style switcher removed; warm hand-painted cel_crisp is the single default.
@@ -1569,6 +2269,7 @@ on($('street'),'click',()=>{if(firstPerson.state().active)firstPerson.toggle();c
 on($('home'),'click',()=>{if(firstPerson.state().active)firstPerson.toggle();cancel(); view(); tell('');});
 on($('select-mode'),'click',()=>{cancel();tell('');draw();});
 function chooseBlueprint(item){
+  cancelRoofDirect();
   if(stroke.read().active)stroke.cancel('工具已改变 · 已取消这笔');
   firstPerson.enterEdit();
   if(pathMode)cancel();
@@ -1576,7 +2277,7 @@ function chooseBlueprint(item){
   if (placing && blueprint.id===item.id) { cancel(); tell('已取消放置'); draw(); return; }
   stopDirectSize(false);closeSizePanel(false);stopDirectRotation(false);closeRotation(false);stopResize(false);cameraMode=false;controls.enabled=true;directReset=null;tiltReset=null;sizeReset=null;suggestion=null;adoptedSuggestion=null;approachingGhostTools=false;
   if(placementRingPinned){placementRingPinned=false;clearPlacement();}
-  blueprint=item;blueprintDims=dimsFrom(item);
+  cancelRoundFloorMode();blueprint=item;blueprintDims=dimsFrom(item);
   placing=true; touchPlacement=matchMedia('(hover: none) and (pointer: coarse)').matches;
   outline.visible=false;
   blueprintRole=item.role;blueprintConstruction=defaultConstruction(item.id,item.role);blueprintConstructionExplicit=false;blueprintSurfaceFinish=null;blueprintColor=null;blueprintAngle=0;blueprintTilt=0;lastPlacement=null;
@@ -1587,6 +2288,7 @@ function chooseBlueprint(item){
   draw();
   if(isRoomTool())tell('按住拖出矩形范围，松手建四面真实墙');
   else if(isTwigTool())tell('在水平顶面按住拖动，松手建一排天然木枝');
+  else if(mouseDrawTool()==='beam')tell('在真实支撑顶面按住，拖向第二同高支点 · 自由梁可点放');
   else if(mouseDrawTool())tell('在水平顶面按住左键拖动 · 滚轮改厚 · 松手建造');
   else tell(touchPlacement?'触摸地面或构件顶面预览'+item.label+'，再点「建造」确认':'移动鼠标预览'+item.label+' · 点击放置 · Esc 退出');
 }
@@ -1611,11 +2313,68 @@ for(const [element,kind] of [['add-door','door'],['add-window','window']])on($(e
  });
 });
 function optionalNumber(id){const el=$(id);return el.value.trim()===''?null:Number(el.value);}
+function updateDoorLeafEditor(part,op){
+ let craftLegal=false;try{if(part&&op){normalizeWindowCraft(part,op,wallLocalBasis(part),'timber');craftLegal=true;}}catch{}
+ $('window-craft-row').hidden=!craftLegal; if(craftLegal)$('window-craft-toggle').textContent=op.craft?'拆木窗套':'安装手作木窗套';
+ let legal=false;try{if(part&&op){normalizeDoorLeaf(part,op,wallLocalBasis(part),op.leaf??{hinge:'left',swing:1,open:false});legal=true;}}catch{}
+ $('door-leaf-row').hidden=!legal;
+ if(!legal)return;
+ $('door-leaf-add').hidden=!!op.leaf;
+ $('door-leaf-toggle').hidden=$('door-leaf-remove').hidden=!op.leaf;
+ $('door-leaf-hinge').disabled=$('door-leaf-swing').disabled=!!op.leaf;
+ if(op.leaf){$('door-leaf-hinge').value=op.leaf.hinge;$('door-leaf-swing').value=String(op.leaf.swing);$('door-leaf-toggle').textContent=op.leaf.open?'关门':'开门';}
+}
+function currentDoorLeafEditor(){
+ const p=selected&&board.has(selected)?board.get(selected).part:null;
+ return p&&p.meta.openings?.find(o=>o.id===$('opening-list').value)?{part:p,op:p.meta.openings.find(o=>o.id===$('opening-list').value)}:null;
+}
+function activeDoorPlayer(){
+ const p=firstPerson.playerPose();return p.active?{x:p.x,z:p.z,footY:p.floorY,bodyYaw:p.bodyYaw??p.yaw}:null;
+}
+function applyDoorLeaf(host,op,leaf){
+ let draft,next;
+ try{
+  const r=board.get(host);
+  if(revision!==board.revision||head!==board.historyHead)throw Error('STALE_REVISION');
+  draft=previewDoorLeaf(board,host,op,leaf,{expectedRevision:revision,expectedVersion:r.version,expectedHead:head});
+  const records=board.list().map(r=>r.id===host?{...r,part:draft.part}:r);
+  next=bakeCreativeParts(records.map(r=>r.part),{legacyManualUv});
+  if(leaf)validateDoorLeafClearance(records,next,activeDoorPlayer(),(p,o)=>p.id===host&&o.id===op);
+  draft.commit();draft=null;refresh(null,next);next=null;
+  tell(leaf===null?'已拆木门扇 · 保留门洞':leaf.open?'木门已打开':'木门已关闭');
+  if(!firstPerson.state().active&&selected===host){$('opening-list').value=op;updateDoorLeafEditor(board.get(host).part,board.get(host).part.meta.openings.find(o=>o.id===op));}
+  return true;
+ }catch(e){draft?.cancel();next?.geometry.dispose();tell(e.message.includes('PLAYER')?'门扇通道有人 · 请退开':e.message.includes('BLOCKED')?'门扇转动范围被构件挡住':'木门未应用 · '+e.message,true);draw();return false;}
+}
+on($('window-craft-toggle'),'click',()=>{const q=currentDoorLeafEditor();if(!q)return;const id=q.op.id;perform(({part},opts)=>{commitChecked(previewUpdateOpening(board,part.id,id,{craft:q.op.craft?null:'timber'},opts));return q.op.craft?'已拆木窗套 · 保留窗洞':'实体手作木窗套 · 已安装';});if(board.has(q.part.id)&&selected===q.part.id){$('opening-list').value=id;$('opening-list').dispatchEvent(new Event('change'));}});
+on($('door-leaf-add'),'click',()=>{const q=currentDoorLeafEditor();if(q)applyDoorLeaf(q.part.id,q.op.id,{hinge:$('door-leaf-hinge').value,swing:Number($('door-leaf-swing').value),open:false});});
+on($('door-leaf-toggle'),'click',()=>{const q=currentDoorLeafEditor();if(q?.op.leaf)applyDoorLeaf(q.part.id,q.op.id,{...q.op.leaf,open:!q.op.leaf.open});});
+on($('door-leaf-remove'),'click',()=>{const q=currentDoorLeafEditor();if(q?.op.leaf)applyDoorLeaf(q.part.id,q.op.id,null);});
+function nearbyDoorLeaf(){
+ const player=firstPerson.playerPose();if(!player.active||firstPerson.canEdit()||document.querySelector('details[open]'))return null;
+ const start=new T.Vector3(player.x,player.floorY+.21,player.z),forward=new T.Vector3(-Math.sin(player.yaw),0,-Math.cos(player.yaw)),candidates=[];
+ for(const {part} of board.list())for(const op of part.meta?.openings??[])if(op.leaf){
+  const p=doorLeafPose(part,op,0),end=new T.Vector3(p.center[0],Math.min(p.baseY+p.height-.025,Math.max(p.baseY+.025,start.y)),p.center[2]),v=end.clone().sub(start),dist=v.length();
+  if(dist>.95||dist<.015||v.clone().setY(0).normalize().dot(forward)<.15)continue;
+  const rr=new T.Raycaster(start,v.clone().normalize(),0,dist+.015),h=rr.intersectObject(manual,false)[0];
+  if(h&&h.distance<dist-.015){const child=baked.childAt(h);if(!child?.doorLeaf||child.sourceId!==part.id||child.openingId!==op.id)continue;}
+  candidates.push({id:part.id,openingId:op.id,leaf:op.leaf,dist});
+ }
+ return candidates.sort((a,b)=>a.dist-b.dist)[0]??null;
+}
+function updateDoorLeafAction(){
+ const q=nearbyDoorLeaf(),el=$('fps-door-action');el.hidden=!q;
+ if(q){el.textContent=q.leaf.open?'关门 · E':'开门 · E';el.setAttribute('aria-label',q.leaf.open?'关闭木门':'开木门');}
+}
+function useDoorLeaf(){const q=nearbyDoorLeaf();if(!q)return false;return applyDoorLeaf(q.id,q.openingId,{...q.leaf,open:!q.leaf.open});}
+on($('fps-door-action'),'click',useDoorLeaf);
+on(window,'keydown',e=>{if(e.isTrusted&&e.code==='KeyE'&&!e.repeat&&!e.ctrlKey&&!e.altKey&&!e.metaKey&&!e.target.closest?.('input,select,textarea,[contenteditable]')&&nearbyDoorLeaf()){e.preventDefault();e.stopImmediatePropagation();useDoorLeaf();}},true);
+export function getDoorLeafInteraction(){return nearbyDoorLeaf();}
 on($('opening-list'),'change',()=>{
  const p=selected&&board.has(selected)?board.get(selected).part:null,o=p?.meta?.openings?.find(x=>x.id===$('opening-list').value);
  if(o){$('opening-center').value=String((o.u0+o.u1)/2/p.meta.widthM*100);$('opening-center-out').textContent=$('opening-center').value+'%';$('opening-width').value=String(o.u1-o.u0);$('opening-height').value=String(o.v1-o.v0);$('opening-sill').value=String(o.v0);$('opening-style').value=o.frameStyle;}
  else $('opening-width').value=$('opening-height').value=$('opening-sill').value='';
- $('apply-opening').disabled=!o;
+ $('apply-opening').disabled=!o||!!o.shared;updateDoorLeafEditor(p,o);
 });
 on($('apply-opening'),'click',()=>perform(({part},opts)=>{
  const old=part.meta.openings?.find(o=>o.id===$('opening-list').value);if(!old)throw Error('NO_OPENING');
@@ -1623,14 +2382,31 @@ on($('apply-opening'),'click',()=>perform(({part},opts)=>{
  const frameStyle=$('opening-style').value;
  commitChecked(previewUpdateOpening(board,selected,old.id,{u0:center-w/2,u1:center+w/2,v0,v1:v0+h,frameStyle:old.kind==='door'&&frameStyle==='glazed'?'frame':frameStyle,...(frameStyle==='frame'?{frameRole:'wood'}:{})},opts));return '已调整真实洞口';
 }));
+function removeSharedDoor(part,opts,id){
+ const draft=previewRemoveRoundAperture(board,selected,id,{...opts,expectedHead:board.historyHead});
+ const map=new Map(draft.parts.map(p=>[p.id,p]));let next;
+ try{next=bakeCreativeParts(board.list().map(r=>map.get(r.id)??r.part),{legacyManualUv});draft.commit();refresh(null,next);return '已一次恢复两段墙';}
+ catch(e){draft.cancel();next?.geometry.dispose();throw e;}
+}
 on($('remove-opening'),'click',()=>perform(({part},opts)=>{
- const op=part.meta.openings?.find(o=>o.id===$('opening-list').value)??part.meta.openings?.at(-1);if(!op)throw Error('NO_OPENING');commitChecked(previewRemoveOpening(board,selected,op.id,opts));return '已恢复最后一个洞口';
+ const op=part.meta.openings?.find(o=>o.id===$('opening-list').value)??part.meta.openings?.at(-1);if(!op)throw Error('NO_OPENING');if(op.shared)return removeSharedDoor(part,opts,op.id);commitChecked(previewRemoveOpening(board,selected,op.id,opts));return '已恢复最后一个洞口';
 }));
+on($('shared-door-left'),'click',()=>startSharedDoorPreview('left'));
+on($('shared-door-right'),'click',()=>startSharedDoorPreview('right'));
+on($('shared-door-confirm'),'click',commitSharedDoorPreview);
+on($('shared-door-cancel'),'click',()=>{cancelSharedDoorPreview();sync();tell('已取消共用门洞预览')});
+on($('shared-door-remove'),'click',()=>perform(({part},opts)=>{const op=part.meta.openings?.find(o=>o.shared);if(!op)throw Error('NO_OPENING');return removeSharedDoor(part,opts,op.id)}));
+// A new canvas gesture cancels the pending edit before normal picking,
+// eliminating any possibility of using display-preview triangles as source.
+on(canvas,'pointerdown',()=>{if(cancelSharedDoorPreview())sync();},true);
+export function getSharedDoorPreview(){return sharedDoorPreview?{id:sharedDoorPreview.plan.id,netWidthM:sharedDoorPreview.plan.netWidthM,clearHeightM:sharedDoorPreview.plan.clearHeightM,hosts:sharedDoorPreview.plan.results.map(q=>q.id),triangles:sharedDoorPreview.next.tris(),revision:sharedDoorPreview.revision}:null;}
+on($('roof-loop'),'change',()=>{$('roof-rafters-new').checked=false;updateToolUi();});
+on($('roof-style'),'change',()=>{if(!selected||!board.get(selected).part.meta?.roof){$('roof-rafters-new').checked=false;updateToolUi();}});
 on($('generate-roof'),'click',()=>{
  const loop=buildingLoops[Number($('roof-loop').value)];if(!loop||placing)return;
  const current=board.revision;
  try{
-   const spec=buildRoofSpecFromLoop(loop,{id:'corner/屋顶 '+(current+1),style:$('roof-style').value,cladding:'craft'});
+   const spec=buildRoofSpecFromLoop(loop,{id:'corner/屋顶 '+(current+1),style:$('roof-style').value,pitchDeg:loop.footprintKind==='circle'?45:28,cladding:'craft',rafters:$('roof-rafters-new').checked&&!$('roof-rafters-new').disabled?'exposed':undefined});
    const draft=board.previewCreateBatch([spec],{expectedRevision:current,expectedHead:board.historyHead});
    let next;
    try{next=bakeCreativeParts([...board.list().map(r=>r.part),...draft.parts],{legacyManualUv});const [rec]=draft.commit();selected=rec.id;refresh(null,next);}
@@ -1639,7 +2415,9 @@ on($('generate-roof'),'click',()=>{
  }catch(e){tell('无法生成屋顶 · '+e.message,true);draw();}
 });
 on($('apply-roof'),'click',()=>perform(({part},opts)=>{
- const patch={style:$('roof-style').value,pitchDeg:Number($('roof-pitch').value),overhangM:Number($('roof-overhang').value),elevationOffsetM:Number($('roof-elevation').value),cladding:$('roof-cladding').value};
+ const r=part.meta.roof;
+ const pitch=r.style==='dome'?Math.atan((Number($('roof-dome-height').value)-r.thicknessM)/(Math.max(r.spanX,r.spanZ)*.5))*180/Math.PI:Number($('roof-pitch').value);
+ const patch={style:$('roof-style').value,pitchDeg:pitch,overhangM:Number($('roof-overhang').value),elevationOffsetM:Number($('roof-elevation').value),cladding:$('roof-cladding').value,rafters:$('roof-rafters').checked?'exposed':undefined};
  commitChecked(previewRoofParamEdit(board,selected,patch,opts));return '已调整真实屋顶';
 }));
 on($('sync-roof'),'click',()=>perform(({part},opts)=>{
@@ -1660,7 +2438,7 @@ function rayAt(e){
 function hit(e) {
   rayAt(e);
   const visibleGeometry=manual.geometry,visibleMaterial=manual.material;
-  if(appearance){manual.geometry=baked.geometry;manual.material=materialFor(baked);}
+  if(appearance||roofPreviewBase||openingCandidate||stairCandidate){manual.geometry=baked.geometry;manual.material=materialFor(baked);}
   try{return ray.intersectObjects([manual,platform,...city.blockBatches.map(b=>b.mesh)],false)[0];}
   finally{manual.geometry=visibleGeometry;manual.material=visibleMaterial;}
 }
@@ -1675,8 +2453,9 @@ function surfaceFromHit(h){
   const id=baked.memberAt(h);
   if(!id||!board.has(id))return null;
   const record=board.get(id),child=baked.childAt(h);if(!child)return null;
+  if(child.ceilingPart)return null;
   if(child.part.meta?.roof&&!child.roofPart?.endsWith('flat_slab'))return null; // roof slopes are not horizontal placement hosts in A1
-  const topY=child.logWallPart?baked.geometry.attributes.position.getY(h.face.a):manualTiltFrame(child.part).topY;
+  const topY=(child.logWallPart||child.floorPlank||child.floorTile)?baked.geometry.attributes.position.getY(h.face.a):manualTiltFrame(child.part).topY;
   // Confirm the hit triangle itself is a horizontal upper face of that
   // member. Positions are baked Float32; use source Y for the new base so
   // adjacent surfaces share the same exact authoritative coordinate.
@@ -1782,6 +2561,9 @@ function showPlacement(e){return renderPlacement(placementAt(e));}
 function renderPlacement(candidate){
   if(!candidate){clearPlacement();return null;}
   const rawSpec=candidate.rawSpec??candidate.spec,tiltRad=rad(blueprintTilt);
+  if(candidate.valid&&isFloorFinish(rawSpec.construction)&&(!candidate.support||!floorSupport(rawSpec,candidate.support))){
+    candidate={...candidate,valid:false,reason:'铺面需要完整真实水平承载面'};
+  }
   const priorRaw=placement?.rawSpec??placement?.spec;
   if(placement&&candidate.valid===placement.valid&&candidate.revision===placement.revision&&
       candidate.reason===placement.reason&&(sameSurface(candidate.support,placement.support)||!candidate.support&&!placement.support)&&
@@ -1815,8 +2597,9 @@ function anchoredSupport(candidate,rawOverride=null){
   const h=hitAnchor(x,z,y),actual=surfaceFromHit(h);
   const samePoint=!!actual&&Math.hypot(h.point.x-x,h.point.z-z)<.001&&closeY(y,actual.topY);
   // A pre-existing valid anchor may never silently migrate to another member.
-  const valid=samePoint&&(!candidate.support||sameSurface(candidate.support,actual));
-  return {valid,support:valid?actual:candidate.support,reason:valid?'':blockedReason(h)};
+  const valid=samePoint&&(!candidate.support||sameSurface(candidate.support,actual))&&
+    (!isFloorFinish(raw.construction)||floorSupport(raw,actual));
+  return {valid,support:valid?actual:candidate.support,reason:valid?'':isFloorFinish(raw.construction)?'铺面需要完整真实水平承载面':blockedReason(h)};
 }
 function restorePlacementAnchor(){
   if(!placing||!lastPlacement||lastPlacement.revision!==board.revision)return null;
@@ -1826,6 +2609,7 @@ function restorePlacementAnchor(){
   return renderPlacement({spec,...verified,revision:board.revision});
 }
 function refreshPlacement(){
+  if(roundFloorMode)return;
   if(pathMode||!placing||mouseDrawTool())return null;
   if(cameraMode||adoptedSuggestion||directRotation||directSize||sizePanelState||placementRingPinned)return placement;
   if(!hover||(!touchPlacement&&hover.buttons)||!mouseOnCanvas(hover)){if(rotationOpen||touchPlacement&&lastPlacement)return restorePlacementAnchor();clearPlacement();return null;}
@@ -1857,6 +2641,7 @@ on($('rotation-angle'),'input',e=>rotatePreview(Number(e.target.value)));
 on($('rotate-minus'),'click',()=>rotatePreview(Number($('rotation-angle').value)-15));
 on($('rotate-plus'),'click',()=>rotatePreview(Number($('rotation-angle').value)+15));
 function toggleCameraMode(){
+  if(roundFloorMode)clearRoundFloor();
   if(firstPerson.state().active){tell('第一人称下按住右键观察，或按 Tab 切换');return;}
   if(!placing||directRotation||directSize)return;
   if(sizePanelState)closeSizePanel(sizePanelState.valid);
@@ -1923,6 +2708,17 @@ on(cpAdjust,'click',()=>{
   cpAdjust.setAttribute('aria-pressed',String(cpAdjust.getAttribute('aria-pressed')!=='true'));
 });
 const directAdjust=$('direct-adjust');
+on($('beam-mode'),'click',()=>{
+ if(!placing||blueprint.id!=='beam')return;
+ stroke.cancel('梁模式已变 · 未提交');
+ if(isGuidedBeam())beamSpanMode=false;
+ else{
+   if(blueprintRole==='glass'){tell('玻璃梁暂只支持自由放置',true);return;}
+   beamSpanMode=true;blueprintConstruction='solid';blueprintConstructionExplicit=true;$('legacy-point-place').checked=false;
+ }
+ releaseSuggestion();clearPlacement();lastPlacement=null;blueprintTilt=0;
+ updateToolUi();refreshPlacement();draw();tell(isGuidedBeam()?'双支点 · 从一个真实顶面拖到另一个':'自由梁 · 点击真实顶面放置');
+});
 on(directAdjust,'click',()=>{
   stroke.cancel();
   directAdjust.setAttribute('aria-pressed',String(directAdjust.getAttribute('aria-pressed')!=='true'));
@@ -1938,6 +2734,13 @@ function floorSupport(spec,host){
   const co=Math.cos(spec.yawRad??0),si=Math.sin(spec.yawRad??0);
   if(Math.abs(x)+Math.abs(co)*w+Math.abs(si)*d>5.00001||Math.abs(z)+Math.abs(si)*w+Math.abs(co)*d>5.00001)return false;
   if(host.kind==='platform')return true;
+  if(isFloorFinish(spec.construction)){
+    const child=baked.children.find(c=>c.childId===host.childId);
+    // Exact convex horizontal support only; higher-level aggregate room
+    // boundary or holes are not inferred from a few corner samples.
+    if(!child||child.part.meta?.roof||child.logWallPart||child.part.role==='glass')return false;
+    try{const f=manualTiltFrame(child.part);if(Math.abs(f.angleRad)>1e-8)return false;}catch{return false;}
+  }
   const down=new T.Vector3(0,-1,0);
   const supportRay=new T.Raycaster(new T.Vector3(),down,0,.005);
   // Keep an elevated rectangle on the same actual horizontal baked face
@@ -1959,31 +2762,33 @@ function confirmRatPlacement(record,committedHead) {
   lastRatPlacementRevision=record.version;
   ratView.confirm(isCurrent);
 }
+on(window,'pointerdown',e=>{if(e.isTrusted&&buildReveal)finishBuildReveal('next-input');},true);
+on(window,'keydown',e=>{if(e.isTrusted&&buildReveal)finishBuildReveal('next-input');},true);
 const stroke=bindStrokeInput({
   on,canvas,camera,controls,board,marker,markerOutline,previewGood,previewBad,hit,surfaceFromHit,
-  mouseOnCanvas,rayAt,ray,clearPlacement,draw,tell,sound,legacyUV:()=>legacyManualUv,bakeParts:bakeCreativeParts,
+  mouseOnCanvas,rayAt,ray,clearPlacement,draw,tell,sound,legacyUV:()=>legacyManualUv,bakeParts:bakeCreativeParts,fps:()=>firstPerson.state().active,
   controlSettings:()=>{
     const direct=mouseDrawTool();
-    return {direct,experimental:!['twig','room'].includes(direct)&&(!!direct||experimentalPath),adjust:!['twig','room'].includes(direct)&&(direct?directAdjust:cpAdjust).getAttribute('aria-pressed')==='true'};
+    return {direct,experimental:!['twig','room'].includes(direct)&&(!!direct||experimentalPath),adjust:!['twig','room','beam'].includes(direct)&&(direct?directAdjust:cpAdjust).getAttribute('aria-pressed')==='true'};
   },
-  readBake:()=>baked,floorSupport,
+  readBake:()=>baked,floorSupport,beforeQueuedInput:()=>{if(buildReveal)finishBuildReveal('next-input');},
   controlUI:{handles:[...$('cp-handles').children],actions:$('cp-draft'),
     commit:$('cp-commit'),cancel:$('cp-cancel'),straighten:$('cp-straighten'),
     height:$('direct-height'),readout:$('direct-measure'),leaders:$('draft-leaders')},
-  enabled:event=>!cameraMode&&(isBrush()||pathMode||!!mouseDrawTool()&&(!event||event.pointerType==='mouse')),
+  enabled:event=>!roundFloorMode&&!cameraMode&&(isBrush()||pathMode||isGuidedBeam()||!!mouseDrawTool()&&(!event||event.pointerType==='mouse')),
   ready:()=>firstPerson.canEdit()&&!closed&&placing&&!rotationOpen&&!resizing&&!move.enabled&&
     (!mouseDrawTool()||!$('menu').open&&!$('advanced').open&&!$('building-panel').open)&&
     board.revision===revision&&board.historyHead===head&&manual.geometry===baked.geometry,
   options:()=>{
     const mode=mouseDrawTool();
-    const prefix=({wall:'墙',floor:'地板',twig:'枝栏',room:'小屋'})[mode]??'连绘';
+    const prefix=({wall:'墙',floor:'地板',beam:'横梁',twig:'枝栏',room:'小屋'})[mode]??'连绘';
     return {idPrefix:board.hostScope+'/'+prefix+' '+(board.revision+1),role:blueprintRole,construction:blueprintConstruction,
       height:mode?blueprintDims.height:$('path-height').valueAsNumber,
       depthM:mode?blueprintDims.depthM:$('path-depth').valueAsNumber,
       grainAxis:blueprintRole==='wood'?grainForTool(mode==='floor'?'slab':mode==='twig'?'twig-row':'wall',blueprintConstruction):undefined,
       color:blueprintColor??finishes.get(blueprintRole)[1],surfaceFinish:blueprintSurfaceFinish??undefined};
   },
-  publish(records,next,direct,sizes){
+  publish(records,next,direct,sizes,receipt){
     const committedHead=board.historyHead;
     if(direct){
       blueprintDims={...blueprintDims,height:sizes.height,depthM:sizes.depthM};
@@ -1993,10 +2798,11 @@ const stroke=bindStrokeInput({
     // Release already ended the captured stroke; keep the draw tool armed
     // so the next press can begin an independent stroke without another click.
     selected=last.id;
-    refresh(null,next);
+    refresh(null,next,{records,mode:direct??'path',receipt});
     sound.afterPlacement(last,materialSound);
     confirmRatPlacement(last,committedHead);
     if(direct==='room')tell('四面墙已建好 · 选墙开门窗，房屋菜单生成屋顶');
+    else if(direct==='beam')tell('真实双支点横梁已建好 · 一次撤销');
     else if(direct==='twig')tell('枝栏已建好 · '+records.length+' 根 · 一次撤销整笔');
     else if(direct)tell((direct==='wall'?'墙已建好':'地板已铺好')+' · 可继续拖画 · 一次撤销');
     else tell('已建造 '+records.length+' 段 · 可继续连绘 · 一次撤销整笔');
@@ -2042,7 +2848,7 @@ on(document,'pointerdown',e=>{if(e.pointerType!=='touch')lastScreenPointer={x:e.
 // A new physical press always starts a new interaction, including rapid taps.
 let pressedTool=null;
 on(window,'pointerdown',e=>{
-  if(e.isPrimary)pressedTool=e.target.closest?.('#handles button,#touch-actions button,#tools button,#rotation-panel button');
+  if(e.isPrimary)pressedTool=e.target.closest?.('#handles button,#touch-actions button,#tools button,#rotation-panel button,#roof-direct-controls button,#roof-height-grip');
 },true);
 on(window,'pointercancel',e=>{if(e.isPrimary)pressedTool=null;},true);
 on(window,'click',e=>{
@@ -2058,8 +2864,9 @@ for(const overlayId of ['tools','selected-rotation-tools','ghost-tools','touch-a
   on(el,'pointerdown',e=>{if(e.target!==el){pointer=null;overlayExitGuard={x:e.clientX,y:e.clientY};e.stopPropagation();}});
   on(el,'pointerup',e=>{if(e.target!==el){pointer=null;overlayExitGuard={x:e.clientX,y:e.clientY};e.stopPropagation();}});
 }
-on(canvas,'pointerenter',e=>{if(e.pointerType==='touch'||cameraMode||directRotation||directSize||sizePanelState||adoptedSuggestion||overlayPointer(e))return;updateHover(e);if(placing){refreshPlacement();draw();}});
+on(canvas,'pointerenter',e=>{if(roundFloorMode||e.pointerType==='touch'||cameraMode||directRotation||directSize||sizePanelState||adoptedSuggestion||overlayPointer(e))return;updateHover(e);if(placing){refreshPlacement();draw();}});
 on(canvas,'pointerdown',e=>{
+  if(roundFloorMode)return;
   overlayExitGuard=null;
   if(cameraMode||selectedGesture||directRotation||directSize||sizePanelState){pointer=null;return;}
   if(adoptedSuggestion){releaseSuggestion();updateHover(e);refreshPlacement();draw();if(e.pointerType!=='touch'){pointer=null;return;}}
@@ -2142,6 +2949,7 @@ on(canvas,'pointerup',e=>{
 on(window,'keydown',e=>{
   if (e.key==='Escape') { if(directSize){stopDirectSize(false);tell('已取消预览尺寸');return;} if(sizePanelState){closeSizePanel(false);tell('已取消精确尺寸');return;} if(directRotation){stopDirectRotation(false);tell('已取消预览旋转');return;} if(adoptedSuggestion){cancelSuggestion();return;} if(rotationOpen){closeRotation(false);tell('已取消旋转');draw();return;} cancel(); sync(); tell('已取消'); return; }
   if (e.target.matches('input,select,textarea') || e.target.isContentEditable || e.repeat) return;
+  if(roundFloorMode&&['KeyW','KeyA','KeyS','KeyD','Tab'].includes(e.code))clearRoundFloor();
   if (e.code==='KeyP'&&e.shiftKey&&!e.ctrlKey&&!e.metaKey&&!e.altKey) {
     e.preventDefault();
     quality.value=quality.value==='smooth'?'clear':'smooth';
@@ -2152,8 +2960,8 @@ on(window,'keydown',e=>{
   if (!shouldIgnoreDeleteKey(e)) {e.preventDefault();removeSelected();}
 });
 on(quality,'change',changeRenderQuality);
-on(window,'blur',()=>{ratView.resetMotion(); cancel(); tell(''); draw();});
-on(document,'visibilitychange',()=>{if(document.hidden)ratView.resetMotion();});
+on(window,'blur',()=>{sound.quiet();ratView.resetMotion(); cancel(); tell(''); draw();});
+on(document,'visibilitychange',()=>{if(document.hidden){sound.quiet();finishBuildReveal('hidden');ratView.resetMotion();}});
 function navigationAvailable(){
   return !closed&&!resizing&&!rotationOpen&&!selectedGesture&&
     !directRotation&&!directSize&&!sizePanelState&&touchId===null&&!move.enabled&&
@@ -2174,22 +2982,51 @@ const firstPerson=bindFirstPerson({
   onReset(){cancel();},
   onTravel:ratView.travel,onRest:ratView.rest,
   onChange(reason,e,observing){
-    if(reason==='abort'){stroke.cancel();pointer=null;draw();return;}
+    if(stairGesture&&(reason==='walk'||reason==='observe'||reason==='abort'||reason==='mode'))cancelStairGesture(reason!=='observe');
+    if(openingGesture&&(reason==='walk'||reason==='observe'||reason==='abort'||reason==='mode'))cancelDirectOpeningGesture(reason!=='observe');
+    if(reason==='abort'){if(directRoofMode)cancel();else stroke.cancel();pointer=null;draw();return;}
     pointer=null;
     if(observing){
-      stroke.observe();
+      if(reason==='observe')observeRoofGesture(e);
+      stroke.observe(reason==='observe'?e:undefined);
       draw();
     }else if(stroke.read().active && (reason==='resume'||reason==='walk')){
       stroke.pan(reason==='resume'?e:undefined,true);
       draw();
     }else{
       if(reason==='mode')rotationUi();
-      if(reason==='resume'&&e)updateHover(e);
+      if(reason==='resume'&&e){resumeRoofGesture(e);updateHover(e);}
       if(placing&&!pathMode)refreshPlacement();
       draw();
     }
   }
 });
+stroke.installChordFallback();
+// Only the original, trusted left pointer whose FPS chord lost capture can
+// continue through the document. This sits after firstPerson's capture
+// handlers, so right-look still exclusively owns camera observation.
+on(window,'pointermove',e=>{
+  if(!roofGesture?.chord.fallback)return;
+  const action=roofChordEvent('move',e);
+  if(action==='move')moveRoofGesture(e);
+  else if(action==='cancel'&&roofGesture?.id===e.pointerId)endRoofGesture(e,false);
+},true);
+on(window,'pointerup',e=>{
+  if(!roofGesture?.chord.fallback)return;
+  const action=roofChordEvent('release',e);
+  if(action==='commit'||action==='cancel')endRoofGesture(e,action==='commit');
+},true);
+on(window,'pointercancel',e=>{
+  if(roofGesture?.chord.fallback&&roofGesture.id===e.pointerId)endRoofGesture(e,false);
+},true);
+on(window,'pointerout',e=>{
+  if(roofGesture?.chord.fallback&&e.isTrusted&&e.pointerId===roofGesture.id&&!e.relatedTarget)endRoofGesture(e,false);
+},true);
+on(window,'pointerdown',e=>{
+  if(roofGesture?.chord.fallback&&e.isTrusted&&(e.pointerId!==roofGesture.id||e.button===0))cancel();
+},true);
+on(document,'visibilitychange',()=>{if(document.hidden&&roofGesture)cancel();});
+on(window,'pagehide',()=>{if(roofGesture)cancelRoofDirect();});
 bindButtonActions({
   on,signal:subscription.signal,board,
   readSource:()=>[revision,head,selected,placing,placement,adoptedSuggestion,cameraMode,
@@ -2211,26 +3048,39 @@ export function setLogSurfaceDiagnostic({smooth=smoothLogWalls,material=!!logSur
   else draw();
   return {smooth,material};
 }
+export function setWoodlandTreeShadowDiagnostic(profile){
+  if(city.group.name!=='woodland-clearing')throw Error('WOODLAND_TREE_SHADOW_ONLY');
+  city.setTreeShadowProfile(profile);
+  draw();
+  return city.treeShadowInfo();
+}
+export function getWoodlandTreeShadowDiagnostic(){return city.treeShadowInfo?.()??null;}
 export function setWoodlandHouseShadowDiagnostic(enabled){
   woodlandHouseShadow.setEnabled(enabled);
   draw();
 }
 export function getWoodlandHouseShadowDiagnostic(){return woodlandHouseShadow.info();}
+export function setWoodlandHouseShadowProfileDiagnostic(profile){
+ if(city.group.name!=='woodland-clearing')throw Error('WOODLAND_HOUSE_SHADOW_ONLY');
+ woodlandHouseShadow.setProfile(profile);
+ draw();
+ return woodlandHouseShadow.info();
+}
 on(canvas,'webglcontextrestored',()=>{woodlandHouseShadow.invalidate();draw();});
 export function captureWalkFrame(){draw();return renderer.domElement.toDataURL('image/png');}
 export function getRatMotionState(){return ratView.motionState();}
 function viewChanged(){if(stroke.read().active)return;if(placing&&!cameraMode){refreshPlacement();}draw();}
 controls.addEventListener('change',viewChanged);
 const cameraKeyboard=bindCameraKeyboard({on,win:window,doc:document,camera,controls,
-  pointerNavigation:e=>e.pointerType==='mouse'&&e.target===canvas&&
+  pointerNavigation:e=>e.pointerType==='mouse'&&(e.target===canvas||directRoofMode&&e.target.closest?.('#roof-height-grip'))&&
     (e.button===0||e.button===2)&&!resizing&&!move.enabled&&!rotationOpen,
-  onPan:()=>{pointer=null;stroke.pan();},
+  onPan:()=>{if(stairGesture)cancelStairGesture();if(openingGesture)cancelDirectOpeningGesture();pointer=null;stroke.pan();},
   canNavigate:()=>!firstPerson.state().active&&navigationAvailable()
 });
 export function getCameraTarget(){return controls.target.toArray();}
 // Window resize precedes the expensive WebGL resize/render in some mobile
 // browsers; update screen layout immediately so no stale offscreen target.
-on(window,'resize',()=>{selectedLayout=null;updateHandles();});
+on(window,'resize',()=>{if(stairGesture)cancelStairGesture();if(openingGesture)cancelDirectOpeningGesture();selectedLayout=null;updateHandles();});
 // A menu can close without a WebGL draw. Reflow now, before the mouse
 // reaches a projected handle. Never move the hit target on canvas leave.
 function layoutTools(){
@@ -2248,6 +3098,7 @@ export function close() {
   if (closed) return;
   cameraKeyboard.close();firstPerson.reset();
   stroke.cancel();
+  cancelRoofDirect();cancelDirectOpening();cancelDirectStair();openingGuide.geometry.dispose();openingGuide.material.dispose();
   move.close();
   stopDirectSize(false);closeSizePanel(false);stopDirectRotation(false);closeRotation(false);finishAppearance();
   closed=true;
@@ -2263,7 +3114,7 @@ export function close() {
   woodlandHouseShadow.dispose();
   clearPlacement();
   placementGuides.dispose();
-  for (const obj of [platform,manual,outline,ghost,ghostOutline,markerOutline]) {
+  for (const obj of [platform,manual,outline,ghost,ghostOutline,markerOutline,roofGhost,roundFloorGhost]) {
     obj.geometry.dispose();
     if (obj !== manual) obj.material.dispose(); // manual shares the city-owned static shader
   }

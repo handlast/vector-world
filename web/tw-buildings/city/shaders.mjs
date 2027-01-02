@@ -15,6 +15,9 @@ uniform float uCreativeCraft; // bits: wood, masonry, mineral finishes
 uniform float uHandcraftB; // comparison only; zero for legacy and baseline
 uniform float uCreativePaint; // creative editor pigment and brush layer
 uniform float uProcTex; // 1.0 procedural texture on, 0.0 off (developer ablation)
+#ifdef CREATIVE_WOODLAND_SHADOW
+uniform float uWoodlandShadowMode; // 0 legacy, 1 resolution-only, 2 four PCF taps, 3 twelve PCF taps, 4 disabled diagnostic, 5 eight PCF taps
+#endif
 uniform sampler2D uShadow; uniform vec3 uShU,uShV,uShMin,uShScale; uniform float uShTexel;
 uniform highp sampler3D uAO; uniform vec3 uAOMin,uAOInv;
 uniform sampler2D uLightField; uniform vec4 uLFRect;
@@ -57,7 +60,21 @@ vec3 skyEnv(vec3 d){
  c+=uUrbanGlow*horBand*1.45;
  c+=uSunCol*pow(max(dot(d,uSunDir),0.),48.)*(uMoon>.5?.04:.14);
  return c;}
+#ifdef CREATIVE_WOODLAND_SHADOW
+// Interpolate four independent depth comparisons, never the stored depths.
+float woodlandPCF(vec2 uv,float z,float tx){
+ vec2 cell=uv/tx-.5, f=fract(cell), c=(floor(cell)+.5)*tx;
+ float a=step(textureLod(uShadow,c,0.).r,z);
+ float b=step(textureLod(uShadow,c+vec2(tx,0.),0.).r,z);
+ float d=step(textureLod(uShadow,c+vec2(0.,tx),0.).r,z);
+ float e=step(textureLod(uShadow,c+vec2(tx,tx),0.).r,z);
+ return mix(mix(a,b,f.x),mix(d,e,f.x),f.y);
+}
+#endif
 float sunShadow(vec3 wp,vec3 Ng,float ndl){
+ #ifdef CREATIVE_WOODLAND_SHADOW
+ if(uWoodlandShadowMode==4.)return 1.;
+ #endif
  vec3 p=wp+Ng*uShTexel*1.55+uSunDir*uShTexel*.55;
  vec3 q=vec3(dot(p,uShU),dot(p,uShV),dot(p,uSunDir));
  vec3 uv=(q-uShMin)*uShScale;
@@ -66,6 +83,21 @@ float sunShadow(vec3 wp,vec3 Ng,float ndl){
  float bias=(uShTexel*1.10+uShTexel*2.05*(1.-clamp(ndl,0.,1.)))*uShScale.z;
  float rot=uFc.w>1.5?.73:ign(gl_FragCoord.xy)*6.2832;
  float v=0.;
+ #ifdef CREATIVE_WOODLAND_SHADOW
+ // Fixed world-space kernel: no screen-space rotation flicker on forest edges.
+ if(uWoodlandShadowMode>1.5){
+  if(uWoodlandShadowMode<2.5){
+   for(int i=0;i<4;i++)v+=woodlandPCF(uv.xy+vogel(i,4,.73)*tx*3.9,uv.z+bias,tx);
+   return v*.25;
+  }
+  if(uWoodlandShadowMode>4.5){
+   for(int i=0;i<8;i++)v+=woodlandPCF(uv.xy+vogel(i,8,.73)*tx*3.9,uv.z+bias,tx);
+   return v*.125;
+  }
+  for(int i=0;i<12;i++)v+=woodlandPCF(uv.xy+vogel(i,12,.73)*tx*3.9,uv.z+bias,tx);
+  return v/12.;
+ }
+ #endif
  for(int i=0;i<6;i++){
   vec2 o=vogel(i,6,rot)*tx*2.4;
   float d=textureLod(uShadow,uv.xy+o,0.).r;
@@ -73,16 +105,47 @@ float sunShadow(vec3 wp,vec3 Ng,float ndl){
  }
  return v/6.;}
 #ifdef CREATIVE_HOUSE_SHADOW
-uniform float uHouseShadowOn,uHouseShadowTexel,uHouseShadowInvDepth;
+uniform float uHouseShadowOn,uHouseShadowTexel,uHouseShadowInvDepth,uHouseShadowFilterMode;
 uniform sampler2D uHouseShadow;
 uniform mat4 uHouseShadowClip;
+// PCF: four independent binary depth tests, then bilinear interpolation.
+float housePCF(vec2 uv,float z,float tx){
+ vec2 cell=uv/tx-.5,f=fract(cell),c=(floor(cell)+.5)*tx;
+ float a=step(z,textureLod(uHouseShadow,c,0.).r);
+ float b=step(z,textureLod(uHouseShadow,c+vec2(tx,0.),0.).r);
+ float d=step(z,textureLod(uHouseShadow,c+vec2(0.,tx),0.).r);
+ float e=step(z,textureLod(uHouseShadow,c+vec2(tx,tx),0.).r);
+ return mix(mix(a,b,f.x),mix(d,e,f.x),f.y);
+}
 float houseSunVisibility(vec3 wp,vec3 Ng,float ndl){
- vec3 p=wp+Ng*uHouseShadowTexel*.65+uSunDir*uHouseShadowTexel*.25;
+ float biasTexel=uHouseShadowFilterMode>2.5?uHouseShadowTexel*2.:uHouseShadowTexel;
+ vec3 p=wp+Ng*biasTexel*.65+uSunDir*biasTexel*.25;
  vec3 uv=(uHouseShadowClip*vec4(p,1.)).xyz*.5+.5;
  if(any(lessThanEqual(uv,vec3(0.)))||any(greaterThanEqual(uv,vec3(1.))))return 1.;
  float texel=1./float(textureSize(uHouseShadow,0).x);
- float depthBias=uHouseShadowTexel*uHouseShadowInvDepth*(.42+.72*(1.-clamp(ndl,0.,1.)));
+ float depthBias=biasTexel*uHouseShadowInvDepth*(.42+.72*(1.-clamp(ndl,0.,1.)));
  float light=0.;
+ if(uHouseShadowFilterMode>2.5){
+  // Separable five-by-five continuous tent. A newly entering cell starts
+  // at weight zero, so grid transitions are continuous in both axes.
+  vec2 cell=uv.xy/texel-.5,nearest=floor(cell+.5),f=cell-nearest;
+  vec2 c=(nearest+.5)*texel;
+  float wsum=0.;
+  for(int j=-2;j<=2;j++)for(int i=-2;i<=2;i++){
+   vec2 q=vec2(float(i),float(j));
+   float w=max(0.,2.5-abs(q.x-f.x))*max(0.,2.5-abs(q.y-f.y));
+   light+=w*step(uv.z-depthBias,textureLod(uHouseShadow,c+q*texel,0.).r);wsum+=w;
+  }
+  return light/wsum;
+ }
+ if(uHouseShadowFilterMode>.5){
+  // Five deterministic comparison groups (20 reads). At 1024 retain
+  // the legacy physical footprint by doubling offsets in texel units.
+  float radius=uHouseShadowFilterMode>1.5?3.4:1.7;
+  light=housePCF(uv.xy,uv.z-depthBias,texel);
+  for(int i=0;i<4;i++)light+=housePCF(uv.xy+vogel(i,4,.73)*texel*radius,uv.z-depthBias,texel);
+  return light*.2;
+ }
  for(int i=0;i<9;i++){
   vec2 offset=i==0?vec2(0.):vogel(i-1,8,.73)*texel*1.7;
   float casterDepth=textureLod(uHouseShadow,uv.xy+offset,0.).r;
@@ -668,6 +731,22 @@ void creativeTileMat(inout S s,vec2 uv,float fp,float seed,float finishIdx,bool 
  s.metal=0.;
 }
 
+#ifdef CREATIVE_STONE_SURFACE
+// A distinct stone surface, not the old ceramic lattice. Broad chipped
+// mineral patches and a few muted mineral inclusions, all metric & local.
+void creativeStoneMat(inout S s,vec2 uv,float fp,float seed,float finishIdx,bool paint,vec2 foot,float distanceM){
+ float coarse=fbmL(uv+seed*17.,3.8,fp,3);
+ float grain=fbmL(uv+vec2(seed*9.,seed*23.),29.,fp,2);
+ float inclusion=smoothstep(.41,.64,fbmL(uv+seed*31.,10.8,fp,3));
+ float grainFade=1.-smoothstep(.018,.065,fp);
+ float tone=(coarse-.5)*(finishIdx<.5?.29:.13)+(grain-.5)*.14*grainFade;
+ vec3 mineral=mix(vec3(.90,.95,1.06),vec3(1.09,1.03,.91),clamp(coarse+.20*(seed-.5),0.,1.));
+ s.alb=s.alb*mineral*(1.+tone-(.045+.07*grainFade)*inclusion);
+ s.rough=finishIdx<.5?.95:.86;s.spec=finishIdx<.5?.022:.035;
+ s.h=(coarse-.5)*.0028+(grain-.5)*.0008*grainFade;
+ s.ao*=1.-.055*inclusion;
+}
+#endif
 void creativeConcreteMat(inout S s,vec2 uv,float fp,float seed,float finishIdx,bool isSubpart,bool solidPattern,bool paint,vec2 foot,float distanceM){
  float h1=h11(seed*43.7+1.3),h2=h11(seed*83.9+4.9);
  float sand=paint?paintMark(uv,foot,vec2(.72,.26),seed,distanceM):fbmL(uv+seed*7.,46.,fp,3);
@@ -917,7 +996,11 @@ void main(){
  float distanceM=paint?length(uCam-wp):0.;
  if(uFa.x>.5&&uProcTex>.5){
   if(sem<.5){if(isCreative)creativeConcreteMat(s,uv,fp,seed,cFinish,cSubpart,cSolidPat,paint,foot,distanceM);else concreteMat(s,wp,uv,fp);}
-  else if(sem<1.5){if(isCreative)creativeTileMat(s,uv,fp,seed,cFinish,cSubpart,cSolidPat,paint,foot,distanceM);else claddingMat(s,wp,uv,fp);}
+  else if(sem<1.5){
+#ifdef CREATIVE_STONE_SURFACE
+   if(isCreative&&mod(floor(cCode/512.),2.)>.5&&mod(cCode,2.)>.5)creativeStoneMat(s,uv,fp,seed,cFinish,paint,foot,distanceM);else
+#endif
+   if(isCreative)creativeTileMat(s,uv,fp,seed,cFinish,cSubpart,cSolidPat,paint,foot,distanceM);else claddingMat(s,wp,uv,fp);}
   else if(sem<2.5){if(isCreative)creativeMetalMat(s,uv,fp,seed,cFinish,cSubpart,brushFootprint,paint,foot,distanceM);else metalMat(s,wp,uv,fp);}
   else if(sem<3.5)glassMat(s,wp,uv,Ng,fp,seed,emis,room);
   else if(sem<4.5)spandrelMat(s,wp,uv,fp);

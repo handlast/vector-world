@@ -5,9 +5,25 @@ const clamp01=x=>Math.max(0,Math.min(1,x));
 
 export function applyRoofClayFinish(baked,children){
   const shingles=new Map(children.filter(c=>c.shingle&&c.part.role==='tile').map(c=>[c.childId,c]));
-  if(!shingles.size)return;
+  const domeTiles=new Map(children.filter(c=>c.domeTile&&c.part.role==='tile').map(c=>[c.childId,c]));
+  if(!shingles.size&&!domeTiles.size)return;
   const {position,aCol}=baked.geometry.attributes;
   for(const range of baked.ranges){
+    const dome=domeTiles.get(range.id);
+    if(dome){
+      const roll=k=>stableSubpartSeed(dome.sourceId,dome.childId+'/'+k,'tile'),fired=roll('firing')-.5;
+      const phase=roll('wash')*Math.PI*2;
+      const [r,g,b]=[dome.part.color>>16&255,dome.part.color>>8&255,dome.part.color&255];
+      const warm=clamp01((r-b)/140)*clamp01((r-g)/115);
+      const indices=baked.lists[range.tier];
+      for(const i of new Set(indices.slice(range.start,range.end))){
+        const dy=position.getY(i)-dome.part.meta.baseY;
+        const wash=Math.cos(dy*8.4+phase)*.045,spot=Math.max(0,Math.cos(dy*10.6+phase*1.38)-.5)*.06;
+        const pigment=1+.24*fired+wash-spot;
+        aCol.setXYZ(i,aCol.getX(i)*pigment*(1-warm*.16),aCol.getY(i)*pigment*(1-warm*.06),aCol.getZ(i)*pigment*(1+warm*.10));
+      }
+      continue;
+    }
     const child=shingles.get(range.id);
     if(!child)continue;
     const {part,shingle:{face,row,col}}=child;

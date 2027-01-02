@@ -149,6 +149,53 @@ export function bakeSector(parts, { keyColors = null, owner = 'sector', legacyMa
       }
     };
 
+    // Bounded derived roof shell, compiled from a validated authored ring.
+    // Existing indexed material/LOD/owner/UV path consumes the exact faces;
+    // the canonical parent bounds MUST NOT be rendered as a box.
+    if(p.ceilingFaces){
+      if(p.meta?.construction!=='ceiling'||!p.meta?.isSubpart||!Array.isArray(p.ceilingFaces)||p.ceilingFaces.length>40)throw Error('INVALID_DERIVED_CEILING');
+      for(const tri of p.ceilingFaces){
+        if(!Array.isArray(tri)||tri.length!==3||tri.some(q=>!Array.isArray(q)||q.length!==3||!q.every(Number.isFinite)))throw Error('INVALID_DERIVED_CEILING_TRI');
+        const flat=tri.every(q=>q[1]===tri[0][1]),dx=Math.max(...tri.map(q=>q[0]))-Math.min(...tri.map(q=>q[0])),dz=Math.max(...tri.map(q=>q[2]))-Math.min(...tri.map(q=>q[2]));
+        face(tri.map(q=>v(q,q[2])),tri,flat?'horiz':dx>=dz?'cap':'vert');
+      }
+      ranges.push({id:p.id,tier,start,end:list.length,sem:s});continue;
+    }
+    if(p.stoneFloorFaces){
+      if(p.meta?.construction!=='stoneFloor'||!p.meta?.isSubpart||!Array.isArray(p.stoneFloorFaces)||p.stoneFloorFaces.length>96||p.stoneFloorFaces.length<12)throw Error('INVALID_DERIVED_STONE_FLOOR');
+      for(const tri of p.stoneFloorFaces){
+        if(!Array.isArray(tri)||tri.length!==3||tri.some(q=>!Array.isArray(q)||q.length!==3||!q.every(Number.isFinite)))throw Error('INVALID_DERIVED_STONE_FLOOR_TRI');
+        const flat=tri.every(q=>q[1]===tri[0][1]),dx=Math.max(...tri.map(q=>q[0]))-Math.min(...tri.map(q=>q[0])),dz=Math.max(...tri.map(q=>q[2]))-Math.min(...tri.map(q=>q[2]));
+        face(tri.map(q=>v(q,q[2])),tri,flat?'horiz':dx>=dz?'cap':'vert');
+      }
+      ranges.push({id:p.id,tier,start,end:list.length,sem:s});continue;
+    }
+    if(p.roundFloorFaces){
+      if(p.meta?.construction!=='roundFloor'||!p.meta?.isSubpart||!Array.isArray(p.roundFloorFaces)||p.roundFloorFaces.length>252)throw Error('INVALID_DERIVED_ROUND_FLOOR');
+      for(const tri of p.roundFloorFaces){
+        if(!Array.isArray(tri)||tri.length!==3||tri.some(q=>!Array.isArray(q)||q.length!==3||!q.every(Number.isFinite)))throw Error('INVALID_DERIVED_ROUND_FLOOR_TRI');
+        // Legacy continuous floor keeps its exact face mapping. The bounded
+        // clipped surface children retain longitudinal wood grain on long
+        // sides and end grain only on sides normal to local x.
+        const flat=tri.every(q=>q[1]===tri[0][1]);
+        const dx=Math.max(...tri.map(q=>q[0]))-Math.min(...tri.map(q=>q[0]));
+        const dz=Math.max(...tri.map(q=>q[2]))-Math.min(...tri.map(q=>q[2]));
+        const kind=flat?'horiz':p.meta.uvFrameSource&&dx>=dz?'cap':'vert';
+        face(tri.map(q=>v(q,q[2])),tri,kind);
+      }
+      ranges.push({id:p.id,tier,start,end:list.length,sem:s});
+      continue;
+    }
+    if(p.domeShellFaces){
+      if(p.meta?.roof?.style!=='dome'||!p.meta?.isSubpart||!Array.isArray(p.domeShellFaces)||p.domeShellFaces.length>4096)throw Error('INVALID_DERIVED_DOME');
+      for(const tri of p.domeShellFaces){
+        if(!Array.isArray(tri)||tri.length!==3||tri.some(q=>!Array.isArray(q)||q.length!==3||!q.every(Number.isFinite)))throw Error('INVALID_DERIVED_DOME_TRI');
+        face(tri.map(q=>v(q,q[2])),tri,'horiz');
+      }
+      ranges.push({id:p.id,tier,start,end:list.length,sem:s});
+      continue;
+    }
+
     const clipPlane=craftPlanes?.get(p.id);
     const localFaces=clipPlane?[{points:[...LA].reverse(),kind:'cap'},{points:LB,kind:'cap'}]:null;
     if(!clipPlane){face([...A].reverse(), [...LA].reverse(), 'cap');face(B, LB, 'cap');}

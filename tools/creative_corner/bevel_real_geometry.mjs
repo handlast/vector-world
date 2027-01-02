@@ -338,6 +338,29 @@ function buildLocalChamferedBoxFaces(hx, hy, hz, bx, byTop, byBot, bz) {
   return faces;
 }
 
+// A bonded brick must retain its full XY footprint through the recessed
+// mortar depth. Chamfer only the exposed front/back rims, not the longitudinal
+// XY corners; central rectangle remains fully sealed by the real joints.
+function brickFaceChamfer(hx,hy,hz,b){
+  const faces=[];
+  const inn=[[-hx+b,-hy+b],[hx-b,-hy+b],[hx-b,hy-b],[-hx+b,hy-b]];
+  const outer=[[-hx,-hy],[hx,-hy],[hx,hy],[-hx,hy]];
+  const ring=(p,z)=>p.map(q=>[...q,z]);
+  const a=ring(inn,-hz),c=ring(outer,-hz+b),d=ring(outer,hz-b),e=ring(inn,hz);
+  function face(v,desired){
+    const n=norm3(cross3(sub3(v[1],v[0]),sub3(v[2],v[0])));
+    faces.push({verts:dot3(n,desired)<0?[v[0],...v.slice(1).reverse()]:v,localNormal:dot3(n,desired)<0?scale3(n,-1):n});
+  }
+  face(a,[0,0,-1]);face(e,[0,0,1]);
+  const normals=[[0,-1,0],[1,0,0],[0,1,0],[-1,0,0]];
+  for(let i=0;i<4;i++){const j=(i+1)%4,n=normals[i];
+    face([a[i],a[j],c[j],c[i]],add3(n,[0,0,-1]));
+    face([c[i],c[j],d[j],d[i]],n);
+    face([d[i],d[j],e[j],e[i]],add3(n,[0,0,1]));
+  }
+  return faces;
+}
+
 /**
  * Apply real per-subpart local geometric bevel to a bakeCreativeParts() result.
  *
@@ -478,7 +501,7 @@ export function applyRealBevelToCreativeBake(baked, {
     }
 
     // This recipe's source rectangle is only an edit envelope.
-    const frame = (child?.logWallPart||child?.part?.meta?.construction==='rawLog'||child?.part?.meta?.roof||child?.part?.meta?.openings?.length)?null:extractChildLocalFrame(child?.part);
+    const frame = (child?.ceilingPart||child?.doorLeaf||child?.masonryMortar||child?.stoneMortar||child?.floorBase||child?.floorPlank||child?.floorTile||child?.floorStone||child?.logWallPart||child?.part?.meta?.construction==='rawLog'||child?.part?.meta?.roof||child?.part?.meta?.openings?.length)?null:extractChildLocalFrame(child?.part);
     if (!frame) {
       emitPassthrough(child, triList, 0, 'passthrough_nonbox');
       continue;
@@ -501,7 +524,7 @@ export function applyRealBevelToCreativeBake(baked, {
     const byTop = doVertOnly || protectedEdges === 'top_horizontal' ? 0 : bevelMeters;
     const byBot = doVertOnly || protectedEdges === 'bottom_horizontal' ? 0 : bevelMeters;
 
-    const faces = buildLocalChamferedBoxFaces(frame.hx, frame.hy, frame.hz, bx, byTop, byBot, bz);
+    const faces = child?.masonryBrick?brickFaceChamfer(frame.hx,frame.hy,frame.hz,bevelMeters):buildLocalChamferedBoxFaces(frame.hx, frame.hy, frame.hz, bx, byTop, byBot, bz);
     const sampleFace = buildChildFaceSamplers(baked, triList, frame);
     const startTri = Math.floor(outIdx.length / 3);
 

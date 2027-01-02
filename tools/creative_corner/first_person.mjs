@@ -1,5 +1,5 @@
 import { Euler, Vector3 } from 'three';
-import {resolveWalk} from './walk_collision.mjs';
+import {resolveWalk,reconcileSnapshotWalk} from './walk_collision.mjs';
 import { cameraPanDelta, CAMERA_SPEED_MPS } from './camera_keyboard.mjs';
 
 const WALK_SPEED = 3.6;
@@ -128,9 +128,9 @@ export function bindFirstPerson({
     if(keys.size||touchKeys.size||getWalkWorld&&!walk.grounded&&walk.blocked!=='BODY_INSIDE_CONSTRUCT')frame=requestAnimationFrame(tick);
   }
   // Reconcile actual authored geometry changes, never the transient preview.
-  function updateWorld(){
+  function updateWorld({restoreSupport=false}={}){
     if(!getWalkWorld)return false;
-    const old=walk;walk=resolveWalk(getWalkWorld(),walk,{yaw:aim.y,seconds:0});
+    const old=walk;walk=restoreSupport?reconcileSnapshotWalk(getWalkWorld(),walk,{yaw:aim.y}).state:resolveWalk(getWalkWorld(),walk,{yaw:aim.y,seconds:0});
     playerX=walk.x;playerZ=walk.z;
     if(ui.walkStatus)ui.walkStatus.textContent=walk.blocked==='BODY_INSIDE_CONSTRUCT'?'角色被新构件占据 · 请编辑或撤销':walk.grounded?'脚底贴地':'下落中';
     if(orbit){
@@ -361,7 +361,7 @@ export function bindFirstPerson({
   }
 
   return {
-    toggle, reset, updateWorld, canEdit, enterEdit(){if(orbit&&!edit)toggleEdit();},
+    toggle, reset, updateWorld, previewSnapshotSupport:world=>reconcileSnapshotWalk(world,walk,{yaw:aim.y}), canEdit, enterEdit(){if(orbit&&!edit)toggleEdit();},
     state: () => ({active:!!orbit, edit, locked:isLocked(), canEdit:canEdit(), observing:!!look?.temporary}),
     playerPose: () => ({active:!!orbit, x:playerX, z:playerZ, floorY:getWalkWorld?walk.footY:floorY, yaw:aim.y, pitch:aim.x, eyeHeight, ...(getWalkWorld?{bodyYaw:walk.bodyYaw,grounded:walk.grounded,blocked:walk.blocked,fallVelocity:walk.fallVelocity}:{})}),
   };

@@ -1,3 +1,9 @@
+import {validateFloorFitGroups,validateFloorFitClearance} from './floor_door_fit.mjs';
+import {validateCeilingGroups,validateCeilingClearance} from './ceiling.mjs';
+import {validateDoorLeafClearance} from './door_leaf.mjs';
+import {validateStairGroups,validateStairClearance} from './direct_stair.mjs';
+import {validateRoundFloorGroups} from './round_floor.mjs';
+import {validateSharedOpeningGroups} from './round_aperture.mjs';
 // B33-WIRE (H14/H15): Real scene persistence adapter wired directly to
 // ManualPartTransactionPort and bakeCreativeParts. No separate store or schema.
 import {validateBuildingMeta} from '../../research/vw_636/manualPartTransaction.mjs';
@@ -191,7 +197,7 @@ export function validateScenePacket(packet, { expectedHostScope = null, owner = 
       if (!CREATIVE_ROLE_SET.has(p.role) || !isPlainObject(m) || !Number.isInteger(p.color) || p.color<0 || p.color>0xffffff)
         throw Error('INVALID_CREATIVE_PART');
       if (Object.keys(p).some(k=>!['id','role','color','poly','z','origin','yaw','lod','seedVal','meta'].includes(k)) ||
-          Object.keys(m).some(k=>!['widthM','height','baseY','depthM','yawRad','origin','construction','surfaceFinish','grainAxis','uvAnchorMode','openings','roof','connections'].includes(k)))
+          Object.keys(m).some(k=>!['widthM','height','baseY','depthM','yawRad','origin','construction','surfaceFinish','grainAxis','uvAnchorMode','openings','roof','connections','roundFloor','stair','ceiling','floorFit'].includes(k)))
         throw Error('UNKNOWN_PART_FIELD');
       if ('construction' in m && typeof m.construction!=='string') throw Error('UNKNOWN_CONSTRUCTION');
       if ('surfaceFinish' in m && typeof m.surfaceFinish!=='string') throw Error('INVALID_FINISH');
@@ -203,13 +209,17 @@ export function validateScenePacket(packet, { expectedHostScope = null, owner = 
       if(!Object.keys(dimensions).every(k=>same(m[k],dimensions[k])) || !same(m.yawRad,p.yaw) ||
          !same(m.baseY,p.poly[0][1]) || !Array.isArray(m.origin) || m.origin.length!==2 ||
          !m.origin.every((a,j)=>same(a,p.origin[j]))) throw Error('INCONSISTENT_EDIT_DIMENSIONS');
-      const children = deriveCreativeParts(validatedPart);
-      if (children.length > MAX_PARENT_CHILDREN) {
-        throw new Error(`PARENT_CHILD_BUDGET_EXCEEDED:${raw.id}`);
-      }
-      totalChildren += children.length;
-      if (totalChildren > MAX_BOARD_CHILDREN) {
-        throw new Error('CREATIVE_BOARD_CHILD_BUDGET');
+      // A linked shed only has its true closure after the other authoritative
+      // wall records have been validated. Count it in the contextual pass.
+      if(validatedPart.meta?.roof?.style!=='shed'){
+        const children = deriveCreativeParts(validatedPart);
+        if (children.length > MAX_PARENT_CHILDREN) {
+          throw new Error(`PARENT_CHILD_BUDGET_EXCEEDED:${raw.id}`);
+        }
+        totalChildren += children.length;
+        if (totalChildren > MAX_BOARD_CHILDREN) {
+          throw new Error('CREATIVE_BOARD_CHILD_BUDGET');
+        }
       }
       validatedRecords.push({
         id: raw.id,
@@ -223,6 +233,18 @@ export function validateScenePacket(packet, { expectedHostScope = null, owner = 
     }
   }
 
+  if(!errors.length){try{validateFloorFitGroups(validatedRecords);validateSharedOpeningGroups(validatedRecords);validateRoundFloorGroups(validatedRecords);validateStairGroups(validatedRecords);validateCeilingGroups(validatedRecords)}catch(e){errors.push(e.message||String(e));}}
+  if(!errors.length){
+    const contextParts=validatedRecords.map(r=>r.part);
+    for(const rec of validatedRecords.filter(r=>r.part.meta?.roof?.style==='shed')){
+      try{
+        const n=deriveCreativeParts(rec.part,{contextParts}).length;
+        if(n>MAX_PARENT_CHILDREN)throw Error(`PARENT_CHILD_BUDGET_EXCEEDED:${rec.id}`);
+        totalChildren+=n;
+        if(totalChildren>MAX_BOARD_CHILDREN)throw Error('CREATIVE_BOARD_CHILD_BUDGET');
+      }catch(e){errors.push(`${rec.id}:${e.message||String(e)}`);}
+    }
+  }
   if (packet.selectedId !== undefined && !seenIds.has(packet.selectedId)) errors.push('INVALID_SELECTION');
   return {
     ok: errors.length === 0,
@@ -296,13 +318,14 @@ export function importBoardState(board, jsonText, { expectedRevision, legacyManu
 
   // Real bakeCreativeParts preflight before mutating the authoritative board.
   let preflight = null;
-  let preflightTriangles = 0;
+  let preflightTriangles = 0,preflightChildren=0;
   try {
     preflight = bakeCreativeParts(check.records.map(r => r.part), {
       owner: board.hostScope ?? 'corner',
       legacyManualUv,
       bevelMeters, smoothWallLogs, handcraftA,
     });
+    validateFloorFitClearance(check.records,preflight);validateStairClearance(check.records,preflight);validateDoorLeafClearance(check.records,preflight);validateCeilingClearance(check.records,preflight);
     const g = preflight.geometry;
     const pos = g.attributes?.position?.array;
     const nrm = g.attributes?.normal?.array;
@@ -326,6 +349,7 @@ export function importBoardState(board, jsonText, { expectedRevision, legacyManu
       }
     }
     preflightTriangles = idx.length / 3;
+    preflightChildren = preflight.totalChildren;
   } catch (err) {
     preflight?.geometry?.dispose();
     return { ok: false, committed: false, errors: [`PREFLIGHT_BAKE_FAILED:${err.message || String(err)}`] };
@@ -335,7 +359,7 @@ export function importBoardState(board, jsonText, { expectedRevision, legacyManu
   try {
     const receipt = board.replaceSnapshot(check.records, {
       expectedRevision,
-      preValidate: preValidate ? snap=>preValidate(snap,check.district) : undefined,
+      preValidate: preValidate ? snap=>preValidate(snap,check.district,preflight) : undefined,
       publish: publish ? ()=>publish(preflight,check.district,parsed.selectedId) : undefined,
     });
     if (publish) preflight=null; // the live mesh now owns this geometry
@@ -344,7 +368,7 @@ export function importBoardState(board, jsonText, { expectedRevision, legacyManu
       committed: true,
       errors: [],
       recordCount: check.records.length,
-      totalChildren: check.totalChildren,
+      totalChildren: check.records.some(r=>r.part.meta?.roof?.style==='shed')?preflightChildren:check.totalChildren,
       preflightTriangles,
       district: check.district,
       revision: receipt.revision,

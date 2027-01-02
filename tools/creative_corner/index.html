@@ -3,11 +3,37 @@
 <head>
 <script>
 if (location.protocol === 'http:' || location.protocol === 'https:') {
-  let hub;
+  let hub, sentEntryNavigation = false;
+  const entryPaths = new Set(['/', '/playtest', '/playtest/lab', '/playtest.html', '/previews/creative/', '/previews/creative/index.html']);
   function connectHub() {
     if (!hub || hub.readyState >= WebSocket.CLOSING) {
+      sentEntryNavigation = false;
       hub = new WebSocket((location.protocol === 'https:' ? 'wss:' : 'ws:')+'//'+location.host+'/ws/hub');
     }
+  }
+  function entryNavigation(raw, sameDocument) {
+    if (sameDocument || sentEntryNavigation || hub?.readyState !== WebSocket.OPEN) return;
+    const next = new URL(raw, location.href);
+    if (next.origin !== location.origin || !entryPaths.has(next.pathname)) return;
+    if (next.pathname === '/' && [...next.searchParams.keys()].some(k => k !== 'diag')) return;
+    hub.send('entry-nav:'+next.pathname);
+    sentEntryNavigation = true;
+  }
+  // Real cross-document navigation only, not tab close, focus, or synthetic
+  // input. Navigation API also covers browser history; normal anchor click
+  // is the conservative fallback on browsers without that API.
+  if (window.navigation) {
+    window.navigation.addEventListener('navigate', e => {
+      if (e.isTrusted && !e.defaultPrevented) entryNavigation(e.destination.url, e.destination.sameDocument);
+    });
+  } else {
+    document.addEventListener('click', e => {
+      if (!e.isTrusted || e.defaultPrevented || e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+      const a = e.target.closest?.('a[href]');
+      if (!a || a.hasAttribute('download') || (a.target && a.target !== '_self')) return;
+      const next = new URL(a.href), here = new URL(location.href);
+      entryNavigation(a.href, next.origin === here.origin && next.pathname === here.pathname && next.search === here.search && next.hash !== here.hash);
+    });
   }
   connectHub();
   window.addEventListener('pageshow', connectHub);
@@ -222,7 +248,8 @@ body:has(details[open]) :is(#cp-options,#cp-draft,#cp-handles){visibility:hidden
 #cp-handles button[data-editable=true]{pointer-events:auto;cursor:move;background:#ffe2a1}
 
 #direct-build{position:fixed;z-index:2;left:16px;top:126px;display:flex;align-items:center;gap:7px;color:#413a29}
-#direct-build[hidden],#direct-height[hidden],#direct-measure[hidden]{display:none}
+#direct-build[hidden],#direct-build [hidden],#direct-height[hidden],#direct-measure[hidden]{display:none}
+#floor-recipe,#beam-mode{min-height:44px;padding:5px 10px}#floor-recipe[aria-pressed=true],#beam-mode[aria-pressed=true]{background:#e6efdb;color:#41613c;border-color:#8ca27b}
 #direct-build-hint{background:#f9f4e8;padding:6px 8px;border-radius:10px;font-size:13px;pointer-events:none}
 #direct-adjust,#direct-height{min-width:44px;min-height:44px}
 #direct-adjust[aria-pressed=true]{background:#537340;color:white}
@@ -357,6 +384,7 @@ footer[data-level=error]{background:#53352f;color:#fff2e7}
   color:var(--glyph);background:#2b3c32db;box-shadow:none
 }
 #direct-build{top:57px;left:8px;gap:3px;align-items:center}
+#direct-build:has(#ceiling-mode:not([hidden])),#direct-build:has(#round-floor-mode:not([hidden])),#direct-build:has(#floor-recipe:not([hidden])),#direct-build:has(#beam-mode:not([hidden])){left:84px;max-width:calc(100vw - 92px);flex-wrap:wrap}
 #direct-build-hint{font-size:10px;background:none;color:#fffef2;text-shadow:0 1px 3px #233526;padding:0 4px}
 #cp-options,#cp-draft,body:has(#direct-build:not([hidden])) #cp-draft{top:104px;left:8px;gap:3px}
 #cp-options{top:58px}
@@ -384,11 +412,23 @@ body:has(details[open]) :is(#draft-leaders,#direct-build,#cp-options,#cp-draft){
   #tools .tool-row .label-tool small{font-size:9px}
   #advanced .surface,#menu .surface{max-width:min(275px,calc(100vw - 69px))}
 }
+#tools #door-direct-tool,#tools #window-direct-tool,#tools #stair-direct-tool{min-width:44px;min-height:44px}
 #building-panel{position:fixed;top:54px;left:8px;z-index:5;background:none;color:var(--ui-ink)}
 #building-panel summary{height:44px;min-width:44px;display:flex;align-items:center;gap:4px;padding:0 9px;cursor:pointer;font-size:12px;border-radius:10px;background:var(--ui-paper);border:1px solid var(--ui-border);list-style:none}
 #building-panel .building-surface{margin-top:4px;padding:9px;display:grid;gap:4px;width:min(264px,calc(100vw - 24px));max-height:calc(100dvh - 138px);overflow:auto;background:var(--ui-paper);border:1px solid var(--ui-border);border-radius:10px}
-#building-panel .building-row{display:flex;gap:4px}#building-panel button{min-height:44px;flex:1}#building-panel label{display:flex;align-items:center;justify-content:space-between;font-size:12px;gap:4px}
-#building-panel input[type=number]{width:56px;min-width:0}#building-panel select{max-width:160px}#building-panel small{font-size:11px}#roof-params{display:grid;gap:4px}#roof-params[hidden],#wall-wood-recipe-row[hidden]{display:none}
+#building-panel .building-row{display:flex;gap:4px}#building-panel button{min-height:44px;flex:1}#window-craft-row[hidden],#door-leaf-row[hidden],#door-leaf-row [hidden],#fps-door-action[hidden]{display:none!important}#building-panel label{display:flex;align-items:center;justify-content:space-between;font-size:12px;gap:4px}
+#building-panel input[type=number]{width:56px;min-width:0}#building-panel select{max-width:160px}#building-panel small{font-size:11px}#roof-params{display:grid;gap:4px}#shared-door-row[hidden],#shared-door-confirm-row[hidden],#roof-rafters-new-row[hidden],#roof-params[hidden],#roof-pitch-row[hidden],#roof-dome-height-row[hidden],#wall-wood-recipe-row[hidden]{display:none}
+#roof-height-leader{position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:15;color:#ffffed;filter:drop-shadow(0 1px 1px #303b2e)}
+#roof-height-leader[hidden]{display:none}
+#roof-direct-controls,#roof-height-grip{position:fixed;z-index:16;transform:translate(-50%,-50%);touch-action:none}
+#roof-direct-controls{display:flex;align-items:center;gap:3px;padding:2px;background:rgba(255,252,231,.92);border:1px solid #93896c;border-radius:12px;box-shadow:0 2px 8px #30251855}
+#roof-direct-controls[hidden],#roof-height-grip[hidden],#roof-direct-controls button[hidden]{display:none}
+#roof-direct-controls button,#roof-height-grip{width:44px;height:44px;padding:8px;border:0;background:transparent;border-radius:8px;color:#4b5340;cursor:pointer;touch-action:none}
+#roof-direct-controls button[aria-pressed=true]{background:#dbe9cc;color:#345332}
+#roof-direct-controls button:disabled{opacity:.34}
+#roof-direct-controls button svg,#roof-height-grip svg{width:100%;height:100%;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+#roof-height-grip{color:white;filter:drop-shadow(0 1px 2px #242d29);background:rgba(38,55,42,.26);border-radius:50%;cursor:ns-resize}
+#roof-direct-tool[aria-pressed=true]{background:#dbe9cc;color:#345332}
 </style>
 <script type="importmap">{"imports":{"three":"../../web/vendor/three/build/three.module.min.js"}}</script>
 </head>
@@ -407,7 +447,7 @@ body:has(details[open]) :is(#draft-leaders,#direct-build,#cp-options,#cp-draft){
 <label class="lighting" for="render-quality">画质<select id="render-quality" autocomplete="off" aria-keyshortcuts="Shift+P" title="Shift+P 切换画质"><option value="clear">清晰 · 默认</option><option value="smooth">流畅</option></select></label>
 <label class="lighting" for="district-type">场景<select id="district-type" aria-label="场景类型" autocomplete="off"><option value="tokyo-city">城市街区</option><option value="woodland-clearing">林间空地</option></select></label>
 <form id="district" novalidate><label for="seed">种子</label><input id="seed" aria-label="街区种子" inputmode="numeric" value="11"><button>生成</button></form>
-<div class="lighting"><button id="sound" aria-pressed="false">声音：开启</button><button id="material-sound" aria-pressed="false">材质声音：关</button></div>
+<div class="lighting"><button id="sound" aria-pressed="false">声音：开启</button><button id="material-sound" aria-pressed="true">材质声音：开</button></div>
 <small id="camera-keys-hint">WASD 移动视角（8米/秒，可同时拖绘） · 鼠标拖动旋转 · 滚轮缩放</small><button id="street">街面视角</button><button id="home">回到全景</button><p id="info"></p>
 </div></details>
 <div id="fps-ui" aria-label="视角">
@@ -421,7 +461,7 @@ body:has(details[open]) :is(#draft-leaders,#direct-build,#cp-options,#cp-draft){
 <button data-key="KeyD" aria-label="向右走">→</button>
 </div>
 <button id="fps-eye" type="button" aria-label="切换鼠眼和建造眼高" aria-pressed="false" title="切换 0.208 米鼠眼和 1.62 米建造眼高">建造眼高</button>
-<small id="fps-hint"></small><small id="walk-contact" role="status">脚底贴地</small>
+<button id="fps-door-action" type="button" hidden aria-label="开关木门">开门 · E</button><small id="fps-hint"></small><small id="walk-contact" role="status">脚底贴地</small>
 </div>
 </div>
 <details id="advanced" name="inspector"><summary title="精确尺寸" aria-label="精确尺寸"><svg class="" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 16 16 4l4 4L8 20zM8 12l2 2m1-5 2 2m1-5 2 2"/></svg><span class="sr-only">精确尺寸</span></summary><div class="surface">
@@ -438,16 +478,19 @@ body:has(details[open]) :is(#draft-leaders,#direct-build,#cp-options,#cp-draft){
 <div class="building-row"><button id="add-door">开门</button><button id="add-window">开窗</button><button id="remove-opening">去洞</button></div>
 <label>洞口位置 <input type="range" id="opening-center" min="15" max="85" step="5" value="50"><output id="opening-center-out">50%</output></label>
 <label>样式 <select id="opening-style"><option value="none">敞口</option><option value="frame">木框</option><option value="glazed">玻璃窗</option></select></label>
-<label>已有洞口 <select id="opening-list"><option value="">新洞口</option></select></label>
+<label>已有洞口 <select id="opening-list"><option value="">新洞口</option></select></label><div id="window-craft-row" class="building-row" hidden><button id="window-craft-toggle">安装手作木窗套</button></div><div id="door-leaf-row" hidden><label>木门铰链 <select id="door-leaf-hinge"><option value="left">左边</option><option value="right">右边</option></select></label><label>开启方向 <select id="door-leaf-swing"><option value="1">方向一</option><option value="-1">方向二</option></select></label><div class="building-row"><button id="door-leaf-add">安装木门</button><button id="door-leaf-toggle" hidden>开门</button><button id="door-leaf-remove" hidden>拆门扇</button></div></div>
 <div class="building-row"><label>宽 <input id="opening-width" type="number" min=".06" step=".05" placeholder="自动"></label><label>高 <input id="opening-height" type="number" min=".06" step=".05" placeholder="自动"></label></div>
 <label>窗台高度 <input id="opening-sill" type="number" min="0" step=".05" placeholder="自动"></label><button id="apply-opening" disabled>应用洞口尺寸</button>
 <small id="opening-info"></small>
+<div id="shared-door-row" hidden><small>圆墙相邻两段 · 共用宽门（默认净宽0.95m）</small><label>共用边框 <select id="shared-door-style"><option value="frame">木框</option><option value="none">敞口</option></select></label><div class="building-row"><button id="shared-door-left" title="从选中墙左端跨相邻墙">左接角</button><button id="shared-door-right" title="从选中墙右端跨相邻墙">右接角</button></div><button id="shared-door-remove" hidden>恢复两段围墙</button></div>
+<div id="shared-door-confirm-row" hidden><small id="shared-door-preview-info"></small><div class="building-row"><button id="shared-door-confirm">确认宽门</button><button id="shared-door-cancel">取消</button></div></div>
 <label>闭合轮廓 <select id="roof-loop"></select></label>
-<label>屋顶造型 <select id="roof-style"><option value="gable">双坡</option><option value="shed">单坡</option><option value="flat">平顶</option></select></label>
-<button id="generate-roof">生成屋顶</button>
+<label>屋顶造型 <select id="roof-style"><option value="gable">双坡</option><option value="shed">单坡</option><option value="flat">平顶</option><option value="dome">圆顶</option></select></label>
+<label id="roof-rafters-new-row"><input type="checkbox" id="roof-rafters-new" autocomplete="off">露木椽（原木双坡）</label><button id="generate-roof">生成屋顶</button>
 <div id="roof-params" hidden>
-<label>屋面做法 <select id="roof-cladding"><option value="craft">实体错缝瓦</option><option value="plain">整板</option></select></label><small id="roof-cladding-info"></small>
-<label>坡度 ° <input type="number" id="roof-pitch" min="5" max="65" value="28"></label>
+<label>屋面做法 <select id="roof-cladding"><option value="craft">实体错缝瓦</option><option value="plain">整板</option></select></label><small id="roof-cladding-info"></small><label><input id="roof-rafters" type="checkbox" autocomplete="off">露木椽</label><small id="roof-rafters-info"></small>
+<label id="roof-pitch-row">坡度 ° <input type="number" id="roof-pitch" min="5" max="65" value="28"></label>
+<label id="roof-dome-height-row" hidden>圆顶高度 m <input id="roof-dome-height" type="number" min=".2" max="60" step=".05"></label>
 <label>檐口 m <input type="number" id="roof-overhang" min="0" max="1.5" step=".05" value=".35"></label>
 <label>升高 m <input type="number" id="roof-elevation" min="-1" max="2" step=".05" value="0"></label>
 <div class="building-row"><button id="apply-roof">应用屋顶</button><button id="sync-roof">按墙同步</button></div>
@@ -461,6 +504,12 @@ body:has(details[open]) :is(#draft-leaders,#direct-build,#cp-options,#cp-draft){
 </div>
 <div id="direct-build" hidden>
   <span id="direct-build-hint"></span>
+  <button id="beam-mode" hidden type="button" aria-pressed="false" aria-label="切换双支点梁和自由梁" title="点击切换：双支点梁／自由梁">双支点梁</button>
+  <button id="fit-floor-mode" hidden type="button" aria-pressed="false" title="真实矩形室内整铺；确认后同步适配已有木门">整室铺装·适配木门</button>
+  <button id="round-floor-mode" hidden type="button" aria-pressed="false" title="按实际闭合圆墙内侧铺设">室内铺地</button>
+  <button id="ceiling-mode" hidden type="button" aria-pressed="false" title="按实际四墙同高安装独立吊顶">室内吊顶</button>
+  <button id="round-floor-confirm" hidden type="button">铺设 ✓</button>
+  <button id="floor-recipe" hidden type="button" aria-pressed="false" aria-label="切换错缝铺面与整板" title="点击切换：错缝铺面／整板">错缝木铺</button>
   <button id="direct-adjust" aria-pressed="false" title="先拖出轮廓，松手后直接拖手柄，再点建造">微调这一笔</button>
 </div>
 <button id="direct-height" hidden title="拖动调整墙高" aria-label="拖动调整墙高"><svg class="line-glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5v17m-3.5-13L12 4l3.5 3.5m-7 9 3.5 3.5 3.5-3.5"/></svg></button>
@@ -480,12 +529,21 @@ body:has(details[open]) :is(#draft-leaders,#direct-build,#cp-options,#cp-draft){
   <button hidden title="调整第二个控制点" aria-label="调整第二个控制点"><svg class="line-glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 7l5 5-5 5-5-5z"/></svg></button>
   <button hidden title="调整第三个控制点" aria-label="调整第三个控制点"><svg class="line-glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8a4 4 0 1 0 0 8 4 4 0 1 0 0-8Z"/></svg></button>
 </div>
+<div id="roof-direct-controls" role="group" aria-label="屋顶造型" hidden>
+<button data-roof-shape="gable" aria-label="双坡屋顶" title="双坡屋顶"><svg viewBox="0 0 24 24"><path d="M2 17 12 6l10 11M5 17h14M12 9v8"/></svg></button>
+<button data-roof-shape="shed" aria-label="单坡屋顶" title="单坡屋顶"><svg viewBox="0 0 24 24"><path d="M2 16 21 7M4 16v3h15V9"/></svg></button>
+<button data-roof-shape="dome" aria-label="圆顶屋顶" title="圆顶屋顶"><svg viewBox="0 0 24 24"><path d="M3 18a9 9 0 0 1 18 0ZM12 9c-4 2-5 6-5 9M12 9c4 2 5 6 5 9"/></svg></button>
+<button id="roof-confirm-direct" aria-label="确定屋顶" title="确定屋顶"><svg viewBox="0 0 24 24"><path d="m5 12 5 5L20 7"/></svg></button>
+</div>
+<svg id="roof-height-leader" hidden aria-hidden="true"><line stroke="currentColor" stroke-width="1.5"/><circle r="3" fill="currentColor"/></svg>
+<button id="roof-height-grip" hidden title="拖动屋顶高度" aria-label="拖动屋顶高度"><svg viewBox="0 0 24 24"><path d="M12 3v18M7 8l5-5 5 5M7 16l5 5 5-5"/></svg></button>
 <div id="selection"></div>
 <div id="tools" role="toolbar" aria-label="建造工具">
 <div class="tool-row" aria-label="构件类型">
 <button id="select-mode" class="tool" aria-pressed="true" title="选择与调整" aria-label="选择与调整"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 4 13 10-7 1-3 6Z"/></svg><span>选择</span></button>
 <div class="sep"></div><div id="catalog" role="group" aria-label="建造构件"></div>
-<div class="sep"></div><button id="undo" class="tool" disabled title="撤销" aria-label="撤销"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5-5 5 5 5M4 10h10a6 6 0 0 1 6 6v2"/></svg><span>撤销</span></button>
+<button id="door-direct-tool" class="tool" aria-pressed="false" title="拖画门洞" aria-label="拖画门洞"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20V4h14v16M2 20h20M14 12h1"/></svg><span>门</span></button><button id="window-direct-tool" class="tool" aria-pressed="false" title="拖画窗洞" aria-label="拖画窗洞"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16v16H4zM12 4v16M4 12h16"/></svg><span>窗</span></button>
+<button id="stair-direct-tool" class="tool" aria-pressed="false" title="拖画楼梯" aria-label="拖画楼梯"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 19h5v-5h5V9h5V4h3M3 22h18V4"/></svg><span>楼梯</span></button><button id="roof-direct-tool" class="tool" aria-pressed="false" title="屋顶" aria-label="屋顶"><svg viewBox="0 0 24 24"><path d="M2 13 12 4l10 9M5 13l7-6 7 6M5 13v5h14v-5"/></svg><span>屋顶</span></button><div class="sep"></div><button id="undo" class="tool" disabled title="撤销" aria-label="撤销"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5-5 5 5 5M4 10h10a6 6 0 0 1 6 6v2"/></svg><span>撤销</span></button>
 </div>
 <div class="tool-row"><div id="wood-tools" role="group" aria-label="天然木构件"></div><span class="row-label">材质</span><div id="finish" role="group" aria-label="构件材质"></div>
 <button id="draw-path" class="tool label-tool" aria-pressed="false" title="连续拖绘墙或栏杆" aria-label="连续拖绘墙或栏杆"><svg viewBox="0 0 24 24"><path d="M3 19 10 7l10 6M3 19V12L10 2l10 5v6M10 2v5"/></svg><small>连绘</small></button><button id="remove-selected" class="tool label-tool" aria-label="拆除选中构件" title="拆除当前构件（Delete），可撤销"><svg class="line-glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 7h12M9 7l1-2h4l1 2M8 9l1 10h6l1-10m-5 1v6m2-6v6"/></svg><small>拆除</small></button></div>

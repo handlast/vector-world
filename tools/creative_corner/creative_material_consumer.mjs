@@ -1,26 +1,41 @@
+import {deriveFittedFloor} from './floor_door_fit.mjs';
+import {validateWindowCraftClearance} from './window_craft.mjs';
+import {deriveCeiling,validateCeilingClearance} from './ceiling.mjs';
+import {deriveStair,validateStairGroups} from './direct_stair.mjs';
+import {deriveRoundFloor} from './round_floor.mjs';
+import {hasSharedDoor,validateSharedOpeningGroups} from './round_aperture.mjs';
 // Editor-only derivative of one canonical source record. No additional ledger
 // or production collision changes. Parent identity remains the selectable item.
+import {deriveStoneFloor} from './floor_stone.mjs';
+import {deriveStoneWall} from './stone_wall.mjs';
+import {deriveBondWithMortar} from './brick_mortar.mjs';
 import {derivePanelFamily} from './material_panel_family.mjs';
 import {deriveFramedPanelFamily,MATERIAL_CONSTRUCTION_PRESETS as P} from './framed_panel_family.mjs';
 import {applyRealBevelToCreativeBake} from './bevel_real_geometry.mjs';
 import {craftDecorativeChildren} from './handcraft_geometry.mjs';
+import {appendExposedRafters,validateExposedRafters,hasExposedRafters,assertRafterRecipe} from './eave_timber.mjs';
 import {timberRoofFinish,timberRoofReserve} from './timber_roof_finish.mjs';
 import {manualTiltFrame} from './manual_tilt.mjs';
 import {validateManualPartState} from '../../research/vw_636/manualPartTransaction.mjs';
 import {deriveSolidWallWithOpenings,clipDerivedChildrenToOpenings,validateOpeningsForPart} from './wall_openings.mjs';
+import {deriveCeramicFloor} from './floor_ceramic.mjs';
+import {deriveFloorPlanks} from './floor_planks.mjs';
 import {deriveLogWall} from './log_wall.mjs';
 import {applyRoofClayFinish} from './roof_clay_finish.mjs';
-import {deriveRoofParts} from './roof_generator.mjs';
+import {deriveRoofParts,planShedTimberClosure} from './roof_generator.mjs';
 import {bakeSector} from '../../web/tw-buildings/city/bake.mjs';
 
-export const CONSTRUCTION_LABELS=Object.freeze({solid:'实体／整板',rawLog:'天然圆木',logWall:'天然横木墙',roof:'可编辑屋顶',slats:'木条／竖栏',runningBond:'错缝砌块',precast:'预制板',thinRibs:'薄肋条',openFrame:'透空框架',glazedFrame:'边框＋面板'});
+export const CONSTRUCTION_LABELS=Object.freeze({solid:'实体／整板',stair:'直楼梯',ceiling:'室内吊顶',roundFloor:'室内贴合厚地板',floorPlanks:'错缝木地板',ceramicFloor:'错缝陶砖地板',stoneFloor:'天然石板铺地',rawLog:'天然圆木',logWall:'天然横木墙',roof:'可编辑屋顶',slats:'木条／竖栏',runningBond:'错缝砌块',stoneWall:'天然粗凿石墙',precast:'预制板',thinRibs:'薄肋条',openFrame:'透空框架',glazedFrame:'边框＋面板'});
 export const MAX_CREATIVE_BEVEL_METERS=.02;
 export const MAX_PARENT_CHILDREN=256,MAX_BOARD_CHILDREN=1024;
 export function constructionOf(part){const id=part.meta?.construction??(part.meta?.roof?'roof':'solid');if(!Object.hasOwn(CONSTRUCTION_LABELS,id))throw Error('UNKNOWN_CONSTRUCTION');return id;}
 export function defaultConstruction(tool,role){
   if((tool==='raw-log'||tool==='twig-row')&&role==='wood')return 'rawLog';
+  if(tool==='slab'&&role==='wood')return 'floorPlanks';
+  if(tool==='slab'&&role==='tile')return 'ceramicFloor';
+  if(tool==='slab'&&role==='stone')return 'stoneFloor';
   if(tool!=='wall')return 'solid';
-  return ({wood:'slats',tile:'runningBond',concrete:'precast',metal:'openFrame',glass:'glazedFrame'})[role]??'solid';
+  return ({wood:'slats',tile:'runningBond',stone:'stoneWall',concrete:'precast',metal:'openFrame',glass:'glazedFrame'})[role]??'solid';
 }
 function configFor(part,id){
   if(id==='openFrame'||id==='glazedFrame'){
@@ -36,13 +51,22 @@ function configFor(part,id){
 // local XY, derive in its true rectangular basis, then map each real child
 // polygon back into source-local XY. Z/yaw/origin are unchanged. All children
 // independently validated/rebaked, never an object transform.
-export function deriveCreativeParts(part,{roofReserve=0}={}){
+export function deriveCreativeParts(part,{roofReserve=0,contextParts=[],shedClosure=undefined}={}){
   const id=constructionOf(part);
+  assertRafterRecipe(part);
   const hasOpenings=Array.isArray(part.meta?.openings)&&part.meta.openings.length>0;
   if(id==='roof'||part.meta?.roof){
     if(id!=='roof'||hasOpenings)throw Error('ROOF_RECIPE_CONFLICT');
-    return deriveRoofParts(part,{maxChildren:MAX_PARENT_CHILDREN-roofReserve});
+    return deriveRoofParts(part,{maxChildren:MAX_PARENT_CHILDREN-roofReserve,contextParts,shedClosure});
   }
+  if(part.meta?.floorFit)return deriveFittedFloor(part,{maxChildren:MAX_PARENT_CHILDREN});
+  if(id==='stair')return deriveStair(part);
+  if(id==='ceiling')return deriveCeiling(part);
+  if(id==='roundFloor')return deriveRoundFloor(part);
+  if(id==='stoneFloor')return deriveStoneFloor(part,{maxChildren:MAX_PARENT_CHILDREN});
+  if(id==='ceramicFloor')return deriveCeramicFloor(part,{maxChildren:MAX_PARENT_CHILDREN});
+  if(id==='floorPlanks')return deriveFloorPlanks(part,{maxChildren:MAX_PARENT_CHILDREN});
+  if(id==='stoneWall')return deriveStoneWall(part,{maxChildren:MAX_PARENT_CHILDREN});
   if(id==='logWall')return deriveLogWall(part,{maxChildren:MAX_PARENT_CHILDREN});
   if(id==='rawLog'){
     if(hasOpenings)throw Error('RAWLOG_OPENING_UNSUPPORTED');
@@ -56,14 +80,19 @@ export function deriveCreativeParts(part,{roofReserve=0}={}){
   const config=configFor(part,id);
   if(!config)throw Error('UNKNOWN_CONSTRUCTION');
   const opts={maxChildren:MAX_PARENT_CHILDREN};
+  function finalize(children){
+    const mapped=children.map(c=>{
+      if(!tilted)return c;
+      const poly=c.part.poly.map(([x,y])=>[a[0]+x*u[0]+y*v[0],a[1]+x*u[1]+y*v[1]]);
+      const next={...c.part,poly,meta:{...c.part.meta,baseY:poly[0][1],
+        ...(c.masonryMortar?{uvFrameSource:{poly:part.poly,z:part.z,origin:part.origin,yaw:part.yaw,meta:{widthM:w}}}:{})}};
+      return {...c,part:validateManualPartState(next,{owner:'creative_tilted_material_child'})};
+    });
+    return hasOpenings?clipDerivedChildrenToOpenings(part,mapped,{maxChildren:MAX_PARENT_CHILDREN}):mapped;
+  }
+  if(id==='runningBond'&&part.role==='tile')return deriveBondWithMortar(src,config.recipe,{...opts,finish:finalize});
   const family=config.kind==='frame'?deriveFramedPanelFamily(src,config.recipe,opts):derivePanelFamily(src,config.recipe,opts);
-  const mapped=family.children.map(c=>{
-    if(!tilted)return c;
-    const poly=c.part.poly.map(([x,y])=>[a[0]+x*u[0]+y*v[0],a[1]+x*u[1]+y*v[1]]);
-    const next={...c.part,poly,meta:{...c.part.meta,baseY:poly[0][1]}};
-    return {...c,part:validateManualPartState(next,{owner:'creative_tilted_material_child'})};
-  });
-  return hasOpenings?clipDerivedChildrenToOpenings(part,mapped,{maxChildren:MAX_PARENT_CHILDREN}):mapped;
+  return finalize(family.children);
 }
 /** Actual geometry and ownership map. Caller owns geometry disposal.
  * memberAt() returns authored parent ID; childAt() gives exact child and role.
@@ -73,11 +102,21 @@ export function deriveCreativeParts(part,{roofReserve=0}={}){
  */
 export function bakeCreativeParts(parts,{owner='corner',legacyManualUv=false,bevelMeters=0,keyColors=null,smoothWallLogs=true,handcraftA=false,contextParts=parts}={}){
   if(!Number.isFinite(bevelMeters)||bevelMeters<0||bevelMeters>MAX_CREATIVE_BEVEL_METERS)throw RangeError('INVALID_CREATIVE_BEVEL');
-  let children=[];const counts=new Map();
-  for(const part of parts){const c=deriveCreativeParts(part,{roofReserve:handcraftA?timberRoofReserve(part,contextParts):0});if(children.length+c.length>MAX_BOARD_CHILDREN)throw Error('CREATIVE_BOARD_CHILD_BUDGET');counts.set(part.id,c.length);children.push(...c);}
+  if(parts.some(hasSharedDoor)){
+    if(new Set(parts.map(p=>p.id)).size!==parts.length)throw Error('SHARED_DOOR_DUPLICATE_RECORD');
+    // The real app deliberately concatenates prior context and current
+    // candidate parts for roof derivation. Deduplicate in that established
+    // order, then unconditionally let the actual baked parts override.
+    const context=new Map(contextParts.map(p=>[p.id,p]));for(const p of parts)context.set(p.id,p);
+    validateSharedOpeningGroups([...context.values()].map((part,i)=>({id:part.id,part,version:1,generation:i+1})));
+  }
+  if(parts.some(p=>p.meta?.stair)){const context=new Map(contextParts.map(p=>[p.id,p]));for(const p of parts)context.set(p.id,p);validateStairGroups([...context.values()].map(part=>({id:part.id,part})));}
+  let children=[];const counts=new Map(),shedClosures=new Map();
+  for(const part of parts){const shedClosure=part.meta?.roof?.style==='shed'?planShedTimberClosure(part,contextParts):undefined;if(shedClosure)shedClosures.set(part.id,{ok:shedClosure.ok,reason:shedClosure.reason});const c=deriveCreativeParts(part,{roofReserve:handcraftA?timberRoofReserve(part,contextParts,shedClosure):0,contextParts,shedClosure});if(children.length+c.length>MAX_BOARD_CHILDREN)throw Error('CREATIVE_BOARD_CHILD_BUDGET');counts.set(part.id,c.length);children.push(...c);}
   children=craftDecorativeChildren(children,handcraftA);
-  if(handcraftA){children=timberRoofFinish(children,contextParts,MAX_BOARD_CHILDREN,MAX_PARENT_CHILDREN);counts.clear();for(const c of children)counts.set(c.sourceId,(counts.get(c.sourceId)??0)+1);}
-  const craftPlanes=handcraftA?new Map(children.filter(c=>c.craftPlane).map(c=>[c.childId,c.craftPlane])):null;
+  if(handcraftA){children=timberRoofFinish(children,contextParts,MAX_BOARD_CHILDREN,MAX_PARENT_CHILDREN);children=appendExposedRafters(children,contextParts,MAX_BOARD_CHILDREN,MAX_PARENT_CHILDREN);counts.clear();for(const c of children)counts.set(c.sourceId,(counts.get(c.sourceId)??0)+1);}
+  if(!handcraftA&&parts.some(hasExposedRafters))throw Error('RAFTERS_REQUIRES_TIMBER_CRAFT');
+  const craftPlanes=children.some(c=>c.openingTrimPlane||c.stoneFacet)||handcraftA?new Map(children.filter(c=>c.openingTrimPlane||c.stoneFacet||(handcraftA&&c.craftPlane)).map(c=>[c.childId,c.openingTrimPlane??c.stoneFacet??c.craftPlane])):null;
   const baked=bakeSector(children.map(c=>c.part),{owner,legacyManualUv,keyColors,smoothWallLogs,craftPlanes}),lookup=new Map(children.map(c=>[c.childId,c]));
   const childAt=hit=>lookup.get(baked.memberAt(hit))??null;
   const memberAt=hit=>childAt(hit)?.sourceId??null;
@@ -92,14 +131,17 @@ export function bakeCreativeParts(parts,{owner='corner',legacyManualUv=false,bev
   }
   applyRoofClayFinish(baked,children);
   baked.geometry.setAttribute('color',baked.geometry.attributes.aCol);
-  const result={...baked,memberAt,childAt,children,counts,hasGlass,totalChildren:children.length};
-  if(!bevelMeters||!children.length)return result;
+  const result={...baked,memberAt,childAt,children,counts,shedClosures,hasGlass,totalChildren:children.length};
+  const authored=new Set(parts.map(p=>p.id)),ceilings=parts.filter(p=>p.meta?.ceiling&&p.meta.ceiling.wallIds.every(id=>authored.has(id))).map(part=>({id:part.id,part}));
+  const verifyCeilings=r=>{if(ceilings.length){try{validateCeilingClearance(ceilings,r);}catch(e){r.geometry.dispose();throw e;}}return r;};
+  const verify=r=>{try{validateWindowCraftClearance(parts,r);validateExposedRafters(r);}catch(e){r.geometry.dispose();throw e;}return verifyCeilings(r);};
+  if(!bevelMeters||!children.length)return verify(result);
   try{
     const beveled=applyRealBevelToCreativeBake(result,{bevelMeters});
     const {attributes,index}=beveled.geometry;
     beveled.vertexBytes=['position','normal','aCol','aUv','aSem','aLogSurface'].reduce((bytes,key)=>bytes+(attributes[key]?.array.byteLength??0),0);
     beveled.indexBytes=index.array.byteLength;
-    return beveled;
+    return verify(beveled);
   }finally{
     result.geometry.dispose();
   }

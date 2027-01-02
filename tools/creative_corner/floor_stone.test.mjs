@@ -1,0 +1,47 @@
+import test from 'node:test';import assert from 'node:assert/strict';
+import {Mesh,MeshBasicMaterial,Raycaster,Vector3,DoubleSide} from 'three';
+import {buildManualPartFromSpec,ManualPartTransactionPort} from '../../research/vw_636/manualPartTransaction.mjs';
+import {deriveCreativeParts,bakeCreativeParts,defaultConstruction,validateCreativeCandidate} from './creative_material_consumer.mjs';
+import {deriveStoneFloor,stoneFloorEligible} from './floor_stone.mjs';
+import {clipRoundFloorConvex} from './round_floor.mjs';
+import {planFloorDrag} from './direct_build.mjs';
+import {compileWalkWorld,supportHeight,resolveWalk,bodyOverlaps} from './walk_collision.mjs';
+import {tiltExistingPart} from './manual_tilt.mjs';
+import {exportBoardState,importBoardState} from './scene_persistence_adapter.mjs';
+const spec={id:'corner/flagstone',role:'stone',color:0xa7a392,construction:'stoneFloor',widthM:3.6,depthM:2.6,height:.18,baseY:.18,origin:[0,0],yawRad:Math.PI/7};
+const part=(p={})=>buildManualPartFromSpec({...spec,...p});
+const pos=(n,f)=>test('POS stone paving '+n,f),neg=(n,f)=>test('NEG stone paving '+n,f);
+const use=(p,f,o={})=>{const g=bakeCreativeParts([p],o);try{return f(g)}finally{g.geometry.dispose()}};
+const area=p=>Math.abs(p.reduce((s,a,i)=>s+a[0]*p[(i+1)%p.length][1]-a[1]*p[(i+1)%p.length][0],0))/2;
+const near=(a,b,e=1e-5)=>assert.ok(Math.abs(a-b)<=e,`${a} != ${b}`);
+const form=p=>deriveCreativeParts(p).map(c=>[c.childId,c.stoneFloorContour,c.part.stoneFloorFaces,c.part.color,c.part.seedVal]);
+const buf=g=>Object.fromEntries(Object.entries(g.geometry.attributes).map(([k,v])=>[k,[...v.array]]).concat([['index',[...g.geometry.index.array]]]));
+function rays(p,g){
+ const mesh=new Mesh(g.geometry,new MeshBasicMaterial({side:DoubleSide}));mesh.updateMatrixWorld(true);
+ const ray=new Raycaster(new Vector3(),new Vector3(0,-1,0)),c=Math.cos(p.yaw),s=Math.sin(p.yaw),ids=new Set(),world=compileWalkWorld(g);
+ const hit=(x,z)=>{let wx=p.origin[0]+x*c+z*s,wz=p.origin[1]-x*s+z*c;ray.ray.origin.set(wx,1,wz);return [ray.intersectObject(mesh)[0],wx,wz]};
+ for(let i=0;i<36;i++)for(let j=0;j<26;j++){const [h,x,z]=hit(-1.75+i*.1,-1.25+j*.1);assert.ok(h);assert.equal(g.memberAt(h),p.id);assert.ok(h.point.y>=.334-1e-5&&h.point.y<=.36+1e-5);ids.add(g.childAt(h).childId);const y=supportHeight(world,{x,z},p.yaw,.5);assert.ok(y>=.334-1e-5&&y<=.36+1e-5);}
+ for(let i=0;i<36;i++)for(const z of [-1.3001,1.3001])assert.equal(hit(-1.75+i*.1,z)[0],undefined);
+ for(let i=0;i<26;i++)for(const x of [-1.8001,1.8001])assert.equal(hit(x,-1.25+i*.1)[0],undefined);
+ assert.ok(ids.size>=38);mesh.material.dispose();
+}
+pos('default slab only; old wall and solid still available',()=>{assert.equal(defaultConstruction('slab','stone'),'stoneFloor');assert.equal(defaultConstruction('wall','stone'),'stoneWall');assert.equal(defaultConstruction('slab','wood'),'floorPlanks');assert.equal(defaultConstruction('slab','tile'),'ceramicFloor');});
+pos('actual 40 independent flags and one mortar, stone bit9',()=>use(part(),g=>{assert.equal(g.totalChildren,41);assert.equal(g.children.filter(c=>c.floorStone).length,40);assert.equal(g.children[0].part.role,'concrete');assert.ok(g.children.slice(1).every(c=>c.part.role==='stone'));const a=g.geometry.attributes.aSem;assert.ok(Array.from({length:a.count},(_,i)=>a.getW(i)).some(x=>(x&512)>0));}));
+pos('36×26 true rays, outside rays and true support',()=>use(part(),g=>rays(part(),g)));
+pos('yaw/origin stable seed and local geometry',()=>assert.deepEqual(form(part()),form(part({yawRad:1.12,origin:[1,.4]}))));
+pos('all contours convex, contained and pairwise no overlap',()=>{const cs=deriveCreativeParts(part()).slice(1);for(let i=0;i<cs.length;i++){const q=cs[i].stoneFloorContour;assert.ok(q.length>=3&&q.length<=16);assert.ok(q.every(([x,z])=>Math.abs(x)<=1.8+1e-9&&Math.abs(z)<=1.3+1e-9));for(let j=i+1;j<cs.length;j++)assert.ok(area(clipRoundFloorConvex(q,cs[j].stoneFloorContour))<1e-9);}});
+pos('real closed nondegenerate triangle mesh for every flag',()=>{for(const c of deriveCreativeParts(part())){const edges=new Map();for(const t of c.part.stoneFloorFaces){const u=t[1].map((x,i)=>x-t[0][i]),v=t[2].map((x,i)=>x-t[0][i]);assert.ok(Math.hypot(u[1]*v[2]-u[2]*v[1],u[2]*v[0]-u[0]*v[2],u[0]*v[1]-u[1]*v[0])>1e-9);for(let j=0;j<3;j++){const id=[JSON.stringify(t[j]),JSON.stringify(t[(j+1)%3])].sort().join('|');edges.set(id,(edges.get(id)??0)+1);}}assert.ok([...edges.values()].every(n=>n===2));}});
+pos('irregular multi-sided, warm/cold colors and sparse true chips',()=>{const a=deriveCreativeParts(part()).slice(1);assert.ok(a.filter(c=>c.stoneFloorContour.length>4).length>20);assert.ok(new Set(a.map(c=>c.part.color)).size>30);assert.ok(a.some(c=>c.floorStone.nick>0)&&a.some(c=>c.floorStone.nick===0));});
+pos('actual mortar seam rays and intact underside',()=>use(part({yawRad:0}),g=>{const m=new Mesh(g.geometry,new MeshBasicMaterial({side:DoubleSide}));m.updateMatrixWorld(true);let joints=0;for(let i=0;i<160;i++)for(let j=0;j<20;j++){const x=-1.795+i*3.59/159,z=-1.295+j*2.59/19;const h=new Raycaster(new Vector3(x,1,z),new Vector3(0,-1,0)).intersectObject(m)[0];if(g.childAt(h).floorBase){near(h.point.y,.334);joints++;}const b=new Raycaster(new Vector3(x,0,z),new Vector3(0,1,0)).intersectObject(m)[0];near(b.point.y,.18);}assert.ok(joints>20);m.material.dispose();}));
+pos('real walk support over joints',()=>use(part({yawRad:0}),g=>{const w=compileWalkWorld(g);let p={x:-1.1,z:0,footY:.36,bodyYaw:0,grounded:true,fallVelocity:0};for(let i=0;i<36;i++){assert.equal(bodyOverlaps(w,p),null);p=resolveWalk(w,p,{dx:.06,dz:0,seconds:.016});assert.ok(p.footY>.33&&p.footY<=.361);}assert.ok(p.x>1);}));
+pos('actual drag one parent and budget',()=>{const p=planFloorDrag([[-1.8,-1.3],[1.8,1.3]],{...spec,idPrefix:'corner/f'},{counts:new Map(),totalChildren:0},()=>true);assert.equal(p.newParts.length,1);assert.equal(p.newChildren,41);});
+pos('ledger resize undo and save restore exact all buffers',()=>{const b=new ManualPartTransactionPort('corner');b.create(spec);const a=b.get(spec.id).part,h=use(a,buf);b.resize(spec.id,{axis:'x',deltaM:.4,anchor:'center'},{expectedRevision:b.revision});b.undo();assert.deepEqual(b.get(spec.id).part,a);const q=new ManualPartTransactionPort('corner'),r=importBoardState(q,exportBoardState(b).json,{expectedRevision:q.revision});assert.equal(r.ok,true);r.baked?.geometry.dispose();assert.deepEqual(use(q.get(spec.id).part,buf),h);});
+pos('old solid 12 triangles',()=>use(part({construction:'solid'}),g=>{assert.equal(g.totalChildren,1);assert.equal(g.geometry.index.count/3,12);}));
+pos('global bevel preserves real stone floor attribute buffers',()=>{const p=part();assert.deepEqual(use(p,buf),use(p,buf,{bevelMeters:.015}));});
+for(const [n,p] of Object.entries({wood:{role:'wood'},glass:{role:'glass'},metal:{role:'metal'},tile:{role:'tile'},concrete:{role:'concrete'},thin:{height:.04},tall:{height:1},narrow:{widthM:.09},shallow:{depthM:.09},wall_like:{depthM:.18},tilted:{tiltRad:.2},inverted:{tiltRad:Math.PI},nan_height:{height:NaN},infinite_width:{widthM:Infinity},negative_span:{depthM:-2},huge_budget:{widthM:14,depthM:14},invalid_color:{color:-1},invalid_yaw:{yawRad:NaN}}))neg(n+' no ledger write',()=>{const b=new ManualPartTransactionPort('corner');assert.throws(()=>b.create({...spec,...p}));assert.equal(b.revision,0);});
+neg('no true floor support rejects drag',()=>assert.throws(()=>planFloorDrag([[0,0],[2,2]],{...spec,idPrefix:'corner/f'},{counts:new Map(),totalChildren:0},()=>false),/FLOOR_SUPPORT/));
+neg('board cap rejects actual derived count',()=>assert.throws(()=>validateCreativeCandidate(part(),{counts:new Map(),totalChildren:1010}),/BOARD_CHILD_BUDGET/));
+neg('parent cap rejects full recipe',()=>assert.throws(()=>deriveStoneFloor(part(),{maxChildren:10}),/PARENT_CHILD_BUDGET/));
+neg('roof and openings refused',()=>{const p=part();for(const meta of [{roof:{}},{openings:[{}]},{roundFloor:{}},{ceiling:{}}])assert.throws(()=>deriveStoneFloor({...p,meta:{...p.meta,...meta}}));});
+neg('tilt edit refused',()=>{const b=new ManualPartTransactionPort('corner');b.create(spec);assert.throws(()=>b.previewControlledEdit(spec.id,{expectedRevision:b.revision,transform:p=>tiltExistingPart(p,.2)}));assert.equal(b.revision,1);});
+neg('malformed saved role cannot replace source',()=>{const b=new ManualPartTransactionPort('corner');b.create(spec);const p=exportBoardState(b).packet;p.records[0].part.role='glass';assert.equal(importBoardState(b,JSON.stringify(p),{expectedRevision:b.revision}).ok,false);assert.equal(b.revision,1);});

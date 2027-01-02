@@ -5,7 +5,9 @@ const profiles = new Map([
   ['tile',     ['square',  340,120, 68,.11,.05,.07]],
   ['concrete', ['sine',    118, 38,135,.18,.04,.06]],
   ['metal',    ['sine',    880,510, 95,.10,.05,.05]],
-  ['glass',    ['sine',   1480,1120,105,.09,.04,.05]]
+  ['glass',    ['sine',   1480,1120,105,.09,.04,.05]],
+  // Original short mineral tap: brighter initial transient, muted quick decay.
+  ['stone',    ['triangle',465,94,82,.145,.04,.08]]
 ]);
 function jitter(seed,salt) {
   let h=(Math.imul(seed^0x9e3779b9,0x85ebca6b)+Math.imul(salt^0xc2b2ae35,0x27d4eb2f))|0;
@@ -72,7 +74,7 @@ export function createPlacementMixer(ctx) {
 
 export function createPlacementSound(board,button) {
   let ctx, mixer, pending, closed=false, muted=false, unavailable=false;
-  let lastVersion=board.revision, plays=0;
+  let lastVersion=board.revision, plays=0,lastRole=null,armed=false;
   function display(failed=false) {
     if (closed) return;
     unavailable=failed;
@@ -98,6 +100,7 @@ export function createPlacementSound(board,button) {
   // resume, including when the browser never resolves its promise.
   function activate(event) {
     if (closed || muted || !event.isTrusted || pending!=null) return;
+    armed=true;
     try {
       if (!ctx) {
         const C=window.AudioContext||window.webkitAudioContext;
@@ -133,10 +136,10 @@ export function createPlacementSound(board,button) {
     if (closed || !receipt || receipt.version<=lastVersion ||
         receipt.version!==board.revision || !board.has(receipt.id) || board.get(receipt.id)!==receipt) return;
     lastVersion=receipt.version;
-    if (muted || !ctx || ctx.state!=='running') return;
+    if (muted || !armed || !ctx || ctx.state!=='running'||globalThis.document?.hidden) return;
     try {
       mixer.strike(material ? receipt.part.role : null,receipt.version);
-      plays++;
+      plays++;lastRole=material?receipt.part.role:'generic';
       display();
     } catch {
       dispose();
@@ -146,13 +149,13 @@ export function createPlacementSound(board,button) {
   function toggle(event) {
     if (closed) return;
     muted=!muted;
-    if (muted) dispose();
+    if (muted) {armed=false;dispose();}
     display();
     if (!muted) activate(event);
   }
   function feedback() {
-    return {audioPlays:plays,audioState:closed?'closed':muted?'muted':
+    return {audioPlays:plays,audioRole:lastRole,audioState:closed?'closed':muted?'muted':
       ctx?.state??(unavailable?'unavailable':'not-started')};
   }
-  return {activate,afterPlacement,toggle,feedback,close(){closed=true;dispose();}};
+  return {activate,afterPlacement,toggle,feedback,quiet(){armed=false;mixer?.silence();},close(){closed=true;armed=false;dispose();}};
 }

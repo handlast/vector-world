@@ -142,6 +142,31 @@ export class ManualCopyInstanceLedger {
     return rec;
   }
 
+  // Shared-opening pair: freeze and validate identities before any write,
+  // publish one revision and one reversible history item for both hosts.
+  editParts(parts) {
+    if(!Array.isArray(parts)||parts.length!==2)throw Error('INVALID_EDIT_BATCH');
+    const version=this.revision+1,ids=new Set(),snapshots=[],next=[];
+    for(const part of parts){
+      const before=this._instances.get(part?.id);
+      if(!before||ids.has(part.id))throw Error('INVALID_EDIT_BATCH_ID');
+      ids.add(part.id);snapshots.push(before);next.push(deepFreezeClone({...before,part,version}));
+    }
+    const entry=Object.freeze({type:'editBatch',instanceId:next[0].id,snapshots:Object.freeze(snapshots)});
+    for(const r of next)this._instances.set(r.id,r);
+    this.revision=version;this._history.push(entry);return Object.freeze(next);
+  }
+
+  // Narrow compound fitted floor transaction: one new floor, one existing door.
+  addFloorAndEditDoor(record,part){
+    this._assertAvailable(record.id);const before=this._instances.get(part.id);
+    if(!before||part.id===record.id)throw Error('FLOOR_FIT_IDENTITY');
+    const version=this.revision+1,newFloor=deepFreezeClone({...record,generation:this._generation+1,version}),nextDoor=deepFreezeClone({...before,part,version});
+    const entry=Object.freeze({type:'floorFit',instanceId:newFloor.id,snapshot:before,added:newFloor});
+    this._instances.set(newFloor.id,newFloor);this._instances.set(nextDoor.id,nextDoor);this._generation++;this.revision=version;this._history.push(entry);
+    return Object.freeze([newFloor,nextDoor]);
+  }
+
   deleteInstance(instanceId) {
     const existing = this._instances.get(instanceId);
     if (!existing) throw new Error(`UNKNOWN_INSTANCE:${String(instanceId)}`);
@@ -156,7 +181,10 @@ export class ManualCopyInstanceLedger {
     const last = this._history.pop();
     if (!last) return null;
     this.revision++;
-    if (last.type === 'edit') {
+    if(last.type==='floorFit'){this._instances.delete(last.added.id);this._retiredInstanceIds.add(last.added.id);this._instances.set(last.snapshot.id,last.snapshot);}
+    else if (last.type === 'editBatch') {
+      for(const r of last.snapshots)this._instances.set(r.id,r);
+    } else if (last.type === 'edit') {
       this._instances.set(last.instanceId, last.snapshot);
     } else if (last.type === 'addBatch') {
       for (const { id } of last.snapshots) {

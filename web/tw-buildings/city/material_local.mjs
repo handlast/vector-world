@@ -2,7 +2,7 @@
 // and 5-material surface-finish code packing for Vector World creative materials.
 // Zero DOM / WebGL dependencies; legacy city parts without part.meta are untouched.
 
-export const CREATIVE_ROLES = Object.freeze(['wood', 'tile', 'concrete', 'metal', 'glass']);
+export const CREATIVE_ROLES = Object.freeze(['wood', 'tile', 'concrete', 'metal', 'glass', 'stone']);
 export const CREATIVE_ROLE_SET = new Set(CREATIVE_ROLES);
 
 export const SURFACE_FINISH_CATALOG = Object.freeze({
@@ -14,6 +14,10 @@ export const SURFACE_FINISH_CATALOG = Object.freeze({
   tile: Object.freeze({
     kiln_clay: Object.freeze({ idx: 0, label: '窑变粗陶' }),
     glazed_ceramic: Object.freeze({ idx: 1, label: '细釉陶面' }),
+  }),
+  stone: Object.freeze({
+    rough_quarried: Object.freeze({ idx: 0, label: '天然粗凿石' }),
+    dressed_stone: Object.freeze({ idx: 1, label: '整面砌石' }),
   }),
   concrete: Object.freeze({
     raw_sand_pores: Object.freeze({ idx: 0, label: '砂粒微孔' }),
@@ -40,6 +44,7 @@ export function defaultSurfaceFinish(role, construction = 'solid') {
   if (role === 'concrete') return construction === 'precast' ? 'precast_formwork' : 'raw_sand_pores';
   if (role === 'wood') return 'natural_grain';
   if (role === 'tile') return 'kiln_clay';
+  if (role === 'stone') return 'rough_quarried';
   if (role === 'metal') return 'brushed';
   if (role === 'glass') return 'clear_arch';
   return null;
@@ -89,13 +94,14 @@ export function stableSubpartSeed(sourceId, childId, role = '') {
 }
 
 // Exact integer packing stored in aSem.w (flat varying float32; 0 = legacy city default).
-// Bit layout (all exact integers in [1, 511]):
+// Bit layout (all exact integers in [1, 1023]):
 //   bit 0:     1 (creative local-anchored material active)
 //   bits 1..4: finishIdx (0..15)
 //   bit 5:     worldAnchor (1 when explicit uvAnchorMode === 'world')
 //   bit 6:     isEndGrain (1 when local face normal is parallel to grainAxis)
 //   bit 7:     isSubpart (1 = true independent sub-part; FORBIDS solid-panel fake seams)
 //   bit 8:     solidPattern (1 = legal panel-level texture on solid panel)
+//   bit 9:     creative-only stone; legacy city sem=1 unchanged.
 export function isEndGrainFace(faceKind, grainAxis = 'x') {
   if (grainAxis === 'y') return faceKind === 'horiz';
   return faceKind === 'vert';
@@ -113,7 +119,7 @@ export function encodeSurfaceMode({ role, finish = null, isSubpart = false, worl
   const subBit = isSubpart ? 128 : 0;
   const worldBit = worldAnchor ? 32 : 0;
   const solidPatternBit = !isSubpart && construction === 'solid' ? 256 : 0;
-  return 1 + (finishIdx << 1) + worldBit + endGrainBit + subBit + solidPatternBit;
+  return 1 + (finishIdx << 1) + worldBit + endGrainBit + subBit + solidPatternBit + (role==='stone'?512:0);
 }
 
 export function decodeSurfaceMode(code) {
@@ -128,6 +134,7 @@ export function decodeSurfaceMode(code) {
     isEndGrain: ((c >> 6) & 1) === 1,
     isSubpart: ((c >> 7) & 1) === 1,
     solidPattern: ((c >> 8) & 1) === 1,
+    ...((c & 512)?{stone:true}:{}),
   };
 }
 

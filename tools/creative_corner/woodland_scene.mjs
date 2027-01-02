@@ -9,6 +9,17 @@ import {unit} from '../../web/tw-buildings/finish/rng.mjs';
 import {woodlandLeafCluster} from './woodland_leaf_cluster.mjs';
 import {buildWoodlandSeed,woodlandClearance,projectWoodland,createGroundPigment,colorGround,WOODLAND_FLOOR,TERRAIN_SIZE} from './woodland_layout.mjs';
 
+// Only the woodland's independent static map is changed. City and native
+// ground/house-depth receivers retain their existing textures and samplers.
+export const WOODLAND_SHADOW_PROFILES=Object.freeze({
+ legacy:Object.freeze({mode:0,size:512,reads:6}),
+ resolution:Object.freeze({mode:1,size:1024,reads:6}),
+ soft4:Object.freeze({mode:2,size:1024,reads:16}),
+ soft8:Object.freeze({mode:5,size:1024,reads:32}),
+ soft12:Object.freeze({mode:3,size:1024,reads:48}),
+ off:Object.freeze({mode:4,size:512,reads:0}),
+});
+export const DEFAULT_WOODLAND_SHADOW='soft8';
 const CEL={realistic:0,cel_soft:1,cel_crisp:2};
 const V=(...v)=>new T.Vector3(...v);
 export function woodlandLight(key){
@@ -139,7 +150,7 @@ function makeTrees(seedData,group,owned){
 }
 export function createWoodlandScene({seed=11,presetKey='day'}={}){
  const seedData=buildWoodlandSeed(seed),base=createGroundPigment(seed),group=new T.Group();group.name='woodland-clearing';
- const owned={geos:[],mats:[],tex:[]},U=createCityUniforms(),state={preset:null,celMode:'cel_crisp',ablation:{hSuppress:.35,albFlatten:.10,macroBands:true,softSpec:true,procTex:true},sun:null};
+ const owned={geos:[],mats:[],tex:[]},U=createCityUniforms(),state={preset:null,celMode:'cel_crisp',ablation:{hSuppress:.35,albFlatten:.10,macroBands:true,softSpec:true,procTex:true},sun:null,treeShadow:DEFAULT_WOODLAND_SHADOW,bakes:0};
  const texture=new T.DataTexture(base.data.slice(),base.size,base.size,T.RGBAFormat);texture.colorSpace=T.SRGBColorSpace;texture.magFilter=texture.minFilter=T.LinearFilter;texture.needsUpdate=true;owned.tex.push(texture);
  const ground=groundMaterial(texture);owned.mats.push(ground);
  const nearGeo=ringGeometry(5,14),near=new T.Mesh(nearGeo,ground);near.name='woodland-meadow';near.receiveShadow=true;near.position.y=WOODLAND_FLOOR;group.add(near);owned.geos.push(nearGeo);
@@ -173,11 +184,28 @@ export function createWoodlandScene({seed=11,presetKey='day'}={}){
  function setPreset(key){
   if(disposed)throw Error('WOODLAND_DISPOSED');const p=woodlandLight(key);
   // Actual near-tree branch/canopy triangles, no urban AO/shadow or fake wall.
-  const next=bakeSunDepth(tree.shadowTris,p.sunDir,512),old=state.sun;
+  const profile=WOODLAND_SHADOW_PROFILES[state.treeShadow];
+  const next=bakeSunDepth(tree.shadowTris,p.sunDir,profile.size),old=state.sun;
+  U.uWoodlandShadowMode.value=profile.mode;state.bakes++;
   for(const [k,v] of Object.entries({uSunDir:p.sunDir,uSunCol:p.sunCol,uSkyCol:p.skyCol,uHorCol:p.horCol,uGndCol:p.gndCol,uFogCol:p.fogCol,uUrbanGlow:p.urbanGlow}))U[k].value.fromArray(v);
   for(const [k,v] of Object.entries({uSharedSky:1,uFogDen:p.fogDen,uExposure:p.exposure,uNight:p.night,uAmbI:p.ambI,uLampOn:0,uSignOn:0,uWetness:0,uMoon:p.moon}))U[k].value=v;
   U.uShadow.value=next.tex;U.uShU.value.copy(next.U);U.uShV.value.copy(next.V);U.uShMin.value.copy(next.min);U.uShScale.value.copy(next.scale);U.uShTexel.value=next.texelWorld;
   fog.color.setRGB(...p.fogCol);fog.density=key==='night'?.039:.027;state.sun=next;state.preset=key;old?.tex.dispose();return {ok:true};
+ }
+ function setTreeShadowProfile(key){
+  if(disposed)throw Error('WOODLAND_DISPOSED');
+  if(typeof key!=='string'||!Object.hasOwn(WOODLAND_SHADOW_PROFILES,key))throw Error('UNKNOWN_WOODLAND_SHADOW_PROFILE');
+  if(key===state.treeShadow)return false;
+  const previous=state.treeShadow,before=WOODLAND_SHADOW_PROFILES[previous],after=WOODLAND_SHADOW_PROFILES[key];
+  state.treeShadow=key;
+  try{
+   if(before.size!==after.size)setPreset(state.preset);
+   else U.uWoodlandShadowMode.value=after.mode;
+  }catch(e){state.treeShadow=previous;throw e;}
+  return true;
+ }
+ function treeShadowInfo(){
+  return {profile:state.treeShadow,size:state.sun?.S,bytes:state.sun?.bytes,bakeMs:state.sun?.ms,bakes:state.bakes,reads:WOODLAND_SHADOW_PROFILES[state.treeShadow].reads,mode:U.uWoodlandShadowMode.value};
  }
  function setCelMode(mode,redraw){if(!Object.hasOwn(CEL,mode))throw Error('UNKNOWN_CEL_MODE');const old=state.celMode;state.celMode=mode;U.uFc.value.w=CEL[mode];try{redraw?.();}catch(e){state.celMode=old;U.uFc.value.w=CEL[old];throw e;}}
  function setCelAblation(patch={}){const a={...state.ablation,...patch};for(const k of ['hSuppress','albFlatten'])if(!Number.isFinite(a[k])||a[k]<0||a[k]>1)throw Error('INVALID_ABLATION');for(const k of ['macroBands','softSpec','procTex'])if(typeof a[k]!=='boolean')throw Error('INVALID_ABLATION');state.ablation=a;U.uAblate.value.set(a.hSuppress,a.albFlatten,+a.macroBands,+a.softSpec);U.uProcTex.value=+a.procTex;return {...a};}
@@ -195,5 +223,5 @@ export function createWoodlandScene({seed=11,presetKey='day'}={}){
  function dispose(){if(disposed)return;disposed=true;group.traverse(o=>{if(o.isInstancedMesh)o.dispose();});for(const g of owned.geos)g.dispose();for(const m of owned.mats)m.dispose();for(const t of owned.tex)t.dispose();state.sun?.tex.dispose();group.clear();}
  function info(){return {seed,type:group.name,...plantStats,...tree.counts,shadowTriangles:tree.shadowTris.length/9,shadowBytes:state.sun?.bytes,urbanAO:false,urbanLights:U.uLCount.value,projectionCount,disposed,resources:{geometries:owned.geos.length,materials:owned.mats.length,textures:owned.tex.length+1},footY:WOODLAND_FLOOR};}
  try{setPreset(presetKey);sync([],null);}catch(e){dispose();throw e;}
- return {group,uniforms:U,state,groundMaterial:ground,fog,blockBatches:[],buildings:[],setPreset,setCelMode,setCelAblation,update,sync,dispose,info,light:woodlandLight,clearance:()=>clearance,seedData};
+ return {group,uniforms:U,state,groundMaterial:ground,fog,blockBatches:[],buildings:[],setPreset,setCelMode,setCelAblation,setTreeShadowProfile,treeShadowInfo,update,sync,dispose,info,light:woodlandLight,clearance:()=>clearance,seedData};
 }

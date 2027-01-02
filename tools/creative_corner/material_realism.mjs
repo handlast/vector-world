@@ -114,6 +114,9 @@ export function previewCreativeMaterialChange(board, id, change = {}, opts = {})
     transform: (part) => {
       const nextMeta = { ...part.meta };
       if (targetFinish !== undefined) nextMeta.surfaceFinish = targetFinish;
+      // One ledger edit: a stone wall must never keep a stone recipe under another material.
+      if(targetRole!=='stone'&&nextMeta.construction==='stoneWall')nextMeta.construction='solid';
+      else if(targetRole==='stone'&&nextMeta.construction==='runningBond')nextMeta.construction='stoneWall';
       return {
         ...part,
         role: targetRole,

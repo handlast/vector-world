@@ -4,7 +4,16 @@ import {
 } from 'three';
 import {buildOpaqueGeometryView} from './glass_sort.mjs';
 
-export const HOUSE_SHADOW_SIZE=512;
+// Orthographic near-house depth map. Filtering compares depths before
+// interpolation; never blurs stored depth or the rendered material image.
+export const HOUSE_SHADOW_PROFILES=Object.freeze({
+ legacy:Object.freeze({size:512,mode:0,reads:9,radius:1.7}),
+ linear512:Object.freeze({size:512,mode:1,reads:20,radius:1.7}),
+ soft1024:Object.freeze({size:1024,mode:2,reads:20,radius:3.4}),
+ tent1024:Object.freeze({size:1024,mode:3,reads:25,radius:2.5}),
+});
+export const DEFAULT_HOUSE_SHADOW='tent1024';
+export const HOUSE_SHADOW_SIZE=HOUSE_SHADOW_PROFILES[DEFAULT_HOUSE_SHADOW].size;
 const PAD=.22;
 const corners=[0,1,2,3,4,5,6,7];
 
@@ -54,10 +63,11 @@ export function createWoodlandHouseShadow(){
   scene.add(mesh);
   const uniforms={
     uHouseShadowOn:{value:0},uHouseShadow:{value:null},uHouseShadowClip:{value:new Matrix4()},
+    uHouseShadowFilterMode:{value:HOUSE_SHADOW_PROFILES[DEFAULT_HOUSE_SHADOW].mode},
     uHouseShadowTexel:{value:0},uHouseShadowInvDepth:{value:0},
   };
   let target=null, source=null, ownedView=null, bounds=null, drawnSun=null;
-  let enabled=true, disposed=false, passes=0, triangles=0;
+  let enabled=true, disposed=false, passes=0, triangles=0, profile=DEFAULT_HOUSE_SHADOW;
 
   function releaseCaster(){
     mesh.geometry=empty;
@@ -106,12 +116,13 @@ export function createWoodlandHouseShadow(){
       return false;
     }
     inactive();
-    const fit=fitHouseShadowCamera(camera,bounds,sun);
+    const size=HOUSE_SHADOW_PROFILES[profile].size;
+    const fit=fitHouseShadowCamera(camera,bounds,sun,size);
     if(!fit)return false;
     if(!target){
-      const depth=new DepthTexture(HOUSE_SHADOW_SIZE,HOUSE_SHADOW_SIZE,UnsignedIntType);
+      const depth=new DepthTexture(size,size,UnsignedIntType);
       depth.minFilter=depth.magFilter=NearestFilter;
-      target=new WebGLRenderTarget(HOUSE_SHADOW_SIZE,HOUSE_SHADOW_SIZE,{depthTexture:depth,stencilBuffer:false});
+      target=new WebGLRenderTarget(size,size,{depthTexture:depth,stencilBuffer:false});
     }
     const previous=renderer.getRenderTarget(),face=renderer.getActiveCubeFace(),mip=renderer.getActiveMipmapLevel();
     const autoClear=renderer.autoClear;
@@ -138,6 +149,17 @@ export function createWoodlandHouseShadow(){
     enabled=value;
     if(!value)inactive();
   }
+  function setProfile(key){
+    if(disposed)throw Error('HOUSE_SHADOW_DISPOSED');
+    if(typeof key!=='string'||!Object.hasOwn(HOUSE_SHADOW_PROFILES,key))throw Error('UNKNOWN_HOUSE_SHADOW_PROFILE');
+    if(profile===key)return false;
+    const before=HOUSE_SHADOW_PROFILES[profile],after=HOUSE_SHADOW_PROFILES[key];
+    profile=key;uniforms.uHouseShadowFilterMode.value=after.mode;
+    if(before.size!==after.size){
+      if(target)target.dispose();target=null;uniforms.uHouseShadow.value=null;drawnSun=null;inactive();
+    }
+    return true;
+  }
   function invalidate(){drawnSun=null;inactive();}
   function dispose(){
     if(disposed)return;
@@ -148,7 +170,7 @@ export function createWoodlandHouseShadow(){
   }
   function info(){
     return {enabled,active:uniforms.uHouseShadowOn.value===1,passes,triangles,
-      size:target?HOUSE_SHADOW_SIZE:0,texel:uniforms.uHouseShadowTexel.value,disposed};
+      profile,reads:HOUSE_SHADOW_PROFILES[profile].reads,size:target?HOUSE_SHADOW_PROFILES[profile].size:0,texel:uniforms.uHouseShadowTexel.value,disposed};
   }
-  return {uniforms,update,setEnabled,invalidate,dispose,info};
+  return {uniforms,update,setEnabled,setProfile,invalidate,dispose,info};
 }

@@ -6,8 +6,13 @@
 // Explicitly rejects open, self-intersecting, or arbitrary unsupported concave loops
 // rather than inventing fixed templates or bounding-box fakes.
 import { extractPartFootprint, yawAxesXZ, polygonArea2D } from './connection_advisor.mjs';
+import {detectDomeWallLoops,validateDomeRing,domeHeight,domeShellFaces} from './roof_dome.mjs';
+import {domeCeramicChildren,timberDomeBed} from './dome_shingles.mjs';
+export {detectDomeWallLoops} from './roof_dome.mjs';
 import {shingleChildren,darkCraftBedColor} from './roof_shingles.mjs';
 import { bakeSector } from '../../web/tw-buildings/city/bake.mjs';
+import { manualTiltFrame } from './manual_tilt.mjs';
+import { defaultSurfaceFinish } from '../../web/tw-buildings/city/material_local.mjs';
 import { CITY_ROLE_SEM } from '../../web/tw-buildings/city/palette.mjs';
 import { deepFreezeClone, ALLOWED_LODS } from '../../research/vw_633_635_r5/manualVectorPartPort.mjs';
 
@@ -17,7 +22,7 @@ const MAX_PITCH_DEG = 65;
 const MAX_OVERHANG_M = 3.0;
 const MIN_THICKNESS_M = 0.04;
 const MAX_THICKNESS_M = 1.5;
-const ALLOWED_ROOF_STYLES = new Set(['gable', 'shed', 'flat']);
+const ALLOWED_ROOF_STYLES = new Set(['gable', 'shed', 'flat', 'dome']);
 const ALLOWED_RIDGE_AXES = new Set(['z', 'x']);
 
 const finite = v => typeof v === 'number' && Number.isFinite(v);
@@ -352,7 +357,7 @@ export function detectClosedWallLoops(records, { revision, expectedRevision, wal
 
   const allFps = [];
   for (const rec of records) {
-    if(rec?.part?.meta?.construction==='rawLog')continue;
+    if(['rawLog','stair'].includes(rec?.part?.meta?.construction))continue;
     const fp = extractPartFootprint(rec);
     if (!fp) continue;
     if (wallIds && !wallIds.includes(fp.id)) continue;
@@ -429,13 +434,14 @@ export function diagnoseWallLoop(records, wallIds) {
  */
 export function validateRoofConfig(roof) {
   if (!roof || typeof roof !== 'object' || Array.isArray(roof)) throw new Error('INVALID_ROOF_CONFIG');
-  const allowed=new Set(['style','pitchDeg','overhangM','thicknessM','ridgeAxis','elevationOffsetM','gableInfill','footprintKind','spanX','spanZ','eaveY','wallIds','wingFootprints','autoFollow','compilerBoundary','originAnchor','cladding']);
+  const allowed=new Set(['style','pitchDeg','overhangM','thicknessM','ridgeAxis','elevationOffsetM','gableInfill','footprintKind','spanX','spanZ','eaveY','wallIds','wingFootprints','autoFollow','compilerBoundary','originAnchor','cladding','domeRing','rafters']);
   if(Object.keys(roof).some(k=>!allowed.has(k)))throw Error('ROOF_UNKNOWN_FIELD');
   for(const k of ['gableInfill','autoFollow'])if(k in roof&&typeof roof[k]!=='boolean')throw Error('ROOF_INVALID_BOOLEAN');
   if('eaveY' in roof&&(!finite(roof.eaveY)||Math.abs(roof.eaveY)>10000))throw Error('ROOF_INVALID_EAVE');
   if('originAnchor' in roof&&(!Array.isArray(roof.originAnchor)||roof.originAnchor.length!==2||!roof.originAnchor.every(x=>finite(x)&&Math.abs(x)<=10000)))throw Error('ROOF_INVALID_ANCHOR');
   if('wallIds' in roof&&(!Array.isArray(roof.wallIds)||roof.wallIds.some(x=>typeof x!=='string'||!x)||new Set(roof.wallIds).size!==roof.wallIds.length))throw Error('ROOF_INVALID_WALL_IDS');
   if(roof.cladding!==undefined&&!['plain','craft'].includes(roof.cladding))throw Error('ROOF_INVALID_CLADDING');
+  if(roof.rafters!==undefined&&roof.rafters!=='exposed')throw Error('RAFTERS_INVALID_RECIPE');
   const style = roof.style ?? 'gable';
   if (!ALLOWED_ROOF_STYLES.has(style)) throw new Error(`INVALID_ROOF_STYLE:${String(style)}`);
   const pitchDeg = style === 'flat' ? 0 : (roof.pitchDeg ?? 28);
@@ -461,10 +467,17 @@ export function validateRoofConfig(roof) {
     throw new Error('INVALID_ROOF_SPAN');
   }
   const footprintKind = roof.footprintKind ?? 'rectangle';
-  if (footprintKind !== 'rectangle' && footprintKind !== 'l_shape') {
+  if (!['rectangle','l_shape','circle'].includes(footprintKind)) {
     throw new Error(`UNSUPPORTED_ROOF_FOOTPRINT:${String(footprintKind)}`);
   }
-  if(roof.compilerBoundary!==undefined&&roof.compilerBoundary!==(footprintKind==='rectangle'?'EXACT_PRISM_SUPPORTED':'CROSS_GABLE_PRISM_ONLY_DIAGONAL_VALLEY_MITER_WAIT'))throw Error('ROOF_INVALID_BOUNDARY');
+  const boundary=footprintKind==='circle'?'CLOSED_DOME_SHELL_SUPPORTED':footprintKind==='rectangle'?'EXACT_PRISM_SUPPORTED':'CROSS_GABLE_PRISM_ONLY_DIAGONAL_VALLEY_MITER_WAIT';
+  if(roof.compilerBoundary!==undefined&&roof.compilerBoundary!==boundary)throw Error('ROOF_INVALID_BOUNDARY');
+  if((style==='dome')!==(footprintKind==='circle'))throw Error('DOME_REQUIRES_CIRCULAR_WALL');
+  let domeRing;
+  if(style==='dome'){
+    if(roof.wingFootprints!=null)throw Error('INVALID_DOME_WINGS');
+    domeRing=validateDomeRing(roof.domeRing,spanX,spanZ,roof.wallIds?.length??0);
+  }else if(roof.domeRing!==undefined)throw Error('UNEXPECTED_DOME_RING');
   if(roof.wingFootprints!=null){
     if(!Array.isArray(roof.wingFootprints)||roof.wingFootprints.length!==(footprintKind==='rectangle'?1:2))throw Error('ROOF_INVALID_WINGS');
     for(const w of roof.wingFootprints){
@@ -473,6 +486,8 @@ export function validateRoofConfig(roof) {
   }
   return deepFreezeClone({
     ...(roof.cladding!==undefined?{cladding:roof.cladding}:{}),
+    ...(roof.rafters==='exposed'?{rafters:roof.rafters}:{}),
+    ...(domeRing?{domeRing}:{}),
     style,
     pitchDeg,
     overhangM,
@@ -487,7 +502,7 @@ export function validateRoofConfig(roof) {
     wallIds: Array.isArray(roof.wallIds) ? [...roof.wallIds] : [],
     wingFootprints: Array.isArray(roof.wingFootprints) ? roof.wingFootprints : null,
     autoFollow: roof.autoFollow !== false,
-    compilerBoundary: roof.compilerBoundary ?? (footprintKind === 'l_shape' ? 'CROSS_GABLE_PRISM_ONLY_DIAGONAL_VALLEY_MITER_WAIT' : 'EXACT_PRISM_SUPPORTED'),
+    compilerBoundary: roof.compilerBoundary ?? boundary,
   });
 }
 
@@ -532,7 +547,101 @@ function validateRoofPrismPart(part) {
   }
 }
 
-function buildSingleWingPrisms(parent, wing, cfg, wingPrefix) {
+/** Match the FOUR linked, upright rectangular timber wall sources in the
+ * actual local roof frame. Never infer a host from a nearest bounding box.
+ * Support coverage is exact to numerical tolerance, not proximity. This
+ * deliberately declines mixed, stale, tilted, raised or floating roofs.
+ */
+export function planShedTimberClosure(parent, contextParts = []) {
+  const r = parent?.meta?.roof;
+  const wait = reason => ({ok:false, reason, pieces:[]});
+  if (r?.style !== 'shed' || !r.gableInfill) return wait('NOT_REQUESTED');
+  if (r.footprintKind !== 'rectangle' || r.wallIds?.length !== 4 ||
+      new Set(r.wallIds).size !== 4) return wait('RECTANGULAR_HOSTS_REQUIRED');
+  if (Math.abs(r.elevationOffsetM) > EPS) return wait('RAISED_ROOF_WAIT');
+  const cfg = validateRoofConfig(r), rotate90 = cfg.ridgeAxis === 'x';
+  const yaw = parent.yaw + (rotate90 ? Math.PI / 2 : 0), axes = yawAxesXZ(yaw);
+  const hw = (rotate90 ? cfg.spanZ : cfg.spanX) / 2;
+  const hl = (rotate90 ? cfg.spanX : cfg.spanZ) / 2;
+  const y0 = parent.meta.baseY, tolerance = 2e-5;
+  const m = Math.tan(cfg.pitchDeg * Math.PI / 180);
+  const byId = new Map(contextParts.map(p => [p.id,p]));
+  const walls = r.wallIds.map(id => byId.get(id));
+  if (!walls.every(Boolean)) return wait('MISSING_LINKED_WALL');
+  if (!walls.every(w => w.role === 'wood' && w.meta?.construction === 'logWall'))
+    return wait('MIXED_OR_NON_TIMBER_HOST_WAIT');
+  const slots = {};
+  for (const w of walls) {
+    let f;
+    try { f = manualTiltFrame(w); }
+    catch { return wait('INVALID_HOST_GEOMETRY'); }
+    if (Math.abs(f.angleRad) > 1e-6 || Math.abs(f.topY - y0) > tolerance)
+      return wait('HOST_TOP_OR_TILT_MISMATCH');
+    if (w.meta.openings?.some(o=>o.v1>=f.dimensions.height-tolerance))
+      return wait('HOST_TOP_OPENING_WAIT');
+    // A real rectangle must align with either roof local axis; projected
+    // AABB on nearly aligned but skew walls is not the true support.
+    const axisX = [f.axis.x[0],f.axis.x[2]];
+    const alongX = Math.abs(dot2(axisX,axes[0])), alongZ = Math.abs(dot2(axisX,axes[1]));
+    if (Math.min(alongX,alongZ) > 1e-6 || Math.max(alongX,alongZ) < 1-1e-10)
+      return wait('SKEW_HOST_WAIT');
+    const points = f.corners.map(c => toLocalXZ([c[0],c[2]],parent.origin,axes));
+    const x0 = Math.min(...points.map(p=>p[0])),x1 = Math.max(...points.map(p=>p[0]));
+    const z0 = Math.min(...points.map(p=>p[1])),z1 = Math.max(...points.map(p=>p[1]));
+    if (x0 < -hw-tolerance || x1 > hw+tolerance || z0 < -hl-tolerance || z1 > hl+tolerance)
+      return wait('HOST_OUTSIDE_ROOF_ENVELOPE');
+    const q = {wallId:w.id,color:w.color,x0,x1,z0,z1};
+    const key = alongZ > alongX ? (x0+x1<0?'low':'high') : (z0+z1<0?'back':'front');
+    if (slots[key]) return wait('AMBIGUOUS_LINKED_HOST');
+    slots[key] = q;
+  }
+  const {low,high,back,front}=slots;
+  if (!low || !high || !back || !front || high.x0 <= low.x1 + tolerance ||
+      front.z0 <= back.z1 + tolerance) return wait('INVALID_CLOSED_HOST_LAYOUT');
+  // Check actual support corner contacts and true outer envelope. Either
+  // the low/high pair OR the two side walls may be the through-running logs.
+  // Partition exactly along that pair's inward faces, allowing both slope
+  // axes and inverted direction without inventing a bounding-box fill.
+  const horizontal=[low,high],sides=[back,front],all=[...horizontal,...sides];
+  const gap=(a0,a1,b0,b1)=>Math.max(a0,b0)-Math.min(a1,b1);
+  if (horizontal.some(a=>sides.some(b=>gap(a.x0,a.x1,b.x0,b.x1)>tolerance ||
+       gap(a.z0,a.z1,b.z0,b.z1)>tolerance)) ||
+      Math.abs(Math.min(...all.map(p=>p.x0))+hw)>tolerance ||
+      Math.abs(Math.max(...all.map(p=>p.x1))-hw)>tolerance ||
+      Math.abs(Math.min(...all.map(p=>p.z0))+hl)>tolerance ||
+      Math.abs(Math.max(...all.map(p=>p.z1))-hl)>tolerance)
+    return wait('HOST_CONTACT_OR_ENVELOPE_MISMATCH');
+  const highLowThrough=horizontal.every(a=>sides.every(b=>a.z0<=b.z0+tolerance&&a.z1>=b.z1-tolerance))&&
+      sides.every(s=>s.x0>=low.x0-tolerance&&s.x1<=high.x1+tolerance);
+  const sideThrough=sides.every(a=>horizontal.every(b=>a.x0<=b.x0+tolerance&&a.x1>=b.x1-tolerance))&&
+      horizontal.every(h=>h.z0>=back.z0-tolerance&&h.z1<=front.z1+tolerance);
+  if (!highLowThrough&&!sideThrough)return wait('STAGGERED_CORNER_SUPPORT_WAIT');
+  const pieces = [];
+  function add(name,w,x0,x1,z0=w.z0,z1=w.z1) {
+    // Numerical equality at the low edge yields a triangle rather than a
+    // duplicated vertex. All tops are the exact underside plane of shed_slab.
+    x0=Math.max(-hw,x0);x1=Math.min(hw,x1);
+    const a=Math.max(0,(x0+hw)*m),b=Math.max(0,(x1+hw)*m);
+    if (x1-x0<=EPS || z1-z0<=EPS || b<=EPS)
+      throw Error('SHED_INFILL_DEGENERATE_HOST');
+    const poly=[[x0,y0],[x1,y0],[x1,y0+b],...(a>EPS?[[x0,y0+a]]:[])];
+    pieces.push({name,wallId:w.wallId,color:w.color,poly,z:[z0,z1]});
+  }
+  if(highLowThrough){
+    add('shed_high_end',high,high.x0,high.x1);
+    add('shed_side_front',front,Math.max(front.x0,low.x1),Math.min(front.x1,high.x0));
+    add('shed_side_back',back,Math.max(back.x0,low.x1),Math.min(back.x1,high.x0));
+    add('shed_low_end',low,low.x0,low.x1);
+  }else{
+    add('shed_high_end',high,high.x0,high.x1,Math.max(high.z0,back.z1),Math.min(high.z1,front.z0));
+    add('shed_side_front',front,front.x0,front.x1);
+    add('shed_side_back',back,back.x0,back.x1);
+    add('shed_low_end',low,low.x0,low.x1,Math.max(low.z0,back.z1),Math.min(low.z1,front.z0));
+  }
+  return {ok:true,reason:'EXACT_LINKED_TIMBER_HOSTS',pieces,yaw};
+}
+
+function buildSingleWingPrisms(parent, wing, cfg, wingPrefix, shedClosure) {
   const rotate90 = wing.ridgeAxis === 'x';
   const yaw = rotate90 ? wing.yaw + Math.PI / 2 : wing.yaw;
   const gableSpan = rotate90 ? wing.spanZ : wing.spanX;
@@ -593,6 +702,19 @@ function buildSingleWingPrisms(parent, wing, cfg, wingPrefix) {
       [run, yHigh + tv],
       [-run, yLow + tv],
     ], [-hl, hl]);
+    if (shedClosure?.ok && !wingPrefix) {
+      for (const p of shedClosure.pieces) {
+        emit(p.name,p.poly,p.z,'wood',p.color);
+        const c=children.at(-1);
+        const vertices=c.part.poly, xs=vertices.map(q=>q[0]), ys=vertices.map(q=>q[1]);
+        const x0=Math.min(...xs),x1=Math.max(...xs),a=Math.min(...ys),b=Math.max(...ys);
+        c.shedHostId=p.wallId;
+        c.timberShedInfill=true;
+        c.part={...c.part,meta:{...c.part.meta,isSubpart:true,sourceId:parent.id,materialChildId:c.childId,
+          grainAxis:'y',surfaceFinish:defaultSurfaceFinish('wood'),
+          uvFrameSource:{poly:[[x0,a],[x1,a],[x1,b],[x0,b]],origin:c.part.origin,yaw:c.part.yaw,z:c.part.z,meta:{widthM:x1-x0}}}};
+      }
+    }
     return children;
   }
 
@@ -625,8 +747,18 @@ function buildSingleWingPrisms(parent, wing, cfg, wingPrefix) {
 /**
  * C2: Compile a canonical roof parent record into real bakeSector vector prisms.
  */
-export function deriveRoofParts(parentPart, { maxChildren = 256 } = {}) {
+export function deriveRoofParts(parentPart, { maxChildren = 256, contextParts = [], shedClosure = planShedTimberClosure(parentPart,contextParts) } = {}) {
   const cfg = validateRoofConfig(parentPart.meta?.roof);
+  if(cfg.style==='dome'){
+    if(parentPart.role==='glass')throw Error('DOME_GLASS_UNSUPPORTED');
+    if(maxChildren<1)throw Error('CREATIVE_PARENT_CHILD_BUDGET');
+    const childId=parentPart.id+'/roof/dome_shell';
+    // Private derived geometry only. Authored state remains the canonical
+    // parent + compact ring; no custom mesh data in saves or second ledger.
+    const part={...parentPart,id:childId,domeShellFaces:domeShellFaces(cfg,parentPart.meta.baseY),meta:{...parentPart.meta,isSubpart:true,sourceId:parentPart.id,materialChildId:childId}};
+    const craft=cfg.cladding==='craft'&&parentPart.role==='tile'?domeCeramicChildren(parentPart,cfg,maxChildren-1):{children:[]};
+    return [{sourceId:parentPart.id,childId,roofPart:'dome_shell',part:craft.children.length?timberDomeBed(part):part},...craft.children];
+  }
   const wings = cfg.wingFootprints && cfg.wingFootprints.length > 0
     ? cfg.wingFootprints
     : [{ center: parentPart.origin, yaw: parentPart.yaw, spanX: cfg.spanX, spanZ: cfg.spanZ, ridgeAxis: cfg.ridgeAxis }];
@@ -653,7 +785,7 @@ export function deriveRoofParts(parentPart, { maxChildren = 256 } = {}) {
           ],
         };
     const prefix = wings.length === 1 ? '' : `wing${i}_`;
-    out.push(...buildSingleWingPrisms(parentPart, effectiveWing, cfg, prefix));
+    out.push(...buildSingleWingPrisms(parentPart, effectiveWing, cfg, prefix, shedClosure));
   }
   if (out.length > maxChildren) throw new Error('CREATIVE_PARENT_CHILD_BUDGET');
   if(cfg.cladding==='craft'&&cfg.footprintKind==='rectangle'&&['tile','wood'].includes(parentPart.role)&&cfg.style!=='flat'){
@@ -683,12 +815,15 @@ export function buildRoofSpecFromLoop(loop, {
   elevationOffsetM = 0,
   gableInfill = true,
   autoFollow = true,
-  cladding,
+  cladding,rafters,
 } = {}) {
   if (!loop || !loop.valid) throw new Error('ROOF_INVALID_WALL_LOOP');
+  if(style==='dome'&&role==='glass')throw Error('DOME_GLASS_UNSUPPORTED');
   const effRidgeAxis = ridgeAxis ?? loop.defaultRidgeAxis ?? 'z';
   const cfg = validateRoofConfig({
-    ...(cladding!==undefined?{cladding}:{}),
+    ...(style==='dome'?{cladding:cladding??'plain'}:cladding!==undefined?{cladding}:{}),
+    ...(loop.domeRing?{domeRing:loop.domeRing}:{}),
+    ...(rafters!==undefined?{rafters}:{}),
     style,
     pitchDeg,
     overhangM,
@@ -709,7 +844,7 @@ export function buildRoofSpecFromLoop(loop, {
   const theta = cfg.style === 'flat' ? 0 : cfg.pitchDeg * Math.PI / 180;
   const gableSpan = cfg.ridgeAxis === 'x' ? cfg.spanZ : cfg.spanX;
   const ridgeRise = cfg.style === 'flat' ? 0 : (cfg.style === 'shed' ? gableSpan * Math.tan(theta) : (gableSpan * 0.5) * Math.tan(theta));
-  const totalHeight = Math.max(cfg.thicknessM, ridgeRise + cfg.thicknessM / Math.max(0.2, Math.cos(theta)));
+  const totalHeight = cfg.style==='dome'?domeHeight(cfg):Math.max(cfg.thicknessM, ridgeRise + cfg.thicknessM / Math.max(0.2, Math.cos(theta)));
 
   return {
     id,
@@ -746,7 +881,7 @@ export function previewRoofParamEdit(board, roofId, patch, opts = {}) {
       const theta = nextCfg.style === 'flat' ? 0 : nextCfg.pitchDeg * Math.PI / 180;
       const gableSpan = nextCfg.ridgeAxis === 'x' ? nextCfg.spanZ : nextCfg.spanX;
       const ridgeRise = nextCfg.style === 'flat' ? 0 : (nextCfg.style === 'shed' ? gableSpan * Math.tan(theta) : (gableSpan * 0.5) * Math.tan(theta));
-      const totalHeight = Math.max(nextCfg.thicknessM, ridgeRise + nextCfg.thicknessM / Math.max(0.2, Math.cos(theta)));
+      const totalHeight = nextCfg.style==='dome'?domeHeight(nextCfg):Math.max(nextCfg.thicknessM, ridgeRise + nextCfg.thicknessM / Math.max(0.2, Math.cos(theta)));
       const w = nextCfg.spanX + nextCfg.overhangM * 2;
       const d = nextCfg.spanZ + nextCfg.overhangM * 2;
       const hw = w * 0.5, hd = d * 0.5;
@@ -783,7 +918,7 @@ export function previewSyncRoofToWalls(board, roofId, { force = false, ...opts }
   if (!force && roof.autoFollow === false) return { ok: false, reason: 'AUTO_FOLLOW_DISABLED', draft: null };
   if (!Array.isArray(roof.wallIds) || roof.wallIds.length < 4) return { ok: false, reason: 'NO_BOUND_WALLS', draft: null };
 
-  const loops = detectClosedWallLoops(board.list(), {
+  const loops = (roof.style==='dome'?detectDomeWallLoops:detectClosedWallLoops)(board.list(), {
     revision: board.revision,
     expectedRevision: opts.expectedRevision ?? board.revision,
     wallIds: roof.wallIds,
@@ -804,7 +939,7 @@ export function previewSyncRoofToWalls(board, roofId, { force = false, ...opts }
     elevationOffsetM: roof.elevationOffsetM,
     gableInfill: roof.gableInfill,
     autoFollow: roof.autoFollow,
-    cladding: roof.cladding,
+    cladding: roof.cladding,rafters:roof.rafters,
   });
   const hw = nextSpec.widthM * 0.5, hd = nextSpec.depthM * 0.5;
   const draft = board.previewControlledEdit(roofId, {

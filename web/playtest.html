@@ -3,11 +3,37 @@
 <head>
 <script>
 if (location.protocol === 'http:' || location.protocol === 'https:') {
-  let hub;
+  let hub, sentEntryNavigation = false;
+  const entryPaths = new Set(['/', '/playtest', '/playtest/lab', '/playtest.html', '/previews/creative/', '/previews/creative/index.html']);
   function connectHub() {
     if (!hub || hub.readyState >= WebSocket.CLOSING) {
+      sentEntryNavigation = false;
       hub = new WebSocket((location.protocol === 'https:' ? 'wss:' : 'ws:')+'//'+location.host+'/ws/hub');
     }
+  }
+  function entryNavigation(raw, sameDocument) {
+    if (sameDocument || sentEntryNavigation || hub?.readyState !== WebSocket.OPEN) return;
+    const next = new URL(raw, location.href);
+    if (next.origin !== location.origin || !entryPaths.has(next.pathname)) return;
+    if (next.pathname === '/' && [...next.searchParams.keys()].some(k => k !== 'diag')) return;
+    hub.send('entry-nav:'+next.pathname);
+    sentEntryNavigation = true;
+  }
+  // Real cross-document navigation only, not tab close, focus, or synthetic
+  // input. Navigation API also covers browser history; normal anchor click
+  // is the conservative fallback on browsers without that API.
+  if (window.navigation) {
+    window.navigation.addEventListener('navigate', e => {
+      if (e.isTrusted && !e.defaultPrevented) entryNavigation(e.destination.url, e.destination.sameDocument);
+    });
+  } else {
+    document.addEventListener('click', e => {
+      if (!e.isTrusted || e.defaultPrevented || e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+      const a = e.target.closest?.('a[href]');
+      if (!a || a.hasAttribute('download') || (a.target && a.target !== '_self')) return;
+      const next = new URL(a.href), here = new URL(location.href);
+      entryNavigation(a.href, next.origin === here.origin && next.pathname === here.pathname && next.search === here.search && next.hash !== here.hash);
+    });
   }
   connectHub();
   window.addEventListener('pageshow', connectHub);

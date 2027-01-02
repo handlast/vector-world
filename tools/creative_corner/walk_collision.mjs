@@ -28,13 +28,17 @@ function compileSolid(id,triangles){
 }
 export function compileWalkWorld(baked,{floorY=.18,extent=4.62}={}){
  if(!Number.isFinite(floorY)||!Number.isFinite(extent)||extent<=0)throw Error('INVALID_WALK_WORLD');
- const g=baked?.geometry,solids=[],byId=new Map();
+ const g=baked?.geometry,solids=[],byId=new Map(),nonWalk=new Set(),restoreFloors=new Map();
  if(g){
   const p=g.attributes.position,ix=g.index;if(!p||!ix)throw Error('WALK_MISSING_GEOMETRY');
   const count=g.drawRange.count===Infinity?ix.count:g.drawRange.count,first=g.drawRange.start;
   for(let k=first;k<first+count;k+=3){
    const c=baked.childAt?.({faceIndex:k/3}),id=c?.childId??baked.memberAt?.({faceIndex:k/3});
    if(typeof id!=='string'||!id)throw Error('WALK_UNKNOWN_GEOMETRY_OWNER');
+   if(c?.ceilingPart)nonWalk.add(id);
+   // Only actual baked floor derivative metadata is eligible for snapshot
+   // support recovery. A wall, roof, ceiling or decorative box is not a floor.
+   if(c?.sourceId&&(c.floorBase||c.floorPlank||c.floorTile||c.floorStone||c.roundFloor)&&!c.ceilingPart)restoreFloors.set(id,c.sourceId);
    const v=[0,1,2].map(j=>{const i=ix.getX(k+j);return [p.getX(i),p.getY(i),p.getZ(i)]});
    if(!v.flat().every(Number.isFinite))throw Error('WALK_NONFINITE_GEOMETRY');
    const n=norm(cross(sub(v[1],v[0]),sub(v[2],v[0])));if(!n)continue;
@@ -43,7 +47,7 @@ export function compileWalkWorld(baked,{floorY=.18,extent=4.62}={}){
  }
  const buckets=new Map(),large=[];
  for(const [id,tri] of byId){
-  const compiled=compileSolid(id,tri);
+  const compiled=compileSolid(id,tri);if(nonWalk.has(id))compiled.nonWalk=true;if(restoreFloors.has(id))compiled.restoreFloorSource=restoreFloors.get(id);
   // Preserve actual surface topology for nonconvex source: each real triangle
   // is independently swept; closed-solid inside test uses winding parity.
   solids.push(compiled);
@@ -107,6 +111,24 @@ function sweep(world,p,yaw,delta,initial=false){
  return {t,hit};
 }
 export function bodyOverlaps(world,p,yaw=p.bodyYaw??0){return sweep(world,p,yaw,[0,0,0],true).hit;}
+// General oriented box overlap against the same actual indexed walk solids.
+export function walkBoxAgainstWorld(world,box,exclude=()=>false){
+ const {center,half,axes}=box,r=[0,1,2].map(j=>axes.reduce((n,a,i)=>n+Math.abs(a[j])*half[i],0));
+ for(const s of world.query(center[0]-r[0],center[2]-r[2],center[0]+r[0],center[2]+r[2])){
+  if(exclude(s.id)||s.box.lo[1]>center[1]+r[1]||s.box.hi[1]<center[1]-r[1])continue;
+  if(s.convex?sat(box,s,[0,0,0],true)!==null:insideNonConvex(s,center)||s.triangles.some(t=>sat(box,triangleSolid(t),[0,0,0],true)!==null))return s.id;
+ }
+ return null;
+}
+export function walkBodyMinProjection(player,point,axis){
+ const b=boxFor(player,player.bodyYaw??0);
+ return dot(sub(b.center,point),axis)-b.half.reduce((n,h,i)=>n+h*Math.abs(dot(b.axes[i],axis)),0);
+}
+export function walkBoxAgainstBody(box,player){
+ const b=boxFor(player,player.bodyYaw??0),vertices=[];
+ for(const a of [-1,1])for(const c of [-1,1])for(const d of [-1,1])vertices.push(b.center.map((v,j)=>v+a*b.half[0]*b.axes[0][j]+c*b.half[1]*b.axes[1][j]+d*b.half[2]*b.axes[2][j]));
+ return sat(box,{vertices,faces:b.axes,edges:b.axes},[0,0,0],true)!==null;
+}
 function triangleHeight(t,x,z){
  if(t.n[1]<Math.cos(RAT_WALK_BODY.maxSlopeDeg*Math.PI/180))return null;
  const [a,b,c]=t.v,ux=b[0]-a[0],uz=b[2]-a[2],vx=c[0]-a[0],vz=c[2]-a[2],den=ux*vz-uz*vx;
@@ -118,6 +140,7 @@ function triangleHeight(t,x,z){
 function topAt(world,solids,x,z,maxY){
  let y=x>=-5&&x<=5&&z>=-5&&z<=5&&world.floorY<=maxY+EPS?world.floorY:-Infinity;
  for(const s of solids){
+  if(s.nonWalk)continue;
   if(x<s.box.lo[0]-EPS||x>s.box.hi[0]+EPS||z<s.box.lo[2]-EPS||z>s.box.hi[2]+EPS)continue;
   for(const t of s.triangles){const h=triangleHeight(t,x,z);if(h!==null&&h<=maxY+EPS&&h>y)y=h;}
  }
@@ -207,4 +230,47 @@ export function resolveWalk(world,state,{dx=0,dz=0,yaw=state.bodyYaw??0,seconds=
   if(p.grounded)p.fallVelocity=0;
  }
  p.x=limit(p.x);p.z=limit(p.z);return p;
+}
+
+// Only at an explicit snapshot replacement: the scene may restore a low,
+// fully supporting floor underneath a stationary player who just stood on
+// bare ground. This is NOT used for normal movement or editing, never changes
+// horizontal position/yaw, and cannot exceed the existing step-up limit.
+export function reconcileSnapshotWalk(world,state,{yaw=state.bodyYaw??0}={}){
+ const ordinary=resolveWalk(world,state,{yaw,seconds:0});
+ if(ordinary.blocked!=='BODY_INSIDE_CONSTRUCT')return {ok:true,corrected:false,state:ordinary};
+ const reject=()=>({ok:false,corrected:false,state:ordinary,reason:'SNAPSHOT_PLAYER_BLOCKED'});
+ if(![state.x,state.z,state.footY,yaw].every(Number.isFinite)||Math.abs(state.x)>world.extent||Math.abs(state.z)>world.extent)return reject();
+ const p={...state,bodyYaw:state.bodyYaw??yaw},b=RAT_WALK_BODY,n=boxFor(p,p.bodyYaw),groups=new Map();
+ for(const solid of world.query(p.x-.45,p.z-.45,p.x+.45,p.z+.45)){
+  if(!solid.restoreFloorSource||solid.nonWalk)continue;
+  if(!groups.has(solid.restoreFloorSource))groups.set(solid.restoreFloorSource,[]);
+  groups.get(solid.restoreFloorSource).push(solid);
+ }
+ const upper=p.footY+b.maxStepUpM,axes=basis(p.bodyYaw);
+ for(const solids of groups.values()){
+  const ids=new Set(solids.map(s=>s.id));
+  // Initial body MUST overlap the real candidate floor, not merely a nearby
+  // floor. Any unrelated solid in the vertical correction corridor vetoes it.
+  if(!walkBoxAgainstWorld(world,n,id=>!ids.has(id)))continue;
+  const floorOnly={...world,query:(...q)=>world.query(...q).filter(s=>ids.has(s.id))};
+  const support=supportHeight(floorOnly,p,p.bodyYaw,upper);
+  if(!Number.isFinite(support)||support<=p.footY+.001||support>upper+EPS)continue;
+  // Normal supportHeight already requires one nine-position genuine tread
+  // patch. At restore only, also require a stable central cross on that
+  // same source. Tail/nose overhang may extend past the floor just as it
+  // can during an ordinary grounded step; lateral/central ledge, tiny
+  // slab and isolated ray cannot recover. All body/corridor guards remain.
+  const probes=[[0,0],[-.1,0],[.1,0],[0,-.1],[0,.1]];
+  if(probes.some(([u,v])=>{const x=p.x+axes[0][0]*u+axes[2][0]*v,z=p.z+axes[0][2]*u+axes[2][2]*v;
+      const h=topAt(world,solids,x,z,upper);return !Number.isFinite(h)||h<=p.footY+.001||Math.abs(h-support)>.04;}))continue;
+  const dy=support-p.footY,corridor={center:[n.center[0],n.center[1]+dy/2,n.center[2]],half:[n.half[0],n.half[1]+dy/2,n.half[2]],axes:n.axes};
+  if(walkBoxAgainstWorld(world,corridor,id=>ids.has(id)))continue;
+  const raised={...p,footY:support,fallVelocity:0,grounded:true,blocked:null};
+  if(bodyOverlaps(world,raised,raised.bodyYaw))continue;
+  const verified=resolveWalk(world,raised,{yaw,seconds:0});
+  if(verified.blocked||!verified.grounded||verified.x!==p.x||verified.z!==p.z||verified.footY<=p.footY||verified.footY>upper+EPS)continue;
+  return {ok:true,corrected:true,state:verified};
+ }
+ return reject();
 }

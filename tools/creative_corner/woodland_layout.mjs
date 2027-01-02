@@ -4,7 +4,9 @@ import {buildEnv,GROUND_TOP} from '../../web/tw-buildings/finish/env.mjs';
 import {unit,fbm2} from '../../web/tw-buildings/finish/rng.mjs';
 import {extractPartFootprint} from './connection_advisor.mjs';
 import {detectClosedWallLoops} from './roof_generator.mjs';
+import {detectDomeWallLoops} from './roof_dome.mjs';
 import {wallLocalBasis} from './wall_openings.mjs';
+import {validateSharedOpeningGroups} from './round_aperture.mjs';
 export const DISTRICT_TYPES=Object.freeze(['tokyo-city','woodland-clearing']);
 export const WOODLAND_FLOOR=.18, TERRAIN_SIZE=28, GROUND_TEX_SIZE=256, MAX_GRASS=9000;
 export const normalizeDistrictType=(value,fallback='tokyo-city')=>{
@@ -57,6 +59,32 @@ export function woodlandClearance(records,floorY=WOODLAND_FLOOR){
   for(const [name,items] of groups)if(items.length===4)sets.set(name,items);
   for(const list of sets.values())if(list.length>=4)collectLoops(list);
  }
+ // A true near-round perimeter is a second topology case, not a roof
+ // metadata shortcut. Reuse the exact live dome detector and preserve the
+ // existing four/six-wall path above, including its dense-scene behavior.
+ // Its endpoint search has its own hard 256-wall bound. No closed ring is
+ // inferred from an open stroke, AABB, detached roof or elevated geometry.
+ const currentIds=new Map(),grounded=new Set();
+ for(const r of records){
+  if(typeof r?.id!=='string')continue;
+  currentIds.set(r.id,(currentIds.get(r.id)??0)+1);
+  const fp=extractPartFootprint(r);
+  // The flat platform supports the actual wall at ground height. The wider
+  // .32m individual decoration footprint above is not evidence for a room.
+  if(fp&&!fp.isRoof&&fp.baseY<=floorY+.005&&fp.topY>=floorY+.40)grounded.add(r.id);
+ }
+ for(const loop of detectDomeWallLoops(records)){
+  if(!loop.wallIds.every(id=>currentIds.get(id)===1&&grounded.has(id)))continue;
+  const key=[...loop.wallIds].sort().join('|'),polygon=loop.eavePolygon;
+  if(seenLoops.has(key)||!polygon?.length)continue;
+  seenLoops.add(key);
+  const a=area(polygon,.13);areas.push(a);loops.push({ids:loop.wallIds,area:a});
+ }
+ // Two real door slices represent one threshold, so project one path
+ // from their true shared seam, using the world net width. No new path is
+ // inferred from detached or unvalidated group metadata.
+ const sharedPaths=new Map();try{for(const p of validateSharedOpeningGroups(records))sharedPaths.set(p.id,p);}catch{}
+ const seenSharedPaths=new Set();
  for(const r of ground){
   const p=r.part,ops=p.meta?.openings;
   if(!ops?.some(o=>o.kind==='door'))continue;
@@ -65,6 +93,13 @@ export function woodlandClearance(records,floorY=WOODLAND_FLOOR){
   const loop=loops.find(l=>l.ids.includes(r.id));
   for(const o of ops){
    if(o.kind!=='door'||o.v0>.025)continue;
+   if(o.shared){
+    const plan=sharedPaths.get(o.shared.id);if(!plan||seenSharedPaths.has(plan.id))continue;
+    seenSharedPaths.add(plan.id);const [nx,nz]=plan.normal,[x,z]=plan.seam;
+    const start=[x+nx*b.depth*.48,z+nz*b.depth*.48],len=4.2,bend=(unit(plan.id,'shared-trail')-.5)*.7;
+    const points=[start,[start[0]+nx*1.2,start[1]+nz*1.2],[start[0]+nx*2.9+nz*bend,start[1]+nz*2.9-nx*bend],[start[0]+nx*len+nz*bend*1.4,start[1]+nz*len-nx*bend*1.4]];
+    doors.push({id:plan.id,host:r.id,points,normal:[nx,nz],width:clamp(plan.netWidthM*.5+.14,.44,.93)});continue;
+   }
    const u=b.toLocalXY((o.u0+o.u1)/2,0)[0];
    const x=p.origin[0]+co*u+si*d,z=p.origin[1]-si*u+co*d;
    let nx=si,nz=co;

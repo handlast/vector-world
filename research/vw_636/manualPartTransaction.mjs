@@ -1,10 +1,18 @@
+import {floorDoorPlan,validateFloorFitPart,validateFloorFitGroups,validateFloorFitClearance} from '../../tools/creative_corner/floor_door_fit.mjs';
+import {hasWindowCraft} from '../../tools/creative_corner/window_craft.mjs';
+import {validateCeilingPart,validateCeilingGroups,validateCeilingClearance} from '../../tools/creative_corner/ceiling.mjs';
+import {hasDoorLeaf,validateDoorLeafClearance} from '../../tools/creative_corner/door_leaf.mjs';
+import {validateStairPart,validateStairGroups,validateStairClearance} from '../../tools/creative_corner/direct_stair.mjs';
+import {validateRoundFloorPart,validateRoundFloorGroups} from '../../tools/creative_corner/round_floor.mjs';
 // VW-636: Minimal controlled shared atomic edit transaction port.
 // Reuses MANUAL-PART-1's ManualCopyInstanceLedger, createManualVectorPart, and
 // resizeManualMemberAxis without rewriting existing verified behavior.
 // Reserves previewControlledEdit / applyControlledEdit for VW-659 (no material/layer/opening logic here).
 import {bakeCreativeParts,deriveCreativeParts} from '../../tools/creative_corner/creative_material_consumer.mjs';
 import {validateOpeningsForPart} from '../../tools/creative_corner/wall_openings.mjs';
-import {validateRoofConfig,detectClosedWallLoops,deriveRoofParts} from '../../tools/creative_corner/roof_generator.mjs';
+import {validateRoofConfig,detectClosedWallLoops,detectDomeWallLoops,deriveRoofParts} from '../../tools/creative_corner/roof_generator.mjs';
+import {domeHeight} from '../../tools/creative_corner/roof_dome.mjs';
+import {hasSharedDoor,validateSharedOpeningGroups} from '../../tools/creative_corner/round_aperture.mjs';
 import { bakeSector } from '../../web/tw-buildings/city/bake.mjs';
 import {
   createManualVectorPart,
@@ -19,7 +27,7 @@ export { createManualVectorPart, resizeManualMemberAxis, moveManualMember, valid
 const CREATE_FIELDS = new Set([
   'id', 'role', 'color', 'origin', 'widthM', 'height', 'depthM',
   'yawRad', 'lod', 'baseY', 'seedVal', 'tiltRad', 'construction',
-  'surfaceFinish', 'uvAnchorMode', 'grainAxis', 'openings', 'roof', 'connections',
+  'surfaceFinish', 'uvAnchorMode', 'grainAxis', 'openings', 'roof', 'connections', 'roundFloor', 'stair', 'ceiling', 'floorFit',
 ]);
 const DISPATCH_OPS = new Set(['add', 'move', 'resize', 'remove', 'copy', 'undo']);
 const DISPATCH_FIELDS = {
@@ -41,7 +49,7 @@ export function buildManualPartFromSpec(rawSpec) {
   for (const key of Object.keys(rawSpec)) {
     if (!CREATE_FIELDS.has(key)) throw new Error(`UNKNOWN_FIELD:${key}`);
   }
-  const { tiltRad = 0, construction, surfaceFinish, uvAnchorMode, grainAxis, openings, roof, connections, ...spec } = rawSpec;
+  const { tiltRad = 0, construction, surfaceFinish, uvAnchorMode, grainAxis, openings, roof, connections, roundFloor, stair, ceiling, floorFit, ...spec } = rawSpec;
   // Optional declarative creative shape ID only; source remains one vector rectangle.
   if(construction!==undefined && (typeof construction!=='string'||!/^[a-zA-Z][a-zA-Z0-9]{0,31}$/.test(construction)))throw Error('INVALID_CONSTRUCTION_ID');
   if(surfaceFinish!==undefined && (typeof surfaceFinish!=='string'||!/^[a-z][a-z0-9_]{0,31}$/.test(surfaceFinish)))throw Error('INVALID_SURFACE_FINISH_ID');
@@ -67,6 +75,10 @@ export function buildManualPartFromSpec(rawSpec) {
   if(openings!==undefined)extraMeta.openings=openings;
   if(roof!==undefined)extraMeta.roof=roof;
   if(connections!==undefined)extraMeta.connections=connections;
+  if(roundFloor!==undefined)extraMeta.roundFloor=roundFloor;
+  if(stair!==undefined)extraMeta.stair=stair;
+  if(ceiling!==undefined)extraMeta.ceiling=ceiling;
+  if(floorFit!==undefined)extraMeta.floorFit=floorFit;
   if (Object.keys(extraMeta).length > 0) part.meta = { ...part.meta, ...extraMeta };
   return validateBuildingMeta(resizeManualMemberAxis(part));
 }
@@ -75,20 +87,22 @@ export function buildManualPartFromSpec(rawSpec) {
 // uses its own geometric validation rather than mistaken rectangle metadata.
 export function validateBuildingMeta(part){
  const m=part.meta??{};
+ validateFloorFitPart(part);validateRoundFloorPart(part);validateStairPart(part);validateCeilingPart(part);
  if(m.connections!==undefined){
   if(!Array.isArray(m.connections)||m.connections.length>32||m.connections.some(c=>!c||Object.keys(c).some(k=>!['targetId','kind'].includes(k))||typeof c.targetId!=='string'||!c.targetId.startsWith(part.id.split('/')[0]+'/')||c.targetId===part.id||!['WALL_CONTINUATION','WALL_CORNER_JOIN','WALL_T_JUNCTION'].includes(c.kind)))throw Error('INVALID_CONNECTIONS');
  }
  if(m.openings!==undefined){validateOpeningsForPart(part,m.openings);if(m.openings.length)deriveCreativeParts(part);}
- if(m.construction==='logWall'&&!m.openings?.length)deriveCreativeParts(part);
+ if(['logWall','stoneWall'].includes(m.construction)&&!m.openings?.length)deriveCreativeParts(part);
+ if(['floorPlanks','ceramicFloor','stoneFloor'].includes(m.construction))deriveCreativeParts(part);
  if(m.roof===undefined&&m.construction!=='roof')return part;
  if(m.construction!=='roof'||!m.roof||m.openings?.length)throw Error('INVALID_ROOF_RECIPE');
  const cfg=validateRoofConfig(m.roof),scope=part.id.split('/')[0]+'/';
- if(cfg.wallIds.length!==(cfg.footprintKind==='rectangle'?4:6)||cfg.wallIds.some(id=>!id.startsWith(scope)||id===part.id))throw Error('INVALID_ROOF_WALL_BINDING');
+ if((cfg.style==='dome'?(cfg.wallIds.length<8||cfg.wallIds.length>64):cfg.wallIds.length!==(cfg.footprintKind==='rectangle'?4:6))||cfg.wallIds.some(id=>!id.startsWith(scope)||id===part.id))throw Error('INVALID_ROOF_WALL_BINDING');
  const equal=(a,b)=>Math.abs(a-b)<1e-6*Math.max(1,Math.abs(b));
  if(!equal(m.widthM,cfg.spanX+2*cfg.overhangM)||!equal(m.depthM,cfg.spanZ+2*cfg.overhangM))throw Error('ROOF_EDIT_USE_PARAMS');
  const theta=cfg.style==='flat'?0:cfg.pitchDeg*Math.PI/180,run=cfg.ridgeAxis==='x'?cfg.spanZ:cfg.spanX,
    rise=cfg.style==='flat'?0:(cfg.style==='shed'?run:run/2)*Math.tan(theta),
-   h=Math.max(cfg.thicknessM,rise+cfg.thicknessM/Math.max(.2,Math.cos(theta)));
+   h=cfg.style==='dome'?domeHeight(cfg):Math.max(cfg.thicknessM,rise+cfg.thicknessM/Math.max(.2,Math.cos(theta)));
  if(!equal(m.height,h)||!equal(m.baseY,cfg.eaveY+cfg.elevationOffsetM))throw Error('ROOF_EDIT_USE_PARAMS');
  if(Math.abs(part.poly[1][1]-part.poly[0][1])>1e-6)throw Error('ROOF_TILT_UNSUPPORTED');
  deriveRoofParts(part);
@@ -148,6 +162,19 @@ export class ManualPartTransactionPort {
     }
   }
 
+  #validateSharedNext(replacements=[],removed=[]) {
+    const m=new Map(this.list().map(r=>[r.id,r]));
+    for(const id of removed)m.delete(id);
+    for(const r of replacements)m.set(r.id,{version:this.revision+1,generation:1,...m.get(r.id),...r});
+    const next=[...m.values()];
+    validateFloorFitGroups(next);validateRoundFloorGroups(next);validateStairGroups(next);validateCeilingGroups(next);
+    if(next.some(r=>r.part?.meta?.floorFit||r.part?.meta?.roundFloor||r.part?.meta?.stair||r.part?.meta?.ceiling||hasDoorLeaf(r.part)||hasWindowCraft(r.part)||r.part?.meta?.roof?.rafters==='exposed')){
+      const b=bakeCreativeParts(next.map(r=>r.part),{owner:this.hostScope,handcraftA:true});
+      try{validateFloorFitClearance(next,b);validateStairClearance(next,b);validateDoorLeafClearance(next,b);validateCeilingClearance(next,b);}finally{b.geometry.dispose();}
+    }
+    return validateSharedOpeningGroups(next);
+  }
+
   constructor(scope = 'manual') {
     this.#ledger = new ManualCopyInstanceLedger(scope);
   }
@@ -177,7 +204,7 @@ export class ManualPartTransactionPort {
   create(rawSpec, opts = {}) {
     const record = this.#prepare(() => {
       this.#check(opts);
-      return this.#createRecord(rawSpec);
+      const r=this.#createRecord(rawSpec);this.#validateSharedNext([r]);return r;
     });
     return this.#ledger.addInstance(record);
   }
@@ -199,6 +226,7 @@ export class ManualPartTransactionPort {
         seen.add(record.id);
         return Object.freeze(record);
       }));
+      this.#validateSharedNext(records);
       let active = true;
       return Object.freeze({
         parts: Object.freeze(records.map(record => record.part)),
@@ -216,13 +244,31 @@ export class ManualPartTransactionPort {
     });
   }
 
+  // One explicit intent computes both records from live room geometry.
+  previewFloorDoorFit(point,options,opts={}){
+    return this.#prepare(()=>{
+      if(opts.expectedRevision===undefined||opts.expectedHead!==this.historyHead)throw Error('FLOOR_FIT_STALE_REQUEST');
+      this.#check({expectedRevision:opts.expectedRevision});
+      const plan=floorDoorPlan(this.list(),point,options),record=this.#createRecord(plan.spec),before=plan.host;
+      this.#ledger._assertAvailable(record.id);
+      const door=validateBuildingMeta(validateManualPartState(deepFreezeClone(plan.door),{owner:'floor_fit_edit'}));
+      this.#validateSharedNext([record,{...before,part:door}]);
+      let active=true;return Object.freeze({parts:Object.freeze([record.part,door]),revision:opts.expectedRevision,
+        cancel:()=>{this.#assertIdle();active=false;},
+        commit:()=>{this.#assertIdle();if(!active||this.revision!==opts.expectedRevision||this.historyHead!==opts.expectedHead||this.#ledger.getInstance(before.id)!==before)throw Error('STALE_PREVIEW');
+          active=false;return this.#ledger.addFloorAndEditDoor(record,door);}
+      });
+    });
+  }
+
   #createRecord(rawSpec) {
     const part = buildManualPartFromSpec(rawSpec);
+    if(hasSharedDoor(part))throw Error('SHARED_DOOR_USE_EXISTING_PAIR');
     if(part.meta?.connections?.some(c=>!this.has(c.targetId)))throw Error('INVALID_CONNECTION_HOST');
     if(part.meta?.roof){
-      const cfg=part.meta.roof,loops=detectClosedWallLoops(this.list(),{wallIds:cfg.wallIds,revision:this.revision,expectedRevision:this.revision});
+      const cfg=part.meta.roof,loops=(cfg.style==='dome'?detectDomeWallLoops:detectClosedWallLoops)(this.list(),{wallIds:cfg.wallIds,revision:this.revision,expectedRevision:this.revision});
       const loop=loops.find(l=>l.wallIds.length===cfg.wallIds.length&&l.wallIds.every(id=>cfg.wallIds.includes(id)));
-      if(!loop||loop.footprintKind!==cfg.footprintKind||Math.abs(loop.spanX-cfg.spanX)>1e-5||Math.abs(loop.spanZ-cfg.spanZ)>1e-5||Math.hypot(...loop.center.map((v,i)=>v-part.origin[i]))>1e-5||Math.abs(loop.eaveY-cfg.eaveY)>1e-5||Math.abs(Math.sin((loop.yaw-part.yaw)/2))>1e-6||JSON.stringify(loop.wingFootprints)!==JSON.stringify(cfg.wingFootprints))throw Error('INVALID_ROOF_LIVE_WALL_BINDING');
+      if(!loop||loop.footprintKind!==cfg.footprintKind||Math.abs(loop.spanX-cfg.spanX)>1e-5||Math.abs(loop.spanZ-cfg.spanZ)>1e-5||Math.hypot(...loop.center.map((v,i)=>v-part.origin[i]))>1e-5||Math.abs(loop.eaveY-cfg.eaveY)>1e-5||Math.abs(Math.sin((loop.yaw-part.yaw)/2))>1e-6||JSON.stringify(loop.wingFootprints)!==JSON.stringify(cfg.wingFootprints)||JSON.stringify(loop.domeRing)!==JSON.stringify(cfg.domeRing))throw Error('INVALID_ROOF_LIVE_WALL_BINDING');
     }
     return { id: part.id, sourceId: part.id, part };
   }
@@ -231,7 +277,7 @@ export class ManualPartTransactionPort {
     const record = this.#prepare(() => {
       const before = this.get(id);
       this.#check(opts, before);
-      return this.#copyRecord(before, newId, offset);
+      const r=this.#copyRecord(before,newId,offset);this.#validateSharedNext([r]);return r;
     });
     return this.#ledger.addInstance(record);
   }
@@ -243,7 +289,10 @@ export class ManualPartTransactionPort {
       throw new Error('INVALID_OFFSET');
     }
     const origin = part.origin.map((value, i) => value + offset[i]);
+    if(part.meta?.roundFloor)throw Error('ROUND_FLOOR_COPY_UNSUPPORTED');
+    if(part.meta?.ceiling)throw Error('CEILING_COPY_UNSUPPORTED');
     if(part.meta?.roof)throw Error('ROOF_COPY_UNSUPPORTED');
+    if(hasSharedDoor(part))throw Error('SHARED_DOOR_COPY_UNSUPPORTED');
     const copied = validateBuildingMeta(resizeManualMemberAxis({ ...part, id: newId, origin }));
     return { id: newId, sourceId, part: copied };
   }
@@ -271,6 +320,7 @@ export class ManualPartTransactionPort {
       throw new Error(`INSTANCE_ID_MUTATION:expected=${id} got=${String(candidate.id)}`);
     }
     const validatedPart = validateBuildingMeta(validateManualPartState(candidate, { owner: `vw636_tx_${op}` }));
+    this.#validateSharedNext([{...before,part:validatedPart}]);
     let active = true;
     return Object.freeze({
       op,
@@ -305,6 +355,45 @@ export class ManualPartTransactionPort {
     });
   }
 
+  // One canonical shared-opening transaction, not generic multi-member
+  // mutation: only existing opening arrays may differ. Validate both source
+  // versions and whole prospective topology and actual baked budget before
+  // creating a committable draft.
+  previewOpeningBatch(edits,opts={}) {
+    return this.#prepare(()=>{
+      if(opts.expectedRevision===undefined||opts.expectedHead!==this.historyHead)throw Error('SHARED_DOOR_STALE_REQUEST');
+      this.#check({expectedRevision:opts.expectedRevision});
+      if(!Array.isArray(edits)||edits.length!==2)throw Error('INVALID_SHARED_EDIT_BATCH');
+      const ids=new Set(),before=[],next=[];
+      const withoutOpenings=p=>{const meta={...p.meta};delete meta.openings;return {...p,meta};};
+      for(const e of edits){
+        if(!e||Object.keys(e).some(k=>!['id','expectedVersion','part'].includes(k))||ids.has(e.id)||!Number.isInteger(e.expectedVersion))throw Error('INVALID_SHARED_EDIT_BATCH');
+        ids.add(e.id);const r=this.get(e.id);this.#check({expectedRevision:opts.expectedRevision,expectedVersion:e.expectedVersion},r);
+        const p=deepFreezeClone(e.part);
+        if(p.id!==r.id||JSON.stringify(withoutOpenings(p))!==JSON.stringify(withoutOpenings(r.part)))throw Error('SHARED_DOOR_GEOMETRY_MUTATION');
+        const valid=validateBuildingMeta(validateManualPartState(p,{owner:'shared_opening_edit'}));
+        if(!hasSharedDoor(r.part)&&!hasSharedDoor(valid))throw Error('SHARED_DOOR_NO_SHARED_EDIT');
+        // This narrow port cannot change existing independent openings.
+        const ordinary=q=>(q.meta?.openings??[]).filter(o=>!o.shared);
+        if(JSON.stringify(ordinary(valid))!==JSON.stringify(ordinary(r.part)))throw Error('SHARED_DOOR_INDEPENDENT_OPENING_MUTATION');
+        before.push(r);next.push({...r,part:valid});
+      }
+      const current=this.list();this.#validateSharedNext(next);
+      const parts=current.map(r=>next.find(x=>x.id===r.id)?.part??r.part);
+      const baked=bakeCreativeParts(parts,{handcraftA:true});baked.geometry.dispose();
+      let active=true;
+      return Object.freeze({
+        parts:Object.freeze(next.map(r=>r.part)),
+        revision:opts.expectedRevision,
+        cancel:()=>{this.#assertIdle();active=false;},
+        commit:()=>{
+          this.#assertIdle();if(!active||this.revision!==opts.expectedRevision||this.historyHead!==opts.expectedHead||before.some(r=>this.#ledger.getInstance(r.id)!==r))throw Error('STALE_PREVIEW');
+          active=false;return this.#ledger.editParts(next.map(r=>r.part));
+        },
+      });
+    });
+  }
+
   applyControlledEdit(id, opts) {
     return this.previewControlledEdit(id, opts).commit();
   }
@@ -332,7 +421,7 @@ export class ManualPartTransactionPort {
   }
 
   remove(id, opts = {}) {
-    this.#prepare(() => this.#check(opts, this.get(id)));
+    this.#prepare(() => {this.#check(opts,this.get(id));this.#validateSharedNext([],[id]);});
     return this.#ledger.deleteInstance(id);
   }
 
@@ -342,9 +431,22 @@ export class ManualPartTransactionPort {
       if (opts.expectedHead !== undefined && opts.expectedHead !== this.historyHead) {
         throw new Error('STALE_HISTORY_HEAD');
       }
+      if(opts.preValidate!==undefined){
+        if(typeof opts.preValidate!=='function')throw Error('INVALID_PRE_VALIDATE');
+        const last=this.#ledger._history.at(-1),m=new Map(this.list().map(r=>[r.id,r]));
+        if(last?.type==='floorFit'){m.delete(last.added.id);m.set(last.snapshot.id,last.snapshot);}
+        else if(last?.type==='editBatch')for(const r of last.snapshots)m.set(r.id,r);
+        else if(last?.type==='edit'||last?.type==='delete')m.set(last.instanceId,last.snapshot);
+        else if(last?.type==='addBatch')for(const r of last.snapshots)m.delete(r.id);
+        else if(last?.type==='add')m.delete(last.instanceId);
+        const result=opts.preValidate(deepFreezeClone([...m.values()].sort((a,b)=>a.generation-b.generation)));
+        if(result===false||result?.then)throw Error('PRE_VALIDATE_REJECTED');
+      }
     });
     const entry = this.#ledger.undoLast();
     if (entry && (entry.type === 'edit' || entry.type === 'delete')) this.#restored.add(entry.snapshot);
+    if(entry?.type==='floorFit')this.#restored.add(entry.snapshot);
+    if(entry?.type==='editBatch')for(const r of entry.snapshots)this.#restored.add(r);
     return entry;
   }
 
@@ -432,6 +534,9 @@ export class ManualPartTransactionPort {
         if (raw.generation > maxGen) maxGen = raw.generation;
         if (raw.version > maxVer) maxVer = raw.version;
       }
+      validateSharedOpeningGroups([...staged.values()]);
+      validateFloorFitGroups([...staged.values()]);validateRoundFloorGroups([...staged.values()]);validateStairGroups([...staged.values()]);validateCeilingGroups([...staged.values()]);
+      if([...staged.values()].some(r=>r.part.meta?.floorFit||r.part.meta?.stair||r.part.meta?.ceiling||hasDoorLeaf(r.part)||hasWindowCraft(r.part)||r.part?.meta?.roof?.rafters==='exposed')){const b=bakeCreativeParts([...staged.values()].map(r=>r.part),{owner:this.hostScope,handcraftA:true});try{validateFloorFitClearance([...staged.values()],b);validateStairClearance([...staged.values()],b);validateDoorLeafClearance([...staged.values()],b);validateCeilingClearance([...staged.values()],b);}finally{b.geometry.dispose();}}
       if (opts.preValidate !== undefined) {
         if (typeof opts.preValidate !== 'function') throw new Error('INVALID_PRE_VALIDATE');
         const frozenSnapshot = deepFreezeClone({
@@ -481,7 +586,7 @@ export class ManualPartTransactionPort {
 
   bake({ keyColors = null } = {}) {
     const parts=this.list().map(rec=>rec.part);
-    if(parts.some(p=>p.meta?.roof||p.meta?.openings?.length))return bakeCreativeParts(parts,{keyColors,owner:this.hostScope});
+    if(parts.some(p=>p.meta?.roof||p.meta?.roundFloor||p.meta?.ceiling||p.meta?.openings?.length))return bakeCreativeParts(parts,{keyColors,owner:this.hostScope});
     return bakeSector(parts,{keyColors,owner:this.hostScope});
   }
 }

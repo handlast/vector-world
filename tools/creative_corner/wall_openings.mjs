@@ -1,3 +1,5 @@
+import {normalizeWindowCraft,assertWindowCraftNeighbors,windowCraftChildren} from './window_craft.mjs';
+import {normalizeDoorLeaf,doorLeafAssemblyChildren} from './door_leaf.mjs';
 // Pillar B (VW-505-512/177/617/618/653/657/658):
 // Genuine rectangular wall door/window openings integrated with the single
 // ManualPartTransactionPort ledger, WALL-OPENING-1 (partitionWallRectOpenings),
@@ -13,7 +15,7 @@ import { manualTiltFrame } from './manual_tilt.mjs';
 const EPS = 1e-7;
 const ALLOWED_KINDS = new Set(['window', 'door']);
 const ALLOWED_FRAME_STYLES = new Set(['none', 'frame', 'glazed']);
-const ALLOWED_OPENING_KEYS = new Set(['id', 'kind', 'u0', 'u1', 'v0', 'v1', 'frameStyle', 'frameWidthM', 'frameRole', 'frameColor', 'hostId']);
+const ALLOWED_OPENING_KEYS = new Set(['id', 'kind', 'u0', 'u1', 'v0', 'v1', 'frameStyle', 'frameWidthM', 'frameRole', 'frameColor', 'hostId', 'shared', 'leaf', 'craft']);
 
 const finite = v => typeof v === 'number' && Number.isFinite(v);
 
@@ -107,6 +109,17 @@ export function validateOpeningsForPart(part, openings) {
 
     if(raw.frameRole!==undefined&&!['wood','tile','concrete','metal','glass'].includes(raw.frameRole))throw Error('OPENING_INVALID_FRAME_ROLE');
     if(raw.frameColor!==undefined&&(!Number.isInteger(raw.frameColor)||raw.frameColor<0||raw.frameColor>0xffffff))throw Error('OPENING_INVALID_FRAME_COLOR');
+    let shared;
+    if(raw.shared!==undefined){
+      const g=raw.shared,e=1e-6,sc=part.id.split('/')[0]+'/';
+      if(!g||typeof g!=='object'||Array.isArray(g)||Object.keys(g).some(k=>!['id','peerId','seam','netWidthM','nx','nz'].includes(k))||
+       typeof g.id!=='string'||g.id!==raw.id||g.id.length>128||typeof g.peerId!=='string'||g.peerId===part.id||!g.peerId.startsWith(sc)||
+       !['left','right'].includes(g.seam)||!finite(g.netWidthM)||g.netWidthM<.4||g.netWidthM>1.25||
+       !finite(g.nx)||!finite(g.nz)||Math.abs(Math.hypot(g.nx,g.nz)-1)>e||Math.abs(g.nx)<.95||
+       (g.seam==='left'?(g.nx>=0||cu0>e):(g.nx<=0||Math.abs(cu1-basis.width)>e))||
+       basis.tilted||kind!=='door'||cv0>e||!['none','frame'].includes(frameStyle)||!['wood','metal'].includes(raw.frameRole)||!Number.isInteger(raw.frameColor))throw Error('INVALID_SHARED_DOOR_SLICE');
+      shared=Object.freeze({...g});
+    }
     const item = {
       id: raw.id,
       kind,
@@ -118,7 +131,10 @@ export function validateOpeningsForPart(part, openings) {
       frameWidthM,
       ...(raw.frameRole !== undefined ? { frameRole: raw.frameRole } : {}),
       ...(raw.frameColor !== undefined ? { frameColor: raw.frameColor } : {}),
+      ...(shared?{shared}:{}),
     };
+    if(raw.craft!==undefined)item.craft=normalizeWindowCraft(part,item,basis,raw.craft);
+    if(raw.leaf!==undefined)item.leaf=normalizeDoorLeaf(part,item,basis,raw.leaf);
     for (const prev of normalized) {
       if (rectsOverlapArea(prev, item) > 0) {
         throw new Error(`OPENING_OVERLAP:${prev.id}:${item.id}`);
@@ -128,6 +144,7 @@ export function validateOpeningsForPart(part, openings) {
     normalized.push(Object.freeze(item));
   }
 
+  assertWindowCraftNeighbors(normalized);
   const wallArea = basis.width * basis.height;
   if (normalized.length > 0 && wallArea - openingArea <= 1e-4) {
     throw new Error('EMPTY_WALL_AFTER_OPENINGS');
@@ -168,7 +185,7 @@ export function subtractOpeningsFromRect(rect, openings) {
  * When frameStyle === 'none', returns [] (100% open raycastable void).
  */
 export function buildOpeningTrimChildren(part, opening, basis, maxRemaining) {
-  if (opening.frameStyle === 'none') return [];
+  if (opening.frameStyle === 'none') {const craft=windowCraftChildren(part,opening,basis,maxRemaining);return [...craft,...doorLeafAssemblyChildren(part,opening,maxRemaining-craft.length)];}
   const fw = opening.frameWidthM ?? 0.045;
   const { u0, u1, v0, v1 } = opening;
   const z0 = part.z[0], z1 = part.z[1];
@@ -178,11 +195,22 @@ export function buildOpeningTrimChildren(part, opening, basis, maxRemaining) {
   const frameRole = opening.frameRole ?? (part.role === 'wood' ? 'wood' : 'metal');
   const frameColor = opening.frameColor ?? (frameRole === 'wood' ? 0x8f5d34 : 0x4b5359);
 
-  const strips = [
+  let strips = [
     { name: 'jamb_l', u0, u1: u0 + fw, v0, v1, role: frameRole, color: frameColor, z: fz },
     { name: 'jamb_r', u0: u1 - fw, u1, v0, v1, role: frameRole, color: frameColor, z: fz },
     { name: 'head', u0: u0 + fw, u1: u1 - fw, v0: v1 - fw, v1, role: frameRole, color: frameColor, z: fz },
   ];
+  if(opening.shared){
+    const g=opening.shared,isLeft=g.seam==='left',head=strips[2];
+    strips=strips.filter(st=>st.name!==(isLeft?'jamb_l':'jamb_r'));
+    // Extend the head past the joint only enough for a true mitred cut.
+    // The two head halves are clipped by opposite copies of one physical
+    // shared plane; neither leaf includes a bogus middle jamb or glass.
+    const extend=Math.abs(g.nz/g.nx)*frameDepth*.5+.002;
+    if(isLeft)head.u0=u0-extend;else head.u1=u1+extend;
+    const seamX=basis.toLocalXY(isLeft?u0:u1,v1)[0];
+    head.trimPlane={n:[g.nx,0,g.nz],d:g.nx*seamX+g.nz*zCenter};
+  }
   const hasSill = opening.kind !== 'door' && v0 > EPS;
   if (hasSill) {
     strips.push({ name: 'sill', u0: u0 + fw, u1: u1 - fw, v0, v1: v0 + fw, role: frameRole, color: frameColor, z: fz });
@@ -207,7 +235,7 @@ export function buildOpeningTrimChildren(part, opening, basis, maxRemaining) {
   }
   if (strips.length > maxRemaining) throw new Error('CREATIVE_PARENT_CHILD_BUDGET');
 
-  return strips.map(st => {
+  const frameChildren=strips.map(st => {
     const poly = [
       basis.toLocalXY(st.u0, st.v0),
       basis.toLocalXY(st.u1, st.v0),
@@ -237,8 +265,10 @@ export function buildOpeningTrimChildren(part, opening, basis, maxRemaining) {
         origin: [...part.origin],
       },
     }, { owner: 'creative_opening_trim' });
-    return { sourceId: part.id, childId, openingId: opening.id, trimPart: st.name, part: childPart };
+    return { sourceId: part.id, childId, openingId: opening.id, trimPart: st.name, part: childPart,...(opening.shared?{sharedDoorId:opening.shared.id}:{}),...(st.trimPlane?{openingTrimPlane:st.trimPlane}:{}) };
   });
+  const craft=windowCraftChildren(part,opening,basis,maxRemaining-frameChildren.length);
+  return [...frameChildren,...craft,...doorLeafAssemblyChildren(part,opening,maxRemaining-frameChildren.length-craft.length)];
 }
 
 /**
@@ -473,7 +503,7 @@ export function previewUpdateOpening(board, hostId, openingId, patch, opts = {})
       const existing = Array.isArray(part.meta?.openings) ? part.meta.openings : [];
       const idx = existing.findIndex(o => o.id === openingId);
       if (idx === -1) throw new Error(`OPENING_NOT_FOUND:${openingId}`);
-      const updated = existing.map((o, i) => (i === idx ? { ...o, ...patch, id: openingId } : o));
+      const updated = existing.map((o, i) => {if(i!==idx)return o;const q={...o,...patch,id:openingId};if(patch.craft===null)delete q.craft;return q;});
       const nextOpenings = validateOpeningsForPart(part, updated);
       return { ...part, meta: { ...part.meta, openings: nextOpenings } };
     },

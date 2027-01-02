@@ -3,6 +3,7 @@
 // hosts do not guess a material. Gable siding is a real strip of the triangular
 // prism with a backing, not a color stripe and not part of the structural ledger.
 import {stableSubpartSeed,defaultSurfaceFinish} from '../../web/tw-buildings/city/material_local.mjs';
+import {planShedTimberClosure} from './roof_generator.mjs';
 const E=1e-8,area=p=>p.reduce((s,q,i)=>{const r=p[(i+1)%p.length];return s+q[0]*r[1]-q[1]*r[0]},0)/2;
 const rgb=c=>[(c>>16)&255,(c>>8)&255,c&255];
 const encode=v=>v.reduce((a,b)=>(a<<8)|Math.max(0,Math.min(255,Math.round(b))),0);
@@ -31,8 +32,13 @@ export function timberRoofHosts(parent,parts){
  const index=new Map(parts.map(p=>[p.id,p])),hosts=r.wallIds.map(id=>index.get(id));
  return hosts.length===4&&hosts.every(w=>w?.role==='wood'&&w.meta?.construction==='logWall')?hosts:null;
 }
-export function timberRoofReserve(parent,parts){
+export function timberRoofReserve(parent,parts,shedClosure){
  const r=parent?.meta?.roof;
+ if(r?.style==='shed'){
+  const q=shedClosure??planShedTimberClosure(parent,parts);
+  if(!q.ok)return 0;
+  return q.pieces.filter(p=>p.name!=='shed_low_end').reduce((n,p)=>n+boardCount(p.name==='shed_high_end'?p.z[1]-p.z[0]:Math.max(...p.poly.map(q=>q[0]))-Math.min(...p.poly.map(q=>q[0]))),0);
+ }
  if(!timberRoofHosts(parent,parts)||r.style!=='gable'||!r.gableInfill)return 0;
  return 2*boardCount(r.ridgeAxis==='x'?r.spanZ:r.spanX);
 }
@@ -46,11 +52,46 @@ function endWallColor(hosts,p,front){
  const candidates=hosts.filter(w=>Math.abs(Math.cos(w.yaw-yaw))>.97).map(w=>({w,z:si*(w.origin[0]-p.origin[0])+co*(w.origin[1]-p.origin[1])})).filter(q=>front?q.z>0:q.z<0);
  return candidates.length===1?candidates[0].w.color:avg;
 }
+/** Split only the exterior skin of a true support prism; backing and
+ * siding occupy disjoint sub-volumes of that prism, never added thickness.
+ * The high long wall's visible face points along local +x, unlike gables.
+ */
+function finishShedInfill(c,available){
+ const p=c.part,high=c.roofPart==='shed_high_end',front=c.roofPart==='shed_side_front';
+ if(c.roofPart==='shed_low_end')return [c];
+ const x0=Math.min(...p.poly.map(q=>q[0])),x1=Math.max(...p.poly.map(q=>q[0]));
+ const [z0,z1]=p.z,w=high?z1-z0:x1-x0,depth=high?x1-x0:z1-z0;
+ const boards=boardCount(w),t=Math.min(.028,depth*.23);
+ if(boards>available||t<.012)return [c];
+ let backingPoly=p.poly,backingZ=p.z,facePoly=p.poly,faceZ=p.z;
+ if(high){
+  backingPoly=clipX(p.poly,x1-t,false);
+  facePoly=clipX(p.poly,x1-t,true);
+ }else{
+  backingZ=front?[z0,z1-t]:[z0+t,z1];
+  faceZ=front?[z1-t,z1]:[z0,z0+t];
+ }
+ const generated=[];
+ for(let i=0;i<boards;i++){
+  const id=c.childId+'/board/'+i,f=stableSubpartSeed(c.sourceId,id,'shed_wood');
+  const start=(high?z0:x0)+w*i/boards+(i>0?.003:0);
+  const end=(high?z0:x0)+w*(i+1)/boards-(i<boards-1?.003:0);
+  const poly=high?facePoly:clipX(clipX(facePoly,start,true),end,false),z=high?[start,end]:faceZ;
+  if(poly.length<3||area(poly)<1e-5||z[1]-z[0]<.01)continue;
+  generated.push({...c,childId:id,roofPart:c.roofPart+'/board/'+i,part:woodPart(p,id,shade(p.color,.84+.24*f),poly,z,c.sourceId),timberShedBoard:true,timberShedInfill:false});
+ }
+ if(!generated.length||backingPoly.length<3||area(backingPoly)<1e-5)return [c];
+ return [{...c,part:woodPart(p,c.childId,shade(p.color,.65),backingPoly,backingZ,c.sourceId),timberShedBacking:true},...generated];
+}
 export function timberRoofFinish(children,parts,maxBoard=1024,maxParent=256){
  const byId=new Map(parts.map(p=>[p.id,p])),parents=new Map(),out=[];let extra=0;
  for(const c of children)parents.set(c.sourceId,(parents.get(c.sourceId)??0)+1);
  for(const c of children){
   const p=c.part,parent=byId.get(c.sourceId),hosts=timberRoofHosts(parent,parts);
+  if(c.timberShedInfill){
+   const next=finishShedInfill(c,Math.min(maxBoard-children.length-extra,maxParent-(parents.get(c.sourceId)??0)));
+   out.push(...next);const n=next.length-1;extra+=n;parents.set(c.sourceId,(parents.get(c.sourceId)??0)+n);continue;
+  }
   if(!hosts||c.shingle){out.push(c);continue;}
   const roofPart=c.roofPart,wallColor=endWallColor(hosts,p,roofPart==='gable_front'?true:roofPart==='gable_back'?false:null);
   if(['slope_left','slope_right','shed_slab'].includes(roofPart)){

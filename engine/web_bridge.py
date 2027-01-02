@@ -3038,24 +3038,34 @@ def _renew_navigation_grace():
         _shutdown_task = asyncio.create_task(_delayed_shutdown(max(_auto_shutdown_delay, _NAVIGATION_GRACE_SECONDS)))
 
 
+def _entry_document(path):
+    """Count real document navigation, not cached HTTP 200 responses.
+
+    These lifecycle-bearing documents connect a counted WebSocket. They must
+    visit the route to renew the existing bounded grace whenever a network
+    navigation occurs. Static assets retain their ordinary cache policy.
+    """
+    _renew_navigation_grace()
+    return FileResponse(path, headers={"Cache-Control": "no-store"})
+
+
+@app.get("/previews/creative/index.html", include_in_schema=False)
 @app.get("/previews/creative/")
 async def creative_preview():
-    _renew_navigation_grace()
-    return FileResponse(WEB_DIR / "previews" / "creative" / "index.html")
+    return _entry_document(WEB_DIR / "previews" / "creative" / "index.html")
 
 
 @app.get("/")
 async def index(request: Request):
-    _renew_navigation_grace()
     # Existing arena deep links still open directly; the plain launch URL is the lobby.
-    return FileResponse(WEB_DIR / ("playtest.html" if not (set(request.query_params) - {"diag"}) else "index.html"))
+    return _entry_document(WEB_DIR / ("playtest.html" if not (set(request.query_params) - {"diag"}) else "index.html"))
 
 
+@app.get("/playtest.html", include_in_schema=False)
 @app.get("/playtest/lab")
 @app.get("/playtest")
 async def playtest_hub():
-    _renew_navigation_grace()
-    return FileResponse(WEB_DIR / "playtest.html")
+    return _entry_document(WEB_DIR / "playtest.html")
 
 
 @contextmanager
@@ -3074,15 +3084,45 @@ def _accepted_tab():
             _shutdown_task = asyncio.create_task(_delayed_shutdown(max(_auto_shutdown_delay, _navigation_grace_until - time.monotonic())))
 
 
+# Explicit, single-use intent from a counted same-origin hub socket. Old
+# cached pages cannot send it; ordinary close/pagehide is NOT navigation proof.
+_ENTRY_NAV_MESSAGES = frozenset("entry-nav:" + path for path in (
+    "/", "/playtest", "/playtest/lab", "/playtest.html",
+    "/previews/creative/", "/previews/creative/index.html",
+))
+
+
+def _entry_navigation_deadline(websocket: WebSocket, text: str) -> float:
+    if _auto_shutdown_delay <= 0 or text not in _ENTRY_NAV_MESSAGES:
+        return 0.0
+    # Compare the browser-origin header to the actual WebSocket request host.
+    # Neither a supplied timeout nor an arbitrary/cross-origin URL is accepted.
+    scheme = "https" if websocket.url.scheme == "wss" else "http"
+    host = websocket.headers.get("host")
+    if not host or websocket.headers.get("origin") != f"{scheme}://{host}":
+        return 0.0
+    return time.monotonic() + _NAVIGATION_GRACE_SECONDS
+
+
 @app.websocket("/ws/hub")
 async def playtest_hub_ws(websocket: WebSocket):
+    global _navigation_grace_until
     await websocket.accept()
     with _accepted_tab():
+        lease_until = 0.0
         try:
             while True:
-                await websocket.receive_text()
+                text = await websocket.receive_text()
+                if not lease_until:
+                    lease_until = _entry_navigation_deadline(websocket, text)
         except (WebSocketDisconnect, ConnectionResetError, BrokenPipeError, RuntimeError):
             pass
+        finally:
+            # Only the sole departing tab can carry its own, not-yet-expired
+            # lease into the zero-tab gap. It is consumed by a new tab and
+            # cannot prolong a different tab's eventual ordinary close.
+            if _active_ws_clients == 1 and lease_until > time.monotonic():
+                _navigation_grace_until = max(_navigation_grace_until, lease_until)
 
 
 @app.websocket("/ws")
