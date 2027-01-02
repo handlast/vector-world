@@ -1,3 +1,4 @@
+import {normalizeWindowArch,archWallCornerChildren,archTrimChildren} from './window_arch.mjs';
 import {normalizeWindowSlider,windowSliderChildren} from './window_slider.mjs';
 import {normalizeWindowSash,windowSashChildren} from './window_sash.mjs';
 import {normalizeWindowCraft,assertWindowCraftNeighbors,windowCraftChildren} from './window_craft.mjs';
@@ -17,7 +18,7 @@ import { manualTiltFrame } from './manual_tilt.mjs';
 const EPS = 1e-7;
 const ALLOWED_KINDS = new Set(['window', 'door']);
 const ALLOWED_FRAME_STYLES = new Set(['none', 'frame', 'glazed']);
-const ALLOWED_OPENING_KEYS = new Set(['id', 'kind', 'u0', 'u1', 'v0', 'v1', 'frameStyle', 'frameWidthM', 'frameRole', 'frameColor', 'hostId', 'shared', 'leaf', 'craft', 'sash', 'slider']);
+const ALLOWED_OPENING_KEYS = new Set(['id', 'kind', 'u0', 'u1', 'v0', 'v1', 'frameStyle', 'frameWidthM', 'frameRole', 'frameColor', 'hostId', 'shared', 'leaf', 'craft', 'sash', 'slider', 'shape']);
 
 const finite = v => typeof v === 'number' && Number.isFinite(v);
 
@@ -135,6 +136,7 @@ export function validateOpeningsForPart(part, openings) {
       ...(raw.frameColor !== undefined ? { frameColor: raw.frameColor } : {}),
       ...(shared?{shared}:{}),
     };
+    if(raw.shape!==undefined&&raw.shape!=='rect'){item.shape=normalizeWindowArch(part,item,basis,raw);}
     if(raw.craft!==undefined)item.craft=normalizeWindowCraft(part,item,basis,raw.craft);
     if(raw.leaf!==undefined)item.leaf=normalizeDoorLeaf(part,item,basis,raw.leaf);
     if(raw.sash!==undefined)item.sash=normalizeWindowSash(part,item,basis,raw.sash);
@@ -189,6 +191,7 @@ export function subtractOpeningsFromRect(rect, openings) {
  * When frameStyle === 'none', returns [] (100% open raycastable void).
  */
 export function buildOpeningTrimChildren(part, opening, basis, maxRemaining) {
+  if(opening.shape==='arch')return archTrimChildren(part,opening,basis,maxRemaining);
   if (opening.frameStyle === 'none') {const craft=windowCraftChildren(part,opening,basis,maxRemaining);return [...craft,...doorLeafAssemblyChildren(part,opening,maxRemaining-craft.length)];}
   const fw = opening.frameWidthM ?? 0.045;
   const { u0, u1, v0, v1 } = opening;
@@ -331,6 +334,7 @@ export function deriveSolidWallWithOpenings(part, { maxChildren = 256 } = {}) {
   });
 
   for (const op of openings) {
+    out.push(...archWallCornerChildren(part,op,basis,maxChildren-out.length));
     const trim = buildOpeningTrimChildren(part, op, basis, maxChildren - out.length);
     out.push(...trim);
   }

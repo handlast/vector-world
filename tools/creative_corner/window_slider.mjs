@@ -8,7 +8,7 @@ const supported=p=>p.role==='stone'?['solid','stoneWall'].includes(p.meta?.const
 export const hasWindowSlider=p=>(p?.meta?.openings??[]).some(o=>o.slider!==undefined);
 export function normalizeWindowSlider(part,op,b,raw){
  if(!raw||Array.isArray(raw)||typeof raw!=='object'||Object.keys(raw).some(k=>!['moving','inside','fraction'].includes(k))||!['left','right'].includes(raw.moving)||![-1,1].includes(raw.inside)||!Number.isFinite(raw.fraction)||raw.fraction<0||raw.fraction>1)throw Error('WINDOW_SLIDER_INVALID_STATE');
- if(op.kind!=='window'||op.shared||op.leaf||op.sash||b.tilted||!supported(part)||!['frame','glazed'].includes(op.frameStyle)||b.depth<.10||b.depth>.55||op.v0<.055||op.u0<.055||op.u1>b.width-.055||op.v1>b.height-.055)throw Error('WINDOW_SLIDER_UNSUPPORTED_HOST');
+ if(op.kind!=='window'||op.shape==='arch'||op.shared||op.leaf||op.sash||b.tilted||!supported(part)||!['frame','glazed'].includes(op.frameStyle)||b.depth<.10||b.depth>.55||op.v0<.055||op.u0<.055||op.u1>b.width-.055||op.v1>b.height-.055)throw Error('WINDOW_SLIDER_UNSUPPORTED_HOST');
  const f=op.frameWidthM??.045,w=op.u1-op.u0-2*(f+G),h=op.v1-op.v0-2*(f+Y);
  if(w<.56||w>2.40||h<.25||h>1.45)throw Error('WINDOW_SLIDER_SIZE');
  return Object.freeze({moving:raw.moving,inside:raw.inside,fraction:raw.fraction});

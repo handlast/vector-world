@@ -11,7 +11,7 @@ const supportedHost=p=>p.role==='stone'
 export const hasWindowCraft=p=>(p?.meta?.openings??[]).some(o=>o.craft!==undefined);
 export function normalizeWindowCraft(part,op,b,raw){
  if(raw!=='timber')throw Error('WINDOW_CRAFT_INVALID_STYLE');
- if(op.kind!=='window'||op.shared||op.leaf||b.tilted||!supportedHost(part)||b.depth<.07||b.depth>.55)throw Error('WINDOW_CRAFT_UNSUPPORTED_HOST');
+ if(op.kind!=='window'||op.shape==='arch'||op.shared||op.leaf||b.tilted||!supportedHost(part)||b.depth<.07||b.depth>.55)throw Error('WINDOW_CRAFT_UNSUPPORTED_HOST');
  if(op.u1-op.u0<.38||op.v1-op.v0<.32||op.u0<M||op.u1>b.width-M||op.v0<M||op.v1>b.height-M)throw Error('WINDOW_CRAFT_EDGE_OR_SIZE');
  return raw;
 }

@@ -1,0 +1,34 @@
+import test from 'node:test';import assert from 'node:assert/strict';
+import {ManualPartTransactionPort as Board} from '../../research/vw_636/manualPartTransaction.mjs';
+import {bakeCreativeParts} from './creative_material_consumer.mjs';
+import {previewUpdateOpening} from './wall_openings.mjs';
+import {previewFloorShaft} from './floor_shaft.mjs';
+import {previewWindowSash} from './window_sash.mjs';
+import {previewWindowSlider} from './window_slider.mjs';
+import {compileWalkWorld,resolveWalk} from './walk_collision.mjs';
+import {exportBoardState,importBoardState} from './scene_persistence_adapter.mjs';
+const D='corner/deck2',E='corner/deck3',S='corner/stair1',U='corner/stair2',W='corner/front',cut1={x0:-1.38,x1:1.79,z0:-1.7,z1:-.7},cut2={x0:-1.38,x1:1.79,z0:1.05,z1:2.05};
+const opts=(b,id)=>({expectedRevision:b.revision,expectedHead:b.historyHead,expectedVersion:b.get(id).version}),bake=b=>bakeCreativeParts(b.list().map(r=>r.part)),state=b=>JSON.stringify([b.list(),b.revision,b.historyHead,b.historyDepth]),buffers=g=>[...Object.values(g.geometry.attributes).map(v=>v.array),g.geometry.index.array],reject=(b,f)=>{let s=state(b);assert.throws(f);assert.equal(state(b),s)};
+function make(upper=true){const b=new Board('corner');for(const [id,y,cut] of [[D,2.65,cut1],[E,4.81,cut2]])b.create({id,role:'wood',construction:'floorPlanks',origin:[1.9,1.55],yawRad:Math.PI/2,widthM:3.92,depthM:4.4,height:.12,baseY:y-.12,floorShaft:cut});b.create({id:W,role:'wood',construction:'solid',origin:[1.9,3.57],yawRad:0,widthM:4.4,depthM:.12,height:2.35,baseY:.18,openings:[{id:'entry',kind:'door',u0:1.4,u1:2.4,v0:0,v1:2.05,frameStyle:'none'},{id:'win',kind:'window',u0:2.75,u1:4.05,v0:.38,v1:1.93,frameStyle:'glazed',frameRole:'wood'}]});b.create({id:S,role:'wood',construction:'stair',origin:[1.15,1.27],yawRad:Math.PI/2,widthM:3.32,depthM:1.72,height:2.47,baseY:.18,stair:{upperId:D,story:true,turn:'u',hand:1}});if(upper)addUpper(b);return b}
+function addUpper(b){b.create({id:U,role:'wood',construction:'stair',origin:[3,1.43],yawRad:Math.PI/2,widthM:3,depthM:1.72,height:2.16,baseY:2.65,stair:{upperId:E,lowerId:D,story:true,turn:'u',hand:-1}})}
+const edit=(b,q)=>previewUpdateOpening(b,W,'win',q,opts(b,W)).commit(),arch=b=>edit(b,{shape:'arch'}),all=()=>{const b=make();arch(b);return b},op=b=>b.get(W).part.meta.openings.find(o=>o.id==='win');
+test('POS arch and both stairs true children',()=>{const b=all(),g=bake(b);try{assert.equal(g.children.filter(c=>c.sourceId===S).length,17);assert.equal(g.children.filter(c=>c.sourceId===U).length,15);assert.equal(g.children.filter(c=>c.windowArchPiece==='wall').length,24);assert.equal(g.children.filter(c=>c.windowArchPiece==='frame').length,27);assert.equal(g.children.filter(c=>c.windowArchPiece==='pane').length,1)}finally{g.geometry.dispose()}});
+test('POS arch edits keep both stairs/floor source exact',()=>{const b=make(),a=[S,U,D,E].map(id=>b.get(id));arch(b);edit(b,{frameStyle:'none'});assert.deepEqual([S,U,D,E].map(id=>b.get(id)),a)});
+test('POS arch undo rect all actual buffers',()=>{const b=make(),a=bake(b);arch(b);b.undo();const z=bake(b);try{assert.deepEqual(buffers(a),buffers(z))}finally{a.geometry.dispose();z.geometry.dispose()}});
+test('POS upper stair after arch preserves canonical opening',()=>{const b=make(false);arch(b);const p=b.get(W);addUpper(b);assert.deepEqual(b.get(W),p);b.undo();assert.deepEqual(b.get(W),p)});
+test('POS full arch and stairs save/restore all actual buffers',()=>{const b=all(),c=new Board('corner');assert.ok(importBoardState(c,exportBoardState(b).json,{expectedRevision:0}).ok);assert.deepEqual(c.list().map(r=>r.part),b.list().map(r=>r.part));const a=bake(b),z=bake(c);try{assert.deepEqual(buffers(a),buffers(z))}finally{a.geometry.dispose();z.geometry.dispose()}});
+test('POS combined real three level runtime walk and return',()=>{const b=all();edit(b,{frameStyle:'none'});const g=bake(b),w=compileWalkWorld(g);let p={x:1.6,z:4.45,footY:.18,bodyYaw:0,grounded:true};const go=(dx,dz,n,h)=>{for(let i=0;i<n;i++)p=resolveWalk(w,p,{dx:dz,dz:-dx,yaw:0,seconds:.05});assert.ok(Math.abs(p.footY-h)<.002&&p.grounded&&!p.blocked,JSON.stringify(p))};try{for(const a of [[.04,0,111,1.415],[0,-.04,22,1.415],[-.04,0,82,2.65],[0,.04,47,2.65],[.04,0,74,3.73],[0,.04,22,3.73],[-.04,0,74,4.81],[.04,0,74,3.73],[0,-.04,22,3.73],[-.04,0,74,2.65],[0,-.04,47,2.65],[.04,0,82,1.415],[0,.04,22,1.415],[-.04,0,111,.18]])go(...a)}finally{g.geometry.dispose()}});
+test('POS arch opening remains when upper stair removed',()=>{const b=all();b.remove(U,opts(b,U));assert.equal(op(b).shape,'arch');assert.ok(b.has(S));assert.ok(b.get(D).part.meta.floorShaft)});
+test('POS old square sash/slider style after arch explicit rect reversion',()=>{const b=all();edit(b,{shape:'rect'});const a={hinge:'left',outward:1,angleDeg:0};previewWindowSash(b,W,'win',a,opts(b,W)).commit();assert.equal(op(b).sash.angleDeg,0);previewWindowSash(b,W,'win',null,opts(b,W)).commit();previewWindowSlider(b,W,'win',{moving:'right',inside:1,fraction:0},opts(b,W)).commit();assert.equal(op(b).slider.fraction,0);assert.ok(b.has(U))});
+test('NEG bound upper shaft fill refused',()=>{const b=all();reject(b,()=>previewFloorShaft(b,E,null,opts(b,E)).commit())});
+test('NEG bound lower shaft fill refused',()=>{const b=all();reject(b,()=>previewFloorShaft(b,D,null,opts(b,D)).commit())});
+test('NEG bound upper deck removal refused',()=>{const b=all();reject(b,()=>b.remove(E,opts(b,E)))});
+test('NEG bound lower deck removal refused',()=>{const b=all();reject(b,()=>b.remove(D,opts(b,D)))});
+test('NEG arc as moving sash refused',()=>{const b=all();reject(b,()=>previewWindowSash(b,W,'win',{hinge:'left',outward:1,angleDeg:0},opts(b,W)).commit())});
+test('NEG arc as moving slider refused',()=>{const b=all();reject(b,()=>previewWindowSlider(b,W,'win',{moving:'right',inside:1,fraction:0},opts(b,W)).commit())});
+test('NEG arc door shape refused',()=>{const b=all();reject(b,()=>previewUpdateOpening(b,W,'entry',{shape:'arch'},opts(b,W)).commit())});
+test('NEG arc width illegal refused',()=>{const b=all();reject(b,()=>edit(b,{u1:2.9}))});
+test('NEG arc near edge refused',()=>{const b=all();reject(b,()=>edit(b,{u1:4.39}))});
+test('NEG stale arch preview after stair commit no write',()=>{const b=make(false),d=previewUpdateOpening(b,W,'win',{shape:'arch'},opts(b,W));addUpper(b);reject(b,()=>d.commit())});
+test('NEG stale stair dependent shaft after window edit no write',()=>{const b=make(false),q=opts(b,E);arch(b);reject(b,()=>previewFloorShaft(b,E,null,q))});
+test('NEG forged source import arch+stair zero-write',()=>{const b=all(),c=make(),e=JSON.parse(exportBoardState(b).json);e.records.find(r=>r.id===W).part.meta.openings.find(o=>o.id==='win').shape='circle';const old=state(c);assert.equal(importBoardState(c,JSON.stringify(e),{expectedRevision:c.revision}).ok,false);assert.equal(state(c),old)});

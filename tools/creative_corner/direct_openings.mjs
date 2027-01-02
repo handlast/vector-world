@@ -28,15 +28,16 @@ export function directOpeningRect(kind,a,b){
   if(!['door','window'].includes(kind)||!vec(a,2)||!vec(b,2))throw Error('DIRECT_OPENING_BAD_RECT');
   return {u0:Math.min(a[0],b[0]),u1:Math.max(a[0],b[0]),v0:kind==='door'?0:Math.min(a[1],b[1]),v1:Math.max(a[1],b[1])};
 }
-export function planDirectOpening(part,kind,a,b,id){
+export function planDirectOpening(part,kind,a,b,id,{shape='rect'}={}){
   const h=directOpeningHost(part),r=directOpeningRect(kind,a,b);
   if([a,b].some(([u,v])=>u<0||u>h.width||v<0||v>h.height))throw Error('DIRECT_OPENING_OUTSIDE_HOST');
   if(r.u0<.025||r.u1>h.width-.025||r.v1>h.height-.025||kind==='window'&&r.v0<.025)throw Error('DIRECT_OPENING_EDGE_MARGIN');
   if(r.u1-r.u0<.14||r.v1-r.v0<.14||Math.hypot(a[0]-b[0],a[1]-b[1])<.14)throw Error('DIRECT_OPENING_TOO_SMALL');
-  const op={id,kind,...r,frameStyle:'none'};
+  if(!['rect','arch'].includes(shape)||kind==='door'&&shape!=='rect')throw Error('DIRECT_OPENING_INVALID_SHAPE');
+  const op={id,kind,...r,frameStyle:'none',...(shape==='arch'?{shape}: {})};
   return validateOpeningsForPart(part,[...(part.meta.openings??[]),op]).at(-1);
 }
 export function previewDirectOpening(board,id,kind,a,b,openingId,opts){
-  const part=board.get(id).part,op=planDirectOpening(part,kind,a,b,openingId);
-  return previewAddOpening(board,id,op,opts);
+  const {shape='rect',...txOpts}=opts??{},part=board.get(id).part,op=planDirectOpening(part,kind,a,b,openingId,{shape});
+  return previewAddOpening(board,id,op,txOpts);
 }

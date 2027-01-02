@@ -9,7 +9,7 @@ const supported=p=>p.role==='stone'?['solid','stoneWall'].includes(p.meta?.const
 export const hasWindowSash=p=>(p?.meta?.openings??[]).some(o=>o.sash!==undefined);
 export function normalizeWindowSash(part,op,b,raw){
  if(!raw||Array.isArray(raw)||typeof raw!=='object'||Object.keys(raw).some(k=>!['hinge','outward','angleDeg'].includes(k))||!['left','right'].includes(raw.hinge)||![-1,1].includes(raw.outward)||!Number.isFinite(raw.angleDeg)||raw.angleDeg<0||raw.angleDeg>MAX)throw Error('WINDOW_SASH_INVALID_STATE');
- if(op.kind!=='window'||op.shared||op.leaf||op.slider||b.tilted||!supported(part)||!['frame','glazed'].includes(op.frameStyle)||b.depth<.07||b.depth>.55||op.v0<.055||op.u0<.055||op.u1>b.width-.055||op.v1>b.height-.055)throw Error('WINDOW_SASH_UNSUPPORTED_HOST');
+ if(op.kind!=='window'||op.shape==='arch'||op.shared||op.leaf||op.slider||b.tilted||!supported(part)||!['frame','glazed'].includes(op.frameStyle)||b.depth<.07||b.depth>.55||op.v0<.055||op.u0<.055||op.u1>b.width-.055||op.v1>b.height-.055)throw Error('WINDOW_SASH_UNSUPPORTED_HOST');
  const f=op.frameWidthM??.045,w=op.u1-op.u0-2*(f+GAP),h=op.v1-op.v0-2*(f+GAP);
  if(w<.28||w>1.20||h<.25||h>1.45)throw Error('WINDOW_SASH_SIZE');
  return Object.freeze({hinge:raw.hinge,outward:raw.outward,angleDeg:raw.angleDeg});
