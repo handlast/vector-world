@@ -11,6 +11,7 @@ import {hasSharedDoor,validateSharedOpeningGroups} from './round_aperture.mjs';
 // or production collision changes. Parent identity remains the selectable item.
 import {deriveStoneFloor} from './floor_stone.mjs';
 import {deriveStoneWall} from './stone_wall.mjs';
+import {compileWalkWorld} from './walk_collision.mjs';
 import {deriveBondWithMortar} from './brick_mortar.mjs';
 import {derivePanelFamily} from './material_panel_family.mjs';
 import {deriveFramedPanelFamily,MATERIAL_CONSTRUCTION_PRESETS as P} from './framed_panel_family.mjs';
@@ -59,6 +60,7 @@ function configFor(part,id){
 // independently validated/rebaked, never an object transform.
 export function deriveCreativeParts(part,{roofReserve=0,contextParts=[],shedClosure=undefined}={}){
   const id=constructionOf(part);
+  if(part.meta?.surfaceFinish==='fieldstone'&&(part.role!=='stone'||id!=='stoneWall'))throw Error('FIELDSTONE_REQUIRES_STONE_WALL');
   assertRafterRecipe(part);
   const hasOpenings=Array.isArray(part.meta?.openings)&&part.meta.openings.length>0;
   if(id==='roof'||part.meta?.roof){
@@ -143,7 +145,7 @@ export function bakeCreativeParts(parts,{owner='corner',legacyManualUv=false,bev
   const result={...baked,memberAt,childAt,children,counts,shedClosures,hasGlass,totalChildren:children.length};
   const authored=new Set(parts.map(p=>p.id)),ceilings=parts.filter(p=>p.meta?.ceiling&&p.meta.ceiling.wallIds.every(id=>authored.has(id))).map(part=>({id:part.id,part}));
   const verifyCeilings=r=>{if(ceilings.length){try{validateCeilingClearance(ceilings,r);}catch(e){r.geometry.dispose();throw e;}}return r;};
-  const verify=r=>{try{validateWindowCraftClearance(parts,r);validateExposedRafters(r);}catch(e){r.geometry.dispose();throw e;}return verifyCeilings(r);};
+  const verify=r=>{try{validateWindowCraftClearance(parts,r);validateExposedRafters(r);const fieldIds=new Set(r.children.filter(c=>c.stoneField).map(c=>c.childId));if(fieldIds.size&&compileWalkWorld(r).solids.some(s=>fieldIds.has(s.id)&&!s.convex))throw Error('FIELDSTONE_ACTUAL_MESH_UNSAFE');}catch(e){r.geometry.dispose();throw e;}return verifyCeilings(r);};
   if(!bevelMeters||!children.length)return verify(result);
   try{
     const beveled=applyRealBevelToCreativeBake(result,{bevelMeters});

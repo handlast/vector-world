@@ -739,10 +739,11 @@ void creativeStoneMat(inout S s,vec2 uv,float fp,float seed,float finishIdx,bool
  float grain=fbmL(uv+vec2(seed*9.,seed*23.),29.,fp,2);
  float inclusion=smoothstep(.41,.64,fbmL(uv+seed*31.,10.8,fp,3));
  float grainFade=1.-smoothstep(.018,.065,fp);
- float tone=(coarse-.5)*(finishIdx<.5?.29:.13)+(grain-.5)*.14*grainFade;
+ bool roughStone=finishIdx<.5||finishIdx>1.5;
+ float tone=(coarse-.5)*(roughStone?.29:.13)+(grain-.5)*.14*grainFade;
  vec3 mineral=mix(vec3(.90,.95,1.06),vec3(1.09,1.03,.91),clamp(coarse+.20*(seed-.5),0.,1.));
  s.alb=s.alb*mineral*(1.+tone-(.045+.07*grainFade)*inclusion);
- s.rough=finishIdx<.5?.95:.86;s.spec=finishIdx<.5?.022:.035;
+ s.rough=roughStone?.95:.86;s.spec=roughStone?.022:.035;
  s.h=(coarse-.5)*.0028+(grain-.5)*.0008*grainFade;
  s.ao*=1.-.055*inclusion;
 }

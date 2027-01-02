@@ -18,6 +18,7 @@ export const SURFACE_FINISH_CATALOG = Object.freeze({
   stone: Object.freeze({
     rough_quarried: Object.freeze({ idx: 0, label: '天然粗凿石' }),
     dressed_stone: Object.freeze({ idx: 1, label: '整面砌石' }),
+    fieldstone: Object.freeze({ idx: 2, label: '天然乱砌石（实体）' }),
   }),
   concrete: Object.freeze({
     raw_sand_pores: Object.freeze({ idx: 0, label: '砂粒微孔' }),

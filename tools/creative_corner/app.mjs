@@ -1950,7 +1950,8 @@ function updateToolUi(){
   $('construction-select').value=cons;
   const finishSel=$('surface-finish-select');
   if(finishSel){
-    const opts=listSurfaceFinishes(role);
+    if(placing&&cons!=='stoneWall'&&blueprintSurfaceFinish==='fieldstone')blueprintSurfaceFinish=null;
+    const opts=listSurfaceFinishes(role).filter(o=>o.id!=='fieldstone'||cons==='stoneWall');
     const curFinish=placing?(blueprintSurfaceFinish??defaultSurfaceFinish(role,cons)):(p?surfaceFinishOf(p):defaultSurfaceFinish(role,cons));
     finishSel.replaceChildren(...opts.map(o=>new Option(o.label,o.id,false,o.id===curFinish)));
   }
@@ -2061,7 +2062,7 @@ function changeConstructionChoice(id){
     if((isFurnitureRecipe(defaultConstruction(blueprint.id,'wood'))||isBookRecipe(defaultConstruction(blueprint.id,'wood'))||isFurnitureRecipe(id)||isBookRecipe(id))&&id!==defaultConstruction(blueprint.id,'wood')){updateToolUi();tell('木家具使用独立构法；请选择对应工具',true);return;}
     if(id==='ceiling'||id==='stair'||id==='roundFloor'||id==='roof'||(isFloorFinish(id)&&(id!==floorRecipeForRole(blueprintRole)||blueprint.id!=='slab'||pathMode))||(id==='stoneWall'&&blueprintRole!=='stone')||(['rawLog','logWall'].includes(id)&&blueprintRole!=='wood')||(id==='logWall'&&!['wall','room'].includes(mouseDrawTool())&&!pathMode&&blueprint.id!=='wall')||(isTwigTool()&&id!=='rawLog')){updateToolUi();tell('天然圆木仅适用于木材，枝栏只使用整根木枝',true);return;}
     if(roundFloorMode)clearRoundFloor();
-    releaseSuggestion();blueprintConstruction=id;blueprintConstructionExplicit=true;if(id!=='logWall')blueprintLogJoint=undefined;if(id==='logWall'&&blueprintDims.depthM<.20)blueprintDims={...blueprintDims,depthM:.28};
+    releaseSuggestion();blueprintConstruction=id;blueprintConstructionExplicit=true;if(id!=='stoneWall'&&blueprintSurfaceFinish==='fieldstone')blueprintSurfaceFinish=null;if(id!=='logWall')blueprintLogJoint=undefined;if(id==='logWall'&&blueprintDims.depthM<.20)blueprintDims={...blueprintDims,depthM:.28};
     updateToolUi();const hadAnchor=!!lastPlacement;if(hadAnchor)restorePlacementAnchor();else refreshPlacement();draw();
     if(placement||!hadAnchor)tell('构法：'+CONSTRUCTION_LABELS[id]+' · 继续预览');return;
   }
@@ -2069,7 +2070,7 @@ function changeConstructionChoice(id){
     if(constructionOf(part)===id)return '构法未变';
     if(isFurnitureRecipe(constructionOf(part))||isFurnitureRecipe(id)||isBookRecipe(constructionOf(part))||isBookRecipe(id))throw Error('FURNITURE_RECIPE_BOUND');
     if(part.meta?.ceiling||id==='ceiling'||part.meta?.stair||id==='stair'||part.meta?.roundFloor||id==='roundFloor'||part.meta?.roof||id==='roof')throw Error('ROOF_RECIPE_BOUND');
-    const draft=board.previewControlledEdit(selected,{...opts,op:'construction',transform:p=>{const meta={...p.meta,construction:id};if(id!=='logWall')delete meta.logJoint;return {...p,meta};}});
+    const draft=board.previewControlledEdit(selected,{...opts,op:'construction',transform:p=>{const meta={...p.meta,construction:id};if(id!=='logWall')delete meta.logJoint;if(id!=='stoneWall'&&meta.surfaceFinish==='fieldstone')delete meta.surfaceFinish;return {...p,meta};}});
     commitChecked(draft);return '构法已更新 · 保留材质、尺寸和构件身份';
   });
 }
