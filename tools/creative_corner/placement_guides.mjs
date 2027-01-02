@@ -20,7 +20,10 @@ export function placementGuideFrame(platform,baked,support,bevelMeters){
   if(support.kind!=='member'||bevelMeters!==0)return null;
   const child=baked.children.find(c=>c.childId===support.childId&&c.sourceId===support.id);
   if(!child)return null;
-  const frame=manualTiltFrame(child.part);
+  let frame;
+  // Real shaft-cut or hand-carved polygons can be valid support geometry
+  // without a rectangular frame for this optional visual-only grid.
+  try{frame=manualTiltFrame(child.part);}catch(e){if(e?.message==='INVALID_TILT_SOURCE'||e?.message==='NON_RECTANGULAR_TILT_SOURCE')return null;throw e;}
   if(Math.abs(frame.axis.y[1]-1)>EPS||Math.abs(frame.topY-support.topY)>EPS)return null;
   return {origin:frame.topCenter,half:[frame.dimensions.widthM/2,frame.dimensions.depthM/2],
     ...computeSurfaceBasis(UP,{preferAxisU:frame.axis.x})};

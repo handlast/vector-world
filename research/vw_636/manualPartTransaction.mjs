@@ -1,3 +1,4 @@
+import {validateFurniturePart,validateFurnitureGroups,validateFurnitureClearance} from '../../tools/creative_corner/furniture_table.mjs';
 import {hasWindowSlider,validateWindowSliderClearance} from '../../tools/creative_corner/window_slider.mjs';
 import {validateFloorShaftPart} from '../../tools/creative_corner/floor_shaft.mjs';
 import {hasWindowSash,validateWindowSashClearance} from '../../tools/creative_corner/window_sash.mjs';
@@ -31,7 +32,7 @@ export { createManualVectorPart, resizeManualMemberAxis, moveManualMember, valid
 const CREATE_FIELDS = new Set([
   'id', 'role', 'color', 'origin', 'widthM', 'height', 'depthM',
   'yawRad', 'lod', 'baseY', 'seedVal', 'tiltRad', 'construction',
-  'surfaceFinish', 'uvAnchorMode', 'grainAxis', 'openings', 'roof', 'connections', 'roundFloor', 'stair', 'ceiling', 'floorFit', 'logJoint', 'floorShaft',
+  'surfaceFinish', 'uvAnchorMode', 'grainAxis', 'openings', 'roof', 'connections', 'roundFloor', 'stair', 'ceiling', 'floorFit', 'logJoint', 'floorShaft', 'furnitureHost', 'shaftRail',
 ]);
 const DISPATCH_OPS = new Set(['add', 'move', 'resize', 'remove', 'copy', 'undo']);
 const DISPATCH_FIELDS = {
@@ -53,7 +54,7 @@ export function buildManualPartFromSpec(rawSpec) {
   for (const key of Object.keys(rawSpec)) {
     if (!CREATE_FIELDS.has(key)) throw new Error(`UNKNOWN_FIELD:${key}`);
   }
-  const { tiltRad = 0, construction, surfaceFinish, uvAnchorMode, grainAxis, openings, roof, connections, roundFloor, stair, ceiling, floorFit, logJoint, floorShaft, ...spec } = rawSpec;
+  const { tiltRad = 0, construction, surfaceFinish, uvAnchorMode, grainAxis, openings, roof, connections, roundFloor, stair, ceiling, floorFit, logJoint, floorShaft, furnitureHost, shaftRail, ...spec } = rawSpec;
   // Optional declarative creative shape ID only; source remains one vector rectangle.
   if(construction!==undefined && (typeof construction!=='string'||!/^[a-zA-Z][a-zA-Z0-9]{0,31}$/.test(construction)))throw Error('INVALID_CONSTRUCTION_ID');
   if(surfaceFinish!==undefined && (typeof surfaceFinish!=='string'||!/^[a-z][a-z0-9_]{0,31}$/.test(surfaceFinish)))throw Error('INVALID_SURFACE_FINISH_ID');
@@ -84,7 +85,9 @@ export function buildManualPartFromSpec(rawSpec) {
   if(ceiling!==undefined)extraMeta.ceiling=ceiling;
   if(floorFit!==undefined)extraMeta.floorFit=floorFit;
   if(floorShaft!==undefined)extraMeta.floorShaft=floorShaft;
+  if(shaftRail!==undefined)extraMeta.shaftRail=shaftRail;
   if(logJoint!==undefined)extraMeta.logJoint=logJoint;
+  if(furnitureHost!==undefined)extraMeta.furnitureHost=furnitureHost;
   if (Object.keys(extraMeta).length > 0) part.meta = { ...part.meta, ...extraMeta };
   return validateBuildingMeta(resizeManualMemberAxis(part));
 }
@@ -93,7 +96,7 @@ export function buildManualPartFromSpec(rawSpec) {
 // uses its own geometric validation rather than mistaken rectangle metadata.
 export function validateBuildingMeta(part){
  const m=part.meta??{};
- validateLogJointPart(part);validateFloorShaftPart(part);validateFloorFitPart(part);validateRoundFloorPart(part);validateStairPart(part);validateCeilingPart(part);
+ validateFurniturePart(part);validateLogJointPart(part);validateFloorShaftPart(part);validateFloorFitPart(part);validateRoundFloorPart(part);validateStairPart(part);validateCeilingPart(part);
  if(m.connections!==undefined){
   if(!Array.isArray(m.connections)||m.connections.length>32||m.connections.some(c=>!c||Object.keys(c).some(k=>!['targetId','kind'].includes(k))||typeof c.targetId!=='string'||!c.targetId.startsWith(part.id.split('/')[0]+'/')||c.targetId===part.id||!['WALL_CONTINUATION','WALL_CORNER_JOIN','WALL_T_JUNCTION'].includes(c.kind)))throw Error('INVALID_CONNECTIONS');
  }
@@ -173,10 +176,10 @@ export class ManualPartTransactionPort {
     for(const id of removed)m.delete(id);
     for(const r of replacements)m.set(r.id,{version:this.revision+1,generation:1,...m.get(r.id),...r});
     const next=[...m.values()];
-    validateFloorFitGroups(next);validateRoundFloorGroups(next);validateStairGroups(next);validateCeilingGroups(next);
-    if(next.some(r=>r.part?.meta?.floorFit||r.part?.meta?.roundFloor||r.part?.meta?.stair||r.part?.meta?.ceiling||hasDoorLeaf(r.part)||hasWindowCraft(r.part)||hasWindowSash(r.part)||hasWindowSlider(r.part)||r.part?.meta?.roof?.rafters==='exposed')){
+    validateFurnitureGroups(next);validateFloorFitGroups(next);validateRoundFloorGroups(next);validateStairGroups(next);validateCeilingGroups(next);
+    if(next.some(r=>r.part?.meta?.construction==='woodTable'||r.part?.meta?.floorFit||r.part?.meta?.roundFloor||r.part?.meta?.shaftRail||r.part?.meta?.stair||r.part?.meta?.ceiling||hasDoorLeaf(r.part)||hasWindowCraft(r.part)||hasWindowSash(r.part)||hasWindowSlider(r.part)||r.part?.meta?.roof?.rafters==='exposed')){
       const b=bakeCreativeParts(next.map(r=>r.part),{owner:this.hostScope,handcraftA:true});
-      try{validateFloorFitClearance(next,b);validateStairClearance(next,b);validateDoorLeafClearance(next,b);validateWindowSashClearance(next,b,null,new Map(this.list().map(r=>[r.id,r.part])));validateWindowSliderClearance(next,b,null,new Map(this.list().map(r=>[r.id,r.part])));validateCeilingClearance(next,b);}finally{b.geometry.dispose();}
+      try{validateFurnitureClearance(next,b);validateFloorFitClearance(next,b);validateStairClearance(next,b);validateDoorLeafClearance(next,b);validateWindowSashClearance(next,b,null,new Map(this.list().map(r=>[r.id,r.part])));validateWindowSliderClearance(next,b,null,new Map(this.list().map(r=>[r.id,r.part])));validateCeilingClearance(next,b);}finally{b.geometry.dispose();}
     }
     return validateSharedOpeningGroups(next);
   }
@@ -541,8 +544,8 @@ export class ManualPartTransactionPort {
         if (raw.version > maxVer) maxVer = raw.version;
       }
       validateSharedOpeningGroups([...staged.values()]);
-      validateFloorFitGroups([...staged.values()]);validateRoundFloorGroups([...staged.values()]);validateStairGroups([...staged.values()]);validateCeilingGroups([...staged.values()]);
-      if([...staged.values()].some(r=>r.part.meta?.floorFit||r.part.meta?.stair||r.part.meta?.ceiling||hasDoorLeaf(r.part)||hasWindowCraft(r.part)||hasWindowSash(r.part)||hasWindowSlider(r.part)||r.part?.meta?.roof?.rafters==='exposed')){const b=bakeCreativeParts([...staged.values()].map(r=>r.part),{owner:this.hostScope,handcraftA:true});try{validateFloorFitClearance([...staged.values()],b);validateStairClearance([...staged.values()],b);validateDoorLeafClearance([...staged.values()],b);validateWindowSashClearance([...staged.values()],b);validateWindowSliderClearance([...staged.values()],b);validateCeilingClearance([...staged.values()],b);}finally{b.geometry.dispose();}}
+      validateFurnitureGroups([...staged.values()]);validateFloorFitGroups([...staged.values()]);validateRoundFloorGroups([...staged.values()]);validateStairGroups([...staged.values()]);validateCeilingGroups([...staged.values()]);
+      if([...staged.values()].some(r=>r.part.meta?.construction==='woodTable'||r.part.meta?.floorFit||r.part.meta?.shaftRail||r.part.meta?.stair||r.part.meta?.ceiling||hasDoorLeaf(r.part)||hasWindowCraft(r.part)||hasWindowSash(r.part)||hasWindowSlider(r.part)||r.part?.meta?.roof?.rafters==='exposed')){const b=bakeCreativeParts([...staged.values()].map(r=>r.part),{owner:this.hostScope,handcraftA:true});try{validateFurnitureClearance([...staged.values()],b);validateFloorFitClearance([...staged.values()],b);validateStairClearance([...staged.values()],b);validateDoorLeafClearance([...staged.values()],b);validateWindowSashClearance([...staged.values()],b);validateWindowSliderClearance([...staged.values()],b);validateCeilingClearance([...staged.values()],b);}finally{b.geometry.dispose();}}
       if (opts.preValidate !== undefined) {
         if (typeof opts.preValidate !== 'function') throw new Error('INVALID_PRE_VALIDATE');
         const frozenSnapshot = deepFreezeClone({
