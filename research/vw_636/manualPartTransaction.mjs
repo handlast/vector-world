@@ -1,3 +1,4 @@
+import {hasWindowSlider,validateWindowSliderClearance} from '../../tools/creative_corner/window_slider.mjs';
 import {validateFloorShaftPart} from '../../tools/creative_corner/floor_shaft.mjs';
 import {hasWindowSash,validateWindowSashClearance} from '../../tools/creative_corner/window_sash.mjs';
 import {validateLogJointPart} from '../../tools/creative_corner/log_wall.mjs';
@@ -173,9 +174,9 @@ export class ManualPartTransactionPort {
     for(const r of replacements)m.set(r.id,{version:this.revision+1,generation:1,...m.get(r.id),...r});
     const next=[...m.values()];
     validateFloorFitGroups(next);validateRoundFloorGroups(next);validateStairGroups(next);validateCeilingGroups(next);
-    if(next.some(r=>r.part?.meta?.floorFit||r.part?.meta?.roundFloor||r.part?.meta?.stair||r.part?.meta?.ceiling||hasDoorLeaf(r.part)||hasWindowCraft(r.part)||hasWindowSash(r.part)||r.part?.meta?.roof?.rafters==='exposed')){
+    if(next.some(r=>r.part?.meta?.floorFit||r.part?.meta?.roundFloor||r.part?.meta?.stair||r.part?.meta?.ceiling||hasDoorLeaf(r.part)||hasWindowCraft(r.part)||hasWindowSash(r.part)||hasWindowSlider(r.part)||r.part?.meta?.roof?.rafters==='exposed')){
       const b=bakeCreativeParts(next.map(r=>r.part),{owner:this.hostScope,handcraftA:true});
-      try{validateFloorFitClearance(next,b);validateStairClearance(next,b);validateDoorLeafClearance(next,b);validateWindowSashClearance(next,b,null,new Map(this.list().map(r=>[r.id,r.part])));validateCeilingClearance(next,b);}finally{b.geometry.dispose();}
+      try{validateFloorFitClearance(next,b);validateStairClearance(next,b);validateDoorLeafClearance(next,b);validateWindowSashClearance(next,b,null,new Map(this.list().map(r=>[r.id,r.part])));validateWindowSliderClearance(next,b,null,new Map(this.list().map(r=>[r.id,r.part])));validateCeilingClearance(next,b);}finally{b.geometry.dispose();}
     }
     return validateSharedOpeningGroups(next);
   }
@@ -541,7 +542,7 @@ export class ManualPartTransactionPort {
       }
       validateSharedOpeningGroups([...staged.values()]);
       validateFloorFitGroups([...staged.values()]);validateRoundFloorGroups([...staged.values()]);validateStairGroups([...staged.values()]);validateCeilingGroups([...staged.values()]);
-      if([...staged.values()].some(r=>r.part.meta?.floorFit||r.part.meta?.stair||r.part.meta?.ceiling||hasDoorLeaf(r.part)||hasWindowCraft(r.part)||hasWindowSash(r.part)||r.part?.meta?.roof?.rafters==='exposed')){const b=bakeCreativeParts([...staged.values()].map(r=>r.part),{owner:this.hostScope,handcraftA:true});try{validateFloorFitClearance([...staged.values()],b);validateStairClearance([...staged.values()],b);validateDoorLeafClearance([...staged.values()],b);validateWindowSashClearance([...staged.values()],b);validateCeilingClearance([...staged.values()],b);}finally{b.geometry.dispose();}}
+      if([...staged.values()].some(r=>r.part.meta?.floorFit||r.part.meta?.stair||r.part.meta?.ceiling||hasDoorLeaf(r.part)||hasWindowCraft(r.part)||hasWindowSash(r.part)||hasWindowSlider(r.part)||r.part?.meta?.roof?.rafters==='exposed')){const b=bakeCreativeParts([...staged.values()].map(r=>r.part),{owner:this.hostScope,handcraftA:true});try{validateFloorFitClearance([...staged.values()],b);validateStairClearance([...staged.values()],b);validateDoorLeafClearance([...staged.values()],b);validateWindowSashClearance([...staged.values()],b);validateWindowSliderClearance([...staged.values()],b);validateCeilingClearance([...staged.values()],b);}finally{b.geometry.dispose();}}
       if (opts.preValidate !== undefined) {
         if (typeof opts.preValidate !== 'function') throw new Error('INVALID_PRE_VALIDATE');
         const frozenSnapshot = deepFreezeClone({

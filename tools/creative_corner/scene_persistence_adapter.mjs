@@ -1,3 +1,4 @@
+import {validateWindowSliderClearance} from './window_slider.mjs';
 import {validateWindowSashClearance} from './window_sash.mjs';
 import {validateFloorFitGroups,validateFloorFitClearance} from './floor_door_fit.mjs';
 import {validateCeilingGroups,validateCeilingClearance} from './ceiling.mjs';
@@ -326,7 +327,7 @@ export function importBoardState(board, jsonText, { expectedRevision, legacyManu
       legacyManualUv,
       bevelMeters, smoothWallLogs, handcraftA,
     });
-    validateFloorFitClearance(check.records,preflight);validateStairClearance(check.records,preflight);validateDoorLeafClearance(check.records,preflight);validateWindowSashClearance(check.records,preflight);validateCeilingClearance(check.records,preflight);
+    validateFloorFitClearance(check.records,preflight);validateStairClearance(check.records,preflight);validateDoorLeafClearance(check.records,preflight);validateWindowSashClearance(check.records,preflight);validateWindowSliderClearance(check.records,preflight);validateCeilingClearance(check.records,preflight);
     const g = preflight.geometry;
     const pos = g.attributes?.position?.array;
     const nrm = g.attributes?.normal?.array;

@@ -1,3 +1,4 @@
+import {normalizeWindowSlider,previewWindowSlider,validateWindowSliderClearance,windowSliderHandle} from './window_slider.mjs';
 import {floorShaftEligible,previewFloorShaft} from './floor_shaft.mjs';
 import {normalizeWindowSash,previewWindowSash,validateWindowSashClearance,windowSashHandle} from './window_sash.mjs';
 import {floorDoorPlan,validateFloorFitClearance} from './floor_door_fit.mjs';
@@ -902,7 +903,7 @@ export function getDirectOpeningDiagnostic(){return {mode:directOpeningMode,id:o
 
 // One short, directly drawn ground-to-landing gesture. Show the complete
 // prospective real steps, preserve committed collision until final release.
-let directStairMode=false,stairGesture=null,stairCandidate=null,stairLastRelease=null;
+let directStairMode=false,directStairTurn=null,stairGesture=null,stairCandidate=null,stairLastRelease=null;
 function clearStairCandidate(){
  if(!stairCandidate)return;
  const q=stairCandidate;stairCandidate=null;q.draft.cancel();
@@ -912,10 +913,17 @@ function cancelStairGesture(release=true){
  const g=stairGesture;stairGesture=null;clearStairCandidate();
  if(g){if(g.raf)cancelAnimationFrame(g.raf);try{if(release&&canvas.hasPointerCapture(g.id))canvas.releasePointerCapture(g.id);}catch{}controls.enabled=true;}
 }
-function cancelDirectStair(){cancelStairGesture();directStairMode=false;$('stair-direct-tool').setAttribute('aria-pressed','false');}
-function stairHit(e){
+function cancelDirectStair(){cancelStairGesture();directStairMode=false;directStairTurn=null;$('stair-direct-tool').setAttribute('aria-pressed','false');$('stair-switch-tool').setAttribute('aria-pressed','false');}
+function stairHit(e,start=false){
  if(!mouseOnCanvas(e))throw Error('STAIR_OUTSIDE_CANVAS');
  const h=hit(e),host=surfaceFromHit(h);if(!host)throw Error('STAIR_HORIZONTAL_SUPPORT_REQUIRED');
+ if(start&&directStairTurn==='u'&&host.kind==='member'&&board.get(host.id).part.meta?.floorShaft){
+  // Explicit plan-view start projection: actual horizontal top ray selects
+  // the lower lane's XZ, then verify the real ground directly beneath it.
+  const down=new T.Raycaster(new T.Vector3(h.point.x,floorY+.01,h.point.z),new T.Vector3(0,-1,0),0,.02).intersectObject(platform,false)[0];
+  if(!down||!closeY(down.point.y,floorY))throw Error('STAIR_SWITCH_NO_GROUND');
+  return {host:{kind:'platform',id:'platform',topY:floorY},pointXZ:[down.point.x,down.point.z],projectedFrom:host};
+ }
  return {host,pointXZ:[h.point.x,h.point.z]};
 }
 function currentStair(g){return g&&g.revision===board.revision&&g.head===board.historyHead;}
@@ -923,7 +931,7 @@ function updateStair(e){
  const g=stairGesture;if(!currentStair(g))return false;
  clearStairCandidate();let draft,next;
  try{
-  const plan=planDirectStair(board,baked,g.start,stairHit(e),{id:'corner/楼梯 '+(g.revision+1),expectedRevision:g.revision});
+  const plan=planDirectStair(board,baked,g.start,stairHit(e),{id:'corner/楼梯 '+(g.revision+1),expectedRevision:g.revision,turn:directStairTurn});
   draft=board.previewCreateBatch([plan.spec],{expectedRevision:g.revision,expectedHead:g.head});
   const parts=[...board.list().map(r=>r.part),...draft.parts];
   next=bakeCreativeParts(parts,{legacyManualUv});
@@ -932,18 +940,19 @@ function updateStair(e){
   g.reason=null;tell(plan.levels+' 级 · '+Math.round(plan.rise*100)+' cm / '+Math.round(plan.tread*100)+' cm');return true;
  }catch(err){if(stairCandidate)clearStairCandidate();else{draft?.cancel();next?.geometry.dispose();}g.reason=err.message;tell('楼梯需连接可达高台 · '+err.message,true);return false;}
 }
-on($('stair-direct-tool'),'click',()=>{
- const prev=directStairMode;cancel();if(prev){sync();return;}
- firstPerson.enterEdit();$('building-panel').open=false;directStairMode=true;selected=null;outline.visible=false;
- $('select-mode').setAttribute('aria-pressed','false');$('stair-direct-tool').setAttribute('aria-pressed','true');canvas.style.cursor='crosshair';draw();
+for(const [tool,turn] of [['stair-direct-tool',null],['stair-switch-tool','u']])on($(tool),'click',()=>{
+ const prev=directStairMode&&directStairTurn===turn;cancel();if(prev){sync();return;}
+ firstPerson.enterEdit();$('building-panel').open=false;directStairMode=true;directStairTurn=turn;selected=null;outline.visible=false;
+ $('select-mode').setAttribute('aria-pressed','false');$(tool).setAttribute('aria-pressed','true');canvas.style.cursor='crosshair';draw();
+ if(turn==='u')tell('折返楼梯 · 在下跑起点（可选楼板投影）按住，拖向同层洞口旁');
 });
 on(canvas,'pointerdown',e=>{
  if(!directStairMode||e.button!==0||!firstPerson.canEdit())return;
  e.preventDefault();e.stopImmediatePropagation();if(!e.isTrusted||!e.isPrimary||stairGesture)return;
  try{
-  const start=stairHit(e);if(start.host.kind!=='platform')throw Error('STAIR_START_GROUND');
+  const start=stairHit(e,true);if(start.host.kind!=='platform')throw Error('STAIR_START_GROUND');
   stairGesture={id:e.pointerId,start,revision:board.revision,head:board.historyHead,phase:'drag',reason:null};
-  controls.enabled=false;canvas.setPointerCapture(e.pointerId);tell('楼梯 · 拖到高台');draw();
+  controls.enabled=false;canvas.setPointerCapture(e.pointerId);tell(directStairTurn==='u'?'折返楼梯 · 拖到同层洞口旁的实面':'楼梯 · 拖到高台');draw();
  }catch(err){cancelStairGesture();tell('楼梯从低地起步',true);draw();}
 },true);
 on(canvas,'pointermove',e=>{
@@ -973,7 +982,7 @@ for(const type of ['pointercancel','lostpointercapture'])on(canvas,type,e=>{if(s
 on(window,'pointerdown',e=>{if(stairGesture&&e.isTrusted&&stairGesture.id!==e.pointerId){cancelStairGesture();draw();}},true);
 on(window,'mousedown',e=>{if(stairGesture&&e.isTrusted&&e.button===2&&!firstPerson.state().active){cancelStairGesture();draw();}},true);
 on(document,'visibilitychange',()=>{if(document.hidden&&stairGesture)cancelDirectStair();});
-export function getDirectStairDiagnostic(){return {active:directStairMode,phase:stairGesture?.phase??null,revision:stairGesture?.revision??null,plan:stairCandidate?.plan??null,reason:stairGesture?.reason??null,triangles:stairCandidate?.next.tris()??0,lastRelease:stairLastRelease};}
+export function getDirectStairDiagnostic(){return {active:directStairMode,turn:directStairTurn,phase:stairGesture?.phase??null,revision:stairGesture?.revision??null,plan:stairCandidate?.plan??null,reason:stairGesture?.reason??null,triangles:stairCandidate?.next.tris()??0,lastRelease:stairLastRelease};}
 
 function draw() {
   if (closed || !city) return;
@@ -981,7 +990,7 @@ function draw() {
   city.update(camera,0);
   woodlandHouseShadow.update(renderer,baked,city.uniforms.uSunDir.value,city.group.name==='woodland-clearing',{hold:!!appearance||!!buildReveal});
   updateHandles();updateGhostTools();renderSelectedRings();updateRoofDirectUi();updatePlacementGuides();updateDoorLeafAction();
-  if(directStairMode)$('selection').textContent='楼梯'+(stairCandidate?' · '+stairCandidate.plan.levels+' 级':'');
+  if(directStairMode)$('selection').textContent=(directStairTurn==='u'?'折返梯':'楼梯')+(stairCandidate?' · '+stairCandidate.plan.levels+' 级':'');
   if(directOpeningMode)$('selection').textContent=directOpeningMode==='door'?'门洞':'窗洞';
   stroke.renderControls((point,y)=>{
     const p=projection(new T.Vector3(point[0],y+.025,point[1]));
@@ -2101,6 +2110,8 @@ function undo() {
       if(records.some(r=>r.part.meta?.openings?.some(o=>o.leaf&&changed(r.part,o)))){const next=bakeCreativeParts(records.map(r=>r.part),{legacyManualUv});try{validateDoorLeafClearance(records,next,player,changed);}finally{next.geometry.dispose();}}
       const sashChanged=(p,o)=>{const prev=before.get(p.id),a=prev?.meta?.openings?.find(x=>x.id===o.id);return !a?.sash||JSON.stringify([a.sash,a.u0,a.u1,a.v0,a.v1,prev.origin,prev.yaw,prev.poly,prev.z])!==JSON.stringify([o.sash,o.u0,o.u1,o.v0,o.v1,p.origin,p.yaw,p.poly,p.z]);};
       if(records.some(r=>r.part.meta?.openings?.some(o=>o.sash&&sashChanged(r.part,o)))){const next=bakeCreativeParts(records.map(r=>r.part),{legacyManualUv});try{validateWindowSashClearance(records,next,player,before,sashChanged);}finally{next.geometry.dispose();}}
+      const sliderChanged=(p,o)=>{const prev=before.get(p.id),a=prev?.meta?.openings?.find(x=>x.id===o.id);return !a?.slider||JSON.stringify([a.slider,a.u0,a.u1,a.v0,a.v1,prev.origin,prev.yaw,prev.poly,prev.z])!==JSON.stringify([o.slider,o.u0,o.u1,o.v0,o.v1,p.origin,p.yaw,p.poly,p.z]);};
+      if(records.some(r=>r.part.meta?.openings?.some(o=>o.slider&&sliderChanged(r.part,o)))){const next=bakeCreativeParts(records.map(r=>r.part),{legacyManualUv});try{validateWindowSliderClearance(records,next,player,before,sliderChanged);}finally{next.geometry.dispose();}}
       return true;
     }}:{})});
     selected=resolveSelectionAfterUndo(board,entry);
@@ -2366,7 +2377,7 @@ for(const [element,kind] of [['add-door','door'],['add-window','window']])on($(e
 });
 function optionalNumber(id){const el=$(id);return el.value.trim()===''?null:Number(el.value);}
 function updateDoorLeafEditor(part,op){
- updateWindowSashEditor(part,op);
+ updateWindowTypeEditor(part,op);updateWindowSashEditor(part,op);updateWindowSliderEditor(part,op);
  let craftLegal=false;try{if(part&&op){normalizeWindowCraft(part,op,wallLocalBasis(part),'timber');craftLegal=true;}}catch{}
  $('window-craft-row').hidden=!craftLegal; if(craftLegal)$('window-craft-toggle').textContent=op.craft?'拆木窗套':'安装手作木窗套';
  let legal=false;try{if(part&&op){normalizeDoorLeaf(part,op,wallLocalBasis(part),op.leaf??{hinge:'left',swing:1,open:false});legal=true;}}catch{}
@@ -2377,9 +2388,15 @@ function updateDoorLeafEditor(part,op){
  $('door-leaf-hinge').disabled=$('door-leaf-swing').disabled=!!op.leaf;
  if(op.leaf){$('door-leaf-hinge').value=op.leaf.hinge;$('door-leaf-swing').value=String(op.leaf.swing);$('door-leaf-toggle').textContent=op.leaf.open?'关门':'开门';}
 }
+function updateWindowTypeEditor(part,op){
+ let sash=false,slider=false;if(part&&op){try{normalizeWindowSash(part,op,wallLocalBasis(part),op.sash??{hinge:'left',outward:1,angleDeg:0});sash=true;}catch{}try{normalizeWindowSlider(part,op,wallLocalBasis(part),op.slider??{moving:'left',inside:1,fraction:0});slider=true;}catch{}}
+ const choice=$('window-kind-choice');$('window-kind-row').hidden=!sash&&!slider;choice.options[0].disabled=!sash;choice.options[1].disabled=!slider;choice.disabled=!!(op?.sash||op?.slider);
+ if(op?.sash)choice.value='sash';else if(op?.slider)choice.value='slider';else if(choice.value==='sash'&&!sash&&slider)choice.value='slider';else if(choice.value==='slider'&&!slider&&sash)choice.value='sash';
+}
+on($('window-kind-choice'),'change',()=>{const q=currentDoorLeafEditor();if(q){updateWindowSashEditor(q.part,q.op);updateWindowSliderEditor(q.part,q.op);}});
 function updateWindowSashEditor(part,op){
  let legal=false;try{if(part&&op){normalizeWindowSash(part,op,wallLocalBasis(part),op.sash??{hinge:'left',outward:1,angleDeg:0});legal=true;}}catch{}
- $('window-sash-row').hidden=!legal;if(!legal)return;
+ $('window-sash-row').hidden=!legal||$('window-kind-choice').value!=='sash';if(!legal)return;
  const q=op.sash;$('window-sash-add').hidden=!!q;$('window-sash-angle').hidden=$('window-sash-remove').hidden=$('window-sash-toggle').hidden=!q;
  $('window-sash-hinge').disabled=$('window-sash-side').disabled=!!q;
  if(q){$('window-sash-hinge').value=q.hinge;$('window-sash-side').value=String(q.outward);const angles=$('window-sash-angle');angles.querySelector('[data-current-angle]')?.remove();if(![0,35,75].includes(q.angleDeg)){const option=new Option(q.angleDeg+'° 当前',String(q.angleDeg));option.dataset.currentAngle='';angles.add(option);}angles.value=String(q.angleDeg);$('window-sash-toggle').textContent=q.angleDeg>=75?'关窗':'向外推一档';$('window-sash-current').textContent=q.angleDeg+'°';}
@@ -2404,23 +2421,49 @@ on($('window-sash-add'),'click',()=>{const q=currentDoorLeafEditor();if(q)applyW
 on($('window-sash-toggle'),'click',()=>{const q=currentDoorLeafEditor();if(q?.op.sash)applyWindowSash(q.part.id,q.op.id,{...q.op.sash,angleDeg:nextWindowAngle(q.op.sash.angleDeg)});});
 on($('window-sash-angle'),'change',()=>{const q=currentDoorLeafEditor();if(q?.op.sash&&!applyWindowSash(q.part.id,q.op.id,{...q.op.sash,angleDeg:Number($('window-sash-angle').value)}))$('window-sash-angle').value=String(q.op.sash.angleDeg);});
 on($('window-sash-remove'),'click',()=>{const q=currentDoorLeafEditor();if(q?.op.sash)applyWindowSash(q.part.id,q.op.id,null);});
-function nearbyWindowSash(){
+function updateWindowSliderEditor(part,op){
+ let legal=false;try{if(part&&op){normalizeWindowSlider(part,op,wallLocalBasis(part),op.slider??{moving:'left',inside:1,fraction:0});legal=true;}}catch{}
+ $('window-slider-row').hidden=!legal||$('window-kind-choice').value!=='slider';if(!legal)return;
+ const q=op.slider;$('window-slider-add').hidden=!!q;$('window-slider-position').hidden=$('window-slider-remove').hidden=$('window-slider-toggle').hidden=!q;
+ $('window-slider-moving').disabled=$('window-slider-side').disabled=!!q;
+ if(q){$('window-slider-moving').value=q.moving;$('window-slider-side').value=String(q.inside);$('window-slider-position').value=String(q.fraction);$('window-slider-toggle').textContent=q.fraction>0?'推回关闭':'左右滑开';$('window-slider-current').textContent=Math.round(q.fraction*100)+'%';}else $('window-slider-current').textContent='未安装';
+}
+function applyWindowSlider(host,openingId,slider){
+ let draft,next;try{
+  const r=board.get(host),before=new Map(board.list().map(q=>[q.id,q.part]));if(revision!==board.revision||head!==board.historyHead)throw Error('STALE_REVISION');
+  draft=previewWindowSlider(board,host,openingId,slider,{expectedRevision:revision,expectedVersion:r.version,expectedHead:head});
+  const records=board.list().map(q=>q.id===host?{...q,part:draft.part}:q);next=bakeCreativeParts(records.map(q=>q.part),{legacyManualUv});
+  if(slider)validateWindowSliderClearance(records,next,activeDoorPlayer(),before,(p,o)=>p.id===host&&o.id===openingId);
+  draft.commit();draft=null;refresh(null,next);next=null;tell(slider===null?'推拉窗已拆 · 保留原窗':slider.fraction===0?'推拉窗已关闭':'推拉窗已滑开 '+Math.round(slider.fraction*100)+'%');
+  if(!firstPerson.state().active&&selected===host){$('opening-list').value=openingId;updateDoorLeafEditor(board.get(host).part,board.get(host).part.meta.openings.find(o=>o.id===openingId));}
+  return true;
+ }catch(e){draft?.cancel();next?.geometry.dispose();tell(e.message.includes('PLAYER')?'滑窗路径有人 · 请退开':e.message.includes('BLOCKED')?'滑窗途中有实体阻挡':'推拉窗未应用 · '+e.message,true);draw();return false;}
+}
+on($('window-slider-add'),'click',()=>{const q=currentDoorLeafEditor();if(q)applyWindowSlider(q.part.id,q.op.id,{moving:$('window-slider-moving').value,inside:Number($('window-slider-side').value),fraction:0});});
+on($('window-slider-toggle'),'click',()=>{const q=currentDoorLeafEditor();if(q?.op.slider)applyWindowSlider(q.part.id,q.op.id,{...q.op.slider,fraction:q.op.slider.fraction>0?0:1});});
+on($('window-slider-position'),'change',()=>{const q=currentDoorLeafEditor();if(q?.op.slider&&!applyWindowSlider(q.part.id,q.op.id,{...q.op.slider,fraction:Number($('window-slider-position').value)}))$('window-slider-position').value=String(q.op.slider.fraction);});
+on($('window-slider-remove'),'click',()=>{const q=currentDoorLeafEditor();if(q?.op.slider)applyWindowSlider(q.part.id,q.op.id,null);});
+function nearbyWindowByKind(kind,handle){
  const player=firstPerson.playerPose();if(!player.active||firstPerson.canEdit()||document.querySelector('details[open]'))return null;
  // The real rat eye, not the optional elevated construction lens. Access
  // is via the actual moving low handle with unobstructed line of sight.
  const start=new T.Vector3(player.x,player.floorY+.208,player.z),forward=new T.Vector3(-Math.sin(player.yaw),0,-Math.cos(player.yaw)),candidates=[];
- for(const {part} of board.list())for(const op of part.meta?.openings??[])if(op.sash){
-  const a=windowSashHandle(part,op),end=new T.Vector3(...a.point),v=end.clone().sub(start),dist=v.length();
+ for(const {part} of board.list())for(const op of part.meta?.openings??[])if(op[kind]){
+  const a=handle(part,op),end=new T.Vector3(...a.point),v=end.clone().sub(start),dist=v.length();
   if(dist>.95||dist<.015||Math.abs(end.y-start.y)>.34||v.clone().setY(0).normalize().dot(forward)<.15)continue;
   const rr=new T.Raycaster(start,v.clone().normalize(),0,dist+.01),h=rr.intersectObject(manual,false)[0];
   if(!h||baked.childAt(h)?.childId!==a.id)continue;
-  candidates.push({id:part.id,openingId:op.id,sash:op.sash,dist,handle:a.point});
+  candidates.push({id:part.id,openingId:op.id,[kind]:op[kind],dist,handle:a.point});
  }
  return candidates.sort((a,b)=>a.dist-b.dist)[0]??null;
 }
-function useWindowSash(){const q=nearbyWindowSash();if(!q)return false;return applyWindowSash(q.id,q.openingId,{...q.sash,angleDeg:nextWindowAngle(q.sash.angleDeg)});}
-on($('fps-window-action'),'click',useWindowSash);
+function nearbyWindowSash(){return nearbyWindowByKind('sash',windowSashHandle);}
+function nearbyWindowSlider(){return nearbyWindowByKind('slider',windowSliderHandle);}
+function nearbyAnyWindow(){const a=nearbyWindowSash(),b=nearbyWindowSlider();return !a?b:!b?a:a.dist<=b.dist?a:b;}
+function useAnyWindow(){const q=nearbyAnyWindow();if(!q)return false;return q.slider?applyWindowSlider(q.id,q.openingId,{...q.slider,fraction:q.slider.fraction>0?0:1}):applyWindowSash(q.id,q.openingId,{...q.sash,angleDeg:nextWindowAngle(q.sash.angleDeg)});}
+on($('fps-window-action'),'click',useAnyWindow);
 export function getWindowSashInteraction(){return nearbyWindowSash();}
+export function getWindowSliderInteraction(){return nearbyWindowSlider();}
 
 function currentDoorLeafEditor(){
  const p=selected&&board.has(selected)?board.get(selected).part:null;
@@ -2463,11 +2506,11 @@ function nearbyDoorLeaf(){
 function updateDoorLeafAction(){
  const q=nearbyDoorLeaf(),el=$('fps-door-action');el.hidden=!q;
  if(q){el.textContent=q.leaf.open?'关门 · E':'开门 · E';el.setAttribute('aria-label',q.leaf.open?'关闭木门':'开木门');}
- const sash=q?null:nearbyWindowSash(),w=$('fps-window-action');w.hidden=!sash;if(sash)w.textContent=sash.sash.angleDeg>=75?'关窗 · E':'推窗 · E';
+ const sash=q?null:nearbyAnyWindow(),w=$('fps-window-action');w.hidden=!sash;if(sash)w.textContent=sash.slider?(sash.slider.fraction>0?'滑回关窗 · E':'滑开木窗 · E'):(sash.sash.angleDeg>=75?'关窗 · E':'推窗 · E');
 }
 function useDoorLeaf(){const q=nearbyDoorLeaf();if(!q)return false;return applyDoorLeaf(q.id,q.openingId,{...q.leaf,open:!q.leaf.open});}
 on($('fps-door-action'),'click',useDoorLeaf);
-on(window,'keydown',e=>{if(e.isTrusted&&e.code==='KeyE'&&!e.repeat&&!e.ctrlKey&&!e.altKey&&!e.metaKey&&!e.target.closest?.('input,select,textarea,[contenteditable]')&&(nearbyDoorLeaf()||nearbyWindowSash())){e.preventDefault();e.stopImmediatePropagation();if(nearbyDoorLeaf())useDoorLeaf();else useWindowSash();}},true);
+on(window,'keydown',e=>{if(e.isTrusted&&e.code==='KeyE'&&!e.repeat&&!e.ctrlKey&&!e.altKey&&!e.metaKey&&!e.target.closest?.('input,select,textarea,[contenteditable]')&&(nearbyDoorLeaf()||nearbyAnyWindow())){e.preventDefault();e.stopImmediatePropagation();if(nearbyDoorLeaf())useDoorLeaf();else useAnyWindow();}},true);
 export function getDoorLeafInteraction(){return nearbyDoorLeaf();}
 on($('opening-list'),'change',()=>{
  const p=selected&&board.has(selected)?board.get(selected).part:null,o=p?.meta?.openings?.find(x=>x.id===$('opening-list').value);
