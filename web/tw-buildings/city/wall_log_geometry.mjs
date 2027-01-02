@@ -1,6 +1,7 @@
 // Derived wall-stacked raw wood. Same nine-sided seeded profile family as
 // the existing whole raw log, but true axial and vertical clipping of each
 // original frustum: openings never shrink/re-seed a new unrelated log.
+import {clipConvexFaces} from './convex_plane_clip.mjs';
 import {rawLogProfile} from './raw_log.mjs';import {resolvePartLocalFrame} from './material_local.mjs';
 const N=9,TAU=2*Math.PI,E=1e-8;
 const sub=(a,b)=>a.map((x,i)=>x-b[i]),dot=(a,b)=>a.reduce((s,x,i)=>s+x*b[i],0),cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]],norm=v=>{const n=Math.hypot(...v);return n>E?v.map(x=>x/n):null;},lerp=(a,b,t)=>a.map((x,i)=>x+(b[i]-x)*t),same=(a,b)=>Math.hypot(...sub(a,b))<1e-7;
@@ -17,6 +18,22 @@ function clipFaces(faces,y,above){const output=[],cuts=[];const inside=p=>above?
 export function wallLogFaces(s,cut){valid(s);if(!cut||![cut.u0,cut.u1,cut.v0,cut.v1].every(Number.isFinite)||cut.u1-cut.u0<1e-5||cut.v1-cut.v0<1e-5||cut.u0< -E||cut.u1>s.length+E)throw Error('INVALID_STACK_LOG_CUT');const a=wallLogRing(s,Math.max(0,cut.u0)),b=wallLogRing(s,Math.min(s.length,cut.u1));let faces=[{kind:'end',points:[...a].reverse()},{kind:'end',points:b}];for(let i=0;i<N;i++){const j=(i+1)%N;faces.push({kind:'bark',side:i,points:[a[i],a[j],b[j],b[i]]});}
  const all=[...a,...b],lo=Math.min(...all.map(p=>p[1])),hi=Math.max(...all.map(p=>p[1]));if(cut.v1<=lo+E||cut.v0>=hi-E)return [];
  if(cut.v0>lo+E)faces=clipFaces(faces,cut.v0,true);if(cut.v1<hi-E)faces=clipFaces(faces,cut.v1,false);
+ // A real butt joint is split into two solids. Relieve the exposed front
+ // and back lips by 6–10mm only; the centre-depth core stays in full contact.
+ // This does NOT shrink the whole log or touch the existing packing ribbon.
+ if(cut.seamStart||cut.seamEnd){
+  const relief=Math.min(.010,s.depth*.032),axial=Math.min(.025,(cut.u1-cut.u0)*.20);
+  if(axial>.002)for(const [enabled,u,dir] of [[cut.seamStart,cut.u0,-1],[cut.seamEnd,cut.u1,1]])if(enabled){
+   const ring=wallLogRing(s,u);
+   for(const side of [-1,1]){
+    const ext=Math.max(...ring.map(p=>side*p[2])),slope=relief/axial;
+    const len=Math.hypot(slope,1),n=[dir*slope/len,0,side/len],d=(ext-relief+dir*slope*u)/len;
+    // Never risk trimming the original centre ribbon, even on a small log.
+    if(side*(s.depth*.5)+s.depth*.08>=ext-relief)continue;
+    faces=clipConvexFaces(faces,{n,d});
+   }
+  }
+ }
  return faces.length>=4?faces:[];
 }
 // Derive the normal field before clipping. A fragment on either side of a

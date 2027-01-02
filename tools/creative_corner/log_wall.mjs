@@ -1,6 +1,7 @@
 // A log wall remains one authored rectangular wall. Real convex round-stock
 // courses and narrow actual centre-depth chinking are independently generated
 // and clipped by the original opening rectangles before shared baking.
+import {planLogStocks} from './log_stock_bond.mjs';
 import {fitLogProfiles,fitPackingLayout} from './log_joint_fit.mjs';
 import {wallLogFaces,wallLogCenterSpan} from '../../web/tw-buildings/city/wall_log_geometry.mjs';import {stableSubpartSeed,defaultSurfaceFinish} from '../../web/tw-buildings/city/material_local.mjs';import {wallLocalBasis,validateOpeningsForPart,subtractOpeningsFromRect,buildOpeningTrimChildren} from './wall_openings.mjs';
 const E=1e-7,clip=(x,a,b)=>Math.max(a,Math.min(b,x));const rand=(id,key)=>stableSubpartSeed(id,key,'log_wall');
@@ -11,7 +12,7 @@ function clipRect(poly,r){for(const [k,v,plus] of [[0,r.u0,true],[0,r.u1,false],
 export function validateLogJointPart(part){
  const m=part?.meta??{},joint=m.logJoint;
  if(joint===undefined)return part;
- if(!['natural','fitted'].includes(joint)||part.role!=='wood'||m.construction!=='logWall'||m.roof||m.floorFit||m.roundFloor||m.ceiling||m.stair)throw Error('INVALID_LOG_JOINT');
+ if(!['natural','fitted','staggered'].includes(joint)||part.role!=='wood'||m.construction!=='logWall'||m.roof||m.floorFit||m.roundFloor||m.ceiling||m.stair)throw Error('INVALID_LOG_JOINT');
  return part;
 }
 const area=q=>q.reduce((s,p,i)=>{const b=q[(i+1)%q.length];return s+p[0]*b[1]-p[1]*b[0];},0)*.5;
@@ -21,7 +22,7 @@ export function deriveLogWall(part,{maxChildren=256}={}){
  if(![W,H,D].every(Number.isFinite)||W<.35||H<.30||D<.075||D>.65||W>150||H>40)throw Error('LOG_WALL_INVALID_DIMENSIONS');
  const openings=validateOpeningsForPart(part,part.meta?.openings??[]),rows=Math.max(1,Math.round(H/clip(D*1.05,.15,.38))),pitch=H/rows;
  if(!Number.isInteger(maxChildren)||maxChildren<rows*2+1||maxChildren>256)throw Error('CREATIVE_PARENT_CHILD_BUDGET');
- const fitted=part.meta.logJoint==='fitted',natural=part.meta.logJoint==='natural'||fitted,derivedMeta={...part.meta};delete derivedMeta.logJoint;
+ const staggered=part.meta.logJoint==='staggered',fitted=part.meta.logJoint==='fitted'||staggered,natural=part.meta.logJoint==='natural'||fitted,derivedMeta={...part.meta};delete derivedMeta.logJoint;
  if(fitted&&(W>12||H>5||H<.6||D<.15||D>.45||b.tilted||openings.some(o=>o.shared)))throw Error('LOG_FIT_DIMENSIONS_WAIT');
  const out=[],source={poly:part.poly,z:part.z,origin:part.origin,yaw:part.yaw,meta:{widthM:part.meta.widthM}},map=(u,v)=>b.toLocalXY(u,v);
  const add=(id,child,extra)=>{if(out.length>=maxChildren)throw Error('CREATIVE_PARENT_CHILD_BUDGET');out.push({sourceId:part.id,childId:id,part:child,...extra});};
@@ -30,11 +31,18 @@ export function deriveLogWall(part,{maxChildren=256}={}){
  const layout=fitted?fitPackingLayout(profiles,pitch,D,H):null;
  for(let row=0;row<rows;row++){
   const rowId=`${part.id}/derived/logwall/r${row}`,s=profiles[row];
-  const r={u0:0,u1:W,v0:row*pitch,v1:(row+1)*pitch,tag:'full'},frags=subtractOpeningsFromRect(r,openings);
-  for(const cut of frags){const faces=wallLogFaces(s,cut);if(!faces.length)continue;const id=`${rowId}/${cut.tag}`,p0=map(cut.u0,cut.v0);
-   const poly=[p0,map(cut.u1,cut.v0),map(cut.u1,cut.v1),map(cut.u0,cut.v1)];
-   const child={...part,id,color:tone(part.color,.91+.15*rand(part.id,`tone${row}`),(rand(part.id,`warm${row}`)-.5)*8),seedVal:s.seed,poly,z:[...part.z],meta:{...derivedMeta,construction:'rawLog',sourceId:part.id,materialChildId:rowId,isSubpart:true,uvFrameSource:source,grainAxis:'x',widthM:cut.u1-cut.u0,height:cut.v1-cut.v0,depthM:D,baseY:p0[1],wallLog:{profile:s,cut}}};
-   add(id,child,{logWallPart:'log',row,cut,profile:s});
+  const stocks=staggered?planLogStocks(part.id,W,row):[{u0:0,u1:W}];
+  for(const stock of stocks){
+   const r={u0:stock.u0,u1:stock.u1,v0:row*pitch,v1:(row+1)*pitch,tag:'full'},frags=subtractOpeningsFromRect(r,openings);
+   const stockId=staggered?`${rowId}/stock${stock.stock}`:rowId;
+   for(const frag of frags){
+    const cut=staggered?{...frag,seamStart:!!stock.seamStart&&Math.abs(frag.u0-stock.u0)<E,seamEnd:!!stock.seamEnd&&Math.abs(frag.u1-stock.u1)<E}:frag;
+    const faces=wallLogFaces(s,cut);if(!faces.length)continue;const id=`${stockId}/${cut.tag}`,p0=map(cut.u0,cut.v0);
+    const poly=[p0,map(cut.u1,cut.v0),map(cut.u1,cut.v1),map(cut.u0,cut.v1)];
+    const key=staggered?`${row}-stock${stock.stock}`:row;
+    const child={...part,id,color:tone(part.color,.91+.15*rand(part.id,`tone${key}`),(rand(part.id,`warm${key}`)-.5)*8),seedVal:staggered?rand(part.id,`stockSeed${key}`):s.seed,poly,z:[...part.z],meta:{...derivedMeta,construction:'rawLog',sourceId:part.id,materialChildId:stockId,isSubpart:true,uvFrameSource:source,grainAxis:'x',widthM:cut.u1-cut.u0,height:cut.v1-cut.v0,depthM:D,baseY:p0[1],wallLog:{profile:s,cut}}};
+    add(id,child,{logWallPart:'log',row,cut,profile:s,...(staggered?{logStock:stock.stock,stockRange:[stock.u0,stock.u1]}:{})});
+   }
   }
  }
  // Narrow, local visible packing material at centre-depth: measured on the

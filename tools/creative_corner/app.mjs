@@ -2025,14 +2025,14 @@ on($('floor-recipe'),'click',()=>{
 });
 on($('wall-wood-recipe'),'change',e=>changeConstructionChoice(e.target.value));
 on($('log-joint-style'),'change',e=>{
-  const id=e.target.value;if(!['legacy','natural','fitted'].includes(id)){updateBuildingUi();return;}
+  const id=e.target.value;if(!['legacy','natural','fitted','staggered'].includes(id)){updateBuildingUi();return;}
   const next=id==='legacy'?undefined:id;
   if(placing){
     if(blueprintRole!=='wood'||blueprintConstruction!=='logWall'){updateBuildingUi();return;}
     if(stroke.read().active)stroke.cancel('填缝工法已变 · 重新拖绘');
     blueprintLogJoint=next;releaseSuggestion();updateToolUi();
     const hadAnchor=!!lastPlacement;if(hadAnchor)restorePlacementAnchor();else refreshPlacement();draw();
-    tell(next==='fitted'?'贴合细缝 · 继续真实几何预览':next?'天然劈木填缝 · 保留原木实体封闭':'旧式灰缝 · 继续预览');return;
+    tell(next==='staggered'?'交错圆木端缝 · 实体错缝预览':next==='fitted'?'贴合细缝 · 继续真实几何预览':next?'天然劈木填缝 · 保留原木实体封闭':'旧式灰缝 · 继续预览');return;
   }
   perform(({part},opts)=>{
     if(part.role!=='wood'||constructionOf(part)!=='logWall')throw Error('INVALID_LOG_JOINT');
@@ -2040,7 +2040,7 @@ on($('log-joint-style'),'change',e=>{
     const draft=board.previewControlledEdit(selected,{...opts,op:'log-joint',transform:p=>{
       const meta={...p.meta};if(next)meta.logJoint=next;else delete meta.logJoint;return {...p,meta};
     }});
-    commitChecked(draft);return next==='fitted'?'贴合细缝已应用 · 真实截面裁切':next?'天然劈木填缝已应用 · 实体尺寸和封缝不变':'旧式灰缝已恢复';
+    commitChecked(draft);return next==='staggered'?'交错圆木已应用 · 真实端口和细缝':next==='fitted'?'贴合细缝已应用 · 真实截面裁切':next?'天然劈木填缝已应用 · 实体尺寸和封缝不变':'旧式灰缝已恢复';
   });
 });
 if($('surface-finish-select')){
